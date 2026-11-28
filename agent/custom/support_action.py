@@ -167,6 +167,9 @@ SWIPE_SETTLE = 1              # 滑动结束后等待列表稳定再识别(秒),
 MAX_SWIPE_BEFORE_REFRESH = 12    # 未设置查找范围时，连续滑动12次未匹配后刷新
 MAX_SWIPE_BUDGET = 80           # 单轮列表查找范围上限，避免错误配置导致长时间无法刷新
 REFRESH_TASK = "助战刷新"        # 刷新流水线(由外部提供, 直接 run_task 调用)
+REFRESH_COOLDOWN_NODE = "助战刷新-冷却提示"  # 只识别不点击，是否关闭由 _refresh_list 决定
+REFRESH_COOLDOWN_WAIT = 15       # 关闭冷却提示后等待(秒): 国服实测刷新按钮倒计时约 10 秒，另留连接时间
+REFRESH_COOLDOWN_RETRIES = 3     # 冷却提示最多关闭重试 3 次，即最多执行 4 次刷新
 FALLBACK_REFRESH_LIMIT = 5
 CONNECT_ROI = (1158, 623, 101, 86)  # 连接中检测区域: x1158-1259 y623-709
 TH_WHITE = 245                  # 纯白判定阈值(灰度 >= 该值视为白)
@@ -381,6 +384,42 @@ class SupportAction(CustomAction):
 
     def _tap(self, controller, x, y):
         return controller.post_click(*self._point_to_screen(x, y)).wait().succeeded
+
+    def _refresh_list(self, context, controller) -> bool:
+        """执行刷新流水线；遇到「列表更新」冷却提示时关闭弹窗，等待后重试。
+
+        冷却期间点击刷新会弹出提示而不是确认框，刷新流水线因此超时失败。
+        只有同时识别到提示正文和“关闭”按钮才点击，其他失败画面保持原样，便于排查。
+        """
+        for attempt in range(REFRESH_COOLDOWN_RETRIES + 1):
+            detail = context.run_task(REFRESH_TASK)
+            if context.tasker.stopping:
+                return False
+            if detail is not None and detail.status.succeeded:
+                return True
+
+            image = self._shot_base(controller)
+            dialog = context.run_recognition(REFRESH_COOLDOWN_NODE, image) if image is not None else None
+            if dialog is None or not dialog.hit:
+                mfaalog.error("[SupportAction] 助战刷新失败，停止查找")
+                return False
+            if attempt == REFRESH_COOLDOWN_RETRIES:
+                # 重试用尽时不关闭弹窗，保留现场。
+                mfaalog.error(
+                    f"[SupportAction] 助战列表连续 {attempt + 1} 次提示「列表更新」无法连续进行操作，"
+                    "已停止查找助战。请稍等片刻后重新开始任务。"
+                )
+                return False
+            x, y, w, h = dialog.box
+            if context.tasker.stopping or not self._tap(controller, x + w // 2, y + h // 2):
+                return False
+            mfaalog.info(f"[SupportAction] 列表更新冷却中，{REFRESH_COOLDOWN_WAIT} 秒后重试（第 {attempt + 1} 次）")
+            # 分段等待，任务停止时不必等满冷却时间。
+            for _ in range(REFRESH_COOLDOWN_WAIT * 2):
+                time.sleep(0.5)
+                if context.tasker.stopping:
+                    return False
+        return False
 
     def _swipe(self, controller, x1, y1, x2, y2, duration):
         controller.post_swipe(
@@ -1234,9 +1273,7 @@ class SupportAction(CustomAction):
                     if fallback_enabled and refresh_count >= FALLBACK_REFRESH_LIMIT:
                         return self._select_fallback(context, controller, root, token)
                     mfaalog.info(f"[SupportAction] 连续{max_swipes_before_refresh}次滑动未匹配, 执行{REFRESH_TASK}")
-                    detail = context.run_task(REFRESH_TASK)
-                    if context.tasker.stopping or detail is None or not detail.status.succeeded:
-                        mfaalog.error("[SupportAction] 助战刷新失败，停止查找")
+                    if not self._refresh_list(context, controller):
                         return CustomAction.RunResult(success=False)
                     refresh_count += 1
                     # 刷新后持续检测连接状态: 连接区白像素占比>=10%(WHITE_RATIO) 时不能继续检测, 等待其消失
