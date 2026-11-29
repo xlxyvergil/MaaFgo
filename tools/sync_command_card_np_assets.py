@@ -16,7 +16,6 @@ import ipaddress
 import json
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import threading
@@ -28,6 +27,7 @@ from urllib.request import build_opener, ProxyHandler, Request
 TOOLS = Path(__file__).resolve().parent
 if str(TOOLS) not in sys.path:
     sys.path.insert(0, str(TOOLS))
+from atlas_curl import curl_executable
 from sync_command_card_assets_from_csv import API, DEFAULT_CSV, ROOT, digest, existing_ok, read_csv, read_manifest
 from prepare_command_card_composition_assets import deploy_packs, palette_png
 from command_card_palette import PROFILE, transform_metadata
@@ -43,9 +43,9 @@ def downloader(proxy=None, transport='urllib', static_ip=None):
         if parsed.scheme not in ('http', 'https') or not parsed.hostname:
             raise ValueError('Proxy must be an HTTP(S) proxy URL')
     opener = build_opener(ProxyHandler({'http': proxy, 'https': proxy}) if proxy else ProxyHandler())
-    curl = shutil.which('curl.exe') or shutil.which('curl') if transport == 'curl' else None
+    curl = curl_executable() if transport == 'curl' else None
     if transport == 'curl' and not curl:
-        raise ValueError('curl transport requested but curl is not installed')
+        raise ValueError('找不到可用的 curl，无法使用 curl 下载。请改用 --transport urllib。')
     if static_ip:
         ipaddress.IPv4Address(static_ip)
         if not curl:
@@ -75,15 +75,19 @@ def downloader(proxy=None, transport='urllib', static_ip=None):
                     response.raise_for_status()
                     return response.content
                 if curl:
-                    args = [curl, '--silent', '--show-error', '--compressed', '--proto', '=https',
-                            '--connect-timeout', '10', '--max-time', '30', '--write-out', '\n%{http_code}', url]
+                    options = ['--disable', '--globoff', '--silent', '--show-error', '--compressed',
+                               '--proto', '=https', '--connect-timeout', '10', '--max-time', '30',
+                               '--write-out', '\n%{http_code}']
                     if proxy:
-                        args += ['--proxy', proxy]
+                        options += ['--proxy', proxy]
                     if static_ip and parsed.hostname == 'static.atlasacademy.io':
                         # Per-request DNS override; TLS still verifies the original
                         # hostname and SNI. Never modify system DNS or proxy rules.
-                        args += ['--connect-to', f'static.atlasacademy.io:443:{static_ip}:443']
-                    completed = subprocess.run(args, capture_output=True, timeout=40)
+                        options += ['--connect-to', f'static.atlasacademy.io:443:{static_ip}:443']
+                    completed = subprocess.run(
+                        ['curl', *options, '--url', url], executable=curl, shell=False,
+                        capture_output=True, timeout=40,
+                    )
                     raw, _, status = completed.stdout.rpartition(b'\n')
                     if completed.returncode:
                         raise OSError(completed.stderr.decode('utf8', errors='replace'))

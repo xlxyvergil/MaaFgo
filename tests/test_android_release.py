@@ -2,7 +2,10 @@
 import importlib.util
 from pathlib import Path
 import re
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("check_android_release", ROOT / "tools/check_android_release.py")
@@ -67,6 +70,31 @@ class ReleaseVerificationTests(unittest.TestCase):
         for badging in ("", "native-code: 'arm64-v8a'\n", self.badging.replace("versionCode='1200'", "versionCode='0'")):
             with self.subTest(badging=badging), self.assertRaises(ValueError):
                 self.validate(badging=badging)
+
+    def test_windows_verification_passes_the_apk_path_directly_to_java(self):
+        with TemporaryDirectory() as temp:
+            folder = Path(temp).resolve()
+            build_tools = folder / "build tools"
+            jar = build_tools / "lib/apksigner.jar"
+            jar.parent.mkdir(parents=True)
+            jar.touch()
+            java = folder / "test JDK/bin/java.exe"
+            java.parent.mkdir(parents=True)
+            java.touch()
+            apk = folder / "MaaFGO 100% & tests.apk"
+            apk.write_bytes(b"test apk")
+            windows = SimpleNamespace(name="nt", environ={"JAVA_HOME": str(java.parent.parent)})
+            outputs = [SimpleNamespace(stdout=self.signers), SimpleNamespace(stdout=self.badging)]
+            with patch.object(release, "os", windows), patch.object(release.subprocess, "run", side_effect=outputs) as run:
+                report = release.verify(apk, "arm64-v8a", build_tools)
+
+        signers, badging = run.call_args_list
+        self.assertEqual(signers.args[0], [str(java), "-Xmx1024M", "-Xss1m", "-jar", str(jar),
+                                           "verify", "--verbose", "--print-certs", str(apk)])
+        self.assertEqual(signers.kwargs["executable"], str(java))
+        self.assertFalse(signers.kwargs["shell"])
+        self.assertEqual(badging.args[0], [str(build_tools / "aapt.exe"), "dump", "badging", str(apk)])
+        self.assertEqual(report["apk"], apk.name)
 
 
 class AndroidWorkflowTriggerTests(unittest.TestCase):

@@ -40,16 +40,44 @@ def validate_metadata(signers: str, badging: str, expected_digest: str, abi: str
             "abi": abi, "debuggable": False, "certificate_sha256": expected_digest.lower()}
 
 
+def apksigner_command(build_tools: Path) -> list[str]:
+    if os.name != "nt":
+        return [str(build_tools / "apksigner")]
+
+    java_home = os.environ.get("JAVA_HOME")
+    if java_home:
+        java = Path(java_home.strip('"')) / "bin/java.exe"
+    else:
+        java = None
+        for entry in os.get_exec_path():
+            directory = Path(entry.strip('"'))
+            candidate = directory / "java.exe"
+            if directory.is_absolute() and candidate.is_file():
+                java = candidate
+                break
+    if java is None or not java.is_file():
+        raise FileNotFoundError("找不到 Java，无法校验 APK 签名。请将 JAVA_HOME 设置为有效的 JDK 安装目录。")
+
+    # Use the SDK launcher's JAR and JVM options without re-parsing the APK path in cmd.exe.
+    for directory in (build_tools, build_tools / "lib", build_tools.parent / "framework"):
+        jar = directory / "apksigner.jar"
+        if jar.is_file():
+            return [str(java.resolve()), "-Xmx1024M", "-Xss1m", "-jar", str(jar.resolve())]
+    raise FileNotFoundError(f"找不到 apksigner.jar，无法校验 APK 签名。请核对 --build-tools 指向的 Android SDK 目录（{build_tools}）。")
+
+
 def verify(apk: Path, abi: str, build_tools: Path, certificate: Path = CERTIFICATE, tag: str | None = None) -> dict:
-    signer = build_tools / ("apksigner.bat" if os.name == "nt" else "apksigner")
+    build_tools = build_tools.resolve()
+    apk_path = apk.resolve()
+    signer = apksigner_command(build_tools)
     aapt = build_tools / ("aapt.exe" if os.name == "nt" else "aapt")
     # apksigner 校验 APK 的密码学签名；随后核对签名证书身份及 manifest。
-    signers = subprocess.run([str(signer), "verify", "--verbose", "--print-certs", str(apk)],
-                             check=True, capture_output=True, text=True).stdout
-    badging = subprocess.run([str(aapt), "dump", "badging", str(apk)],
+    signers = subprocess.run([*signer, "verify", "--verbose", "--print-certs", str(apk_path)],
+                             executable=signer[0], shell=False, check=True, capture_output=True, text=True).stdout
+    badging = subprocess.run([str(aapt), "dump", "badging", str(apk_path)],
                              check=True, capture_output=True, text=True).stdout
     report = validate_metadata(signers, badging, certificate_digest(certificate), abi, tag)
-    with apk.open("rb") as stream:
+    with apk_path.open("rb") as stream:
         report["apk_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
     report["apk"] = apk.name
     return report

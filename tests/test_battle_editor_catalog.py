@@ -29,6 +29,30 @@ WEBP_FIXTURES = [bytes.fromhex(raw) for raw in (
 )]
 
 
+class CurlImageTests(unittest.TestCase):
+    def test_curl_uses_resolved_executable_and_only_the_atlas_url(self):
+        executable = Path("curl.exe")
+        url = "https://static.atlasacademy.io/JP/SkillIcons/skill_1.png"
+
+        def download(args, **_kwargs):
+            output = Path(args[args.index("--output") + 1])
+            output.write_bytes(b"fixture")
+            return subprocess.CompletedProcess(args, 0, b"", b"")
+
+        with (
+            tempfile.TemporaryDirectory() as cache,
+            patch.object(builder, "curl_executable", return_value=executable),
+            patch.object(builder.subprocess, "run", side_effect=download) as run,
+        ):
+            self.assertEqual(builder.curl_image(url, Path(cache), direct=True), b"fixture")
+            self.assertFalse(list(Path(cache).iterdir()))
+        args = run.call_args.args[0]
+        self.assertEqual(args[:3], ["curl", "--disable", "--globoff"])
+        self.assertEqual(args[-4:], ["--noproxy", "*", "--url", url])
+        self.assertEqual(run.call_args.kwargs["executable"], executable)
+        self.assertFalse(run.call_args.kwargs["shell"])
+
+
 class EditorCatalogTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
