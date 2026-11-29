@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {appendCommonTeams,commonTeamDate,commonTeamEquipId,commonTeamQuery,readCommonTeamCatalog,readCommonTeamPage} from './commonTeamsModel';
+import {appendCommonTeams,commonTeamDate,commonTeamEquipId,commonTeamQuery,readCommonTeamCatalog,readCommonTeamEvents,readCommonTeamEventQuests,readCommonTeamPage} from './commonTeamsModel';
 
 const directory=()=>({classes:[{id:'saber',label:'剑'},{id:'ex1',label:'EX1'}],quests:[{id:'saber_7',classId:'saber',label:'冠位戴冠战 Ⅶ',difficulty:'100★★★',phase:1,questIds:[94150847,94150847]}]});
 const team=(id=1)=>({id,name:'队伍',author:'作者',createdAt:1762400000,upvotes:3,downvotes:0,turnCount:3,servants:[{svtId:100100,support:false,equipId:9400340,grandSvt:true},{svtId:0,support:true,equipId:9400400,grandSvt:false},null,null,null,null]});
@@ -62,6 +62,31 @@ test('missing display text gets a stable fallback and unrecorded dates or turns 
 
 test('query builder sends only the local selector, sort, and cursor',()=>{
  assert.equal(commonTeamQuery({...request,offset:12}),'/common-teams?quest=saber_7&sort=upvotes&offset=12');
+});
+
+test('activity choices keep the directory order and reject duplicate IDs',()=>{
+ const events=[{id:'80486',name:'南瓜农场'},{id:'80475',name:'迦勒底学园祭'}];
+ assert.deepEqual(readCommonTeamEvents({events}),events);
+ assert.deepEqual(readCommonTeamEvents({events:[]}),[]);
+ assert.throws(()=>readCommonTeamEvents({events:[...events,events[0]]}),/活动目录/);
+});
+
+test('Free quests preserve Chaldea labels and the backend difficulty ordering',()=>{
+ const eventId='80486';
+ const quests=[{id:'94162910',name:'誓いのファーム',level:'90++'},{id:'94162909',name:'父と子のファーム',level:'90+'},{id:'94162908',name:'未明のファーム',level:'90'}];
+ assert.deepEqual(readCommonTeamEventQuests({eventId,quests},eventId),quests);
+ assert.deepEqual(readCommonTeamEventQuests({eventId,quests:[]},eventId),[]);
+ assert.throws(()=>readCommonTeamEventQuests({eventId,quests},'80475'),/Free 本列表/);
+ assert.throws(()=>readCommonTeamEventQuests({eventId,quests:[...quests,quests[0]]},eventId),/Free 本列表/);
+});
+
+test('activity team pagination keeps the event identity with the selected Free quest',()=>{
+ const selection={...request,eventId:'80486',questId:'94162910',offset:12};
+ const response={...page(),...selection,hasMore:false,nextOffset:null};
+ assert.equal(commonTeamQuery(selection),'/common-teams?quest=94162910&sort=upvotes&offset=12&eventId=80486');
+ assert.equal(readCommonTeamPage(response,selection).eventId,'80486');
+ assert.throws(()=>readCommonTeamPage({...response,eventId:'80475'},selection));
+ assert.throws(()=>readCommonTeamPage({...response,eventId:undefined},selection));
 });
 
 test('grand preview preserves three separate CE slots and NP50 metadata without rewriting source',()=>{

@@ -65,6 +65,31 @@ class CommonTeamsHTTPTests(unittest.TestCase):
                     self.assertIn(self.request(path, **options)[0], (403, 409))
             search.assert_not_called()
 
+    def test_activity_routes_require_editor_auth_and_forward_selection(self):
+        activity_id = "80627"
+        catalog = {"events": [{"id": activity_id, "name": "万圣节活动"}]}
+        quests = {"eventId": activity_id, "quests": [{"id": "94161108", "name": "示例 Free 本", "level": "90++"}]}
+        page = {"eventId": activity_id, "questId": "94161108", "teams": []}
+        catalog_path = "/api/common-teams/events"
+        quests_path = f"/api/common-teams/event-quests?eventId={activity_id}"
+        teams_path = f"/api/common-teams?eventId={activity_id}&quest=94161108&sort=created&offset=12"
+        with patch("agent.battle_editor.common_teams.common_team_event_catalog", return_value=catalog) as fetch_events, \
+             patch("agent.battle_editor.common_teams.common_team_event_quests", return_value=quests) as fetch_quests, \
+             patch("agent.battle_editor.common_teams.search_common_teams", return_value=page) as fetch_teams:
+            for path in (catalog_path, quests_path, teams_path):
+                self.assertEqual(self.request(path, token=False)[0], 403)
+            self.assertEqual(self.request(quests_path + "&eventId=100")[0], 400)
+            self.assertEqual(self.request(quests_path + "&url=https://untrusted.invalid")[0], 400)
+            fetch_events.assert_not_called()
+            fetch_quests.assert_not_called()
+            fetch_teams.assert_not_called()
+            self.assertEqual(self.request(catalog_path), (200, catalog))
+            self.assertEqual(self.request(quests_path), (200, quests))
+            self.assertEqual(self.request(teams_path), (200, page))
+            fetch_events.assert_called_once_with()
+            fetch_quests.assert_called_once_with(activity_id)
+            fetch_teams.assert_called_once_with("94161108", event_id=activity_id, sort="created", offset=12)
+
     def test_ambiguous_or_excess_query_rejected_before_upstream(self):
         queries = ("quest=a&quest=b", "quest=a&url=https://untrusted.invalid", "quest=a&offset=-1",
                    "quest=a&offset=1.5", "quest=a&offset=9999999", "quest=a&sort=upvotes&sort=created",

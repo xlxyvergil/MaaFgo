@@ -2,11 +2,13 @@ export type CommonTeamSort='upvotes'|'created';
 export type GrandTeamClass={id:string;label:string};
 export type GrandTeamQuest={id:string;classId:string;label:string;difficulty:string;phase:number;questIds:number[]};
 export type CommonTeamCatalog={classes:GrandTeamClass[];quests:GrandTeamQuest[]};
+export type CommonTeamEvent={id:string;name:string};
+export type CommonTeamEventQuest={id:string;name:string;level:string};
 export type CommonTeamEquip={id:number;lv:number|null;limitBreak:boolean|null};
 export type CommonTeamMember={svtId:number;support:boolean;equipId:number;grandSvt:boolean;equips:[CommonTeamEquip|null,CommonTeamEquip|null,CommonTeamEquip|null];bondEffect:'np50'|'original'|'any'};
 export type CommonTeam={id:number;name:string;author:string;createdAt:number|null;upvotes:number;downvotes:number;turnCount:number|null;servants:(CommonTeamMember|null)[]};
-export type CommonTeamPage={questId:string;phase:number;sort:CommonTeamSort;offset:number;pageSize:number;total:number;hasMore:boolean;nextOffset:number|null;teams:CommonTeam[]};
-export type CommonTeamRequest={questId:string;sort:CommonTeamSort;offset:number};
+export type CommonTeamPage=CommonTeamRequest&{phase:number;pageSize:number;total:number;hasMore:boolean;nextOffset:number|null;teams:CommonTeam[]};
+export type CommonTeamRequest={questId:string;eventId?:string;sort:CommonTeamSort;offset:number};
 
 const object=(value:unknown):value is Record<string,unknown>=>value!=null&&typeof value==='object'&&!Array.isArray(value);
 const integer=(value:unknown,min=0):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=min;
@@ -28,6 +30,28 @@ export function readCommonTeamCatalog(value:unknown):CommonTeamCatalog {
  }
  if(!classes.length||!quests.length)throw new Error('冠位战副本目录为空，暂时无法查询队伍。请更新完整资源包后重新打开编辑器。');
  return {classes,quests};
+}
+
+export function readCommonTeamEvents(value:unknown):CommonTeamEvent[] {
+ const invalid=()=>new Error('Chaldea 返回的活动目录不完整，无法选择活动。请点击“重试”。');
+ if(!object(value)||!Array.isArray(value.events))throw invalid();
+ const ids=new Set<string>();
+ return value.events.map(item=>{
+  if(!object(item)||!key(item.id)||!text(item.name)||ids.has(item.id))throw invalid();
+  ids.add(item.id);
+  return {id:item.id,name:text(item.name)};
+ });
+}
+
+export function readCommonTeamEventQuests(value:unknown,eventId:string):CommonTeamEventQuest[] {
+ const invalid=()=>new Error('Chaldea 返回的 Free 本列表不完整，无法选择副本。请点击“重试”。');
+ if(!object(value)||value.eventId!==eventId||!Array.isArray(value.quests))throw invalid();
+ const ids=new Set<string>();
+ return value.quests.map(item=>{
+  if(!object(item)||!key(item.id)||!text(item.name)||!text(item.level)||ids.has(item.id))throw invalid();
+  ids.add(item.id);
+  return {id:item.id,name:text(item.name),level:text(item.level,24)};
+ });
 }
 
 function readTeam(value:unknown):CommonTeam {
@@ -60,10 +84,10 @@ export function commonTeamEquipId(member:CommonTeamMember,index:0|1|2,bondOwners
 
 /** Validate pagination identity before replacing or appending a visible list. */
 export function readCommonTeamPage(value:unknown,request:CommonTeamRequest):CommonTeamPage {
- if(!object(value)||value.questId!==request.questId||value.sort!==request.sort||value.offset!==request.offset||!integer(value.phase,1)||!integer(value.pageSize,1)||value.pageSize>12||!integer(value.total)||typeof value.hasMore!=='boolean'||!Array.isArray(value.teams)||value.teams.length>value.pageSize)throw responseError();
+ if(!object(value)||value.questId!==request.questId||value.eventId!==request.eventId||value.sort!==request.sort||value.offset!==request.offset||!integer(value.phase,1)||!integer(value.pageSize,1)||value.pageSize>12||!integer(value.total)||typeof value.hasMore!=='boolean'||!Array.isArray(value.teams)||value.teams.length>value.pageSize)throw responseError();
  const nextOffset=value.nextOffset;
  if(value.hasMore?(!integer(nextOffset,request.offset+1)||nextOffset!==request.offset+value.pageSize||nextOffset>=value.total):nextOffset!==null)throw responseError();
- return {questId:request.questId,phase:value.phase,sort:request.sort,offset:request.offset,pageSize:value.pageSize,total:value.total,hasMore:value.hasMore,nextOffset:nextOffset as number|null,teams:value.teams.map(readTeam)};
+ return {...request,phase:value.phase,pageSize:value.pageSize,total:value.total,hasMore:value.hasMore,nextOffset:nextOffset as number|null,teams:value.teams.map(readTeam)};
 }
 
 /** Keep server ranking and suppress repeated rows across live-changing pages. */
@@ -74,7 +98,9 @@ export function appendCommonTeams(current:CommonTeam[],incoming:CommonTeam[]):Co
 }
 
 export function commonTeamQuery(request:CommonTeamRequest):string {
- return `/common-teams?${new URLSearchParams({quest:request.questId,sort:request.sort,offset:String(request.offset)})}`;
+ const params=new URLSearchParams({quest:request.questId,sort:request.sort,offset:String(request.offset)});
+ if(request.eventId)params.set('eventId',request.eventId);
+ return `/common-teams?${params}`;
 }
 
 export function commonTeamDate(value:number|null):string {
