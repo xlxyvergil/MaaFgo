@@ -580,10 +580,10 @@ class AutoBattleRuntime:
                 unmatched_startup = (self._startup_frontline_pending and self.initial_formation is None
                                      and any(candidates) and not any(s.servant_id for s in result.servants))
                 self._startup_frontline_pending = False
-                if not self.ctx.tasker.stopping:
+                if (scan or self._use_positional_skills or any(candidates)) and not self.ctx.tasker.stopping:
                     if unmatched_startup:
                         result = self._identify_unmatched_startup_frontline(result, img, read_skill_cooldowns)
-                    elif scan or self._use_positional_skills or any(candidates):
+                    else:
                         result = self._observe_frontline(result, img, scan, read_skill_cooldowns)
             update_roster = settle_main if self._use_positional_skills else any(candidates)
             if update_roster:
