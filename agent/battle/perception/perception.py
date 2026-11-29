@@ -186,6 +186,18 @@ def _reco(context, node: str, img):
     return context.run_recognition(node, img)
 
 
+def occupied_frontline_slots(context, image) -> tuple[int, ...]:
+    """Locate the HUD gauges independently of the expected servants."""
+    node = "战斗_前排血条框"
+    occupied = []
+    for slot in config.FRONTLINE_SLOTS:
+        roi = [135 + 318 * (slot - 1), 632, 30, 63]
+        result = context.run_recognition(node, image, {node: {"recognition": {"param": {"roi": roi}}}})
+        if result and result.hit:
+            occupied.append(slot)
+    return tuple(occupied)
+
+
 def detect_scene(context, img, *, check_order_change: bool = True) -> Scene:
     """轻量版：只检测场景，不做卡牌/技能/敌人等完整感知。用于轮询等待。"""
     scene, _ = _detect_scene(context, img, check_order_change=check_order_change)

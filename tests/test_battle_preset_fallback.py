@@ -14,7 +14,8 @@ from battle.core.models import (ActorBinding, BattlePlan, BattleState, CommandCa
                                Confidence, NpCard, ServantSkillAction, ServantState,
                                SkillState, TurnPlan)
 from battle.core.policy import StrategyProfile
-from battle.runtime.runtime import AutoBattleRuntime, BattleResult
+from battle.runtime.runtime import (AutoBattleRuntime, BattleResult, STARTUP_FRONTLINE_PLAN_MISMATCH,
+                                    STARTUP_FRONTLINE_UNCONFIRMED)
 
 
 def context(flag=True):
@@ -70,6 +71,24 @@ class PresetFallbackHandoffTests(unittest.TestCase):
                 self.assertIs(result, original)
                 factory.assert_not_called()
                 recover.assert_not_called()
+
+    def test_startup_mismatch_passes_only_the_observed_frontline_to_default_battle(self):
+        result, _original, factory, recover, *_ = self.invoke(reason=STARTUP_FRONTLINE_PLAN_MISMATCH, used=0)
+        self.assertEqual(result, BattleResult.success(2))
+        recover.assert_not_called()
+        self.assertIsNone(factory.call_args.args[2].plan)
+        self.assertEqual(factory.return_value.candidate_servant_ids, ("1000200", "4000100"))
+
+    def test_unconfirmed_startup_uses_positional_default_without_restarting_the_scan(self):
+        result, _original, factory, recover, old, _ctx = self.invoke(
+            reason=STARTUP_FRONTLINE_UNCONFIRMED, used=0,
+        )
+        self.assertEqual(result, BattleResult.success(2))
+        recover.assert_not_called()
+        self.assertIsNone(factory.call_args.args[2].plan)
+        factory.return_value.enable_frontline_position_fallback.assert_called_once_with(
+            old.roster_servant_ids[:3],
+        )
 
     def test_only_preset_execution_errors_are_recoverable(self):
         for reason in ('skill_execution_failed', 'card_actor_identity_mismatch',

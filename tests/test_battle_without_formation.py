@@ -17,7 +17,8 @@ from battle.core.validator import skip_unusable_servant_skills, validate_main_ac
 from battle.execution import coords
 from battle.perception import config, perception
 from battle.perception.frontline import FrontlineIdentity
-from battle.runtime.runtime import AutoBattleRuntime
+from battle.runtime.runtime import (AutoBattleRuntime, STARTUP_FRONTLINE_PLAN_MISMATCH,
+                                    STARTUP_FRONTLINE_UNCONFIRMED)
 
 
 COOLDOWN = {(1, 2), (2, 1), (3, 3)}
@@ -351,6 +352,79 @@ class WithoutFormationTests(unittest.TestCase):
             ctx, object(), ("100100", None, None, None, None, None), recognizer=recognizer), ())
         recognizer.detect.assert_called_once()
         ctx.run_recognition.assert_not_called()
+
+    @patch("battle.runtime.runtime.time.sleep")
+    @patch.object(perception, "occupied_frontline_slots", return_value=(1,))
+    @patch("battle.runtime.runtime.StatusCatalogRecognizer")
+    def test_direct_start_checks_occupied_slots_before_using_plan(self, catalog, occupied, _sleep):
+        plan = BattlePlan((TurnPlan(servant_skills=(ServantSkillAction(1, 1),)),))
+        rt = runtime(plan=plan, roster=("100100", "704000", "501900", None, None, None))
+        rt.servant_recognizer = NS(detect=Mock(return_value=()))
+        image = NS(ndim=3)
+        rt.controller.post_screencap.return_value.wait.return_value.get.return_value = image
+        catalog.return_value.detect.return_value = catalog_report((1, "304700"))
+
+        result = rt.run()
+
+        self.assertEqual(result.reason, STARTUP_FRONTLINE_PLAN_MISMATCH)
+        self.assertEqual(rt.roster_servant_ids[:3], ("304700", None, None))
+        occupied.assert_called_once_with(rt.ctx, image)
+        catalog.return_value.detect.assert_called_once_with(image, slots=(1,))
+        rt.controller.post_click.assert_not_called()
+
+    @patch("battle.runtime.runtime.time.sleep")
+    @patch.object(perception, "occupied_frontline_slots", return_value=(1, 2))
+    @patch("battle.runtime.runtime.StatusCatalogRecognizer")
+    def test_direct_start_uses_positional_strategy_after_three_incomplete_scans(self, catalog, _slots, _sleep):
+        rt = runtime(roster=("100100", "704000", "501900", None, None, None))
+        rt.servant_recognizer = NS(detect=Mock(return_value=()))
+        images = [NS(ndim=3, number=i) for i in range(4)]
+        rt.controller.post_screencap.return_value.wait.return_value.get.side_effect = images
+        catalog.return_value.detect.return_value = catalog_report((1, "304700"))
+
+        state = rt._observe(settle_main=True)
+
+        self.assertEqual(rt._startup_frontline_failure, "")
+        self.assertIs(rt._observation_image, images[-1])
+        self.assertEqual(rt.roster_servant_ids[:3], ("304700", None, None))
+        self.assertEqual([(s.servant_slot, s.skill_index) for s in rt.decider.decide(state).servant_skills],
+                         AVAILABLE)
+        self.assertEqual(catalog.return_value.detect.call_args_list,
+                         [call(image, slots=(1, 2)) for image in images[1:]])
+        rt.controller.post_click.assert_not_called()
+
+    @patch("battle.runtime.runtime.time.sleep")
+    @patch.object(perception, "occupied_frontline_slots", return_value=(1,))
+    @patch("battle.runtime.runtime.StatusCatalogRecognizer")
+    def test_direct_start_stops_retrying_as_soon_as_a_new_frame_confirms_frontline(self, catalog, _slots, _sleep):
+        rt = runtime(plan=BattlePlan((TurnPlan(),)), roster=("100100", None, None, None, None, None))
+        rt.servant_recognizer = NS(detect=Mock(return_value=()))
+        images = [NS(ndim=3, number=i) for i in range(3)]
+        rt.controller.post_screencap.return_value.wait.return_value.get.side_effect = images
+        catalog.return_value.detect.side_effect = (catalog_report(), catalog_report((1, "100100")))
+
+        rt._observe(settle_main=True)
+
+        self.assertEqual(rt._startup_frontline_failure, "")
+        self.assertFalse(rt._use_positional_skills)
+        self.assertIs(rt._observation_image, images[-1])
+        self.assertEqual(catalog.return_value.detect.call_args_list,
+                         [call(image, slots=(1,)) for image in images[1:]])
+
+    @patch("battle.runtime.runtime.time.sleep")
+    @patch.object(perception, "occupied_frontline_slots", return_value=(1, 2))
+    @patch("battle.runtime.runtime.StatusCatalogRecognizer")
+    def test_direct_start_hands_incomplete_roster_to_fallback_before_any_planned_click(self, catalog, _slots, _sleep):
+        plan = BattlePlan((TurnPlan(servant_skills=(ServantSkillAction(1, 1),)),))
+        rt = runtime(plan=plan, roster=("100100", "704000", None, None, None, None))
+        rt.servant_recognizer = NS(detect=Mock(return_value=()))
+        rt.controller.post_screencap.return_value.wait.return_value.get.return_value = NS(ndim=3)
+        catalog.return_value.detect.return_value = catalog_report((1, "304700"))
+
+        self.assertEqual(rt.run().reason, STARTUP_FRONTLINE_UNCONFIRMED)
+        self.assertEqual(rt.roster_servant_ids[:3], ("304700", None, None))
+        self.assertEqual(catalog.return_value.detect.call_count, 3)
+        rt.controller.post_click.assert_not_called()
 
     def test_bound_plan_skill_unknown_or_wrong_identity_stops_before_click(self):
         bound = ServantSkillAction(1, 1, actor=ActorBinding(0, "100100"))
