@@ -49,6 +49,10 @@ _PICK_DELAY_S = 0.3
 _MAIN_BATTLE_SETTLE_S = 1.0
 _NP_GLARE_MAX_FRAMES = 3
 _FRONTLINE_RECOVERY_LIMIT = 2  # 每场每个槽位最多补查两次
+_STARTUP_FRONTLINE_ATTEMPTS = 3
+_STARTUP_FRONTLINE_RETRY_S = 0.5
+STARTUP_FRONTLINE_PLAN_MISMATCH = "startup_frontline_plan_mismatch"
+STARTUP_FRONTLINE_UNCONFIRMED = "startup_frontline_unconfirmed"
 
 # —— 等待上限（秒）：安卓为慢速 OCR 留余量；识别成功立即继续 ——
 _OPEN_CARDS_TIMEOUT_S = 15.0        # 手机单轮 OCR 可耗时 5～6 秒，允许至少两轮确认选卡
@@ -85,6 +89,7 @@ class AutoBattleRuntime:
     candidate_servant_ids: tuple[str | None, ...] = ()
     servant_recognizer = None
     _startup_frontline_pending = False
+    _startup_frontline_failure = ""
     _use_positional_skills = False
     _last_seen_frontline_ids: tuple[str | None, ...] = (None,) * 3
 
@@ -121,6 +126,7 @@ class AutoBattleRuntime:
         self._special_skill_servant_ids, self._special_skill_scope_reason = self._special_skill_roster()
         self.servant_recognizer = None
         self._startup_frontline_pending = True
+        self._startup_frontline_failure = ""
         self._frontline_recovery_attempts: Counter[int] = Counter()
         self.executor = Executor(context, controller)
         self._turn_index = 0
@@ -176,6 +182,8 @@ class AutoBattleRuntime:
         while turns < self.profile.max_turns:
             self._turn_index = plan_turn
             state = self._observe(settle_main=True)
+            if self._startup_frontline_failure:
+                return BattleResult.fail(self._startup_frontline_failure, turns)
             plan_turn = self._plan_turn_after_observation(plan_turn, state)
             self._turn_index = plan_turn
             scene = state.scene
@@ -569,9 +577,14 @@ class AutoBattleRuntime:
         if result.scene is Scene.MAIN_BATTLE:
             if settle_main:
                 scan = self._startup_frontline_pending and not any(candidates)
+                unmatched_startup = (self._startup_frontline_pending and self.initial_formation is None
+                                     and any(candidates) and not any(s.servant_id for s in result.servants))
                 self._startup_frontline_pending = False
                 if (scan or self._use_positional_skills or any(candidates)) and not self.ctx.tasker.stopping:
-                    result = self._observe_frontline(result, img, scan, read_skill_cooldowns)
+                    if unmatched_startup:
+                        result = self._identify_unmatched_startup_frontline(result, img, read_skill_cooldowns)
+                    else:
+                        result = self._observe_frontline(result, img, scan, read_skill_cooldowns)
             update_roster = settle_main if self._use_positional_skills else any(candidates)
             if update_roster:
                 self._update_frontline(result.servants)
@@ -584,6 +597,61 @@ class AutoBattleRuntime:
 
         mfaalog.diagnostic(f"[AutoBattle] _observe() -> perception built, scene={result.scene.name}")
         return result
+
+    def _identify_unmatched_startup_frontline(self, state, image, read_skill_cooldowns):
+        original_image = image
+        main_confirmed = True
+        slots, matches = (), {}
+        for attempt in range(_STARTUP_FRONTLINE_ATTEMPTS):
+            if self.ctx.tasker.stopping:
+                self._startup_frontline_failure = "stopped"
+                return state
+            if attempt:
+                time.sleep(_STARTUP_FRONTLINE_RETRY_S)
+                image = self.controller.post_screencap().wait().get()
+                main_confirmed = image is not None and perception.detect_scene(self.ctx, image) is Scene.MAIN_BATTLE
+                if not main_confirmed:
+                    continue
+            slots = perception.occupied_frontline_slots(self.ctx, image)
+            matches = self._match_frontline_catalog(image, slots=slots) if slots else {}
+            mfaalog.diagnostic(f"[战斗内头像] 开局全库识别第 {attempt + 1} 次，在场位置={slots}，已识别位置={tuple(matches)}")
+            if slots and all(slot in matches for slot in slots):
+                break
+        if self.ctx.tasker.stopping:
+            self._startup_frontline_failure = "stopped"
+            return state
+        if not main_confirmed:
+            self._startup_frontline_failure = "startup_frontline_scene_unconfirmed"
+            mfaalog.error("[自动战斗] 重拍前排头像后未能确认战斗主界面，已保留当前画面。"
+                          "请检查游戏是否停在弹窗或加载界面。")
+            return state
+
+        unconfirmed = not slots or any(slot not in matches for slot in slots)
+        frontline = tuple(matches[slot].servant_id if slot in matches else None for slot in (1, 2, 3))
+        plan = getattr(self.decider, "plan", None)
+        has_plan = isinstance(plan, BattlePlan) and bool(plan.turns)
+        self._last_seen_frontline_ids = frontline
+        if unconfirmed and has_plan:
+            self._startup_frontline_failure = STARTUP_FRONTLINE_UNCONFIRMED
+        elif unconfirmed:
+            self.enable_frontline_position_fallback(frontline)
+            mfaalog.warning("[自动战斗] 多次识别仍未能确认全部前排从者，本场继续使用默认战斗策略。")
+        elif has_plan and frontline != self._initial_servant_ids[:3]:
+            self._startup_frontline_failure = STARTUP_FRONTLINE_PLAN_MISMATCH
+        self.candidate_servant_ids = tuple(dict.fromkeys((*self.candidate_servant_ids,
+                                                        *(sid for sid in frontline if sid))))
+        self._observation_image = image
+        if image is not original_image or self._use_positional_skills:
+            state = perception.build(self.ctx, image, read_skill_cooldowns=read_skill_cooldowns)
+            if not self._use_positional_skills:
+                state = replace(state, servants=tuple(s for s in state.servants if s.slot in matches))
+        return self._apply_frontline_matches(state, image, matches, read_skill_cooldowns)
+
+    def enable_frontline_position_fallback(self, frontline):
+        """Continue with the existing positional cooldown and card fallback."""
+        self._startup_frontline_pending = False
+        self._use_positional_skills = True
+        self._last_seen_frontline_ids = frontline
 
     def _observe_frontline(self, state: BattleState, image, scan: bool,
                            read_skill_cooldowns: bool) -> BattleState:

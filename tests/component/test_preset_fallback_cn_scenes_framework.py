@@ -25,7 +25,12 @@ from test_main_story_framework import FrameworkResources, ScreenController
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 from battle.execution.executor import Executor
+from battle.core.decider import RuleDecider
+from battle.core.models import BattlePlan, TurnPlan
+from battle.core.policy import StrategyProfile
+from battle.perception.perception import occupied_frontline_slots
 from battle.runtime import preset_fallback as recovery
+from battle.runtime.runtime import AutoBattleRuntime, STARTUP_FRONTLINE_PLAN_MISMATCH
 
 FIXTURES = ROOT / "tests/fixtures/battle_preset_fallback_cn"
 RETURN = (1194, 682)
@@ -79,6 +84,45 @@ class RecordingContext:
 
 
 class PresetFallbackCnSceneFrameworkTests(FrameworkResources, unittest.TestCase):
+    def test_occupied_frontline_checks_only_visible_gauges(self):
+        full = fixture("main_after_cancel.png")
+        solo = full.copy()
+        # Remove the first and third gauges while leaving their portraits as distractors.
+        solo[632:695, 135:165] = 0
+        solo[632:695, 771:801] = 0
+        resource = self.resource("cn")
+        outcomes = []
+        battles = []
+
+        class Probe(CustomAction):
+            def run(self, ctx, argv):
+                for frame in (full, solo):
+                    outcomes.append(occupied_frontline_slots(ctx, frame))
+                controller.image = solo
+                runtime = AutoBattleRuntime(
+                    ctx, ctx.tasker.controller, RuleDecider(plan=BattlePlan((TurnPlan(),))),
+                    StrategyProfile(), roster_servant_ids=("304700", None, None, None, None, None),
+                )
+                battles.append((runtime.run(), runtime.roster_servant_ids[:3]))
+                return True
+
+        name = "verify_occupied_frontline"
+        self.assertTrue(resource.register_custom_action(name, Probe()))
+        controller = ScreenController(full)
+        self.assertTrue(controller.post_connection().wait().succeeded)
+        tasker = Tasker()
+        self.assertTrue(tasker.bind(resource, controller))
+        try:
+            override = {name: {"action": {"type": "Custom", "param": {"custom_action": name}}}}
+            self.assertTrue(tasker.post_task(name, override).wait().succeeded)
+            self.assertEqual(outcomes, [(1, 2, 3), (2,)])
+            result, frontline = battles[0]
+            self.assertEqual(result.reason, STARTUP_FRONTLINE_PLAN_MISMATCH)
+            self.assertEqual(frontline, (None, "500300", None))
+            self.assertEqual(controller.clicks, [])
+        finally:
+            tasker.post_stop().wait()
+
     def recover(self, *, return_works=True):
         resource = self.resource("cn")  # Base first, then CN image/Pipeline overrides.
         controller = CancelCardsController(return_works=return_works)

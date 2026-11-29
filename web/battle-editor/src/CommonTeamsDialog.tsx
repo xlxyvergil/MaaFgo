@@ -1,13 +1,37 @@
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {AlertTriangle,ArrowDownWideNarrow,CalendarDays,CloudDownload,ExternalLink,Globe,Heart,LoaderCircle,RefreshCw,Shield,Sparkles,ThumbsUp,Upload,UserRound,Users} from 'lucide-react';
 import {api} from './api';
 import {Modal} from './EditorModal';
 import type {Catalog,Equip,Servant} from './model';
-import {appendCommonTeams,commonTeamDate,commonTeamEquipId,commonTeamQuery,GRAND_CLASS_ICONS,readCommonTeamCatalog,readCommonTeamPage} from './commonTeamsModel';
-import type {CommonTeam,CommonTeamCatalog,CommonTeamMember,CommonTeamPage,CommonTeamRequest,CommonTeamSort} from './commonTeamsModel';
+import {appendCommonTeams,commonTeamDate,commonTeamEquipId,commonTeamQuery,GRAND_CLASS_ICONS,readCommonTeamCatalog,readCommonTeamEvents,readCommonTeamEventQuests,readCommonTeamPage} from './commonTeamsModel';
+import type {CommonTeam,CommonTeamEventQuest,CommonTeamMember,CommonTeamPage,CommonTeamRequest,CommonTeamSort} from './commonTeamsModel';
 import './commonTeams.css';
 
 type Props={catalog:Catalog;onClose:()=>void;onImport:(teamId:number)=>Promise<boolean>};
+type TeamCategory='grand'|'event';
+
+function eventQuestLabel(quest:CommonTeamEventQuest):string {
+ return quest.level==='—'?quest.name:`${quest.name} · Lv.${quest.level}`;
+}
+
+function useCommonTeamsDirectory<T>(path:string|null,read:(value:unknown)=>T,fallback:string){
+ const [attempt,setAttempt]=useState(0);
+ const [result,setResult]=useState<{path:string;attempt:number;data?:T;error?:string}>();
+ const current=result?.path===path&&result.attempt===attempt?result:undefined;
+ useEffect(()=>{
+  if(!path||current)return;
+  const controller=new AbortController();
+  void api<unknown>(path,'GET',undefined,controller.signal).then(value=>{
+   if(!controller.signal.aborted)setResult({path,attempt,data:read(value)});
+  }).catch(cause=>{
+   if(controller.signal.aborted)return;
+   const error=cause instanceof Error&&!(cause instanceof TypeError)&&!(cause instanceof SyntaxError)?cause.message||fallback:fallback;
+   setResult({path,attempt,error});
+  });
+  return()=>controller.abort();
+ },[path,attempt,current,read,fallback]);
+ return {data:current?.data,error:current?.error,loading:path!==null&&!current,retry:()=>setAttempt(value=>value+1)};
+}
 
 function Portrait({src,label,kind='servant'}:{src?:string|null;label:string;kind?:'servant'|'equip'|'class'}){
  const [failed,setFailed]=useState(false);useEffect(()=>setFailed(false),[src]);
@@ -48,32 +72,39 @@ function TeamCard({team,servants,equips,bondOwners,importing,blocked,onImport}:{
 }
 
 export function CommonTeamsDialog({catalog,onClose,onImport}:Props){
- const [directory,setDirectory]=useState<CommonTeamCatalog|null>(null),[catalogLoading,setCatalogLoading]=useState(true),[catalogError,setCatalogError]=useState(''),[catalogAttempt,setCatalogAttempt]=useState(0);
- const [classId,setClassId]=useState(''),[questId,setQuestId]=useState(''),[sort,setSort]=useState<CommonTeamSort>('upvotes');
+ const [category,setCategory]=useState<TeamCategory>('grand');
+ const [grandClassId,setGrandClassId]=useState(''),[grandQuestId,setGrandQuestId]=useState('');
+ const [eventId,setEventId]=useState(''),[eventQuestId,setEventQuestId]=useState('');
+ const [sort,setSort]=useState<CommonTeamSort>('upvotes');
  const [teams,setTeams]=useState<CommonTeam[]>([]),[page,setPage]=useState<CommonTeamPage|null>(null),[loading,setLoading]=useState(false),[listError,setListError]=useState(''),[importError,setImportError]=useState(''),[importing,setImporting]=useState<number|null>(null),[attempt,setAttempt]=useState(0);
  const mounted=useRef(false),generation=useRef(0),request=useRef<AbortController|null>(null),pending=useRef(false),importPending=useRef(false);
  const servants=useMemo(()=>new Map(catalog.servants.flatMap(item=>[[item.id,item] as const,...(item.aliases??[]).map(alias=>[Number(alias),item] as const)])),[catalog.servants]);
  const equips=useMemo(()=>new Map(catalog.equips.map(item=>[item.id,item])),[catalog.equips]);
  const bondOwners=useMemo(()=>new Map(catalog.equips.filter(equip=>equip.filters?.bondOwner).map(equip=>[equip.filters!.bondOwner!,equip.id])),[catalog.equips]);
- const quests=directory?.quests.filter(item=>item.classId===classId)??[],selectedQuest=quests.find(item=>item.id===questId);
+ const grand=useCommonTeamsDirectory(category==='grand'?'/common-teams/catalog':null,readCommonTeamCatalog,'无法读取冠位战副本目录，请点击“重试”。');
+ const events=useCommonTeamsDirectory(category==='event'?'/common-teams/events':null,readCommonTeamEvents,'未能连接 Chaldea 获取活动目录，请检查网络后点击“重试”。');
+ const selectedEvent=events.data?.find(item=>item.id===eventId);
+ const readFreeQuests=useCallback((value:unknown)=>readCommonTeamEventQuests(value,eventId),[eventId]);
+ const free=useCommonTeamsDirectory(selectedEvent?`/common-teams/event-quests?${new URLSearchParams({eventId})}`:null,readFreeQuests,'未能获取所选活动的 Free 本，请检查网络后点击“重试”。');
+ const directory=grand.data;
+ const classId=grandClassId||directory?.classes.find(item=>directory.quests.some(quest=>quest.classId===item.id))?.id||'';
+ const grandQuests=directory?.quests.filter(item=>item.classId===classId)??[];
+ const grandQuest=grandQuests.find(item=>item.id===grandQuestId)??grandQuests[0];
+ const eventQuest=free.data?.find(item=>item.id===eventQuestId);
+ const questId=(category==='grand'?grandQuest?.id:eventQuest?.id)??'';
+ const questName=category==='grand'?grandQuest?.label:eventQuest&&eventQuestLabel(eventQuest);
+ const queryEventId=selectedEvent?.id;
+ const source=category==='grand'?grand:selectedEvent?free:events;
+ const emptySelection=category==='grand'?'请选择副本':!events.data?.length?'Chaldea 暂无可查询的活动':!selectedEvent?'请选择活动名':!free.data?.length?'这个活动暂时没有 Free 本':'请选择 Free 本';
 
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;generation.current++;request.current?.abort();};},[]);
- useEffect(()=>{
-  const controller=new AbortController();setCatalogLoading(true);setCatalogError('');
-  void api('/common-teams/catalog','GET',undefined,controller.signal).then(value=>{
-   if(!mounted.current||controller.signal.aborted)return;
-   const next=readCommonTeamCatalog(value),firstClass=next.classes.find(item=>next.quests.some(quest=>quest.classId===item.id))!;
-   setDirectory(next);setClassId(firstClass.id);setQuestId(next.quests.find(item=>item.classId===firstClass.id)!.id);
-  }).catch(cause=>{if(mounted.current&&!controller.signal.aborted)setCatalogError((cause as Error).message||'无法读取冠位战副本目录，请点击“重试”。');}).finally(()=>{if(mounted.current&&!controller.signal.aborted)setCatalogLoading(false);});
-  return()=>controller.abort();
- },[catalogAttempt]);
 
  useEffect(()=>{
   request.current?.abort();const sequence=++generation.current;pending.current=false;
   setTeams([]);setPage(null);setListError('');setImportError('');
   if(!questId){setLoading(false);return;}
   const controller=new AbortController();request.current=controller;pending.current=true;setLoading(true);
-  const query={questId,sort,offset:0};
+  const query={questId,eventId:queryEventId,sort,offset:0};
   void api(commonTeamQuery(query),'GET',undefined,controller.signal).then(value=>{
    if(!mounted.current||controller.signal.aborted||sequence!==generation.current)return;
    const result=readCommonTeamPage(value,query);setTeams(appendCommonTeams([],result.teams));setPage(result);
@@ -81,11 +112,11 @@ export function CommonTeamsDialog({catalog,onClose,onImport}:Props){
    if(mounted.current&&!controller.signal.aborted&&sequence===generation.current){pending.current=false;setLoading(false);}
   });
   return()=>controller.abort();
- },[questId,sort,attempt]);
+ },[questId,queryEventId,sort,attempt]);
 
  const loadMore=async()=>{
   if(pending.current||importPending.current||!page?.hasMore||page.nextOffset===null)return;
-  const query:CommonTeamRequest={questId,sort,offset:page.nextOffset},sequence=generation.current,controller=new AbortController();
+  const query:CommonTeamRequest={questId,eventId:queryEventId,sort,offset:page.nextOffset},sequence=generation.current,controller=new AbortController();
   request.current=controller;pending.current=true;setLoading(true);setListError('');
   try{
    const value=await api(commonTeamQuery(query),'GET',undefined,controller.signal);
@@ -94,8 +125,19 @@ export function CommonTeamsDialog({catalog,onClose,onImport}:Props){
   }catch(cause){if(mounted.current&&!controller.signal.aborted&&sequence===generation.current)setListError((cause as Error).message||'没有获取到更多队伍，已保留当前列表。请检查网络后点击“重试”。');}
   finally{if(mounted.current&&!controller.signal.aborted&&sequence===generation.current){pending.current=false;setLoading(false);}}
  };
- const changingFilter=()=>{request.current?.abort();generation.current++;pending.current=true;setLoading(true);setTeams([]);setPage(null);setListError('');setImportError('');};
- const selectClass=(id:string)=>{if(importPending.current||id===classId)return;changingFilter();setClassId(id);setQuestId(directory?.quests.find(item=>item.classId===id)?.id??'');};
+ const changingFilter=()=>{request.current?.abort();generation.current++;pending.current=false;setLoading(false);setTeams([]);setPage(null);setListError('');setImportError('');};
+ const selectCategory=(value:TeamCategory)=>{
+  if(importPending.current||value===category)return;
+  changingFilter();setCategory(value);
+ };
+ const selectClass=(id:string)=>{
+  if(importPending.current||id===classId)return;
+  changingFilter();setGrandClassId(id);setGrandQuestId('');
+ };
+ const selectEvent=(id:string)=>{
+  if(importPending.current||id===eventId)return;
+  changingFilter();setEventId(id);setEventQuestId('');
+ };
  const importTeam=async(id:number)=>{
   if(importPending.current||pending.current)return;importPending.current=true;setImporting(id);setImportError('');
   try{const accepted=await onImport(id);if(mounted.current&&!accepted)setImportError('未切换方案，当前编辑内容已保留。请处理当前草稿的问题后重新导入。');}
@@ -106,16 +148,38 @@ export function CommonTeamsDialog({catalog,onClose,onImport}:Props){
  const retryList=()=>{if(page?.hasMore)void loadMore();else setAttempt(value=>value+1);};
 
  return <Modal title="常用队伍" wide onClose={()=>{if(!importPending.current)onClose();}} closeDisabled={locked}>
-  <section className="common-teams-dialog" aria-label="查找 Chaldea 冠位战队伍" aria-busy={catalogLoading||loading||locked}>
-   <div className="common-teams-intro"><Globe size={17} aria-hidden="true"/><span>Chaldea 共享队伍<span className="common-teams-intro-dot">·</span>选择冠位战副本，导入编队与战斗行动</span></div>
-   {catalogLoading?<div className="common-teams-state"><LoaderCircle className="common-teams-spinner" size={28}/><strong>正在读取副本目录…</strong></div>:catalogError?<div className="common-teams-state error" role="alert"><AlertTriangle size={28}/><p>{catalogError}</p><button type="button" className="button" onClick={()=>setCatalogAttempt(value=>value+1)}><RefreshCw size={15}/>重试</button></div>:directory&&<>
+  <section className="common-teams-dialog" aria-label="查找 Chaldea 共享队伍" aria-busy={source.loading||loading||locked}>
+   <div className="common-teams-intro"><Globe size={17} aria-hidden="true"/><span>Chaldea 共享队伍<span className="common-teams-intro-dot">·</span>可导入编队与战斗行动</span></div>
+   <div className="common-teams-category" role="group" aria-label="队伍分类">
+    <button type="button" aria-pressed={category==='grand'} disabled={locked} onClick={()=>selectCategory('grand')}>冠位戴冠战</button>
+    <button type="button" aria-pressed={category==='event'} disabled={locked} onClick={()=>selectCategory('event')}>活动</button>
+   </div>
+   {(category==='event'||directory)&&
     <div className="common-teams-filters">
-     <div className="common-teams-class-label"><span>冠位职介</span><small>GRAND CLASS</small></div>
-     <div className="common-teams-classes" aria-label="冠位职介筛选">{directory.classes.map(item=><button type="button" className={classId===item.id?'selected':''} disabled={locked||!directory.quests.some(quest=>quest.classId===item.id)} key={item.id} aria-pressed={classId===item.id} onClick={()=>selectClass(item.id)}><Portrait kind="class" src={catalog.uiAssets?.classes?.[GRAND_CLASS_ICONS[item.id]??item.id]} label=""/><span>{item.label}</span></button>)}</div>
-     <div className="common-teams-query-row"><label className="field common-teams-quest"><span>冠位战副本</span><select aria-label="冠位战副本" value={questId} disabled={locked} onChange={event=>{changingFilter();setQuestId(event.target.value);}}>{quests.map(item=><option key={item.id} value={item.id}>{item.label}{item.difficulty&&!item.label.includes(item.difficulty)?` · ${item.difficulty}`:''}</option>)}</select></label><label className="field common-teams-sort"><span><ArrowDownWideNarrow size={14} aria-hidden="true"/>队伍排序</span><select aria-label="队伍排序" value={sort} disabled={locked} onChange={event=>{changingFilter();setSort(event.target.value as CommonTeamSort);}}><option value="upvotes">高赞优先</option><option value="created">最新发布</option></select></label></div>
-    </div>
-    <div className="common-teams-results-heading"><span>{selectedQuest?.label??'请选择副本'}</span><small role="status" aria-live="polite">{locked?'正在导入方案…':loading&&!page?'正在联网查询…':page?`已展示 ${teams.length} / ${page.total} 个队伍`:'按点赞数或发布时间查询'}</small></div>
+     {directory&&<>
+      <div className="common-teams-class-label"><span>冠位职介</span><small>GRAND CLASS</small></div>
+      <div className="common-teams-classes" aria-label="冠位职介筛选">{directory.classes.map(item=><button type="button" className={classId===item.id?'selected':''} disabled={locked||!directory.quests.some(quest=>quest.classId===item.id)} key={item.id} aria-pressed={classId===item.id} onClick={()=>selectClass(item.id)}><Portrait kind="class" src={catalog.uiAssets?.classes?.[GRAND_CLASS_ICONS[item.id]??item.id]} label=""/><span>{item.label}</span></button>)}</div>
+     </>}
+     <div className={`common-teams-query-row ${category==='event'?'event':''}`}>
+      {category==='grand'?
+       <label className="field common-teams-quest"><span>冠位战副本</span><select value={questId} disabled={locked} onChange={event=>{changingFilter();setGrandQuestId(event.target.value);}}>{grandQuests.map(item=><option key={item.id} value={item.id}>{item.label}{item.difficulty&&!item.label.includes(item.difficulty)?` · ${item.difficulty}`:''}</option>)}</select></label>:<>
+       <label className="field common-teams-event"><span>活动名</span><select value={eventId} title={selectedEvent?.name} disabled={locked||!events.data?.length} onChange={event=>selectEvent(event.target.value)}>
+        <option value="" disabled>{events.loading?'正在读取活动…':'请选择活动'}</option>
+        {events.data?.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
+       </select></label>
+       <label className="field common-teams-quest"><span>Free 本</span><select value={eventQuestId} title={questName} disabled={locked||!free.data?.length} onChange={event=>{changingFilter();setEventQuestId(event.target.value);}}>
+        <option value="" disabled>{!selectedEvent?'请先选择活动':free.loading?'正在读取 Free 本…':'请选择副本'}</option>
+        {free.data?.map(item=><option key={item.id} value={item.id}>{eventQuestLabel(item)}</option>)}
+       </select></label>
+      </>}
+      <label className="field common-teams-sort"><span><ArrowDownWideNarrow size={14} aria-hidden="true"/>队伍排序</span><select value={sort} disabled={locked||!questId} onChange={event=>{changingFilter();setSort(event.target.value as CommonTeamSort);}}><option value="upvotes">高赞优先</option><option value="created">最新发布</option></select></label>
+     </div>
+    </div>}
+    {questName&&<div className="common-teams-results-heading"><span title={questName}>{questName}</span><small role="status" aria-live="polite">{locked?'正在导入方案…':loading&&!page?'正在联网查询…':page?`已展示 ${teams.length} / ${page.total} 个队伍`:'按点赞数或发布时间查询'}</small></div>}
     <div className="common-teams-results">
+     {source.loading&&<div className="common-teams-state" role="status"><LoaderCircle className="common-teams-spinner" size={28}/><strong>{category==='grand'?'正在读取冠位战副本…':selectedEvent?'正在获取活动 Free 本…':'正在获取 Chaldea 活动…'}</strong></div>}
+     {source.error&&<div className="common-teams-state error" role="alert"><AlertTriangle size={28}/><p>{source.error}</p><button type="button" className="button" onClick={source.retry}><RefreshCw size={15}/>重试</button></div>}
+     {!source.loading&&!source.error&&!questName&&<div className="common-teams-state"><Users size={30} aria-hidden="true"/><strong>{emptySelection}</strong></div>}
      {importError&&<div className="common-teams-error" role="alert"><AlertTriangle size={17} aria-hidden="true"/><span>{importError}</span></div>}
      {teams.length>0&&<ul className="common-teams-list">{teams.map(team=><TeamCard key={team.id} team={team} servants={servants} equips={equips} bondOwners={bondOwners} importing={importing===team.id} blocked={blocked} onImport={()=>void importTeam(team.id)}/>)}</ul>}
      {listError&&<div className="common-teams-error" role="alert"><AlertTriangle size={17} aria-hidden="true"/><span>{listError}</span><button type="button" className="button" disabled={blocked} onClick={retryList}><RefreshCw size={14}/>重试</button></div>}
@@ -123,7 +187,6 @@ export function CommonTeamsDialog({catalog,onClose,onImport}:Props){
      {!loading&&!listError&&page&&teams.length===0&&<div className="common-teams-state"><Users size={34} aria-hidden="true"/><strong>{page.hasMore?'这一页没有可展示的队伍':page.total?'暂时没有可展示的队伍':'这个副本暂时没有共享队伍'}</strong><p>{page.hasMore?'可以点击下方“加载更多队伍”，继续读取下一页。':'可以选择其他副本，或稍后再试。'}</p>{!page.hasMore&&<button type="button" className="button" disabled={locked} onClick={()=>setAttempt(value=>value+1)}><RefreshCw size={15}/>重新查询</button>}</div>}
      {page&&(teams.length>0||page.hasMore)&&!listError&&<div className="common-teams-pagination">{page.hasMore?<button type="button" className="button common-teams-load-more" disabled={blocked} onClick={()=>void loadMore()}>{loading?<LoaderCircle size={16} className="common-teams-spinner"/>:<CloudDownload size={16}/>}<span>{loading?'正在加载更多…':'加载更多队伍'}</span><small>每次最多 12 个</small></button>:<span>已展示全部队伍</span>}</div>}
     </div>
-   </>}
    <footer className="common-teams-footer">
     <p className="common-teams-footer-hint"><Shield size={14} aria-hidden="true"/><span>导入后会进入编辑器草稿并检查方案；确认编队与行动后再保存。</span></p>
     <p className="common-teams-credit"><span>感谢</span><a href="https://chaldea.center/" target="_blank" rel="noopener noreferrer" aria-label="Chaldea 官网（新标签页）">Chaldea<ExternalLink size={12} aria-hidden="true"/></a><span>开发者与分享队伍的各位御主。</span></p>

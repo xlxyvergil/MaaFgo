@@ -207,11 +207,15 @@ class CurlTransportTests(unittest.TestCase):
     def test_curl_proxy_dns_override_retains_original_https_hostname(self):
         url = asset('JP', 100, 'extra.png')
         completed = tool.subprocess.CompletedProcess([], 0, b'png-data\n200', b'')
-        with patch.object(tool.shutil, 'which', return_value='curl.exe'), patch.object(tool.subprocess, 'run', return_value=completed) as run:
+        executable = Path('curl.exe')
+        with patch.object(tool, 'curl_executable', return_value=executable), patch.object(tool.subprocess, 'run', return_value=completed) as run:
             fetch = tool.downloader('http://127.0.0.1:7890', 'curl', '104.21.34.124')
             self.assertEqual(fetch(url), b'png-data')
             args = run.call_args.args[0]
-            self.assertIn(url, args)
+            self.assertEqual(args[:3], ['curl', '--disable', '--globoff'])
+            self.assertEqual(args[-2:], ['--url', url])
+            self.assertEqual(run.call_args.kwargs['executable'], executable)
+            self.assertFalse(run.call_args.kwargs['shell'])
             self.assertIn('--proxy', args)
             self.assertIn('static.atlasacademy.io:443:104.21.34.124:443', args)
             self.assertNotIn('--insecure', args)
@@ -221,12 +225,12 @@ class CurlTransportTests(unittest.TestCase):
 
     def test_curl_404_is_missing_not_a_transport_error(self):
         completed = tool.subprocess.CompletedProcess([], 0, b'not found\n404', b'')
-        with patch.object(tool.shutil, 'which', return_value='curl.exe'), patch.object(tool.subprocess, 'run', return_value=completed):
+        with patch.object(tool, 'curl_executable', return_value=Path('curl.exe')), patch.object(tool.subprocess, 'run', return_value=completed):
             self.assertIsNone(tool.downloader(transport='curl')(asset('CN', 100, 'extra.png')))
 
     def test_curl_network_retries_are_bounded(self):
         completed = tool.subprocess.CompletedProcess([], 28, b'\n000', b'timeout')
-        with patch.object(tool.shutil, 'which', return_value='curl.exe'), patch.object(tool.subprocess, 'run', return_value=completed) as run, patch.object(tool.time, 'sleep'):
+        with patch.object(tool, 'curl_executable', return_value=Path('curl.exe')), patch.object(tool.subprocess, 'run', return_value=completed) as run, patch.object(tool.time, 'sleep'):
             with self.assertRaisesRegex(OSError, 'timeout'):
                 tool.downloader(transport='curl')(asset('JP', 100, 'extra.png'))
             self.assertEqual(run.call_count, 3)

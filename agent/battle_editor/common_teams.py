@@ -1,6 +1,6 @@
 """Read-only, bounded Chaldea team search for the desktop editor.
 
-Quest IDs come from the reviewed local catalogue, never from a supplied URL.
+Quest IDs come from the local grand catalogue or Chaldea's event quest data.
 Only small display summaries leave this module; importing a team still uses the
 editor's existing Chaldea import and validation path.
 """
@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import base64
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 import copy
 from functools import lru_cache
 import gzip
 import io
 import json
 from pathlib import Path
+import re
 import socket
 import ssl
 import threading
@@ -32,6 +34,8 @@ except ImportError:
 
 
 API_URL = "https://api.chaldea.center/api/v1/teams/"
+ATLAS_URL = "https://api.atlas.chaldea.center"
+WAR_NAMES_URL = "https://raw.githubusercontent.com/chaldea-center/chaldea-data/main/mappings/war_names.json"
 PAGE_SIZE = 12
 MAX_OFFSET = 12_000
 MAX_RESPONSE_BYTES = 3 * 1024 * 1024
@@ -40,11 +44,15 @@ MAX_DECODED_BYTES = 1024 * 1024
 NETWORK_TIMEOUT = 12
 CACHE_SECONDS = 60
 MAX_CACHE_ENTRIES = 128
+EVENT_CACHE_SECONDS = 15 * 60
+GRAND_BOARD_WAR = 8395
 
-_cache: OrderedDict[tuple[str, str, int], tuple[float, dict]] = OrderedDict()
+_cache: OrderedDict[tuple[str | None, str, str, int], tuple[float, dict]] = OrderedDict()
 _latest_totals: OrderedDict[str, tuple[float, int]] = OrderedDict()
 _cache_lock = threading.Lock()
 _requests = threading.BoundedSemaphore(3)
+_event_catalogue_lock = threading.Lock()
+_event_quest_requests = threading.BoundedSemaphore(3)
 
 
 class CommonTeamsError(EditorError):
@@ -146,6 +154,167 @@ def _text(value: Any, limit: int) -> str:
     if not isinstance(value, str):
         return ""
     return "".join(char for char in value if char >= " " or char in "\n\t").strip()[:limit]
+
+
+class _EventRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _event_json(url: str, expected_type: type, subject: str) -> Any:
+    request = urllib.request.Request(url, headers={
+        "User-Agent": "MaaFGO-BattleEditor/1.0", "Accept": "application/json", "Accept-Encoding": "identity",
+    })
+    opener = urllib.request.build_opener(_EventRedirectHandler())
+    try:
+        with opener.open(request, timeout=NETWORK_TIMEOUT) as response:
+            raw = response.read(MAX_RESPONSE_BYTES + 1)
+        if len(raw) > MAX_RESPONSE_BYTES:
+            raise ValueError("response exceeds limit")
+        data = json.loads(raw.decode("utf-8"), parse_constant=_invalid_constant)
+        if not isinstance(data, expected_type):
+            raise ValueError("unexpected response type")
+        return data
+    except urllib.error.HTTPError as exc:
+        if exc.code == 429:
+            message = f"Chaldea 暂时限制了查询次数，无法获取{subject}。请稍等一分钟后点击“重试”。"
+        else:
+            message = f"Chaldea 暂时无法提供{subject}。请稍后点击“重试”。"
+        raise CommonTeamsError("common_teams_event_remote", message, 502) from exc
+    except (urllib.error.URLError, OSError) as exc:
+        raise CommonTeamsError(
+            "common_teams_event_network", f"连接 Chaldea 失败，未能获取{subject}。请检查网络或代理设置后点击“重试”。", 502
+        ) from exc
+    except (ValueError, RecursionError) as exc:
+        raise CommonTeamsError(
+            "common_teams_event_response", f"Chaldea 返回的{subject}无法读取。请稍后点击“重试”。", 502
+        ) from exc
+
+
+def _war_names() -> dict:
+    try:
+        return _event_json(WAR_NAMES_URL, dict, "活动译名")
+    except CommonTeamsError:
+        return {}
+
+
+@lru_cache(maxsize=1)
+def _event_catalogue(cache_window: int) -> dict:
+    # The compact exports come from Chaldea's Atlas mirror. Individual map data
+    # is only needed when an activity is selected.
+    with ThreadPoolExecutor(max_workers=3) as workers:
+        events = workers.submit(_event_json, f"{ATLAS_URL}/export/JP/basic_event.json", list, "活动列表")
+        wars = workers.submit(_event_json, f"{ATLAS_URL}/export/JP/basic_war.json", list, "活动列表")
+        names = workers.submit(_war_names)
+        event_data, war_data, translations = events.result(), wars.result(), names.result()
+
+    war_rows = {war["id"]: war for war in war_data if isinstance(war, dict) and _positive_int(war.get("id"))}
+    options = []
+    for event in event_data:
+        if not isinstance(event, dict) or not _positive_int(event.get("id")) or not isinstance(event.get("warIds"), list):
+            continue
+        maps = []
+        for war_id in event["warIds"]:
+            war = war_rows.get(war_id, {}) if _positive_int(war_id) else {}
+            flags = war.get("flags", [])
+            if (war and war.get("eventId") == event["id"] and war_id >= 1000 and war_id != GRAND_BOARD_WAR
+                    and isinstance(flags, list) and "isEvent" in flags and "mainScenario" not in flags):
+                maps.append(war)
+        if not maps:
+            continue
+        war = maps[0]
+        name = _text(war.get("name" if "subFolder" in war["flags"] else "longName"), 256)
+        name = name or _text(war.get("name"), 256) or _text(event.get("name"), 256) or str(event["id"])
+        localized = translations.get(name)
+        if isinstance(localized, dict):
+            name = _text(localized.get("CN"), 256) or name
+        options.append({
+            "id": str(event["id"]), "name": " ".join(name.split()),
+            "startedAt": _positive_int(event.get("startedAt")) or 0,
+            "warIds": tuple(w["id"] for w in maps),
+        })
+    if not options and (event_data or war_data):
+        raise CommonTeamsError("common_teams_event_response", "Chaldea 返回的活动列表无法读取。请稍后点击“重试”。", 502)
+    options.sort(key=lambda event: (event["startedAt"], int(event["id"])), reverse=True)
+    return {event["id"]: event for event in options}
+
+
+def _event_index() -> tuple[int, dict]:
+    with _event_catalogue_lock:
+        cache_window = int(time.monotonic() // EVENT_CACHE_SECONDS)
+        return cache_window, _event_catalogue(cache_window)
+
+
+def common_team_event_catalog() -> dict:
+    _, events = _event_index()
+    return {"events": [{"id": event["id"], "name": event["name"]} for event in events.values()]}
+
+
+def _level_order(quest: dict) -> tuple[int, int, int]:
+    match = re.fullmatch(r"([0-9]{1,4})(\+*|★*)", quest["level"])
+    if not match:
+        return -1, 0, 0
+    level, suffix = match.groups()
+    return int(level), 2 if suffix.startswith("★") else 1 if suffix else 0, len(suffix)
+
+
+def _free_quest(quest: Any) -> dict | None:
+    if not isinstance(quest, dict) or not _positive_int(quest.get("id")):
+        return None
+    repeat = quest.get("afterClear")
+    phases, flags = quest.get("phases"), quest.get("flags", [])
+    if (quest.get("type") not in ("event", "free") or repeat not in ("repeatFirst", "repeatLast")
+            or not isinstance(phases, list) or not phases or not isinstance(flags, list)
+            or any(flag in flags for flag in ("raid", "notRetrievable", "dropFirstTimeOnly", "forceToNoDrop", "noBattle"))):
+        return None
+    # Chaldea opens Shared Teams using the last quest phase.
+    phase = _positive_int(phases[-1])
+    if phase is None:
+        return None
+    quest_id = quest["id"]
+    return {"id": str(quest_id), "questIds": [quest_id], "phase": phase,
+            "name": _text(quest.get("name"), 256) or str(quest_id), "level": _text(quest.get("recommendLv"), 16) or "—"}
+
+
+@lru_cache(maxsize=MAX_CACHE_ENTRIES)
+def _event_free_quests(event_id: str, war_ids: tuple[int, ...], cache_window: int) -> dict:
+    if not _event_quest_requests.acquire(blocking=False):
+        raise CommonTeamsError("common_teams_event_quests_busy", "正在查询其他活动的 Free 本。请等待查询完成后点击“重试”。", 503)
+    quests = {}
+    try:
+        for war_id in war_ids:
+            war = _event_json(f"{ATLAS_URL}/nice/JP/war/{war_id}", dict, "活动 Free 本列表")
+            spots = war.get("spots")
+            if (war.get("id") != war_id or str(war.get("eventId")) != event_id or not isinstance(spots, list)
+                    or any(not isinstance(spot, dict) or not isinstance(spot.get("quests", []), list) for spot in spots)):
+                raise CommonTeamsError("common_teams_event_quests_response", "Chaldea 返回的活动 Free 本列表无法读取。请稍后点击“重试”。", 502)
+            if war.get("parentWarId") == GRAND_BOARD_WAR:
+                continue
+            for spot in spots:
+                for raw in spot.get("quests", []):
+                    quest = _free_quest(raw)
+                    if quest is not None:
+                        quests.setdefault(quest["id"], quest)
+    finally:
+        _event_quest_requests.release()
+    return {quest["id"]: quest for quest in sorted(quests.values(), key=_level_order, reverse=True)}
+
+
+def _quests_for_event(event_id: str) -> dict:
+    if not isinstance(event_id, str) or re.fullmatch(r"[1-9][0-9]{0,15}", event_id) is None:
+        raise CommonTeamsError("common_teams_event", "尚未选择有效的活动，无法查询 Free 本。请在“活动名”中重新选择。")
+    cache_window, events = _event_index()
+    event = events.get(event_id)
+    if event is None:
+        raise CommonTeamsError("common_teams_event", "当前活动列表中没有所选活动，无法查询 Free 本。请在“活动名”中重新选择。")
+    return _event_free_quests(event_id, event["warIds"], cache_window)
+
+
+def common_team_event_quests(event_id: str) -> dict:
+    quests = _quests_for_event(event_id)
+    return {"eventId": event_id, "quests": [
+        {"id": quest["id"], "name": quest["name"], "level": quest["level"]} for quest in quests.values()
+    ]}
 
 
 def _battle_data(row: dict) -> dict | None:
@@ -293,18 +462,25 @@ def _search_page(quest: dict, sort: str, offset: int) -> tuple[list, int]:
     return list(reversed(rows)), total
 
 
-def search_common_teams(quest_key: str, *, sort: str = "upvotes", offset: int = 0) -> dict:
-    """Search one reviewed quest, combining only official equivalent quest IDs."""
-    if not isinstance(quest_key, str):
-        raise CommonTeamsError("common_teams_quest", "尚未选择有效的冠位战副本，无法查询队伍。请在“副本”中重新选择后重试。")
-    quest = next((entry for entry in _catalogue()["quests"] if entry["id"] == quest_key), None)
-    if quest is None:
-        raise CommonTeamsError("common_teams_quest", "所选冠位战副本不在当前关卡目录中，无法查询队伍。请在“副本”中重新选择后重试。")
+def search_common_teams(quest_key: str, *, sort: str = "upvotes", offset: int = 0, event_id: str | None = None) -> dict:
+    """Search a grand quest or an event's Free quest."""
     if sort not in ("upvotes", "created"):
-        raise CommonTeamsError("common_teams_sort", "不支持所选队伍排序方式，无法查询。请将排序改为“高赞”或“最新”后重试。")
+        raise CommonTeamsError("common_teams_sort", "不支持所选队伍排序方式，无法查询。请将“队伍排序”改为“高赞优先”或“最新发布”后重试。")
     if type(offset) is not int or not 0 <= offset <= MAX_OFFSET or offset % PAGE_SIZE:
         raise CommonTeamsError("common_teams_offset", "队伍列表页码不正确，无法查询。请重新打开“常用队伍”后重试。")
-    key = (quest_key, sort, offset)
+    if event_id is None:
+        if not isinstance(quest_key, str):
+            raise CommonTeamsError("common_teams_quest", "尚未选择有效的冠位战副本，无法查询队伍。请在“冠位战副本”中重新选择后重试。")
+        quest = next((entry for entry in _catalogue()["quests"] if entry["id"] == quest_key), None)
+        if quest is None:
+            raise CommonTeamsError("common_teams_quest", "所选冠位战副本不在当前关卡目录中，无法查询队伍。请在“冠位战副本”中重新选择后重试。")
+    else:
+        if not isinstance(quest_key, str) or re.fullmatch(r"[1-9][0-9]{0,15}", quest_key) is None:
+            raise CommonTeamsError("common_teams_event_quest", "尚未选择有效的活动副本，无法查询队伍。请在“Free 本”中重新选择。")
+        quest = _quests_for_event(event_id).get(quest_key)
+        if quest is None:
+            raise CommonTeamsError("common_teams_event_quest", "所选 Free 本不在当前活动的副本列表中，无法查询队伍。请重新选择“活动名”和“Free 本”。")
+    key = (event_id, quest_key, sort, offset)
     with _cache_lock:
         cached = _cache.get(key)
         if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
@@ -335,6 +511,8 @@ def search_common_teams(quest_key: str, *, sort: str = "upvotes", offset: int = 
             "hasMore": has_more, "nextOffset": offset + PAGE_SIZE if has_more else None,
             "teams": teams,
         }
+        if event_id is not None:
+            result["eventId"] = event_id
         with _cache_lock:
             _cache[key] = (time.monotonic(), copy.deepcopy(result))
             _cache.move_to_end(key)

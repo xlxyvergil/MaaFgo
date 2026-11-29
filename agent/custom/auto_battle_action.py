@@ -41,7 +41,8 @@ from battle.core.policy import StrategyProfile
 from battle.data.chaldea_converter import convert_chaldea_actions_to_battle_plan
 from battle.data.chaldea_roster import laplace_replay_slots
 from battle.data.servant_identity import canonical_servant_id
-from battle.runtime.runtime import AutoBattleRuntime, BattleResult
+from battle.runtime.runtime import (AutoBattleRuntime, BattleResult, STARTUP_FRONTLINE_PLAN_MISMATCH,
+                                    STARTUP_FRONTLINE_UNCONFIRMED)
 from battle.runtime.preset_fallback import recover_for_default_battle
 from battle.runtime.hellish_trial import (HellishTrialDecider, HellishTrialRuntime,
                                          trial_config_from_source)
@@ -264,7 +265,13 @@ class AutoBattleAction(CustomAction):
         if not result.ok and token and sessions.valid(root, token):
             sessions.invalidate(root, token, "battle_runtime_failed")
         mfaalog.info(f"[auto_battle] end ok={result.ok} reason={result.reason} turns={result.turns}")
-        if not result.ok and not context.tasker.stopping:
+        if result.reason == STARTUP_FRONTLINE_PLAN_MISMATCH and not context.tasker.stopping:
+            mfaalog.error("[自动战斗] 直接进入战斗后识别到的前排与导入方案不同，无法执行方案中的技能和出卡。"
+                          "请核对关卡出战限制，并换用与实际前排一致的方案后重试。")
+        elif result.reason == STARTUP_FRONTLINE_UNCONFIRMED and not context.tasker.stopping:
+            mfaalog.error("[自动战斗] 多次识别仍未能确认全部前排从者，无法执行导入方案。"
+                          "请手动处理当前战斗。若要反馈，请保留战斗截图并使用客户端“导出日志”。")
+        elif not result.ok and not context.tasker.stopping:
             mfaalog.error(
                 f"自动战斗未能完成，已停止本场自动战斗（已完成{result.turns}回合）。"
                 "请保留当前游戏画面截图，并使用客户端“导出日志”反馈。"
@@ -303,7 +310,8 @@ def _continue_without_preset(context, controller, runtime, result, profile, *,
             or not isinstance(result.reason, str)):
         return result
     reason = result.reason
-    if (reason not in _PRESET_RECOVERABLE_ERRORS and not reason.startswith((
+    startup_fallback = reason in (STARTUP_FRONTLINE_PLAN_MISMATCH, STARTUP_FRONTLINE_UNCONFIRMED)
+    if (not startup_fallback and reason not in _PRESET_RECOVERABLE_ERRORS and not reason.startswith((
             "trial_", "opening_hand_", "invalid_main_action:", "invalid_card_action:"))):
         return result
 
@@ -315,15 +323,22 @@ def _continue_without_preset(context, controller, runtime, result, profile, *,
         mfaalog.error("[战斗回退] 本场已用完战斗回合预算，无法再启动默认战斗。请检查战斗方案，或调整“最大战斗回合”后重新挑战。")
         return BattleResult.fail("max_turns_exceeded", result.turns)
 
-    mfaalog.warning(
-        "[战斗回退] 预设技能或出卡流程无法继续，正在关闭误开的战斗弹窗。"
-        "确认返回战斗后，本场将清除预设方案，改为自动释放可用从者技能、优先使用可用宝具；下一场恢复原方案。"
-    )
+    if reason == STARTUP_FRONTLINE_UNCONFIRMED:
+        mfaalog.warning("[战斗回退] 多次识别仍未能确认全部前排从者。"
+                        "本场使用默认战斗策略，下一场恢复原方案。")
+    elif startup_fallback:
+        mfaalog.warning("[战斗回退] 直接进入战斗后，识别到的前排与导入方案不同。"
+                        "本场按实际前排使用默认战斗策略，下一场恢复原方案。")
+    else:
+        mfaalog.warning(
+            "[战斗回退] 预设技能或出卡流程无法继续，正在关闭误开的战斗弹窗。"
+            "确认返回战斗后，本场将清除预设方案，改为自动释放可用从者技能、优先使用可用宝具；下一场恢复原方案。"
+        )
     if trial_mode:
         mfaalog.warning("[试炼战斗回退] 本场优先继续战斗，不再按原方案保证颜色、击破职阶或无焦热等附加任务条件；请在战后核对任务进度。")
     mfaalog.info(f"[战斗回退] reason={reason} confirmed_turns={result.turns} "
                  f"reserved_unconfirmed_turns={reserved} remaining_budget={remaining}")
-    if not recover_for_default_battle(runtime):
+    if not startup_fallback and not recover_for_default_battle(runtime):
         mfaalog.error(
             "[战斗回退] 未能确认返回可操作的战斗界面，无法切换默认战斗，已保留现场停止。"
             "请手动关闭游戏内弹窗并检查当前画面后重试。"
@@ -340,15 +355,21 @@ def _continue_without_preset(context, controller, runtime, result, profile, *,
     )
     # Old IDs are unordered visual candidates only. No original frontline slots,
     # retired instances, actor bindings or special-choice queues survive.
-    candidates = set()
-    for name in ("candidate_servant_ids", "roster_servant_ids", "_initial_servant_ids"):
-        values = getattr(runtime, name, ())
-        if isinstance(values, (tuple, list)):
-            for value in values:
-                sid = canonical_servant_id(value)
-                if sid:
-                    candidates.add(sid)
-    fallback.candidate_servant_ids = tuple(sorted(candidates))
+    if reason == STARTUP_FRONTLINE_UNCONFIRMED:
+        fallback.enable_frontline_position_fallback(runtime.roster_servant_ids[:3])
+    elif startup_fallback:
+        # 全库识别已确认实际前排，重新截图只复核这批身份。
+        fallback.candidate_servant_ids = tuple(sid for sid in runtime.roster_servant_ids[:3] if sid)
+    else:
+        candidates = set()
+        for name in ("candidate_servant_ids", "roster_servant_ids", "_initial_servant_ids"):
+            values = getattr(runtime, name, ())
+            if isinstance(values, (tuple, list)):
+                for value in values:
+                    sid = canonical_servant_id(value)
+                    if sid:
+                        candidates.add(sid)
+        fallback.candidate_servant_ids = tuple(sorted(candidates))
     resumed = fallback.run()
     return BattleResult(resumed.ok, resumed.reason, result.turns + resumed.turns)
 

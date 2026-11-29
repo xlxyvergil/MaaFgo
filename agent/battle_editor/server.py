@@ -139,19 +139,35 @@ class EditorHTTPServer(ThreadingHTTPServer):
         from .common_teams import common_team_catalog
         return common_team_catalog()
 
+    def common_team_event_catalog(self):
+        from .common_teams import common_team_event_catalog
+        return common_team_event_catalog()
+
+    def common_team_event_quests(self, query: str):
+        from .common_teams import common_team_event_quests
+        try:
+            values = parse_qs(query, keep_blank_values=True, max_num_fields=1)
+        except ValueError:
+            values = {}
+        if set(values) != {"eventId"}:
+            raise EditorError("common_teams_event_query", "无法读取所选活动，未能查询 Free 本。请在“活动名”中重新选择。")
+        return common_team_event_quests(values["eventId"][0])
+
     def common_teams(self, query: str):
         from .common_teams import search_common_teams
         try:
             values = parse_qs(query, keep_blank_values=True, max_num_fields=8)
         except ValueError as exc:
             raise EditorError("common_teams_query", "队伍筛选条件过多，无法查询对应副本。请重新选择副本后重试。") from exc
-        if set(values) - {"quest", "sort", "offset"} or any(len(items) != 1 for items in values.values()):
+        if set(values) - {"quest", "eventId", "sort", "offset"} or any(len(items) != 1 for items in values.values()):
             raise EditorError("common_teams_query", "队伍筛选条件无法读取，无法查询对应副本。请重新选择副本和排序后重试。")
         quest = values.get("quest", [""])[0]
         sort = values.get("sort", ["upvotes"])[0]
         offset = values.get("offset", ["0"])[0]
         if not re.fullmatch(r"[0-9]{1,6}", offset):
             raise EditorError("common_teams_offset", "加载更多的位置无法读取，无法继续查询。请重新选择副本后重试。")
+        if "eventId" in values:
+            return search_common_teams(quest, event_id=values["eventId"][0], sort=sort, offset=int(offset))
         return search_common_teams(quest, sort=sort, offset=int(offset))
 
     def optimize_bond(self, data, options):
@@ -530,6 +546,10 @@ class EditorHandler(BaseHTTPRequestHandler):
                 self._json(200, self.server.install_support_ce(body))
             elif method == "GET" and path == "/api/common-teams/catalog":
                 self._json(200, self.server.common_team_catalog())
+            elif method == "GET" and path == "/api/common-teams/events":
+                self._json(200, self.server.common_team_event_catalog())
+            elif method == "GET" and path == "/api/common-teams/event-quests":
+                self._json(200, self.server.common_team_event_quests(urlsplit(self.path).query))
             elif method == "GET" and path == "/api/common-teams":
                 self._json(200, self.server.common_teams(urlsplit(self.path).query))
             elif method == 'GET' and path == '/api/bond/settings':

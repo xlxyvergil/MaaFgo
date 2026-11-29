@@ -22,7 +22,6 @@ import http.client
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -31,7 +30,12 @@ import urllib.parse
 import urllib.request
 import zlib
 
-ROOT = Path(__file__).resolve().parents[1]
+TOOLS = Path(__file__).resolve().parent
+ROOT = TOOLS.parent
+if str(TOOLS) not in sys.path:
+    sys.path.insert(0, str(TOOLS))
+from atlas_curl import curl_executable
+
 API = "https://api.atlasacademy.io"
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 ORDER_CHANGE_IDS = {20, 210, 440}
@@ -101,20 +105,24 @@ def curl_image(url: str, cache: Path, direct: bool) -> bytes:
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme != "https" or parsed.hostname != "static.atlasacademy.io":
         raise ValueError("Untrusted image source")
-    executable = shutil.which("curl.exe") or shutil.which("curl")
+    executable = curl_executable()
     if not executable:
-        raise FileNotFoundError("curl is unavailable; omit --curl to use Python")
+        raise FileNotFoundError("找不到可用的 curl，无法使用 --curl 下载。请省略 --curl，改用内置下载方式。")
     with tempfile.NamedTemporaryFile(prefix="editor-image-", suffix=".png", dir=cache, delete=False) as handle:
         target = Path(handle.name)
     try:
-        command = [executable, "--ipv4", "--fail", "--silent", "--show-error", "--proto", "=https",
-                   "--retry", "2", "--retry-delay", "1", "--connect-timeout", "15", "--max-time", "45",
-                   "--output", str(target)]
+        options = [
+            "--disable", "--globoff", "--ipv4", "--fail", "--silent", "--show-error",
+            "--proto", "=https", "--retry", "2", "--retry-delay", "1",
+            "--connect-timeout", "15", "--max-time", "45", "--output", str(target),
+        ]
         if direct:
-            command += ["--noproxy", "*"]
-        command.append(url)
-        result = subprocess.run(command, capture_output=True, timeout=160,
-            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+            options += ["--noproxy", "*"]
+        result = subprocess.run(
+            ["curl", *options, "--url", url],
+            executable=executable, shell=False, capture_output=True, timeout=160,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
         if result.returncode:
             raise OSError(result.stderr.decode("utf-8", errors="replace")[:300])
         return target.read_bytes()
