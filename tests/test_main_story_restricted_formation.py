@@ -468,6 +468,28 @@ class RestrictedContextIsolationTests(unittest.TestCase):
         self.assertTrue(runtime.current_restricted)
         self.assert_session_finished(context)
 
+    def test_support_session_restriction_is_adopted_before_formation_entry(self):
+        runtime, context = self.make_runtime(restricted=False)
+        support = "Chaldea助战action"
+        context.nodes["进本流程"]["next"] = [support, "进本-队伍确认"]
+        context.frames[:] = [{support}, *[{"进本-队伍确认"}] * 3, {"进本-战斗主界面已出现"}]
+        original = CloneContext.run_task
+
+        def select_npc(ctx, name, pipeline_override=None):
+            if name == support:
+                sessions.mark_restricted(*context_session(ctx))
+            return original(ctx, name, pipeline_override)
+
+        with patch.object(CloneContext, "run_task", select_npc):
+            runtime.fight()
+
+        self.assertEqual([name for name, _ in context.tasks], [support, "进本流程", "原生自动战斗入口"])
+        _, entry, battle = (nodes for _, nodes in context.executions)
+        self.assertEqual(entry["进本-编队处理"]["next"], ["进本-点击队伍确认"])
+        self.assertTrue(battle["原生自动战斗入口"]["attach"]["native_battle_formation_restricted"])
+        self.assertTrue(runtime.current_restricted)
+        self.assert_session_finished(context)
+
     def test_next_normal_battle_restores_original_plan_after_restricted_battle(self):
         runtime, context = self.make_runtime(restricted=True)
         context.nodes[CONFIG_NODE]["attach"].update(

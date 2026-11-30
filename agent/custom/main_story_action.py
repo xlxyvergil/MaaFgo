@@ -739,6 +739,10 @@ class StoryRunner:
                     # run_action 单独执行 Custom 节点时 reco_id=0，Agent 无法读取识别详情。
                     # 单节点任务重新识别并执行动作；清空 next，避免进入通用进本流程。
                     self.task(support_name, {support_name: {"next": [], "on_error": []}})
+                    if getattr(self, "auto_handle_restrictions", False) and not self.current_restricted:
+                        root, token = context_session(self.ctx)
+                        if sessions.valid(root, token) and sessions.restricted(root, token):
+                            self._mark_restricted("助战列表仅有 NPC 助战")
                     # 自定义筛选可能刷新多次；返回后仍需给编队页面完整的等待时间。
                     deadline = self.clock() + self.timeout
                 else:

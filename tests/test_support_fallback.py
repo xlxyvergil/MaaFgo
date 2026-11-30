@@ -1,4 +1,5 @@
 """助战刷新兜底与战斗会话的离线回归测试，不连接设备。"""
+from contextlib import nullcontext
 import json
 import sys
 import unittest
@@ -6,9 +7,11 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
 
+import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from formation_test_support import ROOT, battle_action as battle
-from support_action import SupportAction, _max_swipes_before_refresh
+from support_action import CLASS_TABS, SupportAction, _max_swipes_before_refresh
 from battle.core.models import FormationSlot, REQUIRED_FRAME_COUNT
 from battle.runtime.formation_session import sessions
 
@@ -75,7 +78,8 @@ class SupportFallbackTests(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def search(self, context, match=None, *, chaldea=False):
+    def search(self, context, match=None, *, chaldea=False, page_fingerprints=None,
+               active_tabs=None, swipe_results=None):
         action = SupportAction()
         detector = NS(detect=lambda img: [(0, 0, 100, 100, .99)])
         mocks = {
@@ -89,9 +93,21 @@ class SupportFallbackTests(unittest.TestCase):
         for name, result in mocks.items():
             setattr(action, name, Mock(return_value=result))
         action._match_servant = Mock(side_effect=match or (lambda *args: False))
-        result = action.run(context, NS(
-            node_name="Chaldea助战action" if chaldea else "助战action",
-            custom_action_param='{"source_mode":"chaldea"}' if chaldea else "{}"))
+        tab_probe = nullcontext()
+        if page_fingerprints is not None:
+            tabs = active_tabs if active_tabs is not None else [CLASS_TABS["MIX"]] * len(page_fingerprints)
+            action._shot_base.side_effect = [NS(fingerprint=value, tab=tab)
+                                            for value, tab in zip(page_fingerprints, tabs, strict=True)]
+            action._swipe.return_value = True
+            detector.detect = lambda image: [] if image.fingerprint == () else [(0, 0, 100, 100, .99)]
+            action._npc_support_fingerprint = Mock(side_effect=lambda _, image, _boxes: image.fingerprint or None)
+            tab_probe = patch("support_action._active_support_tab", side_effect=lambda image: image.tab)
+        if swipe_results is not None:
+            action._swipe.side_effect = swipe_results
+        with tab_probe:
+            result = action.run(context, NS(
+                node_name="Chaldea助战action" if chaldea else "助战action",
+                custom_action_param='{"source_mode":"chaldea"}' if chaldea else "{}"))
         return result, action
 
     def chaldea_context(self, enabled=True):
@@ -102,6 +118,120 @@ class SupportFallbackTests(unittest.TestCase):
     def chaldea_share(self, grand=False):
         filename = "太女尼_78119_94149837.json" if grand else "雨暗阿_21086_94061640.json"
         return json.loads((ROOT / "tests/fixtures/chaldea" / filename).read_text("utf-8"))
+
+    def npc_search_context(self, *, restrictions=True, budget=3):
+        ctx = Context(enabled=False)
+        ctx.attach.update(auto_handle_restrictions=restrictions, search_all_support_slots=True,
+                          max_swipes_before_refresh=budget)
+        return ctx
+
+    def test_npc_markers_cover_hidden_rows_when_detector_has_no_boxes(self):
+        image = np.zeros((720, 1280, 3), np.uint8)
+        matches = {
+            "助战选择-NPC侧标": NS(hit=True, filtered_results=[
+                NS(box=(1190, 240, 20, 20)), NS(box=(1190, 440, 20, 20)),
+            ]),
+            "助战选择-NPC旗标": NS(hit=True, filtered_results=[NS(box=(1100, 297, 20, 20))]),
+        }
+        context = NS(run_recognition=lambda node, _: matches.get(node))
+        action = SupportAction()
+        fingerprint = action._npc_support_fingerprint(context, image, [])
+        self.assertEqual([center for center, _ in fingerprint], [250, 450])
+        self.assertIsNone(action._npc_support_fingerprint(context, image, [(40, 530, 1200, 705, .95)]))
+        matches["助战选择-确认按钮锚点"] = NS(hit=True)
+        self.assertIsNone(action._npc_support_fingerprint(context, image, []))
+
+    def test_all_npc_pages_select_first_and_mark_restriction_before_refresh(self):
+        ctx = self.npc_search_context(budget=4)
+        result, action = self.search(ctx, page_fingerprints=((1, 2), (2, 3), (2, 3), (2, 3), (1, 2), (1, 2)))
+        self.assertTrue(result.success)
+        self.assertEqual(ctx.entries, ["助战选择-NPC首位"])
+        self.assertEqual(action._swipe.call_count, 5)
+        self.assertTrue(sessions.restricted(ctx.root, ctx.token))
+        self.assertFalse(sessions.support_fallback(ctx.root, ctx.token))
+
+    def test_npc_restriction_requires_proof_for_entire_list_and_reaching_bottom(self):
+        cases = {
+            "earlier_player": (None, (2, 3), (2, 3), (2, 3)),
+            "ambiguous_row": ((1, 2), None, (2, 3), (2, 3), (2, 3)),
+            "empty_page": ((1, 2), (), (2, 3), (2, 3), (2, 3)),
+            "short_swipe_budget": ((1, 2), (1, 2)),
+        }
+        for name, pages in cases.items():
+            with self.subTest(name=name):
+                ctx = self.npc_search_context(budget=len(pages) - 1)
+                ctx.fail_entry = "助战刷新"
+                result, _ = self.search(ctx, page_fingerprints=pages)
+                self.assertFalse(result.success)
+                self.assertEqual(ctx.entries, ["助战刷新"])
+                self.assertFalse(sessions.restricted(ctx.root, ctx.token))
+                self.assertFalse(sessions.support_fallback(ctx.root, ctx.token))
+
+    def test_player_in_mix_restores_original_class_and_keeps_normal_refresh(self):
+        ctx = self.npc_search_context(budget=2)
+        ctx.attach.update(class_name="弓兵", search_all_support_slots=False)
+        ctx.fail_entry = "助战刷新"
+        archer, mix = CLASS_TABS["弓兵"], CLASS_TABS["MIX"]
+        result, action = self.search(
+            ctx, page_fingerprints=((1, 2),) * 3 + ((3, 4), (3, 4), None, (1, 2)),
+            active_tabs=(archer,) * 3 + (mix,) * 3 + (archer,),
+        )
+        self.assertFalse(result.success)
+        self.assertEqual(ctx.entries, ["助战选择-切换混合栏", "助战刷新"])
+        self.assertEqual([call.args[-2:] for call in action._tap.call_args_list], [archer] * 6)
+        self.assertFalse(sessions.restricted(ctx.root, ctx.token))
+
+    def test_prescrolled_mix_does_not_select_if_upward_swipe_reveals_more_rows(self):
+        for preceding_pages in ((None,), ((3, 4), (3, 4))):
+            with self.subTest(preceding_pages=preceding_pages):
+                ctx = self.npc_search_context(budget=2)
+                ctx.fail_entry = "助战刷新"
+                result, action = self.search(ctx, page_fingerprints=((1, 2),) * 3 + preceding_pages)
+                self.assertFalse(result.success)
+                self.assertEqual(ctx.entries, ["助战刷新"])
+                self.assertEqual(action._swipe.call_count, 2 + len(preceding_pages))
+                self.assertFalse(sessions.restricted(ctx.root, ctx.token))
+
+    def test_disabled_npc_restriction_retains_normal_refresh(self):
+        ctx = self.npc_search_context(restrictions=False, budget=2)
+        ctx.fail_entry = "助战刷新"
+        result, action = self.search(ctx, page_fingerprints=((1, 2),) * 3)
+        self.assertFalse(result.success)
+        self.assertEqual(ctx.entries, ["助战刷新"])
+        self.assertFalse(sessions.restricted(ctx.root, ctx.token))
+        action._npc_support_fingerprint.assert_not_called()
+
+    def test_failed_swipe_does_not_count_as_evidence_that_npc_list_ended(self):
+        ctx = self.npc_search_context(budget=2)
+        ctx.fail_entry = "助战刷新"
+        result, _ = self.search(ctx, page_fingerprints=((1, 2),) * 3, swipe_results=(False, True))
+        self.assertFalse(result.success)
+        self.assertNotIn("助战选择-NPC首位", ctx.entries)
+        self.assertFalse(sessions.restricted(ctx.root, ctx.token))
+
+    def test_failed_first_npc_selection_does_not_mark_battle_as_restricted(self):
+        ctx = self.npc_search_context(budget=2)
+        ctx.fail_entry = "助战选择-NPC首位"
+        result, _ = self.search(ctx, page_fingerprints=((1, 2),) * 4)
+        self.assertFalse(result.success)
+        self.assertEqual(ctx.entries, ["助战选择-NPC首位"])
+        self.assertFalse(sessions.restricted(ctx.root, ctx.token))
+
+    def test_refresh_starts_new_npc_only_list_proof(self):
+        ctx = self.npc_search_context(budget=2)
+        result, _ = self.search(ctx, page_fingerprints=(None,) + ((1, 2),) * 6)
+        self.assertTrue(result.success)
+        self.assertEqual(ctx.entries, ["助战刷新", "助战选择-NPC首位"])
+        self.assertTrue(sessions.restricted(ctx.root, ctx.token))
+
+    def test_matching_npc_still_uses_normal_support_selection(self):
+        ctx = self.npc_search_context(budget=2)
+        matches = iter((False, False, True))
+        result, action = self.search(ctx, lambda *args: next(matches), page_fingerprints=((1, 2),) * 3)
+        self.assertTrue(result.success)
+        self.assertEqual(ctx.entries, [])
+        self.assertEqual(action._tap.call_args.args[-2:], (50, 50))
+        self.assertFalse(sessions.restricted(ctx.root, ctx.token))
 
     def test_missing_budget_keeps_twelve_swipes_before_refresh(self):
         ctx = Context(enabled=False)
