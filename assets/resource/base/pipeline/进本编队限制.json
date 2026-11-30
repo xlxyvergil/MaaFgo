@@ -51,7 +51,7 @@
     "recognition": {"type": "And", "param": {"all_of": [
       "进本-编队限制已开启", "进本-限制编队确认开始",
       {"recognition": {"type": "Or", "param": {"any_of": [
-        "进本-灰色变更配置", "主线限制-单骑出击", "主线限制-固定成员", "主线限制-多个助战"
+        "进本-灰色变更配置", "主线限制-未知从者", "主线限制-单骑出击", "主线限制-固定成员", "主线限制-多个助战"
       ]}}}
     ], "box_index": 1}},
     "action": {"type": "Custom", "param": {"custom_action": "mark_native_formation_restricted"}},

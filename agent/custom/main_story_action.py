@@ -206,6 +206,8 @@ class StoryRunner:
             elif self.reco("进本-灰色变更配置", image):
                 self._mark_restricted("变更配置按钮不可用")
                 self._restriction_direct_start = True
+            elif self.reco("主线限制-未知从者", image):
+                self._mark_restricted("未知从者")
             elif self.reco("主线限制-固定成员", image):
                 self._mark_restricted("固定成员标记")
             elif self.reco("主线限制-多个助战", image):

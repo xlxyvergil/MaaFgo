@@ -136,6 +136,18 @@ class RestrictedStateTests(unittest.TestCase):
         self.assertFalse(runtime._restriction_needs_auto)
         self.assertEqual(context.actions, [])
 
+    def test_hidden_servant_marks_only_confirmed_formation_with_handling_enabled(self):
+        for enabled, on_formation in ((True, True), (True, False), (False, True)):
+            with self.subTest(enabled=enabled, on_formation=on_formation):
+                runtime, context = runner(config={"auto_handle_restrictions": enabled})
+                frame = {"主线限制-未知从者"}
+                if on_formation:
+                    frame.add("进本-队伍确认")
+                self.assertFalse(runtime._handle_restricted_formation(frame))
+                self.assertEqual(runtime.current_restricted, enabled and on_formation)
+                self.assertFalse(runtime._restriction_needs_auto)
+                self.assertEqual(context.actions, [])
+
     def test_solo_sortie_fixed_party_keeps_game_formation(self):
         runtime, context = runner()
         self.assertFalse(runtime._handle_restricted_formation({
