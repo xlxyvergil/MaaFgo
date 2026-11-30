@@ -65,7 +65,7 @@ class NativeAdvancedStrategyResourcesTests(unittest.TestCase):
             })
         self.reachable_options([KEY])
 
-    def test_fill_priority_choices_and_chain_strategy_keep_existing_presets(self):
+    def test_fill_priority_choices_and_chain_presets(self):
         option = self.shared[FILL_PRIORITY]
         self.assertEqual(option['label'], '补牌优先级')
         self.assertEqual(option['default'], 'chain')
@@ -78,6 +78,7 @@ class NativeAdvancedStrategyResourcesTests(unittest.TestCase):
         self.assertEqual([(case['name'], case['label']) for case in presets['cases']],
                          [('平衡', '平衡：三色与勇猛链'), ('三色', '优先三色链'),
                           ('勇猛', '优先同一从者勇猛链'), ('回收', '优先蓝卡与 NP 回收'),
+                          ('打星', '优先绿卡与打星'),
                           ('旧策略', '关闭增强补牌，沿用原策略')])
 
     def test_attacker_picker_exposes_only_the_selected_branch(self):
@@ -269,7 +270,8 @@ class NativeAdvancedStrategyResourceIntegrationTests(unittest.TestCase):
 
     def test_every_manual_preset_matches_the_shared_editor_preset(self):
         for manual, persisted in (("平衡", "balanced"), ("三色", "mighty"),
-                                  ("勇猛", "brave"), ("回收", "np"), ("旧策略", "legacy")):
+                                  ("勇猛", "brave"), ("回收", "np"),
+                                  ("打星", "stars"), ("旧策略", "legacy")):
             for priority in ('servant', 'chain'):
                 with self.subTest(preset=manual, priority=priority):
                     attach = {**self.manual_defaults(manual), **self.case_attach(FILL_PRIORITY, priority)}
@@ -291,6 +293,7 @@ class NativeAdvancedStrategyResourceIntegrationTests(unittest.TestCase):
             ("editor", {}, self.convert()),
             ("editor", {"maaAdvancedStrategy": {"preset": "brave", "maxTurns": 53}},
              self.convert({"preset": "brave", "maxTurns": 53})),
+            ("editor", {"maaAdvancedStrategy": {"preset": "stars"}}, self.convert({"preset": "stars"})),
         ):
             with self.subTest(mode=mode, share=share):
                 actual = self.read(self.context(mode, hidden), source, share)

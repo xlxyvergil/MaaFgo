@@ -56,6 +56,8 @@ class NativeCardStrategy:
     # Hard ordering between the two dimensions; never simulated by one weight.
     # Only automatic ordinary-card fills participate in servant preference.
     fill_priority: str = "chain"
+    # Within the chain dimension, maximize usable Quick face cards before scoring.
+    prefer_quick_cards: bool = False
 
 
 @dataclass(frozen=True)

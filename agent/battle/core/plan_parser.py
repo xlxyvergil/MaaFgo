@@ -166,6 +166,7 @@ def _parse_battle_policy(param: dict) -> BattlePolicy:
             "native_strategy": {
                 "enabled": true,
                 "prefer_brave_chain": true,
+                "prefer_quick_cards": false,
                 "brave_chain_weight": 12,
                 "mighty_chain_weight": 8,
                 "same_color_chain_weight": 5,
@@ -329,6 +330,7 @@ def _parse_native_card_strategy(value: object) -> NativeCardStrategy:
         fill_priority=(value.get("fill_priority") if value.get("fill_priority") in ("servant", "chain")
                        else defaults.fill_priority),
         prefer_brave_chain=value.get("prefer_brave_chain", defaults.prefer_brave_chain) is True,
+        prefer_quick_cards=value.get("prefer_quick_cards") is True,
         brave_chain_weight=weight("brave_chain_weight", defaults.brave_chain_weight),
         mighty_chain_weight=weight("mighty_chain_weight", defaults.mighty_chain_weight),
         same_color_chain_weight=weight("same_color_chain_weight", defaults.same_color_chain_weight),

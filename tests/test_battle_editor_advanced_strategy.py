@@ -101,7 +101,7 @@ class GlobalStrategyHTTPTests(unittest.TestCase):
         return response.status, result
 
     def test_save_reload_draft_and_partial_editor_document_keep_strategy_exactly(self):
-        data = {'maaAdvancedStrategy': {'preset': 'brave', 'maxTurns': 52, 'autoServantSkills': False,
+        data = {'maaAdvancedStrategy': {'preset': 'stars', 'maxTurns': 52, 'autoServantSkills': False,
                                       'fillPriority': 'servant',
                                       'preferredAttacker': '504500',
                                       'openingHand': {'enabled': False, 'maxWaitTurns': 3},
