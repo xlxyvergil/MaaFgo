@@ -145,13 +145,12 @@ jobs:
           unzip -qo "$RUNNER_TEMP/$archive" -d deps
           test -f deps/bin/libMaaFramework.dylib
 
-      - name: Set up bootstrap Python for macOS
+      - name: Set up portable Python using macOS system tools
         if: matrix.platform == 'macos'
-        uses: actions/setup-python@v6
-        with:
-          python-version: '3.12.16'
+        run: /usr/bin/python3 tools/setup_embed_python.py
 
       - name: Setup Embed Python
+        if: matrix.platform == 'win'
         shell: bash
         run: |
           python tools/setup_embed_python.py
@@ -241,7 +240,7 @@ jobs:
         if: matrix.platform == 'macos'
         shell: bash
         run: |
-          python tools/sign_macos_package.py install-mxu
+          /usr/bin/python3 tools/sign_macos_package.py install-mxu
           tar -czf "${repo_name}-macos-aarch64-${tag}-MXU.tar.gz" -C install-mxu .
 
       - name: Smoke-test the relocated macOS package
@@ -296,7 +295,6 @@ jobs:
           path: ${{ env.repo_name }}-macos-aarch64-${{ env.tag }}-MXU.tar.gz
           if-no-files-found: error
           compression-level: 0
-
 
       - name: Run unit suite with packaged macOS Python
         if: matrix.platform == 'macos'

@@ -1,7 +1,7 @@
 import hashlib
 import os
+import subprocess
 import sys
-import tarfile
 import tempfile
 import urllib.request
 import zipfile
@@ -14,19 +14,17 @@ MACOS_PYTHON_SHA256 = "4068a8a2355083e29f84138c1c6ce70654e5833424bbe79e63289031a
 
 def setup_macos_python(target_dir):
     """Install the verified python-build-standalone tree into a fresh build directory."""
-    target = Path(target_dir)
+    target = Path(target_dir).resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
     filename = f"cpython-{MACOS_PYTHON_VERSION}+{MACOS_PYTHON_RELEASE}-aarch64-apple-darwin-install_only.tar.gz"
     url = f"https://github.com/astral-sh/python-build-standalone/releases/download/{MACOS_PYTHON_RELEASE}/{filename}"
     with tempfile.TemporaryDirectory(dir=target.parent) as staging:
         archive = Path(staging) / filename
-        urllib.request.urlretrieve(url, archive)
-        with archive.open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        subprocess.run(["/usr/bin/curl", "--fail", "--location", "--output", archive, url], check=True)
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         if digest != MACOS_PYTHON_SHA256:
             raise ValueError(f"SHA-256 mismatch for {filename}: {digest}")
-        with tarfile.open(archive, "r:gz") as bundle:
-            bundle.extractall(staging, filter="data")
+        subprocess.run(["/usr/bin/tar", "-xzf", archive, "-C", staging], check=True)
         runtime = Path(staging) / "python"
         if not os.access(runtime / "bin/python3", os.X_OK):
             raise RuntimeError(f"{filename} does not contain an executable python/bin/python3")
