@@ -123,6 +123,32 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(reader.coverage["covered_ids"], 2)  # 空 images 的命名回填
         self.assertEqual(len(reader.templates["1000"]), 2)
 
+    def test_status_overlay_rechecks_portrait_when_full_match_fails(self):
+        face = self.rng.integers(96, 160, (184, 185, 3), dtype=np.uint8)
+        other = self.rng.integers(96, 160, face.shape, dtype=np.uint8)
+        image_write(self.root / "NarrowFigures/f_10000.png", face)
+        image_write(self.root / "NarrowFigures/f_20000.png", other)
+        reader = self.reader()
+        x, y, w, h = f.SLOT_ROIS[0]
+        self.image[y:y + h, x:x + w] = (40, 60, 100)
+        portrait = self.image[y + 64:y + 248, x:x + 185]
+        portrait[:] = face
+        self.image[y:y + 20, x:x + 35] = self.images["助战标记"]
+        self.assertEqual(reader.read_frame(self.image)[0].search_scope, "all_fallback")
+
+        covered = portrait[72:150, 108:]
+        covered[:] = np.clip(128 - 4 * (covered.astype(np.int16) - 128), 0, 255)
+        roi = f.SLOT_ROIS[0]
+        self.assertLess(reader._match_template(self.image, face, roi)[0], f.FACE_THRESHOLD)
+        slot = reader.read_frame(self.image)[0]
+        self.assertEqual((slot.servant_id, slot.is_support, slot.search_scope),
+                         ("1000", True, "status_overlay_crop"))
+        self.assertEqual(reader._match_formation_identity(self.image, reader.templates, roi)[1], "1000")
+
+        other[:, :105] = face[:, :105]
+        ambiguous = {**reader.templates, "2000": (("similar", other),)}
+        self.assertLess(reader._match_formation_identity(self.image, ambiguous, roi)[0], f.FACE_THRESHOLD)
+
     def test_unverified_profile_never_accepts_candidate(self):
         reader = self.reader(f.FormationCalibration())
         slots = reader.read_frame(self.image, diagnostics=True)
