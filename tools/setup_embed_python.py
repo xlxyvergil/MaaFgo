@@ -1,8 +1,38 @@
+import hashlib
 import os
 import sys
+import tarfile
+import tempfile
 import urllib.request
 import zipfile
 from pathlib import Path
+
+MACOS_PYTHON_VERSION = "3.12.16"
+MACOS_PYTHON_RELEASE = "20261123"
+MACOS_PYTHON_SHA256 = "4068a8a2355083e29f84138c1c6ce70654e5833424bbe79e63289031a11fd8b2"
+
+
+def setup_macos_python(target_dir):
+    """Install the verified python-build-standalone tree into a fresh build directory."""
+    target = Path(target_dir)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    filename = f"cpython-{MACOS_PYTHON_VERSION}+{MACOS_PYTHON_RELEASE}-aarch64-apple-darwin-install_only.tar.gz"
+    url = f"https://github.com/astral-sh/python-build-standalone/releases/download/{MACOS_PYTHON_RELEASE}/{filename}"
+    with tempfile.TemporaryDirectory(dir=target.parent) as staging:
+        archive = Path(staging) / filename
+        urllib.request.urlretrieve(url, archive)
+        with archive.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if digest != MACOS_PYTHON_SHA256:
+            raise ValueError(f"SHA-256 mismatch for {filename}: {digest}")
+        with tarfile.open(archive, "r:gz") as bundle:
+            bundle.extractall(staging, filter="data")
+        runtime = Path(staging) / "python"
+        if not os.access(runtime / "bin/python3", os.X_OK):
+            raise RuntimeError(f"{filename} does not contain an executable python/bin/python3")
+        runtime.replace(target)
+    print(f"Installed {filename} (SHA-256 {digest}) in {target}")
+
 
 def setup_embed_python(target_dir, arch="amd64", version="3.12.10"):
     """
@@ -11,6 +41,8 @@ def setup_embed_python(target_dir, arch="amd64", version="3.12.10"):
     :param arch: 架构 (amd64 或 arm64)
     :param version: Python 版本
     """
+    if sys.platform == "darwin":
+        return setup_macos_python(target_dir)
     target_path = Path(target_dir)
     target_path.mkdir(parents=True, exist_ok=True)
     
