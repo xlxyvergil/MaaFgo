@@ -4,10 +4,16 @@ from __future__ import annotations
 import argparse
 import copy
 import hashlib
-import json
 from pathlib import Path
 import shutil
+import sys
 from urllib.parse import unquote
+
+# Also support packaging tests that load this script directly by path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from native_battle_package import (
+    copy_native_agent, load_interface, prepare_native_pipelines, read_json, use_native_battle, write_json,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "Android" / "assets"
@@ -16,18 +22,13 @@ ANDROID_SCREENCAP_DIR = "log/screencap/"
 ANDROID_OPTION_TYPES = {"select", "switch", "checkbox", "input"}
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 # MXU 内置任务由桌面客户端执行，安卓端没有对应的 CustomAction。
-REMOVED_TASKS = {"启动bbc", "关闭bbc", "BBC 配置转 Chaldea 本地队伍", "打开编队与战斗编辑器", "__MXU_KILLPROC__"}
+ANDROID_REMOVED_TASKS = {"打开编队与战斗编辑器", "__MXU_KILLPROC__"}
 BILIBILI_ANDROID_LAUNCHERS = {
     "com.bilibili.fatego",
     "com.bilibili.fatego/.EmptyClass",
     "com.bilibili.fatego/com.bilibili.fatego.EmptyClass",
 }
 BILIBILI_ANDROID_GAME_ACTIVITY = "com.bilibili.fatego/.UnityPlayerNativeActivity"
-NATIVE_NEXT = [
-    "[JumpBack]执行回主界面", "[JumpBack]执行队伍选择", "[JumpBack]执行章节导航",
-    "[JumpBack]原生自动战斗_多次入口", "战斗完成信息",
-]
-
 # 仅调整确实等待后继界面的节点；timeout=1 的失败出口和可选弹窗探测保持原样。
 ANDROID_TRANSITION_TIMEOUTS = {
     "base/pipeline/冠位戴冠战.json": {
@@ -73,15 +74,6 @@ def adapt_transition_timeouts(pipeline, relative_path):
             node["timeout"] = max(previous, minimum)
             if node["timeout"] > previous:
                 node["doc"] = (node.get("doc", "") + " 安卓采集和 OCR 较慢，放宽后继界面查找上限；命中即继续，保留原有失败出口。").strip()
-
-
-def read_json(path: Path):
-    return json.loads(path.read_text(encoding="utf-8-sig"))
-
-
-def write_json(path: Path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def adapt_android_start_apps(value):
@@ -136,61 +128,7 @@ def adapt_screencap_focus(value):
 
 
 def copy_agent(source: Path, target: Path):
-    def ignore(folder, names):
-        patterns = ["__pycache__", "*.pyc"]
-        if Path(folder) == source:
-            patterns += ["battle_editor"]
-        if Path(folder) == source / "custom":
-            patterns += ["bbc*.py", "chaldea_import_action.py", "battle_editor_action.py"]
-        if Path(folder) == source / "chaldea":
-            patterns += ["bbc_servant_ids.json"]
-        return shutil.ignore_patterns(*patterns)(folder, names)
-    # chaldea/bbc_formatter.py 是公共包的纯 Python 依赖，不能按文件名前缀全局剔除。
-    shutil.copytree(source, target, ignore=ignore)
-
-
-def load_interface(assets: Path) -> dict:
-    """展开 PI imports：列表按声明顺序追加，映射后声明覆盖前声明。"""
-    result = {}
-    active = set()
-
-    def merge(path):
-        path = path.resolve()
-        if not path.is_relative_to(assets.resolve()):
-            raise ValueError(f"import 越出资源目录: {path}")
-        if path in active:
-            raise ValueError(f"循环 import: {path}")
-        active.add(path)
-        data = read_json(path)
-        for key, value in data.items():
-            if key == "import":
-                continue
-            if key in ("task", "preset", "group"):
-                result.setdefault(key, []).extend(value)
-            elif key == "option":
-                result.setdefault(key, {}).update(value)
-            else:
-                result[key] = value
-        for imported in data.get("import", []):
-            merge(assets / imported)
-        active.remove(path)
-
-    merge(assets / "interface.json")
-    return result
-
-
-def option_refs(value):
-    if isinstance(value, dict):
-        refs = value.get("option", [])
-        if isinstance(refs, list):
-            yield from (ref for ref in refs if isinstance(ref, str))
-        for key, child in value.items():
-            # pipeline 的 attach / option 字段不属于 PI 选项依赖。
-            if key not in ("pipeline_override", "option"):
-                yield from option_refs(child)
-    elif isinstance(value, list):
-        for child in value:
-            yield from option_refs(child)
+    copy_native_agent(source, target, include_editor=False)
 
 
 def adapt_scan_select(name: str, option: dict, assets: Path):
@@ -282,48 +220,14 @@ def adapt_interface(data: dict, assets: Path) -> dict:
     data.pop("mirrorchyan_rid", None)
     data.pop("mirrorchyan_multiplatform", None)
     data["agent"] = {"child_exec": "python3", "child_args": ["-u", "agent/main.py"]}
-    data["task"] = [t for t in data["task"] if t["name"] not in REMOVED_TASKS]
+    use_native_battle(data, platform_label="安卓版", extra_removed_tasks=ANDROID_REMOVED_TASKS)
     for task in data["task"]:
-        if task["name"] == "直接bbc战斗":
-            # 保留内部任务名以兼容既有 pipeline / preset，仅用户文案不再提 BBC。
-            task["description"] = "从助战、编队或战斗界面开始原生自动战斗。"
-        elif "description" in task:
-            for text in ("BBC 战斗或原生自动战斗", "BBC战斗或原生自动战斗", "BBC 或原生自动战斗"):
-                task["description"] = task["description"].replace(text, "原生自动战斗")
         # 独立 doc 按钮也是 MXU 扩展；标准安卓任务说明可直接显示 Markdown。
         if task.get("doc"):
             doc = (assets.parent / task.pop("doc")).resolve()
             if not doc.is_relative_to(assets.parent.resolve()):
                 raise ValueError(f"任务说明越出工程目录: {doc}")
             task["description"] = task.get("description", "") + "\n\n" + doc.read_text(encoding="utf-8-sig")
-    for preset in data.get("preset", []):
-        preset["task"] = [t for t in preset["task"] if t["name"] not in REMOVED_TASKS]
-
-    options = data["option"]
-    # 按后端分支识别，避免新增独立任务后遗漏 BBC 依赖，扫描未打包的桌面配置。
-    for option in options.values():
-        cases = option.get("cases", [])
-        if not {"bbc", "native"} <= {case["name"] for case in cases}:
-            continue
-        option["cases"] = [case for case in cases if case["name"] == "native"]
-        option.pop("default", None)
-        option["default_case"] = "native"
-        option["description"] = "安卓版使用原生自动战斗，可导入 Chaldea 队伍。"
-
-    # 只保留可从任务、资源和全局选项到达的选项，去掉 BBC / 模拟器路径配置。
-    pending = list(option_refs({key: value for key, value in data.items() if key != "option"}))
-    pending.extend(data.get("global_option", []))
-    used = set()
-    while pending:
-        name = pending.pop()
-        if name in used:
-            continue
-        if name not in options:
-            raise ValueError(f"缺少选项定义: {name}")
-        used.add(name)
-        pending.extend(option_refs(options[name]))
-    data["option"] = {name: opt for name, opt in options.items() if name in used}
-
     # MXU 分支独有 scan_select：把已打包图片枚举为标准 PI select。
     for name, option in data["option"].items():
         if option.get("type") == "scan_select":
@@ -372,20 +276,8 @@ def prepare(root: Path = ROOT, output: Path = OUTPUT) -> dict:
     write_json(output / "interface.json", interface)
     write_json(output.parent / "out/interface-compatibility.json", compatibility_report(interface_source, interface))
 
-    # 即便某入口未带 battle_mode 选项，也不能落回桌面默认的 BBC 调度。
-    daily = output / "resource/base/pipeline/日常战斗.json"
-    pipeline = read_json(daily)
-    pipeline["通用战斗调度"]["next"] = NATIVE_NEXT
-    pipeline["执行bbc战斗"] = {"enabled": False}
-    pipeline["执行战斗结束"] = {"enabled": False}
-    write_json(daily, pipeline)
-    for server in ("cn", "jp"):
-        close = output / "resource" / server / "pipeline/关闭游戏.json"
-        pipeline = read_json(close)
-        pipeline.pop("关闭bbc", None)
-        pipeline["关闭游戏"].pop("next", None)
-        write_json(close, pipeline)
-    for name in ("bbc战斗.json", "BBC配置转Chaldea本地队伍.json", "启动bbc.json", "编队与战斗编辑器.json", "MXU内置任务.json"):
+    prepare_native_pipelines(output / "resource")
+    for name in ("编队与战斗编辑器.json", "MXU内置任务.json"):
         (output / "resource/base/pipeline" / name).unlink(missing_ok=True)
 
     for path in (output / "resource").glob("*/pipeline/**/*.json"):

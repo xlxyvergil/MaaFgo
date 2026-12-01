@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -141,6 +142,39 @@ class MxuPackagingTests(unittest.TestCase):
             mxu.install_resource()
         ocr.assert_not_called()
         self.assertFalse(self.output.exists())
+
+    def test_macos_native_package_keeps_desktop_editor_and_removes_bbc_runtime(self):
+        for folder in ("tasks", "options"):
+            shutil.copytree(ROOT / "assets" / folder, self.source / "assets" / folder, dirs_exist_ok=True)
+        shutil.copy2(ROOT / "assets/interface.json", self.source / "assets/interface.json")
+        for relative in ("base/pipeline/日常战斗.json", "cn/pipeline/关闭游戏.json", "jp/pipeline/关闭游戏.json",
+                         "base/pipeline/bbc战斗.json", "base/pipeline/编队与战斗编辑器.json"):
+            source = ROOT / "assets/resource" / relative
+            target = self.source / "assets/resource" / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, target)
+        self.write("打开编队编辑器.command", "fixture")
+        self.write("agent/custom/bbc_start.py", "fixture")
+        with patch.object(mxu, "working_dir", self.source), patch.object(mxu, "install_path", self.output), \
+             patch.object(mxu, "configure_ocr_model"), patch.object(mxu.sys, "platform", "darwin"):
+            mxu.install_resource(macos=True)
+            mxu.install_agent()
+            mxu.install_chores(macos=True)
+        mxu.validate_editor_bundle(self.output, packaged=True, macos=True)
+        interface = json.loads((self.output / "interface.json").read_text("utf-8"))
+        self.assertEqual(interface["agent"]["child_exec"], "./python/bin/python3")
+        self.assertNotIn("import", interface)
+        names = {task["name"] for task in interface["task"]}
+        self.assertIn("打开编队与战斗编辑器", names)
+        self.assertTrue({"启动bbc", "关闭bbc", "BBC 配置转 Chaldea 本地队伍"}.isdisjoint(names))
+        self.assertEqual([case["name"] for case in interface["option"]["battle_mode"]["cases"]], ["native"])
+        self.assertIn("scan_select", {option.get("type") for option in interface["option"].values()})
+        self.assertNotIn("打开编队编辑器.cmd", json.dumps(interface, ensure_ascii=False))
+        daily = json.loads((self.output / "resource/base/pipeline/日常战斗.json").read_text("utf-8"))
+        self.assertIn("[JumpBack]原生自动战斗_多次入口", daily["通用战斗调度"]["next"])
+        self.assertEqual(daily["执行bbc战斗"], {"enabled": False})
+        for path in ("agent/custom/bbc_start.py", "resource/base/pipeline/bbc战斗.json", "打开编队编辑器.cmd"):
+            self.assertFalse((self.output / path).exists(), path)
 
     def test_vite_source_and_external_entry_assets_are_rejected(self):
         for reference in ("https://example.invalid/editor.js", "../../outside.js"):

@@ -12,13 +12,14 @@ script_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(script_dir)
 
 from configure import configure_ocr_model
+from native_battle_package import copy_native_agent, load_interface, prepare_native_pipelines, use_native_battle
 
 working_dir = Path(__file__).parent.parent
 install_path = working_dir / Path("install-mxu")
 version = len(sys.argv) > 1 and sys.argv[1] or "v0.0.1"
 
 
-def validate_editor_bundle(root, *, packaged=False):
+def validate_editor_bundle(root, *, packaged=False, macos=False):
     """Fail before packaging an incomplete offline editor; no build/network IO."""
     root = Path(root).resolve()
     static = root / ("web/battle-editor" if packaged else "assets/web/battle-editor")
@@ -93,7 +94,8 @@ def validate_editor_bundle(root, *, packaged=False):
         "agent/custom/battle_editor_action.py", "agent/custom/bond_matcher.py",
         "agent/chaldea/servant_aliases.py", "agent/battle/card_composer.py",
         "agent/battle/perception/composed_card.py",
-        "打开编队编辑器.cmd", "docs/HTML编队与战斗逻辑工具使用说明.md",
+        "打开编队编辑器.command" if macos else "打开编队编辑器.cmd",
+        "docs/HTML编队与战斗逻辑工具使用说明.md",
     ):
         required(root / relative)
     for relative in ("agent/custom/servant_list.json", "agent/custom/equip_list.json",
@@ -180,6 +182,7 @@ def install_deps():
     shutil.copytree(
         working_dir / "deps" / "bin",
         install_path / "maafw",
+        symlinks=sys.platform == "darwin",
         ignore=shutil.ignore_patterns(
             "*MaaDbgControlUnit*",
             "*MaaThriftControlUnit*",
@@ -197,8 +200,8 @@ def install_deps():
     )
 
 
-def install_resource():
-    validate_editor_bundle(working_dir)
+def install_resource(*, macos=False):
+    validate_editor_bundle(working_dir, macos=macos)
     # 配置 OCR 模型
     configure_ocr_model()
 
@@ -217,40 +220,21 @@ def install_resource():
         dirs_exist_ok=True,
     )
     
-    # 复制 options 目录（MaaFgo 特有）- 直接复制，不走 bbc_config_helper
-    if (working_dir / "assets" / "options").exists():
-        shutil.copytree(
-            working_dir / "assets" / "options",
-            install_path / "options",
-            dirs_exist_ok=True,
-        )
-    
-    if (working_dir / "assets" / "i18n").exists():
-        shutil.copytree(
-            working_dir / "assets" / "i18n",
-            install_path / "i18n",
-            dirs_exist_ok=True,
-        )
-    
-    # 复制 tasks 目录（MaaFgo 特有）
-    if (working_dir / "assets" / "tasks").exists():
-        shutil.copytree(
-            working_dir / "assets" / "tasks",
-            install_path / "tasks",
-            dirs_exist_ok=True,
-        )
-    
-    # 复制 interface.json
-    shutil.copy2(
-        working_dir / "assets" / "interface.json",
-        install_path,
-    )
-    
-    # MXU: bbc_team_config.json 已统一放入 options 目录, 由上方 options 复制覆盖
-
-    # 更新 interface.json 中的版本号和 mirrorchyan 配置
-    with open(install_path / "interface.json", "r", encoding="utf-8") as f:
-        interface = json.load(f)
+    assets = working_dir / "assets"
+    if macos:
+        interface = load_interface(assets)
+        use_native_battle(interface, platform_label="macOS 版")
+        for item in [*interface["task"], *interface["option"].values()]:
+            if "description" in item:
+                item["description"] = item["description"].replace("打开编队编辑器.cmd", "打开编队编辑器.command")
+        prepare_native_pipelines(install_path / "resource")
+    else:
+        for folder in ("options", "tasks"):
+            if (assets / folder).exists():
+                shutil.copytree(assets / folder, install_path / folder, dirs_exist_ok=True)
+        interface = json.loads((assets / "interface.json").read_text(encoding="utf-8"))
+    if (assets / "i18n").exists():
+        shutil.copytree(assets / "i18n", install_path / "i18n", dirs_exist_ok=True)
 
     interface["version"] = version
     interface["mirrorchyan_rid"] = "MaaFgo"
@@ -259,8 +243,9 @@ def install_resource():
         json.dump(interface, f, ensure_ascii=False, indent=4)
 
 
-def install_chores():
-    for file in ["README.md", "LICENSE", "打开编队编辑器.cmd"]:
+def install_chores(*, macos=False):
+    launcher = "打开编队编辑器.command" if macos else "打开编队编辑器.cmd"
+    for file in ["README.md", "LICENSE", launcher]:
         if (working_dir / file).exists():
             shutil.copy2(
                 working_dir / file,
@@ -279,12 +264,15 @@ def install_chores():
 
 def install_agent():
     """复制 agent 目录并配置"""
-    shutil.copytree(
-        working_dir / "agent",
-        install_path / "agent",
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", ".pytest_cache"),
-        dirs_exist_ok=True,
-    )
+    if sys.platform == "darwin":
+        copy_native_agent(working_dir / "agent", install_path / "agent", include_editor=True)
+    else:
+        shutil.copytree(
+            working_dir / "agent",
+            install_path / "agent",
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", ".pytest_cache"),
+            dirs_exist_ok=True,
+        )
 
     with open(install_path / "interface.json", "r", encoding="utf-8") as f:
         interface = json.load(f)
@@ -314,11 +302,16 @@ def install_bbcdll():
 
 
 if __name__ == "__main__":
+    macos = sys.platform == "darwin"
+    if macos:
+        # Start with an empty output so previous desktop binaries cannot enter the tarball.
+        install_path.mkdir()
     install_deps()
-    install_resource()
-    install_chores()
+    install_resource(macos=macos)
+    install_chores(macos=macos)
     install_agent()
-    install_bbcdll()  # 复制 bbcdll 目录（MaaFgo 特有）
-    validate_editor_bundle(install_path, packaged=True)
+    if not macos:
+        install_bbcdll()
+    validate_editor_bundle(install_path, packaged=True, macos=macos)
 
     print(f"Install MXU to {install_path} successfully.")

@@ -75,6 +75,9 @@ jobs:
           - os: windows-2025
             platform: win
             arch: x86_64
+          - os: macos-15
+            platform: macos
+            arch: aarch64
     runs-on: ${{ matrix.os }}
     name: Build MXU (${{ matrix.platform }}-${{ matrix.arch }})
     needs: meta
@@ -86,6 +89,7 @@ jobs:
           submodules: true
 
       - name: Download MaaFramework
+        if: matrix.platform == 'win'
         id: download_mfw
         uses: robinraju/release-downloader@v1
         with:
@@ -96,6 +100,7 @@ jobs:
           extract: true
 
       - name: Flatten MaaFramework directory
+        if: matrix.platform == 'win'
         shell: bash
         run: |
           # 查找解压后的 MaaFramework 目录并移动内容到 deps 根目录
@@ -109,6 +114,7 @@ jobs:
           ls -la deps/
 
       - name: Download MXU
+        if: matrix.platform == 'win'
         id: download_mxu
         uses: robinraju/release-downloader@v1
         with:
@@ -119,11 +125,31 @@ jobs:
           extract: true
 
       - name: Clean up MXU archive
+        if: matrix.platform == 'win'
         shell: bash
         run: |
           ARCHIVE_FILE_PATH="${{ fromJson(steps.download_mxu.outputs.downloaded_files)[0] }}"
           rm -f "${ARCHIVE_FILE_PATH}"
           echo "Archive cleanup command executed for MXU."
+
+      - name: Download verified Apple Silicon MaaFramework
+        if: matrix.platform == 'macos'
+        shell: bash
+        env:
+          MFW_TAG: v5.16.1
+          MFW_SHA256: fee7eef4ce9aace7a875be47e10ee1b3600d927f3d983e1d1a782aca20cbbd3d
+        run: |
+          archive="MAA-macos-aarch64-$MFW_TAG.zip"
+          curl --fail --location --output "$RUNNER_TEMP/$archive" "https://github.com/MaaXYZ/MaaFramework/releases/download/$MFW_TAG/$archive"
+          echo "$MFW_SHA256  $RUNNER_TEMP/$archive" | shasum -a 256 --check
+          unzip -qo "$RUNNER_TEMP/$archive" -d deps
+          test -f deps/bin/libMaaFramework.dylib
+
+      - name: Set up bootstrap Python for macOS
+        if: matrix.platform == 'macos'
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12.16'
 
       - name: Setup Embed Python
         shell: bash
@@ -131,11 +157,21 @@ jobs:
           python tools/setup_embed_python.py
           
       - name: Install Python Dependencies to Embed Python
+        if: matrix.platform == 'win'
         shell: bash
         run: |
           ./install/python/python.exe install/python/get-pip.py
           ./install/python/python.exe -m pip install --upgrade pip
           ./install/python/python.exe -m pip install -r requirements.txt
+
+      - name: Install verified macOS wheels into portable Python
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          python=./install/python/bin/python3
+          "$python" -m pip download --only-binary=:all: --require-hashes -r tools/requirements-macos.lock -d "$RUNNER_TEMP/wheels"
+          "$python" -m pip install --no-index --find-links "$RUNNER_TEMP/wheels" -r requirements.txt
+          "$python" -m pip check
 
       - name: Setup Node for battle editor
         uses: actions/setup-node@v4
@@ -151,12 +187,14 @@ jobs:
           npm --prefix web/battle-editor run build
 
       - name: Create MXU version
+        if: matrix.platform == 'win'
         shell: bash
         run: |
           ./install/python/python.exe tools/install-MXU.py ${{ env.tag }}
           cp -rpvn install/python/. install-mxu/python/
 
       - name: Copy MXU executable
+        if: matrix.platform == 'win'
         shell: bash
         run: |
           if [ -d "MXU" ]; then
@@ -171,6 +209,70 @@ jobs:
             echo "MXU directory not found, skipping copy."
           fi
 
+      - name: Assemble macOS package
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          ./install/python/bin/python3 tools/install-MXU.py "$tag"
+          mv install/python install-mxu/python
+
+      - name: Include released mxu.app when available
+        if: matrix.platform == 'macos'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MXU_REPO: xlxyvergil/MXU-scan_select-
+          MXU_TAG: ${{ vars.MACOS_MXU_TAG || 'v2.11.3' }}
+        run: |
+          archive="MXU-macos-aarch64-$MXU_TAG.tar.gz"
+          release=$(gh api "repos/$MXU_REPO/releases/tags/$MXU_TAG")
+          asset=$(jq -c --arg name "$archive" '.assets[] | select(.name == $name)' <<< "$release")
+          if [[ -z "$asset" ]]; then
+            echo "::warning::$MXU_REPO $MXU_TAG has no $archive. Packaging Python, agent, editor and resources without mxu.app."
+            exit 0
+          fi
+          digest=$(jq -er '.digest | select(test("^sha256:[a-f0-9]{64}$")) | sub("^sha256:"; "")' <<< "$asset")
+          gh release download "$MXU_TAG" -R "$MXU_REPO" -p "$archive" -D "$RUNNER_TEMP"
+          echo "$digest  $RUNNER_TEMP/$archive" | shasum -a 256 --check
+          tar -xzf "$RUNNER_TEMP/$archive" -C install-mxu mxu.app
+          test -x install-mxu/mxu.app/Contents/MacOS/mxu
+
+      - name: Sign and archive macOS package
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          python tools/sign_macos_package.py install-mxu
+          tar -czf "${repo_name}-macos-aarch64-${tag}-MXU.tar.gz" -C install-mxu .
+
+      - name: Smoke-test the relocated macOS package
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          unpacked="$RUNNER_TEMP/MaaFgo smoke"
+          mkdir "$unpacked"
+          tar -xzf "${repo_name}-macos-aarch64-${tag}-MXU.tar.gz" -C "$unpacked"
+          cd "$unpacked"
+          test -x ./打开编队编辑器.command
+          ./python/bin/python3 - <<'PY'
+          import ctypes, importlib.metadata, json, platform, sys
+          from pathlib import Path
+          import cv2, maa, numpy as np
+          assert platform.machine() == "arm64"
+          ctypes.CDLL(str(Path("maafw/libMaaFramework.dylib").resolve()))
+          interface = json.loads(Path("interface.json").read_text())
+          assert Path(interface["agent"]["child_exec"]).samefile(sys.executable)
+          sys.path.insert(0, str(Path("agent").resolve()))
+          import main, battle_editor.launcher
+          assert "battle_editor_action" in sys.modules and "bbc_action" not in sys.modules
+          assert not Path("bbcdll").exists() and not list(Path("agent/custom").glob("bbc*.py"))
+          assert Path("web/battle-editor/index.html").is_file()
+          image = np.arange(256, dtype=np.uint8).reshape(16, 16)
+          assert cv2.matchTemplate(image, image[:4, :4], cv2.TM_SQDIFF).shape == (13, 13)
+          for dist in importlib.metadata.distributions():
+              tags = [line[5:] for line in dist.read_text("WHEEL").splitlines() if line.startswith("Tag: ")]
+              print(dist.metadata["Name"], dist.version, ", ".join(tags))
+          PY
+
       - name: Get clean version
         id: get_version
         shell: bash
@@ -180,11 +282,29 @@ jobs:
           echo "clean_version=$version" >> $GITHUB_OUTPUT
 
       - name: Upload MXU Artifacts
+        if: matrix.platform == 'win'
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.repo_name }}-${{ matrix.platform }}-${{ matrix.arch }}-v${{ steps.get_version.outputs.clean_version }}-MXU
           path: "./install-mxu/*"
 
+      - name: Upload macOS tarball
+        if: matrix.platform == 'macos'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.repo_name }}-macos-aarch64-${{ env.tag }}-MXU
+          path: ${{ env.repo_name }}-macos-aarch64-${{ env.tag }}-MXU.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+
+      - name: Run unit suite with packaged macOS Python
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          python=./install-mxu/python/bin/python3
+          "$python" -m pip install --only-binary=:all: --require-hashes -r tools/requirements-macos-test.lock --target "$RUNNER_TEMP/test-deps"
+          PYTHONPATH="$RUNNER_TEMP/test-deps" "$python" tools/run_tests.py --suite unit
 
   build-support-ce:
     name: Build support CE DLC
@@ -273,7 +393,7 @@ jobs:
       - name: Download MXU artifacts
         uses: actions/download-artifact@v8.0.1
         with:
-          pattern: "*-MXU"
+          pattern: "*-win-*-MXU"
           path: assets/mxu
           merge-multiple: true
 
