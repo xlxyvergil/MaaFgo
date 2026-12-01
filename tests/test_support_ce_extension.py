@@ -48,7 +48,7 @@ class SupportCEPackTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
 
     def test_installs_only_into_bound_root_and_resolves_id_normalized_name(self):
         untouched = self.root / "config/Battle/keep.json"

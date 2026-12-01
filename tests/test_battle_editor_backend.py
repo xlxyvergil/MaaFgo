@@ -503,7 +503,7 @@ class StorageTests(unittest.TestCase):
 class HTTPTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="HTTP 中文 ")
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.web = self.root / "assets" / "web" / "battle-editor"
         self.web.mkdir(parents=True)
         (self.web / "index.html").write_text("<!doctype html><title>编队</title>", encoding="utf-8")

@@ -57,7 +57,7 @@ class EditorCatalogTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.write("agent/custom/servant_list.json", {
             "class_cn": {"saber": "剑"}, "servants": [
                 {"id": "100", "aliases": ["200"], "collection_no": 1, "name": "从者", "class": "saber", "rarity": 5, "images": ["f_1000.png"]},

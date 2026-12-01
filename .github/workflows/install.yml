@@ -142,7 +142,7 @@ jobs:
           archive="MAA-macos-aarch64-$MFW_TAG.zip"
           curl --fail --location --output "$RUNNER_TEMP/$archive" "https://github.com/MaaXYZ/MaaFramework/releases/download/$MFW_TAG/$archive"
           echo "$MFW_SHA256  $RUNNER_TEMP/$archive" | shasum -a 256 --check
-          unzip -qo "$RUNNER_TEMP/$archive" -d deps
+          unzip -qo "$RUNNER_TEMP/$archive" 'bin/*' 'share/MaaAgentBinary/*' -d deps
           test -f deps/bin/libMaaFramework.dylib
 
       - name: Set up portable Python using macOS system tools
@@ -241,7 +241,10 @@ jobs:
         shell: bash
         run: |
           /usr/bin/python3 tools/sign_macos_package.py install-mxu
-          tar -czf "${repo_name}-macos-aarch64-${tag}-MXU.tar.gz" -C install-mxu .
+          archive="${repo_name}-macos-aarch64-${tag}-MXU.tar.gz"
+          tar -czf "$archive" -C install-mxu .
+          stat -f '%z bytes' "$archive"
+          shasum -a 256 "$archive"
 
       - name: Smoke-test the relocated macOS package
         if: matrix.platform == 'macos'
@@ -303,6 +306,12 @@ jobs:
           python=./install-mxu/python/bin/python3
           "$python" -m pip install --only-binary=:all: --require-hashes -r tools/requirements-macos-test.lock --target "$RUNNER_TEMP/test-deps"
           PYTHONPATH="$RUNNER_TEMP/test-deps" "$python" tools/run_tests.py --suite unit
+
+      - name: Verify native template matching on recorded frames
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          MAAFW_BINARY_PATH="$PWD/install-mxu/maafw" ./install-mxu/python/bin/python3 -m unittest discover -v -s tests/component -p test_bond_result_images.py
 
   build-support-ce:
     name: Build support CE DLC

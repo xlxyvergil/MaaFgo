@@ -121,7 +121,10 @@ class ChaldeaImageTests(unittest.TestCase):
                     (directory / name).write_bytes(b'fixture')
                 with patch('agent.battle_editor.chaldea_image._Reader') as reader:
                     self.assertIs(_reader(temporary), reader.return_value)
-                    reader.assert_called_once_with(directory / 'rec.onnx', directory / 'keys.txt')
+                    reader.assert_called_once()
+                    model, keys = reader.call_args.args
+                    self.assertTrue(model.samefile(directory / 'rec.onnx'))
+                    self.assertTrue(keys.samefile(directory / 'keys.txt'))
 
     def run_mocked_image(self, readings):
         crops = [(np.ones((40, 400, 3), np.uint8), [20, y, 400, 40]) for y in (150, 100, 50)]

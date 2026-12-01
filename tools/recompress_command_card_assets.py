@@ -53,6 +53,7 @@ def inventory(project):
 
 
 def stage(project, source_index, run, workers=4):
+    project = project.resolve()
     sources = json.loads(source_index.read_text('utf8'))['sources']
     documents, jobs = inventory(project)
     run.mkdir(parents=True, exist_ok=False)
@@ -125,6 +126,7 @@ def stage(project, source_index, run, workers=4):
 
 
 def deploy(project, run):
+    project = project.resolve()
     report = json.loads((run / 'report.json').read_text('utf8'))
     if Path(report['project']).resolve() != project or report['status'] != 'staged':
         raise ValueError('Run project/status does not match a staged transaction')
