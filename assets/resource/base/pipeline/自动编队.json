@@ -40,7 +40,7 @@
                     "pretender": ["battle/职阶/Pretender_Golden.png", "battle/职阶/Pretender_Grand.png"],
                     "moonCancer": ["battle/职阶/MoonCancer_Golden.png", "battle/职阶/MoonCancer_Grand.png"],
                     "beast": ["battle/职阶/Beast_Golden.png"],
-                    "unBeast": ["battle/职阶/UnBeast_Golden.png", "battle/职阶/UnBeast_Grand.png"]
+                    "unBeast": ["battle/职阶/UnBeast_Grand.png"]
                 },
                 "class_groups": {
                     "saber": ["saber"],
@@ -57,7 +57,7 @@
                     "foreigner": ["foreigner"],
                     "pretender": ["pretender"],
                     "moonCancer": ["moonCancer"],
-                    "beast": ["beast"],
+                    "beast": ["beast", "unBeast"],
                     "unBeast": ["unBeast"]
                 }
             }
