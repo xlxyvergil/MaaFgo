@@ -92,6 +92,7 @@ class AutoBattleRuntime:
     _startup_frontline_failure = ""
     _use_positional_skills = False
     _last_seen_frontline_ids: tuple[str | None, ...] = (None,) * 3
+    _hidden_frontline_pending: frozenset[int] = frozenset()
 
     def __init__(self, context, controller, decider: Decider, profile: StrategyProfile,
                  battle_policy: BattlePolicy | None = None, *,
@@ -127,6 +128,12 @@ class AutoBattleRuntime:
         self.servant_recognizer = None
         self._startup_frontline_pending = True
         self._startup_frontline_failure = ""
+        if initial_formation is not None and not self.initial_formation_reused:
+            self._hidden_frontline_pending = frozenset(
+                slot.slot for slot in initial_formation.slots[:3]
+                if slot.status == "unknown" and slot.reason == "hidden_servant"
+            )
+        self._hidden_frontline_checks_left = _STARTUP_FRONTLINE_ATTEMPTS
         self._frontline_recovery_attempts: Counter[int] = Counter()
         self.executor = Executor(context, controller)
         self._turn_index = 0
@@ -580,7 +587,8 @@ class AutoBattleRuntime:
                 unmatched_startup = (self._startup_frontline_pending and self.initial_formation is None
                                      and any(candidates) and not any(s.servant_id for s in result.servants))
                 self._startup_frontline_pending = False
-                if (scan or self._use_positional_skills or any(candidates)) and not self.ctx.tasker.stopping:
+                if ((scan or self._use_positional_skills or any(candidates) or self._hidden_frontline_pending)
+                        and not self.ctx.tasker.stopping):
                     if unmatched_startup:
                         result = self._identify_unmatched_startup_frontline(result, img, read_skill_cooldowns)
                     else:
@@ -669,14 +677,29 @@ class AutoBattleRuntime:
         missing = tuple(slot for slot, old in enumerate(self._last_seen_frontline_ids, 1)
                         if old and slot not in seen
                         and self._frontline_recovery_attempts[slot] < _FRONTLINE_RECOVERY_LIMIT)
-        if missing and not self.ctx.tasker.stopping:
+        hidden = ()
+        if self._hidden_frontline_pending:
+            self._hidden_frontline_pending = self._hidden_frontline_pending.difference(seen)
+            # 开局战斗界面可能先于血条和头像出现。只在有限次数的主界面观察中补查。
+            if self._hidden_frontline_pending and not scan:
+                hidden = tuple(slot for slot in perception.occupied_frontline_slots(self.ctx, image)
+                               if slot in self._hidden_frontline_pending)
+            self._hidden_frontline_checks_left -= 1
+            if self._hidden_frontline_checks_left <= 0:
+                self._hidden_frontline_pending = frozenset()
+        recovery_slots = tuple(dict.fromkeys((*missing, *hidden)))
+        if recovery_slots and not self.ctx.tasker.stopping:
             self._frontline_recovery_attempts.update(missing)
-            matches = self._match_frontline_catalog(image, slots=missing)
-            replacements = {slot: match for slot, match in matches.items() if slot in missing
+            matches = self._match_frontline_catalog(image, slots=recovery_slots)
+            replacements = {slot: match for slot, match in matches.items() if slot in recovery_slots
                             and match.servant_id != self._last_seen_frontline_ids[slot - 1]}
             state = self._apply_frontline_matches(state, image, replacements, read_skill_cooldowns)
             seen = {servant.slot: servant.servant_id for servant in state.servants if servant.servant_id}
-            for slot in replacements.keys() & seen.keys():
+            recovered = replacements.keys() & seen.keys()
+            self._hidden_frontline_pending = self._hidden_frontline_pending.difference(recovered)
+            if recovered.intersection(hidden) and not any(self.candidate_servant_ids):
+                self._use_positional_skills = True
+            for slot in recovered:
                 sid = seen[slot]
                 if not self._use_positional_skills and sid not in self.candidate_servant_ids:
                     self.candidate_servant_ids = (*self.candidate_servant_ids, sid)

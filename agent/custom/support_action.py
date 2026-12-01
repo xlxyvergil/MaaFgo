@@ -57,7 +57,7 @@ from resource_package import resolve_resource_package
 from chaldea import fetch_share_data
 from chaldea.servant_aliases import build_servant_lookup
 from chaldea.support_criteria import build_support_criteria
-from battle.runtime.formation_session import context_session, sessions
+from battle.runtime.formation_session import context_session, restriction_settings, sessions
 from battle.core.models import Confidence
 from battle.data.servant_identity import canonical_servant_id
 from support_ce import extension_entries, resolve_external_templates
@@ -168,6 +168,9 @@ MAX_SWIPE_BEFORE_REFRESH = 12    # 未设置查找范围时，连续滑动12次�
 MAX_SWIPE_BUDGET = 80           # 单轮列表查找范围上限，避免错误配置导致长时间无法刷新
 REFRESH_TASK = "助战刷新"        # 刷新流水线(由外部提供, 直接 run_task 调用)
 FALLBACK_REFRESH_LIMIT = 5
+NPC_BOTTOM_CONFIRMATIONS = 2    # 两次有效下滑均停在同一组助战，才确认已到底
+NPC_LIST_Y = (165, 710)
+NPC_MARKERS = (("助战选择-NPC侧标", 0), ("助战选择-NPC旗标", -57))
 CONNECT_ROI = (1158, 623, 101, 86)  # 连接中检测区域: x1158-1259 y623-709
 TH_WHITE = 245                  # 纯白判定阈值(灰度 >= 该值视为白)
 # 实测: 正常助战列表该区域白占比 0-0.3%, 连接中约 33%; 阈值取 10% 区分度充足
@@ -200,6 +203,42 @@ def _max_swipes_before_refresh(attach):
             "请更新资源包后重试；也可先手动选好符合队伍要求的助战，再从编队界面启动。"
         )
     return value
+
+
+def _active_support_tab(image):
+    """以图标外缘的蓝色选中边框辨认当前页签，供临时切换 MIX 后恢复。"""
+    if image is None:
+        return None
+    y, x = np.ogrid[-33:34, -36:37]
+    band = (np.abs(x) + np.abs(y) >= 29) & (np.abs(x) + np.abs(y) <= 41)
+    active = []
+    for tab_x, tab_y in CLASS_TABS.values():
+        b, g, r = image[tab_y - 33:tab_y + 34, tab_x - 36:tab_x + 37][band].astype(np.int16).T
+        if np.mean((b >= 210) & (g >= 95) & (b - g >= 30) & (g - r >= 40)) >= 0.13:
+            active.append((tab_x, tab_y))
+    return active[0] if len(active) == 1 else None
+
+
+class _NpcSupportScan:
+    """一轮查找内，空白或无法确认 NPC 的页面撤销整轮的判断。"""
+
+    def __init__(self):
+        self.first = self.last = None
+        self.repeated = 0
+        self.only_npcs = True
+
+    def observe(self, fingerprint):
+        if fingerprint is None:
+            self.only_npcs = False
+            return
+        if self.first is None:
+            self.first = fingerprint
+        self.repeated = self.repeated + 1 if self.last == fingerprint else 0
+        self.last = fingerprint
+
+    @property
+    def at_bottom(self):
+        return self.only_npcs and self.repeated >= NPC_BOTTOM_CONFIRMATIONS
 
 
 def _imread(path, gray=False):
@@ -383,10 +422,10 @@ class SupportAction(CustomAction):
         return controller.post_click(*self._point_to_screen(x, y)).wait().succeeded
 
     def _swipe(self, controller, x1, y1, x2, y2, duration):
-        controller.post_swipe(
+        return controller.post_swipe(
             *self._point_to_screen(x1, y1),
             *self._point_to_screen(x2, y2), duration,
-        ).wait()
+        ).wait().succeeded
 
     @classmethod
     def _get_face_mask(cls):
@@ -946,6 +985,118 @@ class SupportAction(CustomAction):
         sessions.set_support_fallback(root, token, True)
         return CustomAction.RunResult(success=True)
 
+    def _npc_support_fingerprint(self, context, image, boxes):
+        """每个可辨识的条目都必须与同一行的旗标或竖排 NPC 匹配。"""
+        import cv2
+        if image is None:
+            return None
+        player = context.run_recognition("助战选择-确认按钮锚点", image)
+        if player and player.hit:
+            return None
+        top, bottom = NPC_LIST_Y
+        centers = []
+        for name, offset in NPC_MARKERS:
+            result = context.run_recognition(name, image)
+            if not result or not result.hit:
+                continue
+            for item in result.filtered_results:
+                _, y, _, h = item.box
+                center = y + h // 2 + offset
+                if top + 20 <= center <= bottom - 20 and not any(abs(center - other) <= 15 for other in centers):
+                    centers.append(center)
+        centers.sort()
+        if not centers or any(right - left > 230 for left, right in zip(centers, centers[1:])):
+            return None  # 相邻标记之间容得下整行时，列表还有未确认的条目。
+
+        # 隐藏头像的 NPC 可能没有 YOLO 框，两个正向标记仍能定位该行。
+        # 识别到的其他条目必须同时有 NPC 标记，只有贴近视口边缘的残缺行等下一屏再确认。
+        for _, start, _, end, _ in boxes:
+            if min(bottom, end) - max(top, start) < 90 and (start <= top + 8 or end >= bottom - 8):
+                continue
+            midpoint = (start + end) // 2
+            if not any(start + 12 <= y <= end - 12 and abs(y - midpoint) <= 42 for y in centers):
+                return None
+
+        fingerprint = []
+        for center in centers:
+            # 头像与名称区分列表内容。避开技能数字和背景特效，以条目的实际位置确认滑动结果。
+            strip = image[max(top, center - 32):min(bottom, center + 20), 55:365]
+            fingerprint.append((center, cv2.resize(strip, (40, 8), interpolation=cv2.INTER_AREA).tobytes()))
+        return tuple(fingerprint)
+
+    def _read_npc_support_page(self, context, controller, detector):
+        if context.tasker.stopping:
+            return None
+        image = self._shot_base(controller)
+        return self._npc_support_fingerprint(context, image, detector.detect(image)) if image is not None else None
+
+    def _rewind_npc_support(self, context, controller, detector, scan, swipes):
+        page = scan.last
+        for _ in range(swipes + 1):
+            if context.tasker.stopping or not self._swipe(controller, *SWIPE_END, *SWIPE_START, SWIPE_DURATION):
+                return False
+            time.sleep(SWIPE_SETTLE)
+            previous, page = page, self._read_npc_support_page(context, controller, detector)
+            if page is None:
+                return False
+            if previous == page:
+                return page == scan.first  # 再上滑一次仍是首屏，排除从列表中部开始查找。
+        return False
+
+    def _check_npc_support_mix(self, context, controller, detector, max_swipes):
+        """已筛选的职阶栏只能用于初判，改用跨栏列表确认是否存在普通助战。"""
+        detail = context.run_task("助战选择-切换混合栏")
+        if context.tasker.stopping or detail is None or not detail.status.succeeded:
+            return False
+        image = self._shot_base(controller)
+        if _active_support_tab(image) != CLASS_TABS["MIX"]:
+            return False
+        page = self._npc_support_fingerprint(context, image, detector.detect(image))
+        if page is None:
+            return False
+
+        # 切换页签可能保留滚动位置，先用可辨认的同一组条目确认已经回到顶端。
+        for _ in range(max_swipes):
+            if context.tasker.stopping or not self._swipe(controller, *SWIPE_END, *SWIPE_START, SWIPE_DURATION):
+                return False
+            time.sleep(SWIPE_SETTLE)
+            previous, page = page, self._read_npc_support_page(context, controller, detector)
+            if page is None:
+                return False
+            if previous == page:
+                break
+        else:
+            return False
+
+        scan = _NpcSupportScan()
+        scan.observe(page)
+        for swipes in range(1, max_swipes + 1):
+            if context.tasker.stopping or not self._swipe(controller, *SWIPE_START, *SWIPE_END, SWIPE_DURATION):
+                return False
+            time.sleep(SWIPE_SETTLE)
+            scan.observe(self._read_npc_support_page(context, controller, detector))
+            if not scan.only_npcs:
+                return False
+            if scan.at_bottom:
+                return self._rewind_npc_support(context, controller, detector, scan, swipes)
+        return False
+
+    def _select_first_npc_support(self, context, root, token):
+        detail = context.run_task("助战选择-NPC首位", pipeline_override={
+            "进本-选择助战": {"next": [], "on_error": [], "recognition": {
+                "type": "Or", "param": {"any_of": [name for name, _ in NPC_MARKERS]},
+            }},
+        })
+        if context.tasker.stopping:
+            return CustomAction.RunResult(success=False)
+        if detail is None or not detail.status.succeeded:
+            mfaalog.error("[SupportAction] 已确认列表只有 NPC 助战，但未能选中首个助战。"
+                          "请在游戏的‘助战选择’页手动选择助战，再从‘队伍确认’页重新运行任务。")
+            return CustomAction.RunResult(success=False)
+        sessions.mark_restricted(root, token)
+        mfaalog.warning("[SupportAction] 已确认列表只有 NPC 助战，已选首个助战。本关按编队限制处理。")
+        return CustomAction.RunResult(success=True)
+
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
         # 每次助战查找独立记录；实时提醒只输出一次，避免滑动刷新时刷屏。
         self._level_recognition_failed = False
@@ -980,6 +1131,7 @@ class SupportAction(CustomAction):
             if fallback_enabled and not token:
                 mfaalog.error("[SupportAction] 助战兜底需要有效的原生战斗会话")
                 return CustomAction.RunResult(success=False)
+            check_npc_only = bool(token and restriction_settings(context).get("auto_handle_restrictions") is True)
             skip_servant = False
             self._ce_ids = {}
             if source_mode == "chaldea":
@@ -1112,6 +1264,8 @@ class SupportAction(CustomAction):
 
             # 不要求英灵时沿用游戏当前页签；指定英灵时才按职介筛选设置切换。
             tab = _support_class_tab(attach, class_name, class_all)
+            original_tab = None
+            npc_scan = _NpcSupportScan() if check_npc_only else None
             if skip_servant:
                 mfaalog.info("[SupportAction] 不要求英灵，保留当前职介页签")
             if tab is not None:
@@ -1125,16 +1279,26 @@ class SupportAction(CustomAction):
 
             # 识别一次: 截图->YOLO检测->逐个框判定; 命中点击条目并返回 True(未命中 False)
             def try_match():
+                nonlocal original_tab
                 if context.tasker.stopping:
                     return False
                 img = self._shot_base(controller)
                 if img is None:
+                    if npc_scan is not None:
+                        npc_scan.observe(None)
                     mfaalog.error("[SupportAction] 截图失败")
                     return False
                 boxes = detector.detect(img)
+                npc_page = None
+                if npc_scan is not None and npc_scan.only_npcs:
+                    npc_page = self._npc_support_fingerprint(context, img, boxes)
+                    npc_scan.observe(npc_page)
+                    if npc_scan.at_bottom:
+                        original_tab = _active_support_tab(img)
                 mfaalog.diagnostic(f"[SupportAction] 检测到 {len(boxes)} 个助战条目")
                 if not boxes:
-                    mfaalog.error("[SupportAction] 未检测到助战条目")
+                    if not npc_page:
+                        mfaalog.error("[SupportAction] 未检测到助战条目")
                     return False
 
                 for (bx, by, bx2, by2, conf) in boxes:
@@ -1223,12 +1387,30 @@ class SupportAction(CustomAction):
                 if context.tasker.stopping:
                     mfaalog.info("[SupportAction] 检测到任务停止信号, 中断助战查找")
                     return CustomAction.RunResult(success=False)
-                self._swipe(controller, *SWIPE_START, *SWIPE_END, SWIPE_DURATION)
+                swipe_ok = self._swipe(controller, *SWIPE_START, *SWIPE_END, SWIPE_DURATION)
+                if npc_scan is not None and swipe_ok is False:
+                    npc_scan.observe(None)
                 swipe_count += 1
                 time.sleep(SWIPE_SETTLE)   # 等列表惯性滚动结束, 画面稳定后再识别
                 mfaalog.info(f"[SupportAction] 第 {swipe_count} 次滑动, 重新识别")
                 if try_match():
                     return CustomAction.RunResult(success=True)
+                if npc_scan is not None and npc_scan.at_bottom and original_tab is not None:
+                    if original_tab == CLASS_TABS["MIX"]:
+                        confirmed = self._rewind_npc_support(context, controller, detector, npc_scan, swipe_count)
+                    else:
+                        confirmed = self._check_npc_support_mix(context, controller, detector, max_swipes_before_refresh)
+                        if not confirmed and not context.tasker.stopping:
+                            for _ in range(3):
+                                self._tap(controller, *original_tab)
+                                time.sleep(0.5)
+                            if _active_support_tab(self._shot_base(controller)) != original_tab:
+                                mfaalog.error("[SupportAction] 检查 NPC 助战后未能恢复原职阶栏，无法继续按条件查找。"
+                                              "请在‘助战选择’页切回原职阶栏后重新运行任务。")
+                                return CustomAction.RunResult(success=False)
+                    if confirmed:
+                        return self._select_first_npc_support(context, root, token)
+                    npc_scan.observe(None)
                 if swipe_count >= max_swipes_before_refresh:
                     swipe_count = 0
                     if fallback_enabled and refresh_count >= FALLBACK_REFRESH_LIMIT:
@@ -1247,6 +1429,8 @@ class SupportAction(CustomAction):
                             return CustomAction.RunResult(success=False)
                         time.sleep(0.5)
                     mfaalog.info("[SupportAction] 刷新完成, 继续检测")
+                    if check_npc_only:
+                        npc_scan = _NpcSupportScan()
                     if try_match():
                         return CustomAction.RunResult(success=True)
         except Exception as e:

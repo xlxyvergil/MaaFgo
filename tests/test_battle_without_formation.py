@@ -10,7 +10,7 @@ sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 
 from battle.core.decider import RuleDecider
 from battle.core.enums import CardColor, PrimitiveKind, Scene
-from battle.core.models import (ActorBinding, BattleAction, BattlePlan, Confidence,
+from battle.core.models import (ActorBinding, BattleAction, BattlePlan, Confidence, FormationSlot, InitialFormation,
                                 PlannedCard, ServantSkillAction, TurnPlan)
 from battle.core.policy import BattlePolicy, CardPolicy, NativeCardStrategy, SkillPolicy, StrategyProfile
 from battle.core.validator import skip_unusable_servant_skills, validate_main_action
@@ -38,11 +38,12 @@ def context():
         )))
 
 
-def runtime(*, plan=None, roster=None, policy=None):
+def runtime(*, plan=None, roster=None, policy=None, initial_formation=None, formation_battle=1):
     controller = Mock()
     controller.post_screencap.return_value.wait.return_value.get.return_value = object()
     result = AutoBattleRuntime(context(), controller, RuleDecider(policy, plan=plan),
-                               StrategyProfile(), policy, roster_servant_ids=roster)
+                               StrategyProfile(), policy, roster_servant_ids=roster,
+                               initial_formation=initial_formation, formation_battle=formation_battle)
     result._run_special_skill_pipeline = Mock(return_value=result._SKILL_NO_OVERLAY_BRANCH)
     result._wait_until = Mock(return_value=True)
     return result
@@ -110,6 +111,43 @@ class WithoutFormationTests(unittest.TestCase):
                 f"战斗_技能目标子屏_选从者{slot}": {} if slot == 1 else {"enabled": False}
                 for slot in (1, 2, 3)
             })
+
+    @patch("battle.runtime.runtime.time.sleep")
+    def test_opening_battle_resolves_hidden_formation_member_only_if_still_unmatched(self, _sleep):
+        initial = InitialFormation(
+            slots=(FormationSlot(1, "identified", "504500"),
+                   FormationSlot(2, "unknown", reason="hidden_servant"),
+                   FormationSlot(3, "unknown"),
+                   *(FormationSlot(slot, "empty", is_support=False) for slot in (4, 5, 6))),
+            task_id=1, session_id="hidden", revision=1, captured_at="", captured_battle=1,
+        )
+        for battle, occupied_frames, candidate_hit, should_scan in (
+            (1, ((1, 2, 3),), False, True),
+            (1, ((1, 3), (1, 2, 3)), False, True),
+            (1, ((1, 3),) * 3 + ((1, 2, 3),), False, False),
+            (1, ((1, 2, 3),), True, False),
+            (2, ((1, 2, 3),), False, False),
+        ):
+            with self.subTest(battle=battle, occupied_frames=occupied_frames, candidate_hit=candidate_hit):
+                rt = runtime(initial_formation=initial, formation_battle=battle)
+                image = NS(ndim=3)
+                rt.controller.post_screencap.return_value.wait.return_value.get.return_value = image
+                first = FrontlineIdentity(1, "504500", Confidence(.95))
+                revealed = FrontlineIdentity(2, "100100", Confidence(.95))
+                rt.servant_recognizer = NS(detect=Mock(return_value=(first, revealed) if candidate_hit else (first,)))
+                with patch.object(perception, "occupied_frontline_slots", side_effect=occupied_frames), \
+                        patch.object(rt, "_match_frontline_catalog", return_value={2: revealed}) as match:
+                    for _ in occupied_frames:
+                        state = rt._observe(settle_main=True)
+                if should_scan:
+                    match.assert_called_once_with(image, slots=(2,))
+                    self.assertIn("100100", rt.candidate_servant_ids)
+                else:
+                    match.assert_not_called()
+                self.assertEqual(rt.roster_servant_ids[:3],
+                                 ("504500", "100100" if should_scan or candidate_hit else None, None))
+                self.assertEqual(tuple(member.slot for member in state.servants),
+                                 (1, 2) if should_scan or candidate_hit else (1,))
 
     @patch("battle.runtime.runtime.time.sleep")
     @patch("battle.runtime.runtime.StatusCatalogRecognizer")

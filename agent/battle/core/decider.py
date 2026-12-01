@@ -283,10 +283,23 @@ def _complete_native_cards(
         else:
             mfaalog.warning("当前前排没有已确认的攻击宝具从者，无法自动指定主输出。本次按连携策略补牌；可在「主输出偏好」指定前排位置或从者。")
     automatic_faces = frozenset(card.ui_slot for card in remaining)
+    quick_slots = set()
+    if need and native.enabled and native.prefer_quick_cards:
+        quick_slots = {card.ui_slot for card in remaining
+                       if card.can_attack and card.color is CardColor.QUICK}
+    stars_policy = replace(policy, goal=Goal.BUILD_STARS) if quick_slots else policy
+    # Put the Quick count inside the chain preference, after any servant-first score.
+    chain_index = 3 if native.fill_priority == "servant" else 2
 
     def score(picks):
-        return _native_card_score(picks, state, policy, automatic_face_slots=automatic_faces,
+        quick_count = sum(pick.kind is PrimitiveKind.SELECT_CARD and pick.slot in quick_slots for pick in picks)
+        base = _native_card_score(picks, state, stars_policy if quick_count else policy,
+                                  automatic_face_slots=automatic_faces,
                                   preferred_owners=preferred)
+        if not quick_slots:
+            return base
+        return (*base[:chain_index], quick_count, *base[chain_index:])
+
     best = max((complete(faces) for faces in permutations(remaining, need)), key=score)
     mfaalog.info(f"[NativeCardStrategy] 优先级={native.fill_priority} 固定位置={template} 补齐={best} "
                  f"评分={score(best)}")

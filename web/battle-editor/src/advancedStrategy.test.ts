@@ -71,13 +71,17 @@ test('invalid fill priorities remain visible and can be corrected in either conf
  assert.deepEqual(advancedStrategyIssues(invalidTop),[]);assert.equal(advancedStrategyOf(invalidTop).fillPriority,'chain');
 });
 
-test('fill priority precedes unchanged chain presets and permits automatic or optional attacker selection',()=>{
+test('fill priority precedes chain presets and permits automatic or optional attacker selection',()=>{
  const render=(data:Record<string,unknown>)=>renderToStaticMarkup(createElement(AdvancedStrategy,{data,onChange:()=>{},onError:()=>{}}));
  const normal=render({actions:[]});
  assert.ok(normal.indexOf('aria-label="补牌优先级"')<normal.indexOf('aria-label="全局连携策略"'));
  assert.ok(normal.indexOf('aria-label="全局连携策略"')<normal.indexOf('aria-label="主输出偏好"'));
  assert.match(normal,/<select aria-label="补牌优先级"[^>]*><option value="servant">优先从者<\/option><option value="chain" selected="">优先连携<\/option><\/select>/);
  for(const [key,label] of STRATEGY_PRESETS){assert.match(normal,new RegExp(`value="${key}"`));assert.ok(normal.includes(label));}
+ const stars={actions:[]};patchAdvancedStrategy(stars,{preset:'stars'});
+ const restored=JSON.parse(JSON.stringify(stars));
+ assert.deepEqual(advancedStrategyIssues(restored),[]);
+ assert.match(render(restored),/<option value="stars" selected="">优先绿卡与打星<\/option>/);
  assert.doesNotMatch(normal,/原生补牌策略/);assert.match(normal,/评分相同时再匹配主输出；可以不指定主输出/);
  const automatic={actions:[],maaAdvancedStrategy:{fillPriority:'servant'}};
  const before=structuredClone(automatic),servant=render(automatic);

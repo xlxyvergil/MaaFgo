@@ -120,6 +120,23 @@ SLOT_ROIS = (
     (854, 160, 187, 276),
     (1055, 160, 188, 276),
 )
+
+
+def _hidden_servant_slots(context, image):
+    """从编队卡面的同一模板识别结果定位所有隐藏身份的槽位。"""
+    if image is None:
+        return set()
+    result = context.run_recognition("主线限制-未知从者", image)
+    if not result or not result.hit:
+        return set()
+    scale_x = image.shape[1] / BASE_W
+    centers = [(hit.box[0] + hit.box[2] / 2) / scale_x for hit in result.filtered_results]
+    return {
+        index for index, (left, _, width, _) in enumerate(SLOT_ROIS)
+        if any(left <= center < left + width for center in centers)
+    }
+
+
 # 编队卡片下方的概念礼装图区域。它不包含在从者槽位 ROI 内：从者卡片正好在
 # y=436 结束，礼装从 y=436 开始，因此必须使用独立 ROI 才不会把从者立绘误判为
 # 礼装。
@@ -1053,12 +1070,20 @@ class AutoFormationFromChaldea(CustomAction):
         if image is None:
             self._fail("slot_unknown: 无法获取截图")
             return None
+        hidden_slots = _hidden_servant_slots(self.context, image)
         detected = []
         for index, roi in enumerate(SLOT_ROIS):
-            if self._is_empty_slot(image, roi):
+            hidden = index in hidden_slots
+            if not hidden and self._is_empty_slot(image, roi):
                 detected.append({"kind": "EMPTY", "svt_id": None, "score": 1.0})
                 continue
             support = self._match_template(image, self.support_marker, roi)
+            if hidden:
+                is_support = support is not None and support[0] >= SUPPORT_THRESHOLD
+                detected.append({"kind": "SUPPORT" if is_support else "OTHER",
+                                 "svt_id": None, "score": support[0] if is_support else 0.0,
+                                 "hidden_servant": True})
+                continue
             if support is not None and support[0] >= SUPPORT_THRESHOLD:
                 identity = self._match_template_groups(
                     image, self.identity_templates, roi
@@ -1257,6 +1282,12 @@ class AutoFormationFromChaldea(CustomAction):
                 for item in self.expected
             )
             if actual_id is None and requires_identity:
+                if actual.get("hidden_servant"):
+                    return self._fail(
+                        f"当前编队第{support_index + 1}位助战显示为‘未知从者’，无法核对助战身份。"
+                        "请在游戏中选用能核对身份、符合方案的助战。"
+                        "如果正在运行战斗任务，也可开启‘自动处理编队限制情况’后重试。"
+                    )
                 return self._fail(
                     "support_identity_unknown: 无法识别"
                     f"槽位{support_index + 1}助战人物，"
@@ -2587,6 +2618,18 @@ class ValidateFormationFromChaldea(AutoFormationFromChaldea):
         missing_counts = expected_counts - current_counts
         if not missing_counts:
             return True
+        hidden_slots = [str(index) for index, item in enumerate(current, 1)
+                        if item.get("hidden_servant") and item["kind"] == "OTHER"]
+        if hidden_slots:
+            missing_names = []
+            for sid, count in missing_counts.items():
+                name = (self._get_servant_info(sid) or {}).get("name", str(sid))
+                missing_names.append(f"{name}×{count}" if count > 1 else name)
+            return self._fail(
+                f"当前编队第{'、'.join(hidden_slots)}位显示为‘未知从者’，"
+                f"未能核对方案要求的从者{'、'.join(missing_names)}。"
+                "请在游戏中按方案调整编队。如果正在运行战斗任务，也可开启‘自动处理编队限制情况’后重试。"
+            )
         other_slots = [
             index + 1 for index, item in enumerate(current) if item["kind"] == "OTHER"
         ]
@@ -2891,12 +2934,13 @@ class FormationIdentityReader(AutoFormationFromChaldea):
                                      (x, y, width, LOCKED_SLOT_SEARCH_HEIGHT))
         return "restricted_slot_locked" if match and match[0] >= LOCKED_SLOT_THRESHOLD else ""
 
-    def read_frame(self, image, *, full_audit=False, diagnostics=False, known_slots=()):
+    def read_frame(self, image, *, full_audit=False, diagnostics=False, known_slots=(), hidden_slots=()):
         self._frame_match_cache = {}
         self.last_match_stats = {"coarse_ms": 0.0, "slots": []}
         started = time.perf_counter()
         try:
-            return self._read_frame(image, full_audit=full_audit, diagnostics=diagnostics, known_slots=known_slots)
+            return self._read_frame(image, full_audit=full_audit, diagnostics=diagnostics,
+                                    known_slots=known_slots, hidden_slots=hidden_slots)
         finally:
             self._frame_match_cache = None
             self.last_match_stats["total_ms"] = (time.perf_counter() - started) * 1000
@@ -2909,7 +2953,7 @@ class FormationIdentityReader(AutoFormationFromChaldea):
                 f"粗筛={self.last_match_stats['coarse_ms']:.0f}ms 槽位=[{summary}]"
             )
 
-    def _read_frame(self, image, *, full_audit=False, diagnostics=False, known_slots=()):
+    def _read_frame(self, image, *, full_audit=False, diagnostics=False, known_slots=(), hidden_slots=()):
         image = _norm_img(image)
         if image is None:
             raise ValueError("screenshot_unavailable")
@@ -2943,7 +2987,7 @@ class FormationIdentityReader(AutoFormationFromChaldea):
             if i in known:
                 support_flags[i] = known[i].is_support
                 continue
-            empty_reason = self._empty_slot_reason(image, roi)
+            empty_reason = "" if i in hidden_slots else self._empty_slot_reason(image, roi)
             if empty_reason:
                 empty_slots[i] = empty_reason
             else:
@@ -2953,7 +2997,8 @@ class FormationIdentityReader(AutoFormationFromChaldea):
         # 单骑出击只留一位助战，其他槽全部有锁定标记；普通空槽不计入。
         locked_slots = sum(reason == "restricted_slot_locked" for reason in empty_slots.values())
         use_support_portrait_crop = multiple_supports or locked_slots == len(SLOT_ROIS) - 1
-        pending = [(i, roi) for i, roi in enumerate(SLOT_ROIS) if i not in known and i not in empty_slots]
+        pending = [(i, roi) for i, roi in enumerate(SLOT_ROIS)
+                   if i not in known and i not in empty_slots and i not in hidden_slots]
         pools = None
         if (pending and not full_audit and (c.verified or diagnostics)
                 and len(self.templates) >= IDENTITY_COARSE_MIN_IDENTITIES):
@@ -2970,6 +3015,13 @@ class FormationIdentityReader(AutoFormationFromChaldea):
             self.last_match_stats["coarse_ms"] = (time.perf_counter() - coarse_started) * 1000
         for index, roi in enumerate(SLOT_ROIS):
             slot_started = time.perf_counter()
+            if index in hidden_slots:
+                slots.append(FormationSlot(index + 1, "unknown", is_support=support_flags[index],
+                                           reason="hidden_servant"))
+                self.last_match_stats["slots"].append({
+                    "slot": index + 1, "scope": "hidden_servant", "candidates": 0, "ms": 0.0,
+                })
+                continue
             if index in known:
                 slots.append(known[index])
                 self.last_match_stats["slots"].append({
@@ -3101,7 +3153,8 @@ class FormationIdentityFrame(CustomRecognition):
             calibration = FormationCalibration.parse(param.get("calibration", {}))
             reader = FormationIdentityReader.acquire(helper.image_roots, calibration)
             known = sessions.capture_seed(root, token, revision)
-            slots = reader.read_frame(argv.image, full_audit=param.get("full_audit", False), known_slots=known)
+            slots = reader.read_frame(argv.image, full_audit=param.get("full_audit", False), known_slots=known,
+                                      hidden_slots=_hidden_servant_slots(context, argv.image))
             sessions.append_frame(root, token, revision, slots)
             return CustomRecognition.AnalyzeResult(box=(0, 0, 1, 1), detail={"frame_ok": True})
         except Exception as exc:

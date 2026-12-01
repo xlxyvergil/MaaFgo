@@ -8,6 +8,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 
+from battle.core.advanced_strategy import advanced_strategy_to_param
 from battle.core.decider import RuleDecider, _best_face_order, _native_card_score
 from battle.core.enums import CardColor as Color, PrimitiveKind as Kind, Scene
 from battle.core.models import BattleState, CardPick, CommandCard, Confidence, NpCard, ServantState, SkillState
@@ -401,6 +402,42 @@ class NativeStrategyDecisionTests(unittest.TestCase):
         result = RuleDecider(config).decide(state(cards, (NpCard(1, Confidence(1)),)))
         self.assertEqual({pick.slot for pick in result.picks}, {1, 2, 3})
         self.assertTrue(all(pick.kind is Kind.SELECT_CARD for pick in result.picks))
+
+    def test_stars_fills_with_more_usable_quick_cards_in_priority_order(self):
+        cards = [face(i, Color.BUSTER, 1) for i in range(1, 4)] + [
+            face(4, Color.QUICK, 2), face(5, Color.QUICK, 3),
+        ]
+        for priority, expected_quicks in (("chain", {4, 5}), ("servant", set())):
+            with self.subTest(priority=priority):
+                config = _parse_battle_policy(advanced_strategy_to_param({
+                    "preset": "stars", "fillPriority": priority, "preferredAttacker": 1,
+                    "nativeStrategyOverrides": {"brave_chain_weight": 100, "mighty_chain_weight": 100},
+                }))
+                picks = RuleDecider(config).decide(state(cards)).picks
+                self.assertEqual({pick.slot for pick in picks} & {4, 5}, expected_quicks)
+
+                plan = planned([{"svt": 0, "card": 0, "cardType": 2}, NP1, AUTO])
+                picks = RuleDecider(config, plan).decide(state(cards, (NpCard(1, Confidence(1)),))).picks
+                self.assertEqual(pairs(picks[:2]), [(Kind.SELECT_CARD, 1), (Kind.SELECT_NP, 1)])
+                self.assertEqual(picks[2].slot in {4, 5}, priority == "chain")
+
+    def test_stars_uses_balanced_scoring_when_no_usable_quick_can_be_filled(self):
+        balanced, stars = (_parse_battle_policy(advanced_strategy_to_param({
+            "preset": preset, "nativeStrategyOverrides": {"np_colors_by_slot": {"1": "Q"}},
+        })) for preset in ("balanced", "stars"))
+        cards = [face(1, Color.ARTS, 1), face(2, Color.BUSTER, 2), face(3, Color.ARTS, 3)]
+        np = (NpCard(1, Confidence(1)),)
+        cases = [
+            (None, cards),
+            (None, [*cards, face(4, Color.QUICK, 3, blocked=True)]),
+            (planned([AUTO, {"svt": 2, "card": 0, "cardType": 3}, NP1]),
+             [*cards, face(4, Color.QUICK, 3)]),
+        ]
+        for plan, hand in cases:
+            with self.subTest(plan=plan, hand=hand):
+                snapshot = state(hand, np)
+                self.assertEqual(RuleDecider(stars, plan).decide(snapshot).picks,
+                                 RuleDecider(balanced, plan).decide(snapshot).picks)
 
     def test_fully_specified_mixed_plan_is_unchanged_by_extreme_preferences(self):
         cards = [face(1, Color.ARTS, 2), face(2, Color.QUICK, 3), face(3), face(4), face(5)]

@@ -40,5 +40,48 @@
         "order_by": "Vertical"
       }
     }
+  },
+  "助战选择-NPC旗标": {
+    "doc": "复用进本-选择助战的蓝色旗标模板，仅检查助战卡片右下。旗标位置低于同一行中央的 NPC 侧标，按位置归到实际卡片。",
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {
+        "roi": [1092, 165, 101, 545],
+        "template": "support/助战NPC.png",
+        "green_mask": true,
+        "threshold": 0.8,
+        "order_by": "Vertical"
+      }
+    }
+  },
+  "助战选择-NPC侧标": {
+    "doc": "检查助战卡片右边蓝色边条中部的竖排 NPC 字样，模板避开玩家助战的金色 Support 边条。在旗标未完整显示时也可定位同一行。国服实机 Unknown 客将没有检测框，侧标仍命中 0.9942，见同一列表的助战选择-NPC旗标。",
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {
+        "roi": [1183, 165, 39, 545],
+        "template": "support/助战NPC侧标.png",
+        "threshold": 0.85,
+        "order_by": "Vertical"
+      }
+    }
+  },
+  "助战选择-切换混合栏": {
+    "doc": "混合栏覆盖全部职阶。首选 ALL 栏只表示独立的 ALL 槽位。点击后由助战流程重新检查列表。",
+    "action": {
+      "type": "Click",
+      "param": {"target": [698, 130, 1, 1]}
+    },
+    "repeat": 3,
+    "repeat_delay": 500,
+    "post_delay": 500,
+    "on_error": []
+  },
+  "助战选择-NPC首位": {
+    "doc": "仅在助战流程确认列表只有 NPC 且已回到顶部时调用。复用进本-选择助战点击当前首位，调用方截断其后继并检查点击任务结果。",
+    "action": {"type": "DoNothing"},
+    "next": ["进本-选择助战"],
+    "timeout": 3500,
+    "on_error": []
   }
 }

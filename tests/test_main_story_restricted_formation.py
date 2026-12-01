@@ -136,6 +136,18 @@ class RestrictedStateTests(unittest.TestCase):
         self.assertFalse(runtime._restriction_needs_auto)
         self.assertEqual(context.actions, [])
 
+    def test_hidden_servant_marks_only_confirmed_formation_with_handling_enabled(self):
+        for enabled, on_formation in ((True, True), (True, False), (False, True)):
+            with self.subTest(enabled=enabled, on_formation=on_formation):
+                runtime, context = runner(config={"auto_handle_restrictions": enabled})
+                frame = {"主线限制-未知从者"}
+                if on_formation:
+                    frame.add("进本-队伍确认")
+                self.assertFalse(runtime._handle_restricted_formation(frame))
+                self.assertEqual(runtime.current_restricted, enabled and on_formation)
+                self.assertFalse(runtime._restriction_needs_auto)
+                self.assertEqual(context.actions, [])
+
     def test_solo_sortie_fixed_party_keeps_game_formation(self):
         runtime, context = runner()
         self.assertFalse(runtime._handle_restricted_formation({
@@ -453,6 +465,28 @@ class RestrictedContextIsolationTests(unittest.TestCase):
             runtime.fight()
         entry = context.executions[0][1]
         self.assertEqual(entry["进本-编队处理"]["next"], ["进本-点击队伍确认"])
+        self.assertTrue(runtime.current_restricted)
+        self.assert_session_finished(context)
+
+    def test_support_session_restriction_is_adopted_before_formation_entry(self):
+        runtime, context = self.make_runtime(restricted=False)
+        support = "Chaldea助战action"
+        context.nodes["进本流程"]["next"] = [support, "进本-队伍确认"]
+        context.frames[:] = [{support}, *[{"进本-队伍确认"}] * 3, {"进本-战斗主界面已出现"}]
+        original = CloneContext.run_task
+
+        def select_npc(ctx, name, pipeline_override=None):
+            if name == support:
+                sessions.mark_restricted(*context_session(ctx))
+            return original(ctx, name, pipeline_override)
+
+        with patch.object(CloneContext, "run_task", select_npc):
+            runtime.fight()
+
+        self.assertEqual([name for name, _ in context.tasks], [support, "进本流程", "原生自动战斗入口"])
+        _, entry, battle = (nodes for _, nodes in context.executions)
+        self.assertEqual(entry["进本-编队处理"]["next"], ["进本-点击队伍确认"])
+        self.assertTrue(battle["原生自动战斗入口"]["attach"]["native_battle_formation_restricted"])
         self.assertTrue(runtime.current_restricted)
         self.assert_session_finished(context)
 
