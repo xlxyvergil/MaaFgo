@@ -118,7 +118,7 @@ class GlobalStrategyHTTPTests(unittest.TestCase):
         self.assertEqual(status, 200, draft)
         self.assertEqual(draft['data'], data)
         changed = copy.deepcopy(data)
-        changed['maaAdvancedStrategy']['preset'] = 'mighty'
+        changed['maaAdvancedStrategy']['preset'] = 'same_color'
         changed['maaAdvancedStrategy']['fillPriority'] = 'chain'
         changed['maaAdvancedStrategy']['preferredAttacker'] = 2
         status, updated = self.request('PUT', '/api/battles/%E4%BB%85%E5%85%A8%E5%B1%80%E7%AD%96%E7%95%A5.json', {'data': changed, 'expectedHash': loaded['hash']})

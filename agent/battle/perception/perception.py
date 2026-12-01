@@ -331,6 +331,7 @@ def _detect_np(context, img, servant_slot: int, owner=None) -> Optional[NpCard]:
             owner_servant_id=owner.servant_id,
             owner_confidence=owner.confidence,
             owner_template=owner.matched_template,
+            color=getattr(owner, "color", None),
         )
     owner_matches = bool(owner and getattr(owner, "visual_present", True)
                          and owner.owner_slot == servant_slot

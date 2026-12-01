@@ -7,7 +7,7 @@ import re
 from typing import Any
 
 ADVANCED_STRATEGY_FIELD = "maaAdvancedStrategy"
-PRESET_NAMES = ("balanced", "mighty", "brave", "np", "stars", "legacy")
+PRESET_NAMES = ("balanced", "mighty", "brave", "np", "stars", "same_color", "legacy")
 FILL_PRIORITIES = ("servant", "chain")
 _DEFAULT = {
     "preset": "balanced",
@@ -102,7 +102,8 @@ def validate_advanced_strategy(value: Any, path: str = ADVANCED_STRATEGY_FIELD) 
             return
         if "fill_priority" in raw:
             fill_priority(raw["fill_priority"], at + ".fill_priority")
-        for key in ("enabled", "prefer_brave_chain", "prefer_quick_cards", "avoid_np_color_before_np"):
+        for key in ("enabled", "prefer_brave_chain", "prefer_quick_cards", "prefer_same_color",
+                    "avoid_np_color_before_np"):
             if key in raw:
                 boolean(raw[key], at + "." + key)
         for key in ("brave_chain_weight", "mighty_chain_weight", "same_color_chain_weight",
@@ -198,12 +199,12 @@ def advanced_strategy_to_param(value: dict | None = None) -> dict:
     config = normalize_advanced_strategy(value)
     preset = config["preset"]
     brave, mighty, same, owner = {
-        "balanced": (8, 12, 5, 4), "mighty": (4, 32, 2, 4),
+        "mighty": (4, 32, 2, 4),
         "brave": (32, 8, 4, 4), "np": (6, 10, 12, 4),
-        "stars": (8, 12, 5, 4), "legacy": (8, 12, 5, 4),
-    }[preset]
+    }.get(preset, (8, 12, 5, 4))  # The other presets use the balanced weights.
     native = {"enabled": preset != "legacy", "fill_priority": config["fillPriority"], "prefer_brave_chain": True,
               "prefer_quick_cards": preset == "stars",
+              "prefer_same_color": preset == "same_color",
               "brave_chain_weight": brave, "mighty_chain_weight": mighty,
               "same_color_chain_weight": same, "servant_priority_weight": owner,
               "preferred_servant_ids": [], "preferred_slots": [],

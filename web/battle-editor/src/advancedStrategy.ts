@@ -3,7 +3,8 @@ import type {Json} from './model';
 export const ADVANCED_STRATEGY_FIELD='maaAdvancedStrategy';
 export const STRATEGY_PRESETS=[
  ['balanced','平衡：三色与勇猛链'],['mighty','优先三色链'],['brave','优先同一从者勇猛链'],
- ['np','优先蓝卡与 NP 回收'],['stars','优先绿卡与打星'],['legacy','关闭增强补牌，沿用原策略'],
+ ['np','优先蓝卡与 NP 回收'],['stars','优先绿卡与打星'],['same_color','优先同色'],
+ ['legacy','关闭增强补牌，沿用原策略'],
 ] as const;
 export type StrategyPreset=typeof STRATEGY_PRESETS[number][0];
 export const FILL_PRIORITIES=[['servant','优先从者'],['chain','优先连携']] as const;

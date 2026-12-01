@@ -517,6 +517,7 @@ class AutoBattleRuntime:
         recovery = replace(policy, goal=Goal.BUILD_NP, np_first=False,
                            color_priority=(CardColor.ARTS, CardColor.QUICK, CardColor.BUSTER),
                            native_strategy=replace(native, preferred_servant_ids=ids, preferred_slots=slots,
+                                                   prefer_same_color=False,
                                                    color_weights=((CardColor.ARTS, 4), (CardColor.QUICK, 2), (CardColor.BUSTER, 1))))
         action = RuleDecider(recovery).decide(state)
         return replace(action, rationale_tag="opening_hand:wait_without_skills_or_np")
