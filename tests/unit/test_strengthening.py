@@ -10,7 +10,10 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
-from strengthening_recognition import scan_strengthening
+from strengthening_recognition import (
+    last_strengthening_card_is_first, same_strengthening_cards, scan_strengthening,
+    strengthening_card_layout,
+)
 from strengthening_action import StrengtheningRunner
 from main_story_action import StoryStopped
 
@@ -28,9 +31,9 @@ class OCRContext:
                                for i, t in enumerate(self.texts)])
 
 
-def card(value=180):
+def card(value=180, *, top=120):
     image = np.zeros((720, 1280, 3), np.uint8)
-    image[120:264, 624:1234] = cv2.cvtColor(np.uint8([[[16, 190, value]]]), cv2.COLOR_HSV2BGR)[0, 0]
+    image[top:top + 144, 624:1234] = cv2.cvtColor(np.uint8([[[16, 190, value]]]), cv2.COLOR_HSV2BGR)[0, 0]
     return image
 
 
@@ -93,6 +96,11 @@ class StrengtheningRecognitionTests(unittest.TestCase):
             self.assertEqual(report["locked_count"], 1)
             self.assertEqual(report["uncertain_count"], 0)
 
+    def test_cn_ascension_requirement_is_locked_without_a_complete_quest_title(self):
+        report = self.scan(["达到灵基再临第4阶段开放", "Strengthen", "AP0"], value=102)
+        self.assertEqual(report["locked_count"], 1)
+        self.assertEqual(report["uncertain_count"], 0)
+
     def test_unknown_and_blank_are_never_treated_as_finished(self):
         report = self.scan([])
         self.assertEqual(report["uncertain_count"], 1)
@@ -103,6 +111,39 @@ class StrengtheningRecognitionTests(unittest.TestCase):
         image = np.zeros((720, 1280, 3), np.uint8)
         image[650:720, 624:1234] = card()[120, 800]
         self.assertFalse(scan_strengthening(OCRContext(["强化关卡 测试", "任务进行度", "AP0"]), image)["entries"])
+
+
+class StrengtheningListLayoutTests(unittest.TestCase):
+    def test_background_changes_and_warm_background_stripe_are_ignored(self):
+        first = card(102, top=109)
+        second = first.copy()
+        second[310:450] = (80, 140, 200)
+        first_layout = strengthening_card_layout(first)
+        second_layout = strengthening_card_layout(second)
+        self.assertEqual(first_layout, ((109, 144),))
+        self.assertEqual(second_layout, first_layout)
+        self.assertTrue(same_strengthening_cards(first, second, first_layout, second_layout))
+        self.assertTrue(last_strengthening_card_is_first(second, second_layout))
+
+    def test_same_row_count_does_not_hide_scroll_or_new_card(self):
+        image = card()
+        layout = strengthening_card_layout(image)
+        different_card = image.copy()
+        different_card[156:198, 671:739] = (100, 150, 210)
+        for changed in (card(top=114), different_card):
+            self.assertFalse(same_strengthening_cards(image, changed, layout, strengthening_card_layout(changed)))
+
+    def test_bottom_requires_one_complete_card_at_first_position(self):
+        for image in (card(top=300), card(top=120) + card(top=307),
+                      card(top=120) + card(top=684), np.zeros_like(card())):
+            with self.subTest(layout=strengthening_card_layout(image)):
+                self.assertFalse(last_strengthening_card_is_first(image, strengthening_card_layout(image)))
+
+    def test_card_near_menu_uses_the_right_edge_above_the_menu(self):
+        image = card(102, top=579)
+        image[579:, 618:624] = image[579, 626]
+        image[608:, 1224:1240] = (90, 90, 90)
+        self.assertEqual(strengthening_card_layout(image), ((579, 141),))
 
 
 class StrengtheningDispatchTests(unittest.TestCase):
@@ -133,24 +174,43 @@ class StrengtheningDispatchTests(unittest.TestCase):
                            NS(hit=True, best_result=NS(detail=report)) if name == "强化-条目扫描" else None)
         return runner
 
-    def test_locked_list_at_bottom_finishes_after_scrolling_and_recheck(self):
+    def test_locked_list_at_bottom_finishes_after_recheck(self):
         runner = self.scan_runner(uncertain=False)
-        with patch("strengthening_action.same_list", return_value=True):
-            self.assertIsNone(runner.locate())
-        runner.action.assert_called_once_with("强化-列表向下滑动")
+        self.assertIsNone(runner.locate())
+        runner.action.assert_not_called()
+        runner.pause.assert_called_once_with(.6)
+
+    def test_first_scan_rewinds_even_when_a_single_card_is_already_visible(self):
+        runner = self.scan_runner(uncertain=False)
+        runner._first_scan = True
+        last = card(102, top=109)
+        first_page = card(top=121) + card(top=308)
+        changed_background = first_page.copy()
+        changed_background[480:583] = (80, 140, 200)
+        runner.frame.side_effect = [last, first_page, changed_background, first_page, last, last]
+        self.assertIsNone(runner.locate())
+        self.assertEqual([call.args[0] for call in runner.action.call_args_list],
+                         ["强化-列表复位", "强化-列表复位", "强化-列表向下滑动"])
 
     def test_unknown_list_at_bottom_stops_instead_of_claiming_completion(self):
         runner = self.scan_runner(uncertain=True)
-        with patch("strengthening_action.same_list", return_value=True), \
-             self.assertRaisesRegex(StoryStopped, "不能确定已全部完成"):
+        with self.assertRaisesRegex(StoryStopped, "不能确定已全部完成"):
             runner.locate()
 
     def test_list_search_stops_when_page_changes(self):
         runner = self.scan_runner(uncertain=False)
+        runner.frame.return_value = card(top=120) + card(top=307)
         runner._ensure_list.side_effect = [None, StoryStopped("已离开强化任务列表")]
         with self.assertRaisesRegex(StoryStopped, "已离开"):
             runner.locate()
         runner.action.assert_called_once_with("强化-列表向下滑动")
+
+    def test_stalled_multi_card_page_never_counts_as_bottom(self):
+        runner = self.scan_runner(uncertain=False)
+        runner.frame.return_value = card(top=120) + card(top=307)
+        with self.assertRaisesRegex(StoryStopped, "仍未能确认最后一张"):
+            runner.locate()
+        self.assertEqual(runner.action.call_count, 2)
 
     def test_returns_to_list_between_two_battles_and_stops_at_limit(self):
         first, second = object(), object()
