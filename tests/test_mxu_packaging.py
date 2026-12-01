@@ -1,8 +1,10 @@
-"""MXU must contain a self-contained offline editor, without local caches."""
+"""Verify the MXU package layout and its self-contained offline editor."""
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
+import runpy
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -237,6 +239,69 @@ class MxuPackagingTests(unittest.TestCase):
         packages = {line.split("==")[0].split(">=")[0].strip().lower()
                     for line in (ROOT / "requirements.txt").read_text("utf-8").splitlines()}
         self.assertTrue({"opencv-python-headless", "numpy", "psutil", "highspy"}.issubset(packages))
+
+
+class MxuPythonPackagingTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="mxu-runtime 中文 ")
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        self.source = root / "install/python"
+        self.output = root / "install-mxu"
+        self.site_packages = Path("Lib/site-packages")
+        self.record = self.site_packages / "maafw-5.16.1.dist-info/RECORD"
+        self.wheel_files = {"MaaFramework.dll": b"framework", "plugins/format.json": b"plugin"}
+        self.write(self.source / "python.exe", b"embedded python")
+        self.write(self.source / self.site_packages / "maa/library.py", b"bindings")
+        self.write(self.source / self.site_packages / "other/bin/content", b"independent")
+        self.write(self.source / self.record, (
+            "maa/bin/MaaFramework.dll,sha256=example,9\r\n"
+            "maa/bin/plugins/format.json,sha256=example,6\r\n"
+            "maa/library.py,sha256=example,8\r\n"
+        ).encode())
+        for name, content in self.wheel_files.items():
+            self.write(self.source / self.site_packages / "maa/bin" / name, content)
+            self.write(self.output / "maafw" / name, content)
+        for name, value in (("working_dir", root), ("install_path", self.output)):
+            patcher = patch.object(mxu, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        platform = patch.object(mxu.sys, "platform", "win32")
+        platform.start()
+        self.addCleanup(platform.stop)
+
+    @staticmethod
+    def write(path, content):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+    def test_bundles_one_native_runtime_and_preserves_python_bindings(self):
+        mxu.install_python()
+        target = self.output / "python"
+        self.assertFalse((target / self.site_packages / "maa/bin").exists())
+        self.assertTrue((self.source / self.site_packages / "maa/bin/MaaFramework.dll").is_file())
+        self.assertTrue((target / self.site_packages / "maa/library.py").is_file())
+        self.assertTrue((target / self.site_packages / "other/bin/content").is_file())
+        self.assertEqual((target / self.record).read_text("utf-8"), "maa/library.py,sha256=example,8\n")
+
+        startup = target / self.site_packages / "sitecustomize.py"
+        with patch.object(mxu.sys, "executable", str(target / "python.exe")), \
+                patch.dict(os.environ, {"MAAFW_BINARY_PATH": ""}):
+            runpy.run_path(str(startup))
+            self.assertEqual(os.environ["MAAFW_BINARY_PATH"], str(self.output / "maafw"))
+            os.environ["MAAFW_BINARY_PATH"] = "explicit-override"
+            runpy.run_path(str(startup))
+            self.assertEqual(os.environ["MAAFW_BINARY_PATH"], "explicit-override")
+
+    def test_rejects_divergent_or_missing_shared_files_before_copying_python(self):
+        file = self.output / "maafw/plugins/format.json"
+        file.write_bytes(b"other version")
+        with self.assertRaisesRegex(RuntimeError, "plugins/format.json"):
+            mxu.install_python()
+        file.unlink()
+        with self.assertRaisesRegex(RuntimeError, "plugins/format.json"):
+            mxu.install_python()
+        self.assertFalse((self.output / "python").exists())
 
 
 if __name__ == "__main__":

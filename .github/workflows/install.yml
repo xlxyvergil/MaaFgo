@@ -66,6 +66,7 @@ jobs:
     env:
       repo_name: ${{ needs.meta.outputs.repo_name }}
       tag: ${{ needs.meta.outputs.tag }}
+      MAAFW_VERSION: "5.16.1"
     permissions:
       contents: write
     strategy:
@@ -91,7 +92,7 @@ jobs:
         with:
           repository: MaaXYZ/MaaFramework
           fileName: "MAA-${{ matrix.platform }}-${{ matrix.arch }}*"
-          latest: true
+          tag: v${{ env.MAAFW_VERSION }}
           out-file-path: "deps"
           extract: true
 
@@ -135,7 +136,7 @@ jobs:
         run: |
           ./install/python/python.exe install/python/get-pip.py
           ./install/python/python.exe -m pip install --upgrade pip
-          ./install/python/python.exe -m pip install -r requirements.txt
+          ./install/python/python.exe -m pip install -r requirements.txt "maafw==$MAAFW_VERSION"
 
       - name: Setup Node for battle editor
         uses: actions/setup-node@v4
@@ -154,7 +155,21 @@ jobs:
         shell: bash
         run: |
           ./install/python/python.exe tools/install-MXU.py ${{ env.tag }}
-          cp -rpvn install/python/. install-mxu/python/
+
+      - name: Verify shared MaaFramework runtime
+        shell: bash
+        run: |
+          env -u MAAFW_BINARY_PATH ./install-mxu/python/python.exe -B -c '
+          import os
+          import sys
+          from pathlib import Path
+          from maa.library import Library
+
+          shared_dir = Path(sys.executable).resolve().parents[1] / "maafw"
+          assert Library.framework_libpath.resolve().parent == shared_dir, Library.framework_libpath
+          actual_version = Library.version()
+          assert actual_version == "v" + os.environ["MAAFW_VERSION"], actual_version
+          '
 
       - name: Copy MXU executable
         shell: bash
