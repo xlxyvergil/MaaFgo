@@ -20,7 +20,7 @@ def _runs(indices, gap=5):
     return np.split(indices, np.where(np.diff(indices) > gap)[0] + 1)
 
 
-def row_candidates(image, params=None):
+def row_candidates(image, params=None, *, min_visible_height=45):
     """返回棕色卡片顶部；保留暗色候选供扫描报告，绝不凭饱和度直接选本。"""
     params = params or {}
     height, width = image.shape[:2]
@@ -53,7 +53,7 @@ def row_candidates(image, params=None):
             continue
         top = y + int(run[0])
         row_height = min(round(144 * scale_y), bottom - top)
-        if row_height < 45 * scale_y:
+        if row_height < min_visible_height * scale_y:
             continue
         header = hsv[top:min(top + round(44 * scale_y), bottom),
                      round(800 * scale_x):round(1080 * scale_x)]

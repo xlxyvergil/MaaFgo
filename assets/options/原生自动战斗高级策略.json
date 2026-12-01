@@ -83,7 +83,7 @@
     "原生自动战斗补牌预设": {
       "type": "select",
       "label": "连携策略",
-      "description": "仅补充方案未指定或未抽到的普通卡。与“补牌优先级”配合决定先匹配主输出还是先比较连携。“优先绿卡与打星”尽量多补可用绿卡，没有可用绿卡时按平衡策略评分。",
+      "description": "仅补充方案未指定或未抽到的普通卡。与“补牌优先级”配合决定先匹配主输出还是先比较连携。“优先绿卡与打星”尽量多补可用绿卡，没有可用绿卡时按平衡策略评分。“优先同色”在方案回合优先补与首个已确认颜色的宝具同色的普通卡，方案外回合按红、蓝、绿的顺序优先组成同色链。",
       "default": "平衡",
       "cases": [
         {
@@ -219,6 +219,21 @@
                 "native_battle_card_policy": {
                   "native_strategy": {
                     "prefer_quick_cards": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "同色",
+          "label": "优先同色",
+          "pipeline_override": {
+            "原生自动战斗-高级策略配置": {
+              "attach": {
+                "native_battle_card_policy": {
+                  "native_strategy": {
+                    "prefer_same_color": true
                   }
                 }
               }

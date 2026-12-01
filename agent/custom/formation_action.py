@@ -174,6 +174,12 @@ EQUIP_TEAM_MATCH_ROIS = tuple(
 # 真机编队验证的最低有效命中约为 0.649；取 0.62 以降低误匹配，同时保留
 # 资源加载、抗锯齿和不同灵基图带来的合理余量。
 FACE_THRESHOLD = 0.62
+# “能力弱化”覆盖窄头像右侧。复核使用左侧头像，且只在原模板能完整落入槽位的
+# 位置搜索，避免裁片在职阶图标、助战标记等其他区域命中。
+NARROW_FIGURE_SHAPE = (184, 185)
+STATUS_OVERLAY_PORTRAIT_CROP = (0.08, 0.05, 0.56, 0.80)
+STATUS_OVERLAY_IDENTITY_THRESHOLD = 0.80
+STATUS_OVERLAY_IDENTITY_MARGIN = 0.15
 # 编队礼装资源与编队头像区域一一对应，直接用原始模板复核。真机装入
 # “来自NFF的爱”后仓库列表稳定命中 0.9430，编队页连续复核为 0.8297；
 # team 阈值使用 0.82，仓库列表仍保持 0.90，避免扩大选卡误匹配范围。
@@ -965,7 +971,7 @@ class AutoFormationFromChaldea(CustomAction):
         if self.formation_confirm_marker is None:
             raise RuntimeError("resource_missing: 决定.png")
 
-    def _match_template(self, image, template, roi=None, display_size=None):
+    def _match_template(self, image, template, roi=None, display_size=None, *, crop=None):
         if image is None or template is None:
             return None
         if display_size is None:
@@ -997,11 +1003,18 @@ class AutoFormationFromChaldea(CustomAction):
             region = image[offset_y:offset_y + roi_height, offset_x:offset_x + roi_width]
         if region.shape[0] < scaled.shape[0] or region.shape[1] < scaled.shape[1]:
             return None
+        if crop is not None:
+            left, top, right, bottom = crop
+            x1, x2 = round(left * width), round(right * width)
+            y1, y2 = round(top * height), round(bottom * height)
+            region = region[y1:region.shape[0] - height + y2,
+                            x1:region.shape[1] - width + x2]
+            scaled = scaled[y1:y2, x1:x2]
         _min_value, score, _min_loc, max_loc = cv2.minMaxLoc(
             cv2.matchTemplate(region, scaled, cv2.TM_CCOEFF_NORMED)
         )
-        center = (offset_x + max_loc[0] + scaled.shape[1] // 2,
-                  offset_y + max_loc[1] + scaled.shape[0] // 2)
+        center = (offset_x + max_loc[0] + width // 2,
+                  offset_y + max_loc[1] + height // 2)
         return float(score), center
 
     def _match_servant(self, image, templates, roi):
@@ -1085,7 +1098,7 @@ class AutoFormationFromChaldea(CustomAction):
                                  "hidden_servant": True})
                 continue
             if support is not None and support[0] >= SUPPORT_THRESHOLD:
-                identity = self._match_template_groups(
+                identity = self._match_formation_identity(
                     image, self.identity_templates, roi
                 )
                 detected.append({
@@ -1100,7 +1113,7 @@ class AutoFormationFromChaldea(CustomAction):
                     "template": identity[2] if identity is not None else None,
                 })
                 continue
-            best = self._match_template_groups(image, self.local_templates, roi)
+            best = self._match_formation_identity(image, self.local_templates, roi)
             if best is not None and best[0] >= FACE_THRESHOLD:
                 detected.append({"kind": "LOCAL", "svt_id": best[1], "score": best[0], "template": best[2]})
             else:
@@ -1153,6 +1166,31 @@ class AutoFormationFromChaldea(CustomAction):
             match = self._match_servant(image, templates, roi)
             if match is not None and (best is None or match[0] > best[0]):
                 best = (match[0], svt_id, match[2])
+        return best
+
+    def _rank_status_overlay_portraits(self, image, groups, roi):
+        ranked = []
+        for svt_id, templates in groups.items():
+            scores = []
+            for name, template in templates:
+                if template.shape[:2] != NARROW_FIGURE_SHAPE:
+                    continue
+                match = self._match_template(image, template, roi, crop=STATUS_OVERLAY_PORTRAIT_CROP)
+                if match is not None and np.isfinite(match[0]):
+                    scores.append((match[0], svt_id, name))
+            if scores:
+                ranked.append(max(scores))
+        return sorted(ranked, key=lambda item: (-item[0], item[1]))
+
+    def _match_formation_identity(self, image, groups, roi):
+        best = self._match_template_groups(image, groups, roi)
+        if best is not None and best[0] >= FACE_THRESHOLD:
+            return best
+        ranked = self._rank_status_overlay_portraits(image, groups, roi)
+        if ranked and ranked[0][0] >= STATUS_OVERLAY_IDENTITY_THRESHOLD:
+            runner_up = ranked[1][0] if len(ranked) > 1 else 0.0
+            if ranked[0][0] - runner_up >= STATUS_OVERLAY_IDENTITY_MARGIN:
+                return ranked[0]
         return best
 
     def _is_empty_slot(self, image, roi):
@@ -3075,10 +3113,15 @@ class FormationIdentityReader(AutoFormationFromChaldea):
                 if self._accepted(upper):
                     ranked = upper
                     scope = "multi_support_crop" if multiple_supports else "solo_support_crop"
+            if c.verified and not self._accepted(ranked):
+                # 遮挡也可能影响粗筛候选，因此这里用无遮挡区域复核全库。
+                visible = self._rank_status_overlay_portraits(image, self.templates, roi)
+                if self._accepted(visible):
+                    ranked, scope = visible, "status_overlay_crop"
             self.last_match_stats["slots"].append({
                 "slot": index + 1, "scope": scope,
                 "candidates": (len(pool.ids) if pool is not None and not pool.fallback
-                               and scope not in {"multi_support_crop", "solo_support_crop"}
+                               and scope not in {"multi_support_crop", "solo_support_crop", "status_overlay_crop"}
                                else len(self.templates)),
                 "ms": (time.perf_counter() - slot_started) * 1000,
             })

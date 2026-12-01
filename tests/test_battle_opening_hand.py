@@ -99,6 +99,19 @@ class OpeningPreviewRecognitionTests(unittest.TestCase):
 
 
 class OpeningHandRuntimeTests(unittest.TestCase):
+    def test_same_color_preset_does_not_replace_opening_wait_np_recovery(self):
+        runtime, _ = runtime_for([])
+        card_policy = runtime.battle_policy.card
+        runtime.battle_policy = replace(runtime.battle_policy, card=replace(
+            card_policy, native_strategy=replace(card_policy.native_strategy, prefer_same_color=True),
+        ))
+        hand = command(ready=False)
+        colors = (Color.BUSTER, Color.BUSTER, Color.BUSTER, Color.ARTS, Color.ARTS)
+        hand = replace(hand, cards=tuple(replace(card, color=color) for card, color in zip(hand.cards, colors)))
+        action = runtime._opening_wait_action(hand, "605300", 2)
+        self.assertTrue(all(pick.kind is Kind.SELECT_CARD for pick in action.picks))
+        self.assertTrue({4, 5}.issubset({pick.slot for pick in action.picks}))
+
     def test_preview_match_runs_skills_then_uses_fresh_card_positions(self):
         battle_main = main()
         first, target, last = battle_main.servants

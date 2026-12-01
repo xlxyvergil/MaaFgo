@@ -10,7 +10,7 @@ V2：支持 BattlePlan（固定回合计划）。有计划时：
 无计划时退回 V1b 行为。
 
 显式启用 native_strategy 时，只枚举尚未指定的普通卡空位，对完整三张
-组合评分。既定宝具/普通卡的位置不变，宝具颜色只接受显式配置。
+组合评分，既定宝具/普通卡的位置保持固定。
 
 RuleDecider 在确定出卡后比较同一从者同色面卡的暴击率。
 """
@@ -32,6 +32,7 @@ _GOAL_COLOR = {
     Goal.BUILD_NP: CardColor.ARTS,
     Goal.BUILD_STARS: CardColor.QUICK,
 }
+_SAME_COLOR_CHAIN_PRIORITY = {CardColor.BUSTER: 3, CardColor.ARTS: 2, CardColor.QUICK: 1}
 
 
 def _uses_native_card_fill(policy: CardPolicy) -> bool:
@@ -63,11 +64,12 @@ class RuleDecider:
                 f"brave={native.brave_chain_weight if native.prefer_brave_chain else 0} "
                 f"mighty={native.mighty_chain_weight if self.card_policy.prefer_mighty_chain else 0} "
                 f"same_color={native.same_color_chain_weight} "
+                f"prefer_same_color={native.prefer_same_color} "
                 f"fill_priority={native.fill_priority} "
                 f"preferred_ids={native.preferred_servant_ids} preferred_slots={native.preferred_slots}; "
                 f"configured_np_colors={native.np_colors_by_servant_id}/{native.np_colors_by_slot}; "
                 f"np_color_preservation={native.np_color_preservation_weight if native.avoid_np_color_before_np else 0}; "
-                "组合评分使用已识别的卡色、归属及显式配置的宝具颜色"
+                "组合评分使用已识别的卡色、归属及宝具颜色配置"
             )
 
     @property
@@ -172,7 +174,7 @@ class RuleDecider:
         need = 3 - len(np_picks)
         face_picks: List[CardPick] = []
         if _uses_native_card_fill(card_policy):
-            picks = _complete_native_cards(list(np_picks), state, card_policy)
+            picks = _complete_native_cards(list(np_picks), state, card_policy, planned_turn=tp is not None)
         elif need > 0 and state.cards:
             slots = _best_face_order(
                 state.cards,
@@ -243,7 +245,7 @@ def _resolve_planned_cards(tp: TurnPlan, state: BattleState, policy: CardPolicy)
         picks.append(pick)
 
     if _uses_native_card_fill(policy):
-        return _complete_native_cards(picks, state, policy)
+        return _complete_native_cards(picks, state, policy, planned_turn=True)
 
     remaining = tuple(card for card in state.cards if card.ui_slot not in used_faces)
     need = min(3 - len(used_faces) - len(used_np), len(remaining))
@@ -257,11 +259,11 @@ def _resolve_planned_cards(tp: TurnPlan, state: BattleState, policy: CardPolicy)
 
 def _complete_native_cards(
     fixed: list[CardPick | None], state: BattleState, policy: CardPolicy,
+    *, planned_turn: bool,
 ) -> Tuple[CardPick, ...]:
     """保留明确出卡及其位置，只枚举剩余普通卡，最多 5P3=60 种。
 
-    NP 是否释放仍由原来的固定计划/np_first 决定。颜色来自策略中显式
-    提供的已核对资料；缺失时 NP 只参与归属明确的 Brave Chain。
+    NP 是否释放由固定计划/np_first 决定。
     """
     template = fixed[:3] + [None] * max(0, 3 - len(fixed))
     reserved = {pick.slot for pick in template if pick and pick.kind is PrimitiveKind.SELECT_CARD}
@@ -283,22 +285,10 @@ def _complete_native_cards(
         else:
             mfaalog.warning("当前前排没有已确认的攻击宝具从者，无法自动指定主输出。本次按连携策略补牌；可在「主输出偏好」指定前排位置或从者。")
     automatic_faces = frozenset(card.ui_slot for card in remaining)
-    quick_slots = set()
-    if need and native.enabled and native.prefer_quick_cards:
-        quick_slots = {card.ui_slot for card in remaining
-                       if card.can_attack and card.color is CardColor.QUICK}
-    stars_policy = replace(policy, goal=Goal.BUILD_STARS) if quick_slots else policy
-    # Put the Quick count inside the chain preference, after any servant-first score.
-    chain_index = 3 if native.fill_priority == "servant" else 2
 
     def score(picks):
-        quick_count = sum(pick.kind is PrimitiveKind.SELECT_CARD and pick.slot in quick_slots for pick in picks)
-        base = _native_card_score(picks, state, stars_policy if quick_count else policy,
-                                  automatic_face_slots=automatic_faces,
-                                  preferred_owners=preferred)
-        if not quick_slots:
-            return base
-        return (*base[:chain_index], quick_count, *base[chain_index:])
+        return _native_card_score(picks, state, policy, automatic_face_slots=automatic_faces,
+                                  preferred_owners=preferred, planned_turn=planned_turn)
 
     best = max((complete(faces) for faces in permutations(remaining, need)), key=score)
     mfaalog.info(f"[NativeCardStrategy] 优先级={native.fill_priority} 固定位置={template} 补齐={best} "
@@ -319,7 +309,8 @@ def _native_card_score(
     picks: Tuple[CardPick, ...], state: BattleState, policy: CardPolicy,
     *, automatic_face_slots: frozenset[int] | None = None,
     preferred_owners: tuple[tuple[str, ...], tuple[int, ...]] | None = None,
-) -> tuple[int, int, float, float]:
+    planned_turn: bool = False,
+) -> tuple[float, ...]:
     """Safety first, then lexicographic servant/chain objectives in selected order."""
     native = policy.native_strategy
     preferred_ids, preferred_slots = preferred_owners or _native_preferred_owners(state, policy)
@@ -359,17 +350,35 @@ def _native_card_score(
             known_colors += int(card.color is not CardColor.UNKNOWN)
         else:
             card = nps[pick.slot]
-            # Explicit ID metadata follows the recognized servant after swaps.
-            # The slot map is only a user-provided fallback, never a guessed NP color.
-            colors.append(np_id_colors.get(card.owner_servant_id,
-                                           np_slot_colors.get(card.servant_slot)))
+            # The same-colour preset uses the live card even after a colour change.
+            # Explicit ID/slot mappings remain the fallback and the legacy source.
+            observed = card.color if native.prefer_same_color and card.color is not CardColor.UNKNOWN else None
+            colors.append(observed or np_id_colors.get(card.owner_servant_id, np_slot_colors.get(card.servant_slot)))
             owners.append(card.servant_slot)
             identities.append(card.owner_servant_id)
 
     n = len(picks)
-    score = sum(weights.get(color, 0) * (n - pos) for pos, color in enumerate(colors))
-    goal_color = _GOAL_COLOR.get(policy.goal)
     color_set = set(colors)
+    chain_priorities: tuple[int, ...] = ()
+    goal = policy.goal
+    if native.prefer_quick_cards:
+        quick_count = sum(card.can_attack and card.color is CardColor.QUICK for card in automatic)
+        chain_priorities = (quick_count,)
+        if quick_count:
+            goal = Goal.BUILD_STARS
+    if native.prefer_same_color:
+        same_color_priority = 0
+        if planned_turn:
+            np_color = next((color for pick, color in zip(picks, colors)
+                             if pick.kind is PrimitiveKind.SELECT_NP and color is not None), None)
+            same_color_priority = sum(card.can_attack and card.color is np_color for card in automatic)
+        elif n == 3 and len(color_set) == 1 and all(
+                faces[pick.slot].can_attack for pick in picks if pick.kind is PrimitiveKind.SELECT_CARD):
+            same_color_priority = _SAME_COLOR_CHAIN_PRIORITY.get(colors[0], 0)
+        chain_priorities = (same_color_priority, *chain_priorities)
+
+    score = sum(weights.get(color, 0) * (n - pos) for pos, color in enumerate(colors))
+    goal_color = _GOAL_COLOR.get(goal)
     if n == 3 and None not in color_set:
         if len(color_set) == 1:
             score += native.same_color_chain_weight
@@ -405,8 +414,9 @@ def _native_card_score(
                         and owners[face_index] == owners[np_index]
                         and identities[face_index] == identities[np_index]):
                     score -= native.np_color_preservation_weight
-    return ((attackable, known_colors, owner_score, score) if native.fill_priority == "servant"
-            else (attackable, known_colors, score, owner_score))
+    chain_scores = (*chain_priorities, score)
+    return ((attackable, known_colors, owner_score, *chain_scores) if native.fill_priority == "servant"
+            else (attackable, known_colors, *chain_scores, owner_score))
 
 
 def _pick_target(state: BattleState):

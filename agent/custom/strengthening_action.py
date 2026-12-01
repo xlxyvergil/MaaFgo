@@ -8,8 +8,11 @@ from maa.custom_action import CustomAction
 import mfaalog
 from battle.runtime.bond_stop_state import bond_stops
 from bond_stop_action import BondStopReached
-from interlude_action import recognition_detail, same_list
+from interlude_action import recognition_detail
 from main_story_action import StoryRunner, StoryStopped
+from strengthening_recognition import (
+    last_strengthening_card_is_first, same_strengthening_cards, strengthening_card_layout,
+)
 
 
 class StrengtheningRunner(StoryRunner):
@@ -72,46 +75,63 @@ class StrengtheningRunner(StoryRunner):
     def locate(self):
         image = self.frame()
         self._ensure_list(image)
+        layout = strengthening_card_layout(image)
         # 首次启动回顶；每场后从游戏返回位置继续，避免反复滚过已完成条目。
         if self._first_scan:
             for _ in range(400):
-                previous = image
+                previous, previous_layout = image, layout
                 self.action("强化-列表复位")
                 image = self.frame()
                 self._ensure_list(image)
-                if same_list(previous, image):
+                layout = strengthening_card_layout(image)
+                if not previous_layout and not layout:
+                    raise StoryStopped("未能识别强化任务卡片的位置，无法确认列表顶部。请确认卡片已加载，手动拉到顶部后重试。")
+                if same_strengthening_cards(previous, image, previous_layout, layout):
                     self.pause(.6)
                     stable = self.frame()
                     self._ensure_list(stable)
-                    if same_list(image, stable):
-                        image = stable
+                    stable_layout = strengthening_card_layout(stable)
+                    if same_strengthening_cards(image, stable, layout, stable_layout):
+                        image, layout = stable, stable_layout
                         break
             else:
                 raise StoryStopped("强化任务列表复位超过上限，无法确认列表顶部。请手动拉到顶部后重试。")
             self._first_scan = False
         uncertain = False
+        stalled_swipes = 0
         for _ in range(400):
             result = self.reco("强化-可挑战条目", image)
             if result:
                 return result
-            uncertain |= self._uncertain(image)
-            previous = image
-            self.action("强化-列表向下滑动")
-            image = self.frame()
-            self._ensure_list(image)
-            if same_list(previous, image):
+            if last_strengthening_card_is_first(image, layout):
                 self.pause(.6)
                 stable = self.frame()
                 self._ensure_list(stable)
-                if same_list(image, stable):
+                stable_layout = strengthening_card_layout(stable)
+                if (last_strengthening_card_is_first(stable, stable_layout)
+                        and same_strengthening_cards(image, stable, layout, stable_layout)):
                     result = self.reco("强化-可挑战条目", stable)
                     if result:
                         return result
                     if uncertain or self._uncertain(stable):
                         raise StoryStopped("列表中有无法确认是否可挑战的强化关卡，不能确定已全部完成。请检查当前条目及开启条件后重试。")
                     return None
+                image, layout = stable, stable_layout
+                continue
+
+            uncertain |= self._uncertain(image)
+            previous, previous_layout = image, layout
+            self.action("强化-列表向下滑动")
             image = self.frame()
             self._ensure_list(image)
+            layout = strengthening_card_layout(image)
+            if (not previous_layout and not layout
+                    or same_strengthening_cards(previous, image, previous_layout, layout)):
+                stalled_swipes += 1
+                if stalled_swipes >= 2:
+                    raise StoryStopped("连续滑动后仍未能确认最后一张强化任务卡片，无法判断列表是否已扫完。请检查列表能否滚动，回到顶部后重试。")
+            else:
+                stalled_swipes = 0
         raise StoryStopped("强化任务列表查找超过上限，尚未扫描完。请将列表拉到顶部后重试。")
 
     def enter(self, result):

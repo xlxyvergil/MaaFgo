@@ -1,5 +1,6 @@
 from pathlib import Path
 
+import csv
 import shutil
 import sys
 import json
@@ -197,6 +198,49 @@ def install_deps():
     )
 
 
+def install_python():
+    if sys.platform != "win32":
+        return
+
+    source = working_dir / "install" / "python"
+    target = install_path / "python"
+    site_packages = Path("Lib/site-packages")
+    wheel_bin = source / site_packages / "maa" / "bin"
+    records = list((source / site_packages).glob("maafw-*.dist-info/RECORD"))
+    if (not (source / "python.exe").is_file() or not (wheel_bin / "MaaFramework.dll").is_file()
+            or len(records) != 1):
+        raise RuntimeError("未找到内嵌 Python 或 maafw 运行库。请先安装 Windows 打包依赖，再重新构建。")
+    if (target / site_packages / "maa" / "bin").exists():
+        raise RuntimeError("打包输出中仍有旧版 Python MaaFramework 运行库。请使用空的输出目录重新构建。")
+
+    def digest(path):
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").digest()
+
+    shared_bin = install_path / "maafw"
+    for wheel_file in sorted(wheel_bin.rglob("*")):
+        if not wheel_file.is_file():
+            continue
+        relative = wheel_file.relative_to(wheel_bin)
+        shared_file = shared_bin / relative
+        if not shared_file.is_file() or digest(wheel_file) != digest(shared_file):
+            raise RuntimeError(
+                f"两份 MaaFramework 的 {relative.as_posix()} 缺失或内容不一致，无法合并。"
+                "请使用同一版本的 Windows 原生发行包和 Python wheel，再重新构建。"
+            )
+
+    def ignore_wheel_bin(directory, _names):
+        return {"bin"} if Path(directory) == wheel_bin.parent else ()
+
+    with records[0].open(encoding="utf-8", newline="") as stream:
+        remaining = [row for row in csv.reader(stream) if row and not row[0].startswith("maa/bin/")]
+
+    shutil.copytree(source, target, ignore=ignore_wheel_bin, dirs_exist_ok=True)
+    with (target / records[0].relative_to(source)).open("w", encoding="utf-8", newline="") as stream:
+        csv.writer(stream, lineterminator="\n").writerows(remaining)
+    shutil.copy2(Path(__file__).with_name("mxu_sitecustomize.py"), target / site_packages / "sitecustomize.py")
+
+
 def install_resource():
     validate_editor_bundle(working_dir)
     # 配置 OCR 模型
@@ -315,6 +359,7 @@ def install_bbcdll():
 
 if __name__ == "__main__":
     install_deps()
+    install_python()
     install_resource()
     install_chores()
     install_agent()

@@ -104,8 +104,10 @@ class ComposedPerceptionTests(unittest.TestCase):
             self.assertNotIn(call.args[0], [config.NP_VISUAL_NODE.format(servant_slot=s) for s in (1, 2, 3)])
 
     def test_real_composed_np_keeps_restriction_overlay(self):
-        state, _ = harness(nps=[detection(1, present=False), detection(2), detection(3)], blocked=(2,))
+        state, _ = harness(nps=[detection(1, present=False), detection(2),
+                                detection(3, color=CardColor.BUSTER)], blocked=(2,))
         self.assertEqual([c.servant_slot for c in state.np_cards], [2, 3])
+        self.assertEqual([c.color for c in state.np_cards], [CardColor.ARTS, CardColor.BUSTER])
         self.assertFalse(state.np_cards[0].available)
         self.assertEqual(state.np_cards[0].blocked_reason, 'sealed_or_cannot_act')
         self.assertTrue(state.np_cards[1].available)

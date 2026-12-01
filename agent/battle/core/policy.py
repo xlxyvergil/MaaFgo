@@ -29,7 +29,7 @@ class NativeCardStrategy:
     """可选的完整三张卡组合评分；默认关闭，不影响现有选卡。
 
     权重是相对偏好，不是伤害/NP收益的模拟值。只使用已识别的卡色、
-    归属与行动状态，以及显式配置的宝具颜色；没有信息时不能推断。
+    归属与行动状态，以及已识别或显式配置的宝具颜色。
     从者 ID 优先级随实际归属移动；preferred_slots 指当前前排位置 1..3。
     两个优先列表均按先后递减，同一张卡取两者较高值，不重复加分。
     """
@@ -58,6 +58,8 @@ class NativeCardStrategy:
     fill_priority: str = "chain"
     # Within the chain dimension, maximize usable Quick face cards before scoring.
     prefer_quick_cards: bool = False
+    # Match a planned NP colour, or prioritize a complete same-colour chain on extra turns.
+    prefer_same_color: bool = False
 
 
 @dataclass(frozen=True)

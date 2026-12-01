@@ -11,7 +11,8 @@ sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 from battle.core.advanced_strategy import advanced_strategy_to_param
 from battle.core.decider import RuleDecider, _best_face_order, _native_card_score
 from battle.core.enums import CardColor as Color, PrimitiveKind as Kind, Scene
-from battle.core.models import BattleState, CardPick, CommandCard, Confidence, NpCard, ServantState, SkillState
+from battle.core.models import (BattlePlan, BattleState, CardPick, CommandCard, Confidence,
+                                NpCard, ServantState, SkillState, TurnPlan)
 from battle.core.plan_parser import _parse_battle_policy
 from battle.core.policy import CardPolicy, NativeCardStrategy
 from battle.data.chaldea_converter import convert_chaldea_actions_to_battle_plan
@@ -438,6 +439,75 @@ class NativeStrategyDecisionTests(unittest.TestCase):
                 snapshot = state(hand, np)
                 self.assertEqual(RuleDecider(stars, plan).decide(snapshot).picks,
                                  RuleDecider(balanced, plan).decide(snapshot).picks)
+
+    def test_same_color_planned_fill_uses_observed_np_color_before_configured_fallback(self):
+        config = _parse_battle_policy(advanced_strategy_to_param({
+            "preset": "same_color",
+            "nativeStrategyOverrides": {"np_colors_by_slot": {"1": "A"},
+                                        "mighty_chain_weight": 100},
+        }))
+        plan = planned([{"svt": 1, "card": 0, "cardType": 1}, NP1, AUTO])
+        cards = [face(1, Color.ARTS, 2), face(2, Color.ARTS, 3), face(3, Color.BUSTER, 3),
+                 face(4, Color.QUICK, 3), face(5, Color.BUSTER, 2, blocked=True)]
+        for observed, fill in ((Color.BUSTER, 3), (Color.QUICK, 4), (None, 2)):
+            with self.subTest(observed=observed):
+                snapshot = state(cards, (NpCard(1, Confidence(1), color=observed),))
+                picks = RuleDecider(config, plan).decide(snapshot).picks
+                self.assertEqual(pairs(picks), [(Kind.SELECT_CARD, 1), (Kind.SELECT_NP, 1),
+                                                (Kind.SELECT_CARD, fill)])
+
+    def test_same_color_legacy_np_order_uses_first_selected_np_with_known_color(self):
+        config = policy(prefer_same_color=True)
+        plan = BattlePlan((TurnPlan(np_order=(2, 1)),))
+        cards = [face(1, Color.BUSTER, 3), face(2, Color.ARTS, 2), face(3, Color.QUICK, 3)]
+        for first_color, fill in ((Color.QUICK, 3), (None, 1)):
+            with self.subTest(first_color=first_color):
+                nps = (NpCard(1, Confidence(1), color=Color.BUSTER),
+                       NpCard(2, Confidence(1), color=first_color))
+                picks = RuleDecider(config, plan).decide(state(cards, nps)).picks
+                self.assertEqual(pairs(picks), [(Kind.SELECT_NP, 2), (Kind.SELECT_NP, 1),
+                                                (Kind.SELECT_CARD, fill)])
+
+    def test_same_color_extra_turn_forms_three_card_chain_for_each_color(self):
+        colors = (Color.BUSTER, Color.ARTS, Color.QUICK)
+        plan = planned([])
+        config = policy(prefer_same_color=True, mighty_chain_weight=100)
+        for color in colors:
+            cards = [face(slot, color, slot) for slot in range(1, 4)]
+            other_colors = (other for other in colors if other is not color)
+            cards += [face(slot, other, 1) for slot, other in enumerate(other_colors, 4)]
+            for decider, turn in ((RuleDecider(config), 0), (RuleDecider(config, plan), 1)):
+                with self.subTest(color=color, turn=turn):
+                    picks = decider.decide(state(cards), turn_index=turn).picks
+                    self.assertEqual(set(pairs(picks)), {(Kind.SELECT_CARD, slot) for slot in (1, 2, 3)})
+
+    def test_same_color_extra_turn_can_count_an_np_without_changing_np_order(self):
+        config = policy(prefer_same_color=True, mighty_chain_weight=100)
+        cards = [face(1, Color.ARTS, 3), face(2, Color.ARTS, 3), face(3, Color.BUSTER, 2),
+                 face(4, Color.QUICK, 2), face(5, Color.BUSTER, 1)]
+        blue_np = NpCard(2, Confidence(1), color=Color.ARTS)
+        picks = RuleDecider(config).decide(state(cards, (blue_np,))).picks
+        self.assertEqual(pairs(picks[:1]), [(Kind.SELECT_NP, 2)])
+        self.assertEqual({pick.slot for pick in picks[1:]}, {1, 2})
+        for other in (Color.ARTS, Color.BUSTER, None):
+            with self.subTest(other_np_color=other):
+                picks = RuleDecider(config).decide(state(cards, (
+                    blue_np, NpCard(1, Confidence(1), color=other),
+                ))).picks
+                self.assertEqual(pairs(picks[:2]), [(Kind.SELECT_NP, 2), (Kind.SELECT_NP, 1)])
+                if other is Color.ARTS:
+                    self.assertIn(picks[2].slot, {1, 2})
+
+    def test_same_color_falls_back_when_chain_is_unavailable_and_respects_servant_first(self):
+        cards = [face(1, Color.QUICK, 1), face(2, Color.QUICK, 2), face(3, Color.QUICK, 3),
+                 face(4, Color.BUSTER, 1), face(5, Color.ARTS, 1)]
+        broken_chain = [*cards[:2], replace(cards[2], can_attack=False), *cards[3:]]
+        snapshot = state(broken_chain)
+        self.assertEqual(RuleDecider(policy(prefer_same_color=True)).decide(snapshot).picks,
+                         RuleDecider(policy()).decide(snapshot).picks)
+        servant_first = policy(prefer_same_color=True, fill_priority="servant", preferred_slots=(1,))
+        picks = RuleDecider(servant_first).decide(state(cards)).picks
+        self.assertEqual({pick.slot for pick in picks}, {1, 4, 5})
 
     def test_fully_specified_mixed_plan_is_unchanged_by_extreme_preferences(self):
         cards = [face(1, Color.ARTS, 2), face(2, Color.QUICK, 3), face(3), face(4), face(5)]

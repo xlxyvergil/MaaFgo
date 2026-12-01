@@ -31,6 +31,9 @@ CHOICE = "跳过剧情-强制选项"
 CONTINUE = "跳过剧情-灰色继续"
 REPEAT = "原生自动战斗_多次入口"
 MAIN = "进本-战斗主界面已出现"
+START_IN_COMBAT = "原生自动战斗_首场已在战斗"
+SINGLE_BATTLE = "原生自动战斗调度"
+FIRST_BATTLE = "原生自动战斗_多次_第一场"
 RECONNECT = "进本-断网重连"
 NEXT_BATTLE = "原生自动战斗_多次_下一场"
 LAST_BATTLE = "原生自动战斗_多次_最后一场"
@@ -115,15 +118,15 @@ class EntryRoutingTests(unittest.TestCase):
             self.assertEqual(controller.inputs, 0)
         return state["seen"]
 
-    def outer_graph(self):
+    def outer_graph(self, mode="native"):
         names = ("通用战斗调度", "执行回主界面", "执行队伍选择", "执行章节导航",
-                 REPEAT, "战斗完成信息", "bbc弹窗信息输出")
+                 "执行bbc战斗", "执行战斗结束", REPEAT, "战斗完成信息", "bbc弹窗信息输出")
         nodes = {name: copy.deepcopy(self.source[name]) for name in names}
         option = json.loads((ROOT / "assets/options/战斗方式.json").read_text("utf-8"))
-        case = next(case for case in option["option"]["battle_mode"]["cases"] if case["name"] == "native")
+        case = next(case for case in option["option"]["battle_mode"]["cases"] if case["name"] == mode)
         nodes["通用战斗调度"].update(case["pipeline_override"]["通用战斗调度"])
         # 内部导航与战斗由成功记录动作替代；保留顶层生产 JumpBack 和次数限制。
-        for name in ("执行回主界面", "执行队伍选择", "执行章节导航"):
+        for name in ("执行回主界面", "执行队伍选择", "执行章节导航", "执行bbc战斗", "执行战斗结束"):
             nodes[name]["next"] = []
         return nodes
 
@@ -165,6 +168,27 @@ class EntryRoutingTests(unittest.TestCase):
         return self.run_graph(self.continuous_graph(support), entry, screens,
                               preserve_recognition=(POPUP,),
                               make_override=_continuous_entry_override, **kwargs)
+
+    def test_first_battle_takes_over_a_visible_battle_and_uses_its_own_settlement(self):
+        for entry, settlement in ((SINGLE_BATTLE, "执行战斗结束_不回主界面"),
+                                  (FIRST_BATTLE, "执行战斗结束_连续出击继续")):
+            with self.subTest(entry=entry):
+                nodes = self.continuous_graph("进本-选择助战")
+                for name in (entry, START_IN_COMBAT, "点击关卡"):
+                    nodes[name] = copy.deepcopy(self.source[name])
+                nodes[START_IN_COMBAT]["enabled"] = True
+                seen = self.run_graph(nodes, entry, [{START_IN_COMBAT, "进本-点击上一次关卡"}])
+                self.assertEqual(seen, [entry, START_IN_COMBAT, "执行原生自动战斗", settlement])
+
+    def test_first_battle_on_support_page_still_uses_the_configured_support(self):
+        support = "Chaldea助战action"
+        nodes = self.continuous_graph(support)
+        for name in (FIRST_BATTLE, START_IN_COMBAT, "点击关卡"):
+            nodes[name] = copy.deepcopy(self.source[name])
+        nodes[START_IN_COMBAT]["enabled"] = True
+        seen = self.run_graph(nodes, FIRST_BATTLE, [{support}, {MAIN}])
+        self.assertEqual(seen, [FIRST_BATTLE, "点击关卡", "全局空节点", "执行进本", "进本流程",
+                                support, MAIN, "执行原生自动战斗", "执行战斗结束_连续出击继续"])
 
     def test_continuous_entry_prioritizes_the_configured_support_on_the_same_frame(self):
         for entry, settlement in ((NEXT_BATTLE, "执行战斗结束_连续出击继续"),
@@ -214,6 +238,19 @@ class EntryRoutingTests(unittest.TestCase):
         seen = self.run_graph(self.outer_graph(), "通用战斗调度", runs=2)
         self.assertEqual(seen.count(REPEAT), 2)
         self.assertEqual(seen.count("战斗完成信息"), 2)
+
+    def test_direct_battle_skips_navigation_in_both_modes(self):
+        task = json.loads((ROOT / "assets/tasks/直接战斗.json").read_text("utf-8"))["task"][0]
+        entry = task["entry"]
+        for mode, battle in (("native", [REPEAT]), ("bbc", ["执行bbc战斗", "执行战斗结束"])):
+            with self.subTest(mode=mode):
+                nodes = self.outer_graph(mode)
+                nodes[entry] = copy.deepcopy(self.source[entry])
+                for name, override in task["pipeline_override"].items():
+                    if name in nodes:
+                        nodes[name].update(override)
+                seen = self.run_graph(nodes, entry)
+                self.assertEqual(seen, [entry, "通用战斗调度", *battle, "战斗完成信息", "bbc弹窗信息输出"])
 
     def test_all_support_options_use_bounded_fallback(self):
         for support in ("进本-选择助战", "助战action", "Chaldea助战action"):

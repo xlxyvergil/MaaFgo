@@ -82,6 +82,9 @@ test('fill priority precedes chain presets and permits automatic or optional att
  const restored=JSON.parse(JSON.stringify(stars));
  assert.deepEqual(advancedStrategyIssues(restored),[]);
  assert.match(render(restored),/<option value="stars" selected="">优先绿卡与打星<\/option>/);
+ patchAdvancedStrategy(restored,{preset:'same_color'});
+ assert.deepEqual(advancedStrategyIssues(restored),[]);
+ assert.match(render(JSON.parse(JSON.stringify(restored))),/<option value="same_color" selected="">优先同色<\/option>/);
  assert.doesNotMatch(normal,/原生补牌策略/);assert.match(normal,/评分相同时再匹配主输出；可以不指定主输出/);
  const automatic={actions:[],maaAdvancedStrategy:{fillPriority:'servant'}};
  const before=structuredClone(automatic),servant=render(automatic);

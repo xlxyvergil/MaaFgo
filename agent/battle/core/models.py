@@ -126,6 +126,7 @@ class NpCard:
     owner_servant_id: str | None = None
     owner_confidence: Confidence = field(default_factory=lambda: Confidence(0.0))
     owner_template: str = ""
+    color: CardColor | None = None   # 实际卡面颜色，无法识别时为 None
 
 
 @dataclass(frozen=True)
