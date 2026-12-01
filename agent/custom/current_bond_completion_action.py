@@ -258,6 +258,7 @@ class CompleteCurrentBondFormation(CompleteBondFormation):
             try:
                 self.preferred_rarity = int(attach.get("preferred_rarity", 5))
                 self.rarity_order = rarity_order(self.preferred_rarity)
+                self.prefer_full_equips = _truthy(attach.get("prefer_full_equips", False))
                 self.bond_base = int(str(attach.get("bond_base", "1200")).strip())
                 self.use_local_servant_inventory = _truthy(
                     attach.get("use_local_servant_inventory", False)
@@ -296,6 +297,7 @@ class CompleteCurrentBondFormation(CompleteBondFormation):
             mfaalog.info(
                 f"[当前编队羁绊] 开始：bond_base={self.bond_base}，"
                 f"优先星级={self.preferred_rarity}，顺序={self.rarity_order}，"
+                f"优先铺满礼装={self.prefer_full_equips}，"
                 f"本地从者库={self.local_servant_inventory_active}，"
                 f"本地礼装库={self.local_equip_inventory_active}，"
                 f"修改所有礼装={self.modify_all_equips}"
@@ -328,6 +330,7 @@ class CompleteCurrentBondFormation(CompleteBondFormation):
                 return self._abort_safe("current_bond_slot_invalid: 识别到多个助战槽")
             for slot in support_slots:
                 self.expected[slot]["kind"] = "SUPPORT"
+            self.front_supports = sum(slot < 3 for slot in support_slots)
 
             occupied_slots = [
                 slot for slot, item in enumerate(detected)
@@ -382,6 +385,7 @@ class CompleteCurrentBondFormation(CompleteBondFormation):
                     "current_bond_final_mismatch: 当前礼装识别失败"
                 )
             initial_empty_equip_slots = set(empty_equip_slots)
+            initial_equip_count = len(equip_by_slot) + len(occupied_unknown)
             existing_equip_count = own_count - len([
                 slot for slot in occupied_slots
                 if slot in initial_empty_equip_slots
@@ -393,7 +397,8 @@ class CompleteCurrentBondFormation(CompleteBondFormation):
                 )
 
             self.initial_score = team_bond_score(
-                current_servants, initial_fixed_equips, self.bond_base
+                current_servants, initial_fixed_equips, self.bond_base,
+                front_supports=self.front_supports,
             )
             if self.modify_all_equips:
                 cleared = self._clear_unspecified_equips(
@@ -479,15 +484,25 @@ class CompleteCurrentBondFormation(CompleteBondFormation):
 
             all_equips = [*self.fixed_equips, *self.added_equips.values()]
             final_score = team_bond_score(
-                current_servants, all_equips, self.bond_base
+                current_servants, all_equips, self.bond_base, front_supports=self.front_supports
             )
+            final_equip_count = len(equip_by_slot) + len(occupied_unknown) + len(self.added_equips)
             if final_score < self.initial_score:
                 return self._abort_safe(
-                    f"current_bond_score_regressed: {self.initial_score}->{final_score}"
+                    f"预计羁绊收益由 {self.initial_score} 降为 {final_score}，本次调整需要取消。"
+                    "如需保留原礼装，可关闭「允许更换已有礼装」后重试。"
+                )
+            if (
+                self.prefer_full_equips and final_score == self.initial_score
+                and final_equip_count < initial_equip_count
+            ):
+                return self._abort_safe(
+                    f"礼装槽位只补齐了 {final_equip_count} 个，原编队已有 {initial_equip_count} 个。"
+                    "本次调整需要取消。可关闭「允许更换已有礼装」后重试。"
                 )
             mfaalog.info(
                 f"[当前编队羁绊] 最终复算：{self.initial_score} -> {final_score} "
-                f"(+{final_score - self.initial_score})，"
+                f"({final_score - self.initial_score:+d})，"
                 f"COST={self.used_cost}/{self.max_cost}"
             )
 

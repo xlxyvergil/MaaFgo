@@ -84,14 +84,25 @@ class BondEditorTests(unittest.TestCase):
         self.assertGreater(result['summary']['gain'],0)
         self.assertEqual(files,{str(p):p.read_bytes() for p in self.root.rglob('*') if p.is_file()})
 
-    def test_support_and_its_ce_never_contribute_or_change(self):
-        data=self.data(); support={'svtId':100,'supportType':'friend','equip1':{'id':40},'grandSvt':True,'unknown':[1,2]}
-        data['team']['onFieldSvts'][1]=support
-        result=self.planner().optimize(data,{'costLimit':28})
-        self.assertEqual(result['data']['team']['onFieldSvts'][1],support)
-        self.assertEqual(result['summary']['beforeCost'],28)
-        self.assertEqual(result['summary']['beforeBond'],1440)
-        self.assertEqual(result['summary']['reservedSupportSlot'],1)
+    def test_only_explicit_front_support_or_guest_adds_four_percent_to_bond_estimate(self):
+        planner = self.planner()
+        for prefer_full in (False, True):
+            for slot, kind, expected in ((1, 'friend', 137), (1, 'npc', 137), (1, 'fixed', 137),
+                                         (4, 'friend', 133), (1, None, 133)):
+                with self.subTest(prefer_full=prefer_full, slot=slot, kind=kind):
+                    data = self.data()
+                    data['team']['onFieldSvts'][0]['equip1'] = {'id':10, 'limitBreak':True}
+                    rows = data['team']['onFieldSvts' if slot < 3 else 'backupSvts']
+                    if kind:
+                        rows[slot % 3] = {'svtId':100, 'supportType':kind, 'equip1':{'id':30},
+                                          'grandSvt':True, 'unknown':[1,2]}
+                    result = planner.optimize(data, {'costLimit':28, 'bondBase':101,
+                                             'reservedSupportSlot':slot, 'preferFullEquips':prefer_full})
+                    self.assertEqual(self.members(result['data'])[slot], rows[slot % 3])
+                    self.assertEqual(result['summary']['beforeCost'], 28)
+                    self.assertEqual(result['summary']['beforeBond'], expected)
+                    self.assertEqual(result['summary']['afterBond'], 2 * expected)
+                    self.assertEqual(result['summary']['reservedSupportSlot'], slot)
 
     def test_support_flags_on_empty_slots_do_not_reserve_or_conflict(self):
         data = self.data()
@@ -113,6 +124,101 @@ class BondEditorTests(unittest.TestCase):
     def test_preferred_rarity_is_applied_before_other_stars(self):
         result=self.planner().optimize(self.data(),{'preferredRarity':4})
         self.assertEqual(result['data']['team']['onFieldSvts'][1]['svtId'],300)
+
+    def test_full_equips_reserves_cost_across_multiple_empty_slots(self):
+        data = self.data()
+        data['team']['onFieldSvts'][1] = {'svtId':200, 'equip1':{'id':99}}
+        planner = self.planner()
+        self.png('servant_face/f_600.png')
+        planner.servants[600] = {**copy.deepcopy(planner.servants[300]),
+                                 'id':'600', 'rarity':1, 'cost':4, 'images':['f_600.png']}
+        planner.public[600] = {'id':600, 'name':'从者600'}
+        planner.owned_servants[600] = {'id':600}
+
+        legacy = planner.optimize(data, {'costLimit':98})
+        default = self.members(legacy['data'])
+        self.assertEqual(default[2]['svtId'], 500)
+        self.assertLess(sum(bool(m and m.get('equip1')) for m in default), 5)
+
+        full = planner.optimize(data, {'costLimit':98, 'preferFullEquips':True})
+        members = self.members(full['data'])
+        self.assertEqual(members[:2], self.members(data)[:2])
+        self.assertEqual([m['svtId'] for m in members[2:5]], [300, 600, 400])
+        self.assertEqual({m['equip1']['id'] for m in members[2:5]}, {10, 20, 30})
+        self.assertIsNone(members[5])
+        self.assertGreater(full['summary']['afterBond'], legacy['summary']['afterBond'])
+        self.assertEqual(full['summary']['afterCost'], 98)
+
+        roomy = planner.optimize(data, {'costLimit':102, 'preferFullEquips':True})
+        members = self.members(roomy['data'])
+        self.assertEqual(members[2]['svtId'], 500)
+        self.assertEqual({m['equip1']['id'] for m in members[2:5]}, {10, 20, 30})
+
+        partial = planner.optimize(data, {'costLimit':91, 'preferFullEquips':True})
+        members = self.members(partial['data'])
+        self.assertEqual([m['svtId'] for m in members[2:5]], [500, 600, 400])
+        self.assertEqual(sum(bool(m.get('equip1')) for m in members[2:5]), 2)
+        self.assertLessEqual(partial['summary']['afterCost'], 91)
+
+    def test_full_equips_retains_stronger_equip_when_two_cards_would_reduce_bond(self):
+        data = self.data()
+        data['team']['onFieldSvts'][0]['equip1'] = {'id':20, 'limitBreak':True}
+        data['team']['onFieldSvts'][1] = {'svtId':300}
+        planner = self.planner()
+        planner.equips[10].update(cost=4, bond={'bonus_type':'flat_per_servant', 'bonus':1})
+        planner.equips[30]['bond']['bonus'] = 1
+        options = {'costLimit':40, 'modifyEquips':True, 'excludeServantIds':[200, 400, 500]}
+
+        default = planner.optimize(data, options)
+        self.assertEqual(default['summary']['gain'], 0)
+        full = planner.optimize(data, {**options, 'preferFullEquips':True})
+        members = self.members(full['data'])
+        self.assertEqual(members[0]['equip1'], data['team']['onFieldSvts'][0]['equip1'])
+        self.assertNotIn('equip1', members[1])
+        self.assertEqual(full['summary']['gain'], 0)
+        self.assertEqual(full['summary']['afterCost'], 40)
+
+    def test_full_equips_at_117_combines_high_bond_cards_with_one_owned_portrait(self):
+        data = self.data()
+        support = {'svtId':500, 'supportType':'friend', 'equip1':{'id':9400970}}
+        data['team']['onFieldSvts'] = [{'svtId':100}, {'svtId':200}, {'svtId':300}]
+        data['team']['backupSvts'] = [{'svtId':400}, {'svtId':500}, support]
+        planner = self.planner()
+        planner.servants[400].update(cost=7, rarity=3)
+        for identity in (100, 300, 500):
+            planner.servants[identity]['bond']['tags'].append('fsn')
+        planner.equips[30].update(cost=12, bond={'bonus_type':'percent', 'bonus':5, 'target':'all'})
+        for identity, bonus_type, bonus, target, cost in (
+            (9400970, 'flat_per_servant', 50, 'all', 5),
+            (9400980, 'flat_per_servant', 50, 'all', 5),
+            (9308100, 'percent', 10, 'fsn', 9),
+            (9308110, 'percent', 10, 'fsn', 9),
+        ):
+            image = f'f_{identity}.png'
+            for purpose in ('list', 'team'):
+                self.png(f'EquipFaces/{purpose}/{image}')
+            planner.equips[identity] = {'id':str(identity), 'cost':cost, 'images':[image],
+                                       'bond':{'bonus_type':bonus_type, 'bonus':bonus, 'target':target}}
+            if identity != 9400970:
+                planner.owned_equips[identity] = {'id':identity}
+
+        for owned, portrait in ((False, 9400970), (True, 9400980)):
+            with self.subTest(owned=owned):
+                result = planner.optimize(data, {'preferFullEquips':True, 'ownedEquipsOnly':owned})
+                members = self.members(result['data'])
+                self.assertEqual({m['equip1']['id'] for m in members[:5]}, {10, 20, 30, 9308100, portrait})
+                self.assertEqual(members[5], support)
+                self.assertEqual(result['summary']['afterCost'], 117)
+                self.assertGreater(result['summary']['gain'], 1000)
+
+        # 清理旧版留下的同组礼装不会损失羁绊，也不该被算作少铺了一格。
+        data['team']['onFieldSvts'][0]['equip1'] = {'id':9400970}
+        data['team']['onFieldSvts'][1]['equip1'] = {'id':9400980}
+        planner.owned_equips = {9400970:{'id':9400970}}
+        result = planner.optimize(data, {'preferFullEquips':True, 'modifyEquips':True})
+        equipped = [m['equip1']['id'] for m in self.members(result['data'])[:5] if m.get('equip1')]
+        self.assertEqual(equipped, [9400970])
+        self.assertEqual(result['summary']['gain'], 0)
 
     def test_explicit_exclusions_and_alias_deduplication(self):
         data=self.data(); data['team']['onFieldSvts'][0]['svtId']=101
@@ -158,17 +264,21 @@ class BondEditorTests(unittest.TestCase):
         result=self.planner().optimize(data,{'modifyEquips':True})
         self.assertEqual(result['data']['team']['onFieldSvts'][0],m)
         self.assertEqual(result['summary']['beforeCost'],28)
-        # Free extra CEs still contribute their known bond effects.
-        self.assertEqual(result['summary']['beforeBond'],1872)
+        # The reward slot contributes 20%. The dedicated Bond CE does not score or reserve its ID.
+        self.assertEqual(result['summary']['beforeBond'],1728)
+        self.assertIn(10, [member['equip1']['id'] for member in self.members(result['data'])[1:]
+                           if member and member.get('equip1')])
         self.assertLessEqual(result['summary']['afterCost'],117)
 
     def test_free_grand_slots_do_not_require_cost_catalog_entries(self):
         data=self.data(); m=data['team']['onFieldSvts'][0]
-        m.update(grandSvt=True,equip2={'id':987654321},equip3={'id':20})
+        m.update(grandSvt=True,equip2={'id':987654321},equip3={'id':987654322})
         result=self.planner().optimize(data,{})
         self.assertEqual(result['summary']['beforeCost'],28)
         self.assertEqual(result['data']['team']['onFieldSvts'][0],m)
-        self.assertTrue(any('987654321' in text and '零加成' in text for text in result['warnings']))
+        self.assertEqual(result['summary']['beforeBond'],1440)
+        self.assertFalse(any('987654321' in text for text in result['warnings']))
+        self.assertTrue(any('987654322' in text and '零加成' in text for text in result['warnings']))
 
     def test_multiple_grand_members_charge_only_servants_and_main_equips(self):
         data=self.data()
@@ -210,6 +320,7 @@ class BondEditorTests(unittest.TestCase):
 
     def test_options_and_team_shape_fail_without_mutating_input(self):
         for patch in ({'costLimit':True},{'costLimit':0},{'preferredRarity':6},{'bondBase':-1},{'ownedEquipsOnly':'true'},
+                      {'preferFullEquips':'true'},
                       {'reservedSupportSlot':6},{'excludeServantIds':[True]},{'unknown':1},{'currentCost':0}):
             data=self.data();before=copy.deepcopy(data)
             with self.subTest(patch=patch), self.assertRaises(EditorError): self.planner().optimize(data,patch)
@@ -256,6 +367,23 @@ class Chaldea94255RegressionTests(unittest.TestCase):
         self.assertEqual(result['data']['actions'],data['actions'])
         self.assertEqual(result['data']['delegate'],{'actWeightSelections':[-1,-1]})
         self.assertEqual(data,before)
+
+
+    def test_full_catalog_can_match_a_legal_high_bond_team_at_cost_117(self):
+        root = Path(__file__).resolve().parents[1]
+        planner = BondPlanner(root)
+        data = {'team': {'onFieldSvts': [None] * 3, 'backupSvts': [None] * 3}}
+        result = planner.optimize(data, {
+            'costLimit': 117, 'ownedServantsOnly': False, 'ownedEquipsOnly': False, 'preferFullEquips': True,
+        })
+        # 前五个槽位的合法基准由独立整数规划找到。只要求达到此基准，图鉴扩大后可以更高。
+        from agent.battle_editor.bond_optimizer import matcher
+        witness = [{**planner.servants[sid], 'slot': slot}
+                   for slot, sid in enumerate((2300900, 901100, 303000, 106700, 800100))]
+        ce_rows = [planner.equips[eid] for eid in (9401970, 9407740, 9407850, 9408390, 9408590)]
+        self.assertLessEqual(sum(row['cost'] for row in [*witness, *ce_rows]), 117)
+        self.assertGreaterEqual(result['summary']['afterBond'], matcher.team_bond_score(witness, ce_rows))
+        self.assertLessEqual(result['summary']['afterCost'], 117)
 
 
 class BondWorkerTests(unittest.TestCase):

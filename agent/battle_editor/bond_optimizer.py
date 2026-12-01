@@ -30,6 +30,7 @@ if _name not in sys.modules:
 matcher = sys.modules[_name]
 
 DEFAULT_OPTIONS = {'costLimit':117, 'bondBase':1200, 'preferredRarity':5,
+                   'preferFullEquips':False,
                    'ownedServantsOnly':True, 'ownedEquipsOnly':True,
                    'modifyEquips':False, 'confirmedMlbOnly':False,
                    'reservedSupportSlot':None, 'excludeServantIds':[], 'currentCost':None}
@@ -124,7 +125,7 @@ class BondPlanner:
     def settings(self):
         return {'defaults':copy.deepcopy(DEFAULT_OPTIONS),
                 'inventory':{'servants':self.servant_status, 'equips':self.equip_status},
-                'method':'工程原有星级优先、从者排序与礼装束搜索；按普通羁绊公式估算'}
+                'method':'按补位优先级选择从者与礼装，按普通羁绊公式估算'}
 
     def _templates(self, item, kind):
         images = [name for name in item.get('images') or [] if isinstance(name, str) and Path(name).name == name]
@@ -185,6 +186,9 @@ class BondPlanner:
         for key in ('ownedServantsOnly','ownedEquipsOnly','modifyEquips','confirmedMlbOnly'):
             if type(options[key]) is not bool:
                 raise EditorError('bond_option_invalid', f'{key}必须是开关值')
+        prefer_full_equips = options['preferFullEquips']
+        if type(prefer_full_equips) is not bool:
+            raise EditorError('bond_option_invalid', '无法读取“优先铺满礼装”的勾选状态，请重新打开“自动羁绊最大化”后重试。')
         reserved = options['reservedSupportSlot']
         if reserved is not None:
             _integer(reserved, '预留助战槽位', 0, 5)
@@ -224,6 +228,7 @@ class BondPlanner:
             reserved = next((i for i in range(5,-1,-1) if not roster[i] or not roster[i].get('svtId')), None)
         if reserved is None or (not supports and roster[reserved] and roster[reserved].get('svtId')):
             raise EditorError('bond_support_required', '请先保留一个空位或指定助战；最多规划五名自有从者')
+        front_supports = int(bool(supports) and supports[0] < 3)
         warnings = ['按工程当前算法进行有界优化，羁绊结果为估算；不包含助战礼装、活动加成或实时满羁绊状态。']
         if not supports:
             warnings.append(f'第{reserved+1}槽保持空位，供后续手动选择助战。')
@@ -240,6 +245,7 @@ class BondPlanner:
 
         own, fixed, original_equips, equip_slots = [], [], [], []
         locked_equip_ids = set()
+        baseline_coverage, locked_coverage = set(), set()
         current_cost = 0
         used_ids = set()
         changes = []
@@ -287,6 +293,9 @@ class BondPlanner:
                 stored = member.get(key) or {}
                 if not isinstance(stored, dict):
                     raise EditorError('bond_team_invalid', '礼装字段必须是对象')
+                if key == 'equip2':
+                    # The dedicated Grand Bond CE has no role in bond farming.
+                    continue
                 eid = _id(stored.get('id'))
                 if not eid and key == 'equip1':
                     eid = _id(member.get('ceId'))
@@ -296,6 +305,11 @@ class BondPlanner:
                     current_cost += existing['cost']
                     if matcher.equip_is_permanent_bond(existing): original_equips.append(existing)
                 locked = bool(member.get('grandSvt')) or not options['modifyEquips']
+                if eid and key == 'equip1':
+                    coverage_key = matcher.bond_equip_family(existing) or slot
+                    baseline_coverage.add(coverage_key)
+                    if locked:
+                        locked_coverage.add(coverage_key)
                 if locked and eid:
                     locked_equip_ids.add(eid)
                     if matcher.equip_is_permanent_bond(existing): fixed.append(existing)
@@ -303,10 +317,14 @@ class BondPlanner:
                     equip_slots.append(slot)
         if len(own) > 5:
             raise EditorError('bond_team_invalid', '最多规划五名自有从者')
+        fixed_families = [family for row in fixed if (family := matcher.bond_equip_family(row))]
+        if len(set(fixed_families)) < len(fixed_families):
+            warnings.append('已保留的编队有同系列英灵肖像或英灵逢魔，羁绊各只计一张。普通槽已有重复时，可勾选“允许更换已有普通礼装”后重新规划。')
         if options['currentCost'] is not None:
             current_cost = options['currentCost']
         baseline_cost = current_cost
-        baseline_score = matcher.team_bond_score(own, original_equips, options['bondBase'])
+        baseline_score = matcher.team_bond_score(own, original_equips, options['bondBase'],
+                                                 front_supports=front_supports)
 
         # Releasing an ordinary editable CE also clears legacy CE aliases. Other
         # member properties and the complete action tree remain untouched.
@@ -344,26 +362,37 @@ class BondPlanner:
         candidates = [{**row, 'cost':form['cost'], 'rarity':form['rarity'], '_editorForm':form}
                       if (form := self._mash_form(int(row['id']), default=True)) else row for row in candidates]
         fill_slots = [i for i,m in enumerate(roster) if i != reserved and (not m or not m.get('svtId'))]
+        candidates.sort(key=lambda row: str(row['id']))
+        chosen_by_slot = {}
+        if prefer_full_equips:
+            eligible = [row for row in candidates if identity(int(row['id'])) not in used_ids]
+            selected, plan = matcher.optimize_formation(
+                own, fixed, equip_candidates, len(equip_slots), options['costLimit'] - current_cost,
+                options['bondBase'], options['preferredRarity'], [(slot, eligible, None) for slot in fill_slots],
+                front_supports=front_supports)
+            chosen_by_slot = {row['slot']: row for row in selected}
         added = 0
         for slot in fill_slots:
-            if len(own) >= 5: break
-            chosen = None
-            for rarity in matcher.rarity_order(options['preferredRarity']):
-                # Equal COST/effect vectors are exact score ties. Keep the same
-                # deterministic ID winner instead of re-running beam search for
-                # hundreds of servants with identical relevant traits.
-                groups = {}
-                for row in sorted(candidates,key=lambda s:str(s['id'])):
-                    sid = int(row['id'])
-                    if identity(sid) in used_ids or row.get('rarity') != rarity or row['cost'] > options['costLimit']-current_cost:
-                        continue
-                    key = (row['cost'], tuple(matcher._best_percent(e,row) for e in [*fixed,*equip_candidates]))
-                    groups.setdefault(key,{**row,'slot':slot})
-                ranked = matcher.rank_servants(list(groups.values()), own, fixed, equip_candidates,
-                                               len(equip_slots)+1, options['costLimit']-current_cost, options['bondBase'])
-                if ranked:
-                    chosen = ranked[0]['servant']
-                    break
+            budget = options['costLimit'] - current_cost
+            if prefer_full_equips:
+                chosen = chosen_by_slot.get(slot)
+            else:
+                chosen = None
+                eligible = [row for row in candidates if identity(int(row['id'])) not in used_ids]
+                for rarity in matcher.rarity_order(options['preferredRarity']):
+                    # COST 和效果等价时只对稳定 ID 排序下的代表做礼装搜索。
+                    groups = {}
+                    for row in eligible:
+                        if row.get('rarity') != rarity or row['cost'] > budget:
+                            continue
+                        key = (row['cost'], tuple(matcher._best_percent(e,row) for e in [*fixed,*equip_candidates]))
+                        groups.setdefault(key,{**row,'slot':slot})
+                    ranked = matcher.rank_servants(list(groups.values()), own, fixed, equip_candidates,
+                                                   len(equip_slots)+1, budget, options['bondBase'],
+                                                   front_supports=front_supports)
+                    if ranked:
+                        chosen = ranked[0]['servant']
+                        break
             if chosen is None: continue
             sid = int(chosen['id'])
             member = copy.deepcopy(roster[slot] or {})
@@ -377,14 +406,21 @@ class BondPlanner:
             current_cost += chosen['cost']
             equip_slots.append(slot)
             added += 1
-        plan = matcher.optimize_equips(own,fixed,equip_candidates,len(equip_slots),options['costLimit']-current_cost,options['bondBase'])
+        if not prefer_full_equips:
+            plan = matcher.optimize_equips(own, fixed, equip_candidates, len(equip_slots),
+                                           options['costLimit']-current_cost, options['bondBase'],
+                                           front_supports=front_supports)
         for slot,row in zip(equip_slots,plan.equips):
             roster[slot]['equip1'] = {**equip_extras.get(slot,{}),'id':int(row['id']), 'limitBreak':_requires_mlb(row)}
         current_cost += plan.cost
-        if plan.score < baseline_score and baseline_cost <= options['costLimit']:
+        coverage_delta = len(locked_coverage) + len(plan.equips) - len(baseline_coverage) if prefer_full_equips else 0
+        if (plan.score, coverage_delta) < (baseline_score, 0) and baseline_cost <= options['costLimit']:
             result = before
             current_cost, score, added = baseline_cost, baseline_score, 0
-            warnings.append('未得到更高的估算收益，已保留原编队。')
+            if coverage_delta < 0 and plan.score == baseline_score:
+                warnings.append('保留原编队，以免减少已配礼装的槽位。')
+            else:
+                warnings.append('未得到更高的估算收益，已保留原编队。')
         else:
             score = plan.score
             for slot,member in enumerate(roster):
@@ -407,5 +443,6 @@ class BondPlanner:
         return {'data':result,'summary':{'beforeCost':baseline_cost,'afterCost':current_cost,'costLimit':options['costLimit'],
                 'beforeBond':baseline_score,'afterBond':score,'gain':score-baseline_score,'addedServants':added,
                 'changedSlots':len(changes),'reservedSupportSlot':reserved,
-                'candidateServants':len(candidates),'candidateEquips':len(equip_candidates),'method':'星级优先与有界束搜索'},
+                'candidateServants':len(candidates),'candidateEquips':len(equip_candidates),
+                'method':'总羁绊优先、同分铺满与有界束搜索' if prefer_full_equips else '星级优先与有界束搜索'},
                 'changes':changes,'warnings':list(dict.fromkeys(warnings))}

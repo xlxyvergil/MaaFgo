@@ -27,6 +27,7 @@ from maa.pipeline import JOCR
 from bond_matcher import (
     equip_is_permanent_bond,
     optimize_equips,
+    optimize_formation,
     rank_servants,
     rarity_order,
     team_bond_score,
@@ -174,6 +175,7 @@ class CompleteBondFormation(AutoFormationFromChaldea):
             try:
                 self.preferred_rarity = int(attach.get("preferred_rarity", 5))
                 self.rarity_order = rarity_order(self.preferred_rarity)
+                self.prefer_full_equips = _truthy(attach.get("prefer_full_equips", False))
                 self.bond_base = int(str(attach.get("bond_base", "1200")).strip())
                 self.use_local_servant_inventory = _truthy(
                     attach.get("use_local_servant_inventory", False)
@@ -223,7 +225,9 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                 return self._result_fail("bond_completion_resource_missing: battle/配置变更.png")
 
             self._focus_user(
-                f"开始羁绊优化：优先{self.preferred_rarity}星，"
+                "开始羁绊优化："
+                f"{'优先铺满礼装，' if self.prefer_full_equips else ''}"
+                f"优先{self.preferred_rarity}星，"
                 f"从者{'本地快速' if self.local_servant_inventory_active else '实时扫描'}，"
                 f"礼装{'本地快速' if self.local_equip_inventory_active else '实时扫描'}，"
                 f"其他从者{'可调整' if self.modify_unspecified_servants else '保留'}，"
@@ -232,6 +236,7 @@ class CompleteBondFormation(AutoFormationFromChaldea):
             mfaalog.info(
                 f"[羁绊补齐] 开始：bond_base={self.bond_base}，"
                 f"优先星级={self.preferred_rarity}，顺序={self.rarity_order}，"
+                f"优先铺满礼装={self.prefer_full_equips}，"
                 f"本地从者库={self.local_servant_inventory_active}，"
                 f"本地礼装库={self.local_equip_inventory_active}，"
                 f"修改其他从者={self.modify_unspecified_servants}，"
@@ -271,6 +276,7 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                 return self._abort_safe(
                     "bond_completion_slot_invalid: 助战身份或替代目标不匹配"
                 )
+            self.front_supports = sum(state["kind"] == "SUPPORT" for state in detected[:3])
             self._bond_initial_layout = [dict(state) for state in detected]
             self.equip_probe_slots = [
                 i for i, item in enumerate(detected)
@@ -360,8 +366,10 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                     image, detected, empty_equip_slots, equip_by_slot
                 )
             self.initial_score = team_bond_score(
-                current_servants, initial_fixed_equips, self.bond_base
+                current_servants, initial_fixed_equips, self.bond_base,
+                front_supports=self.front_supports,
             )
+            initial_equip_count = len(equip_by_slot) + len(occupied_unknown)
             if self.modify_unspecified_equips:
                 cleared = self._clear_unspecified_equips(
                     detected, empty_equip_slots, occupied_unknown, equip_by_slot
@@ -437,16 +445,27 @@ class CompleteBondFormation(AutoFormationFromChaldea):
             )
 
             all_equips = [*self.fixed_equips, *self.added_equips.values()]
-            final_score = team_bond_score(current_servants, all_equips, self.bond_base)
+            final_score = team_bond_score(
+                current_servants, all_equips, self.bond_base, front_supports=self.front_supports
+            )
             mfaalog.info(
                 f"[羁绊补齐] 最终复算：{self.initial_score} -> {final_score} "
-                f"(+{final_score - self.initial_score})，COST={self.used_cost}/{self.max_cost}，"
+                f"({final_score - self.initial_score:+d})，COST={self.used_cost}/{self.max_cost}，"
                 f"剩余={self.max_cost - self.used_cost}"
             )
+            final_equip_count = len(equip_by_slot) + len(occupied_unknown) + len(self.added_equips)
             if final_score < self.initial_score:
                 return self._abort_safe(
-                    "bond_completion_score_regression: "
-                    f"最终羁绊收益 {final_score} 低于初始值 {self.initial_score}"
+                    f"预计羁绊收益由 {self.initial_score} 降为 {final_score}，本次调整需要取消。"
+                    "如需保留原礼装，可关闭「允许更换未指定的礼装」后重试。"
+                )
+            if (
+                self.prefer_full_equips and final_score == self.initial_score
+                and final_equip_count < initial_equip_count
+            ):
+                return self._abort_safe(
+                    f"礼装槽位只补齐了 {final_equip_count} 个，原编队已有 {initial_equip_count} 个。"
+                    "本次调整需要取消。可关闭「允许更换未指定的礼装」后重试。"
                 )
             if not self._run_pipeline("羁绊补齐-编队决定"):
                 return self._abort_safe("bond_completion_final_mismatch: 未能点击编队决定")
@@ -507,9 +526,12 @@ class CompleteBondFormation(AutoFormationFromChaldea):
             "quest_type": self.quest_type,
             "grand_class": self.grand_class,
             "max_cost": self.max_cost,
+            "front_supports": getattr(self, "front_supports", 0),
         }
         try:
             settings["optimizer_version"] = OPTIMIZER_VERSION
+            if getattr(self, "prefer_full_equips", False):
+                settings["prefer_full_equips"] = True
             if self.quest_type == "grand" and self.grand_class in GRAND_EXTRA_CLASSES:
                 # 旧版 EX 不分组；仅使受影响任务的自动记忆失效，防止跳过重新规划。
                 settings["grand_candidate_classes"] = sorted(GRAND_EXTRA_CLASSES[self.grand_class])
@@ -778,7 +800,8 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                 )
                 self.local_equip_ids = raw_ids & set(self.equip_database)
                 unknown = raw_ids - self.local_equip_ids
-                self.available_equips.update(self.local_equip_ids)
+                if not getattr(self, "prefer_full_equips", False):
+                    self.available_equips.update(self.local_equip_ids)
                 self.local_equip_inventory_active = True
                 mfaalog.info(
                     f"[羁绊补齐] 本地礼装库已启用：{len(self.local_equip_ids)}种，"
@@ -1863,9 +1886,82 @@ class CompleteBondFormation(AutoFormationFromChaldea):
             return "failed"
         return result
 
+    def _discover_owned_servants_for_plan(self):
+        """查询所有可用星级的库存，供整队规划使用。"""
+        servants = []
+        for rarity in self.rarity_order:
+            candidates = self._servant_candidates(rarity)
+            if not candidates:
+                continue
+            owned_ids = self.owned_servants_by_rarity.get(rarity)
+            if owned_ids is None:
+                if not self._filter_servant_rarity(rarity):
+                    return None
+                owned_hits = self._scan_owned_servants(rarity, candidates)
+                if owned_hits is None:
+                    return None
+                owned_ids = self.owned_servants_by_rarity[rarity] = set(owned_hits)
+            servants.extend(item for item in candidates if str(item["id"]) in owned_ids)
+        return sorted(servants, key=lambda item: int(item["cost"]))
+
+    def _plan_next_servant(
+        self, slot, later_slots, current_servants, require_current_slot, observed_costs=None,
+    ):
+        """按完整编队的预计羁绊和礼装覆盖规划，并确认计划需要的礼装。"""
+        servants = self._discover_owned_servants_for_plan()
+        if servants is None:
+            return None
+        if observed_costs:
+            servants = [
+                {**item, "cost": observed_costs.get(str(item["id"]), item["cost"])}
+                for item in servants
+            ]
+        slots = [slot, *later_slots]
+        slot_choices = [
+            (pos, servants, self.unspecified_servants_by_slot.get(pos))
+            for pos in slots
+        ]
+        required_slots = set(slots) & getattr(self, "full_existing_slots", set())
+        if require_current_slot:
+            required_slots.add(slot)
+        fixed_ids = {str(item["id"]) for item in self.fixed_equips}
+        on_servant_select = True
+        while True:
+            equip_candidates = [
+                item for item in self._candidate_bond_equips() if str(item["id"]) not in fixed_ids
+            ]
+            choices, plan = optimize_formation(
+                current_servants, self.fixed_equips, equip_candidates,
+                len(self.empty_equip_slots), self.max_cost - self.used_cost,
+                self.bond_base, self.rarity_order[0], slot_choices,
+                required_slots=required_slots,
+                front_supports=getattr(self, "front_supports", 0),
+            )
+            pending = [item for item in plan.equips if str(item["id"]) not in self.available_equips]
+            if not pending or not self.equip_probe_slots:
+                if not on_servant_select and not self._enter_servant_select_new(slot):
+                    return None
+                servant = next((item for item in choices if item["slot"] == slot), None)
+                return servant, plan
+            if on_servant_select:
+                if not self._leave_servant_select():
+                    return None
+                on_servant_select = False
+            if self._ensure_plan_equips_available(pending) == "failed":
+                return None
+
     def _fill_servants(self, fillable, current_servants):
         self.servant_list_prepared = False
-        for slot in fillable:
+        prefer_full_equips = getattr(self, "prefer_full_equips", False)
+        observed_costs = {}
+        if prefer_full_equips:
+            # 先调整可替换槽位，让节省的 COST 能用于后续补位。
+            fillable = sorted(fillable, key=lambda slot: (
+                slot not in self.replaceable_slots,
+                -int(self.unspecified_servants_by_slot.get(slot, {}).get("cost", 0)),
+                slot,
+            ))
+        for index, slot in enumerate(fillable):
             replacing_existing = slot in self.replaceable_slots
             old_servant = self.unspecified_servants_by_slot.get(slot)
             replacing_full_servant = slot in getattr(
@@ -1875,7 +1971,33 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                 return None
             chosen = None
             rejected_full_in_slot = replacing_full_servant
-            for rarity in self.rarity_order:
+            was_empty = slot in self.truly_empty_servant_slots
+            tentative_id = None
+            confirmed_cost = None
+            refresh_plan = prefer_full_equips
+            rarities = iter(self.rarity_order)
+            while chosen is None:
+                if refresh_plan:
+                    selection = self._plan_next_servant(
+                        slot, fillable[index + 1:], current_servants, rejected_full_in_slot,
+                        observed_costs,
+                    )
+                    if selection is None:
+                        return None
+                    planned_servant, planned_equips = selection
+                    if planned_servant is None:
+                        break
+                    planned_id = str(planned_servant["id"])
+                    if planned_id == tentative_id:
+                        if not self._leave_servant_select():
+                            return None
+                        chosen = planned_servant
+                        break
+                    rarities = iter([int(planned_servant["rarity"])])
+                    refresh_plan = False
+                rarity = next(rarities, None)
+                if rarity is None:
+                    break
                 candidates = self._servant_candidates(rarity)
                 if not candidates:
                     mfaalog.info(f"[羁绊补齐] {rarity}星没有资料与图片完整的候选")
@@ -1896,6 +2018,8 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                     owned_ids = set(owned_hits)
                     self.owned_servants_by_rarity[rarity] = owned_ids
                 owned = [item for item in candidates if str(item["id"]) in owned_ids]
+                if prefer_full_equips:
+                    owned = [item for item in owned if str(item["id"]) == planned_id]
                 if not owned:
                     source = "本地从者库" if self.local_servant_inventory_active else "完整扫描"
                     mfaalog.info(f"[羁绊补齐] {source}{rarity}星无匹配，切换下一星级")
@@ -1918,17 +2042,22 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                 ):
                     future_equip_slots += 1
                 while True:
-                    ranked = rank_servants(
-                        owned,
-                        ranking_servants,
-                        self.fixed_equips,
-                        self._candidate_bond_equips(),
-                        future_equip_slots,
-                        rank_budget,
-                        self.bond_base,
-                    )
+                    if prefer_full_equips:
+                        ranked = [{"servant": planned_servant, "plan": planned_equips}]
+                    else:
+                        ranked = rank_servants(
+                            owned,
+                            ranking_servants,
+                            self.fixed_equips,
+                            self._candidate_bond_equips(),
+                            future_equip_slots,
+                            rank_budget,
+                            self.bond_base,
+                            front_supports=getattr(self, "front_supports", 0),
+                        )
                     current_score = team_bond_score(
-                        current_servants, self.fixed_equips, self.bond_base
+                        current_servants, self.fixed_equips, self.bond_base,
+                        front_supports=getattr(self, "front_supports", 0),
                     )
                     should_replan = False
                     for row in ranked:
@@ -1943,6 +2072,7 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                             replacing_existing
                             and not replacing_full_servant
                             and net_gain <= 0
+                            and not prefer_full_equips
                         ):
                             mfaalog.info(
                                 f"[羁绊补齐] 保留槽位{slot + 1}原从者："
@@ -1955,22 +2085,27 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                             f"COST={candidate['cost']}，释放旧COST={released_cost}，"
                             f"预估净羁绊增量={net_gain}，"
                             f"替换满羁绊从者={replacing_full_servant}，"
-                            f"匹配计划礼装={row['matched_equips']}"
+                            + (
+                                f"计划礼装数={len(row['plan'].equips)}" if prefer_full_equips
+                                else f"匹配计划礼装={row['matched_equips']}"
+                            )
                         )
-                        availability = self._preflight_servant_plan_equips(
-                            row["plan"].equips, slot, rarity
-                        )
-                        if availability == "failed":
-                            return None
-                        if availability == "replan":
-                            should_replan = True
-                            break
+                        if not prefer_full_equips:
+                            availability = self._preflight_servant_plan_equips(
+                                row["plan"].equips, slot, rarity
+                            )
+                            if availability == "failed":
+                                return None
+                            if availability == "replan":
+                                should_replan = True
+                                break
                         if self.local_servant_inventory_active:
                             self._focus_user(f"正在定位本地库从者：{candidate['name']}")
                         select_result = self._select_scanned_servant(candidate, candidates)
                         if select_result == "selected":
                             if not self._verify_servant_slot(slot, candidate):
                                 return None
+                            tentative_id = None
                             bond_state = self._check_new_servant_bond(slot, candidate)
                             if bond_state == "failed":
                                 return None
@@ -1991,8 +2126,30 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                                     return None
                                 if not self._filter_servant_rarity(rarity):
                                     return None
-                                should_replan = True
+                                refresh_plan = prefer_full_equips
+                                should_replan = not prefer_full_equips
                                 break
+                            if prefer_full_equips and was_empty:
+                                confirmed_cost = self._read_cost_consistent()
+                                if confirmed_cost is None:
+                                    return None
+                                actual_cost = confirmed_cost[0] - self.used_cost
+                                candidate_id = str(candidate["id"])
+                                if actual_cost != int(candidate["cost"]):
+                                    if actual_cost < 0 or candidate_id in observed_costs:
+                                        return None
+                                    observed_costs[candidate_id] = actual_cost
+                                    self.max_cost = confirmed_cost[1]
+                                    tentative_id = candidate_id
+                                    confirmed_cost = None
+                                    mfaalog.warning(
+                                        f"[羁绊补齐] 从者 COST 与索引不同：{candidate['name']} "
+                                        f"预计+{candidate['cost']}，实测+{actual_cost}；按实测 COST 重新规划"
+                                    )
+                                    if not self._enter_servant_select_new(slot):
+                                        return None
+                                    refresh_plan = True
+                                    break
                             chosen = dict(candidate)
                             break
                         if select_result == "failed":
@@ -2021,15 +2178,26 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                                 f"复用本次完整查找批量刷新{rarity}星候选，"
                                 f"当前可见={len(owned_ids)}，排除={len(removed_ids)}"
                             )
-                            should_replan = True
+                            refresh_plan = prefer_full_equips
+                            should_replan = not prefer_full_equips
+                            break
+                        if prefer_full_equips:
+                            candidate_id = str(candidate["id"])
+                            self.unavailable_servants.add(candidate_id)
+                            owned_ids.discard(candidate_id)
+                            refresh_plan = True
                             break
                     if should_replan:
                         continue
                     break
-                if chosen is not None:
-                    break
             if chosen is None:
                 if not self._leave_servant_select():
+                    return None
+                if tentative_id is not None:
+                    mfaalog.warning(
+                        f"[羁绊补齐] 按实测 COST 重新规划后，槽位{slot + 1}需要保留为空。"
+                        "无法单独恢复该槽，本次调整需要取消。"
+                    )
                     return None
                 if rejected_full_in_slot:
                     mfaalog.warning(
@@ -2037,6 +2205,9 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                         "为避免保留满羁绊从者，取消本次羁绊阶段"
                     )
                     return None
+                if prefer_full_equips:
+                    mfaalog.info(f"[羁绊补齐] 按整队方案保留槽位{slot + 1}原配置")
+                    continue
                 mfaalog.warning(f"[羁绊补齐] bond_completion_partial: 槽位{slot + 1}无可用从者")
                 if replacing_existing:
                     continue
@@ -2044,7 +2215,7 @@ class CompleteBondFormation(AutoFormationFromChaldea):
             if not self._verify_servant_slot(slot, chosen):
                 return None
             previous_used_cost = self.used_cost
-            cost = self._read_cost_consistent()
+            cost = confirmed_cost or self._read_cost_consistent()
             if cost is None or cost[0] > cost[1]:
                 return None
             expected_delta = int(chosen["cost"]) - (
@@ -2052,6 +2223,8 @@ class CompleteBondFormation(AutoFormationFromChaldea):
             )
             actual_delta = cost[0] - previous_used_cost
             if actual_delta != expected_delta:
+                if prefer_full_equips and was_empty:
+                    return None
                 mfaalog.warning(
                     f"[羁绊补齐] 从者 COST 与索引不同：{chosen['name']} "
                     f"预计+{expected_delta}，实测+{actual_delta}；以 UI 为准"
@@ -2059,9 +2232,18 @@ class CompleteBondFormation(AutoFormationFromChaldea):
             self.used_cost, self.max_cost = cost
             self.added_servants[slot] = chosen
             self.local_templates[int(chosen["id"])] = self._servant_templates(chosen["id"], for_list=False)
+            if prefer_full_equips and slot in self.truly_empty_servant_slots:
+                if not self._probe_grand_equip_slots([slot]):
+                    return None
+                if slot not in self.grand_equip_slots:
+                    self.equip_probe_slots = sorted({*self.equip_probe_slots, slot})
+                self._apply_new_grand_fixed_equips()
             # 新补入的从者会新增一个可装礼装的空位。立即纳入后续候选评分，
             # 这样连续补多个从者时，第二个从者的排序也能看到第一个新增空位。
-            if self._is_empty_equip_slot(self._shot(), slot):
+            if (
+                (not prefer_full_equips or slot not in self.grand_equip_slots)
+                and self._is_empty_equip_slot(self._shot(), slot)
+            ):
                 self.empty_equip_slots = sorted({*self.empty_equip_slots, slot})
             current_servants = [
                 item for item in current_servants
@@ -2330,21 +2512,27 @@ class CompleteBondFormation(AutoFormationFromChaldea):
 
     def _fill_equips(self, current_servants):
         self.equip_list_prepared = False
+        observed_costs = {}
+
+        def plan_with_costs(fixed, count, budget):
+            fixed_ids = {str(item["id"]) for item in fixed}
+            candidates = [
+                {**item, "cost": observed_costs.get(str(item["id"]), item["cost"])}
+                for item in self._candidate_bond_equips()
+                if str(item["id"]) not in fixed_ids
+            ]
+            return optimize_equips(
+                current_servants, fixed, candidates, count, budget, self.bond_base,
+                prefer_full_equips=getattr(self, "prefer_full_equips", False),
+                front_supports=getattr(self, "front_supports", 0),
+            )
+
         slots = [slot for slot in self.empty_equip_slots if slot not in self.added_equips]
         while slots:
-            used_ids = {str(item.get("id")) for item in self.fixed_equips}
-            used_ids.update(str(item.get("id")) for item in self.added_equips.values())
-            candidates = [
-                item for item in self._candidate_bond_equips()
-                if str(item["id"]) not in used_ids
-            ]
-            plan = optimize_equips(
-                current_servants,
+            plan = plan_with_costs(
                 [*self.fixed_equips, *self.added_equips.values()],
-                candidates,
                 len(slots),
                 self.max_cost - self.used_cost,
-                self.bond_base,
             )
             if not plan.equips:
                 break
@@ -2405,22 +2593,39 @@ class CompleteBondFormation(AutoFormationFromChaldea):
             if cost is None:
                 return False
             self.used_cost, self.max_cost = cost
-            if self.used_cost > self.max_cost:
-                # Atlas COST 仅是点击前预算；若 UI 显示仍然超限，就撤销刚加入的
-                # 礼装并将其列入本轮不可用集合，再规划更低 COST 的候选。
-                self.added_equips[slot] = equip
-                self.unavailable_equips.add(str(equip["id"]))
-                if not self._unequip_added_equip(slot):
-                    return False
-                continue
             actual_delta = cost[0] - previous_used_cost
-            if actual_delta != int(equip["cost"]):
+            cost_changed = actual_delta != int(equip["cost"])
+            if cost_changed:
+                equip_id = str(equip["id"])
+                if actual_delta < 0 or equip_id in observed_costs:
+                    mfaalog.warning(
+                        f"[羁绊补齐] 礼装“{equip['name']}”的实际 COST 无法稳定确认。"
+                        "本次调整需要取消。请确认编队页面的 COST 后重试。"
+                    )
+                    return False
                 mfaalog.warning(
                     f"[羁绊补齐] 礼装 COST 与索引不同：{equip['name']} "
-                    f"预计+{equip['cost']}，实测+{actual_delta}；以 UI 为准"
+                    f"预计+{equip['cost']}，实测+{actual_delta}；按实测 COST 重新规划"
                 )
+                observed_costs[equip_id] = actual_delta
+                equip["cost"] = actual_delta
             self.added_equips[slot] = equip
-            slots.pop(0)
+            if cost_changed or self.used_cost > self.max_cost:
+                # 整体重新比较可修改礼装。只回退本阶段新增且不在新方案内的礼装。
+                editable_cost = sum(int(item["cost"]) for item in self.added_equips.values())
+                updated = plan_with_costs(
+                    self.fixed_equips, len(self.empty_equip_slots),
+                    self.max_cost - self.used_cost + editable_cost,
+                )
+                accepted = {str(item["id"]) for item in updated.equips}
+                for placed_slot, item in list(self.added_equips.items()):
+                    if str(item["id"]) not in accepted and not self._unequip_added_equip(placed_slot):
+                        return False
+                if self.used_cost > self.max_cost:
+                    return False
+            slots = [pos for pos in self.empty_equip_slots if pos not in self.added_equips]
+            if slot not in self.added_equips:
+                continue
             mfaalog.info(
                 f"[羁绊补齐] 槽位{slot + 1}已补礼装 {equip['name']}({equip['id']})，"
                 f"COST={self.used_cost}/{self.max_cost}"

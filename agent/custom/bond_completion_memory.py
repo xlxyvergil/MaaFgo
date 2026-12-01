@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 SCHEMA_VERSION = 1
 MAX_ENTRIES = 64
-OPTIMIZER_VERSION = 2
+OPTIMIZER_VERSION = 4
 MAX_AGE_SECONDS = 24 * 60 * 60
 
 

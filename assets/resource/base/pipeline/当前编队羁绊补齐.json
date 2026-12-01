@@ -6,6 +6,7 @@
     },
     "attach": {
       "preferred_rarity": 5,
+      "prefer_full_equips": false,
       "bond_base": "1200",
       "use_local_servant_inventory": false,
       "use_local_equip_inventory": false,
