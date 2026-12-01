@@ -56,9 +56,9 @@ Android 安装和授权见 [安卓使用说明](./Android/README.md)。已有 CD
 - **Chaldea 自动编队** · 导入方案后还原从者、助战位置与御主礼装，可选自动编成概念礼装。[自动编队说明](./docs/Chaldea自动编队使用说明.md)
 - **羁绊补齐** · 用剩余 COST 给导入方案或当前队伍补齐从者和羁绊礼装。扫描个人从者与礼装库后，可加快后续编队。
 
-### 🎨 编队与战斗编辑器（Windows）
+### 🎨 编队与战斗编辑器（Windows 和 macOS 测试包）
 
-- **编队与回合编排** · 双击 `打开编队编辑器.cmd`，在浏览器中配置六人队伍和逐回合打法。
+- **编队与回合编排** · Windows 双击 `打开编队编辑器.cmd`，macOS 测试包双击 `打开编队编辑器.command`，在浏览器中配置六人队伍和逐回合打法。
 - **方案导入与分享** · 支持导入 Chaldea、BBC 方案或编队截图，也可导出编队与逐回合打法的一图流。[编辑器使用说明](./docs/HTML编队与战斗逻辑工具使用说明.md)
 - **礼装筛选与扩展** · 按初始 NP、COST、卡色等效果筛选礼装，可安装扩展包添加助战礼装候选。[助战礼装扩展说明](./extras/support-ce/README.md)
 
@@ -182,6 +182,19 @@ Android 安装和授权见 [安卓使用说明](./Android/README.md)。已有 CD
 扫描采用完成后原子替换；任务中止、超时或识别失败时，会保留已有的有效库存文件。
 
 ---
+
+## macOS 测试包
+
+支持 **Apple 芯片、macOS 15 或更高版本**。识别和编队编辑器在 Mac 上运行，MaaFgo 通过 ADB 操作本机模拟器。战斗使用原生自动战斗，BBC 执行后端仅在 Windows 上提供。
+
+1. 从构建记录的 Artifacts 下载 `MaaFgo-macos-aarch64-v<版本>-MXU`。先解开下载的 ZIP，再将里面的 `.tar.gz` 解压到一个可写的独立目录，以保留程序权限。[MaaFgo 测试构建](https://github.com/xlxyvergil/MaaFgo/actions/workflows/install.yml?query=branch%3Afeat%2Fmacos-build)
+2. 在该目录打开 `mxu.app`。应用包应与 `interface.json`、`maafw/`、`resource/` 和 `python/` 同级。若所选 MXU Release 尚无 macOS 资产，构建日志会提示缺少 GUI。这时可以双击 `打开编队编辑器.command` 单独使用编辑器。测试 GUI 时，将配套 MXU 构建的 tar.gz 中的 `mxu.app` 复制到上述目录。[MXU 测试构建](https://github.com/xlxyvergil/MXU-scan_select-/actions/workflows/build.yml?query=branch%3Afeat%2Fmacos-build)
+3. 测试包采用 ad-hoc 签名，未经 Apple 公证。若首次打开时 Gatekeeper 拦截，确认文件来自上述构建，随后进入「系统设置 → 隐私与安全性 → 仍要打开」，按提示确认。[Apple 打开未公证应用的说明](https://support.apple.com/en-us/102445)
+
+启动目标模拟器实例后，在 MaaFgo 选择「安卓设备」并填写该实例显示的 ADB 地址。也可以用 Android SDK Platform-Tools 的 `adb connect 127.0.0.1:<端口>` 连接，再用 `adb devices` 确认状态为 `device`。[Android 官方 ADB 文档](https://developer.android.com/tools/adb)
+
+- **MuMu Pro**。在实例窗口的「开发者 → 打开 ADB」查看当前实例端口。旧版入口位于「工具 → 打开 ADB（端口号）」。连接地址填写 `127.0.0.1:<该端口>`，多开时逐个查看。[MuMu 官方 ADB 说明](https://www.mumuplayer.com/help/mac/connect-adb.html) · [MuMu 开发者菜单](https://www.mumuplayer.com/help/mac/developer-support-function.html)
+- **BlueStacks Air**。从侧栏齿轮进入设置，打开「高级 → Android Debug Bridge」并保存。使用界面显示的地址，例如实例显示端口 5555 时填 `127.0.0.1:5555`。官方支持说明端口可能随占用情况变化。[BlueStacks Air 设置](https://support.bluestacks.com/hc/en-us/articles/32272893259533-How-to-use-the-Settings-Menu-on-BlueStacks-Air) · [BlueStacks 官方支持的端口答复](https://www.reddit.com/r/BlueStacks/comments/1tffk1c/my_adb_port_is_not_5555/) · [MAA 的 Air 连接记录](https://docs.maa.plus/en-us/manual/device/macos.html)
 
 ## Android / APK 快速开始
 
