@@ -1,4 +1,5 @@
 """Catalog HUD recognition keeps identity evidence separate from shortlist scores."""
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import json
 import subprocess
@@ -66,15 +67,48 @@ class StatusCatalogTests(unittest.TestCase):
         self.assertTrue(all(slot.best_score >= .90 for slot in observed.slots))
 
     def test_reused_index_recognizes_new_frame_instead_of_reusing_slot_identity(self):
-        recognizer = self.recognizer()
+        self.addCleanup(StatusCatalogRecognizer._shared_index.cache_clear)
+        with patch("battle.perception.status_catalog._status_roots", return_value=(str(self.directory),)), \
+                patch("battle.perception.status_catalog.is_android", return_value=False), \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            jobs = [pool.submit(StatusCatalogRecognizer, min_score=score) for score in (.90, .92)]
+            recognizer, reused = [job.result() for job in jobs]
+        self.assertIs(reused._groups, recognizer._groups)
+        self.assertIs(reused._templates, recognizer._templates)
+        self.assertIsNot(reused.index_stats, recognizer.index_stats)
+        self.assertEqual((recognizer.min_score, reused.min_score), (.90, .92))
         self.assertEqual(recognizer.index_stats["identity_count"], 4)
         first = recognizer.detect(battle_frame(self.portraits))
         self.assert_identities(first, IDS[:3])
         changed = (IDS[2], IDS[0], IDS[1])
-        second = recognizer.detect(battle_frame(self.portraits, changed))
+        second = reused.detect(battle_frame(self.portraits, changed))
         self.assert_identities(second, changed)
         self.assertTrue(all(slot.margin_scope == "shortlist" for slot in first.slots))
         self.assertTrue(all(slot.matched_template for slot in first.slots))
+
+    def test_shared_default_retries_invalid_resources_and_replaces_other_roots(self):
+        self.addCleanup(StatusCatalogRecognizer._shared_index.cache_clear)
+        other_root = self.directory / "other"
+        with patch("battle.perception.status_catalog._status_roots") as roots, \
+                patch("battle.perception.status_catalog.is_android", return_value=False):
+            roots.return_value = (str(self.directory),)
+            original = StatusCatalogRecognizer()
+            roots.return_value = (str(other_root),)
+            with self.assertRaises(ValueError):
+                StatusCatalogRecognizer()
+            save_portrait(other_root, IDS[0], self.portraits[IDS[0]])
+            replacement = StatusCatalogRecognizer()
+            self.assertEqual(replacement.roots, (other_root.resolve(),))
+            self.assertEqual(replacement.index_stats["identity_count"], 1)
+            roots.return_value = (str(self.directory),)
+            self.assertIsNot(StatusCatalogRecognizer()._groups, original._groups)
+
+    def test_android_does_not_retain_the_full_catalog_between_calls(self):
+        with patch("battle.perception.status_catalog._status_roots", return_value=(str(self.directory),)), \
+                patch("battle.perception.status_catalog.is_android", return_value=True), \
+                patch.object(StatusCatalogRecognizer, "_shared_index") as shared:
+            self.assertIsNot(StatusCatalogRecognizer()._groups, StatusCatalogRecognizer()._groups)
+        shared.assert_not_called()
 
     def test_scaled_screenshot_and_bgra_input_keep_position_identity(self):
         recognizer = self.recognizer()

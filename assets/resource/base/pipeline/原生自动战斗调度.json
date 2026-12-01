@@ -188,7 +188,9 @@
         "on_error": []
     },
     "原生自动战斗_多次_第一场": {
+        "anchor": {"首场战斗结算": "执行战斗结束_连续出击继续"},
         "next": [
+            "原生自动战斗_首场已在战斗",
             "[JumpBack]点击关卡",
             "[JumpBack]执行进本",
             "[JumpBack]执行原生自动战斗",
@@ -204,11 +206,25 @@
                 "custom_action": "begin_native_formation_session"
             }
         },
+        "anchor": {"首场战斗结算": "执行战斗结束_不回主界面"},
         "next": [
+            "原生自动战斗_首场已在战斗",
             "[JumpBack]点击关卡",
             "[JumpBack]执行进本",
             "[JumpBack]执行原生自动战斗",
             "执行战斗结束_不回主界面"
+        ],
+        "on_error": []
+    },
+    "原生自动战斗_首场已在战斗": {
+        "doc": "直接战斗和芥学姐连续代打可从战斗主界面接管。命中后直接进入战斗并使用本场原有的结算方式。未命中时仍按原顺序处理关卡、助战、编队和弹窗。",
+        "enabled": false,
+        "recognition": {"type": "And", "param": {"all_of": ["战斗_主界面"]}},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "next": [
+            "[JumpBack]执行原生自动战斗",
+            "[Anchor]首场战斗结算"
         ],
         "on_error": []
     },

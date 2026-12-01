@@ -198,6 +198,29 @@ def occupied_frontline_slots(context, image) -> tuple[int, ...]:
     return tuple(occupied)
 
 
+def has_visible_np_row(context, image) -> bool:
+    """Use the border as a cheap prerequisite for checking card contents."""
+    return all((result := _reco(context, config.NP_FRAME_NODE.format(servant_slot=slot), image))
+               and result.hit for slot in config.FRONTLINE_SLOTS)
+
+
+def is_complete_command_hand(state: BattleState) -> bool:
+    """Confirm a fully displayed hand without inferring that an NP slot is empty."""
+    if state.scene is not Scene.COMMAND_SELECTION or len(state.cards) != 5 or len(state.np_cards) != 3:
+        return False
+    if any(not card.available or not card.owner_servant_id or card.confidence.source != "composed_card"
+           or not card.confidence.passes(config.MIN_NP_CONFIDENCE) for card in state.np_cards):
+        return False
+    if any(not card.can_attack or card.color is CardColor.UNKNOWN or card.owner_slot is None
+           or not card.confidence.passes(config.MIN_CARD_CONFIDENCE) for card in state.cards):
+        return False
+    counts = Counter((card.owner_slot, card.color) for card in state.cards)
+    # 未显示星形徽标可产生 0%，也可能仍未开始显示。会用暴击率比较的面卡有
+    # 正向的银白百分比证据才提前放行；其余情况等待展开结束后按原规则处理。
+    return all(counts[card.owner_slot, card.color] == 1 or (card.crit_percent or 0) > 0
+               for card in state.cards)
+
+
 def detect_scene(context, img, *, check_order_change: bool = True) -> Scene:
     """轻量版：只检测场景，不做卡牌/技能/敌人等完整感知。用于轮询等待。"""
     scene, _ = _detect_scene(context, img, check_order_change=check_order_change)

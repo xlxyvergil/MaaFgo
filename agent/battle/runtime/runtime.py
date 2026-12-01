@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import math
 import time
 from collections import Counter
 from dataclasses import dataclass, replace
@@ -35,18 +36,17 @@ from ..perception import perception
 from ..perception.frontline import FrontlineIdentity
 from ..perception.status_catalog import StatusCatalogRecognizer
 import mfaalog
-from platform_waits import platform_timeout
+from platform_waits import is_android, platform_timeout
 
 # 选完卡后等攻击动画结束（部分长演出可能超过 60s，留足余量）
 _ANIMATION_TIMEOUT_S = 120.0
 # 已进入战斗后，意外 UNKNOWN 的最大等待。
 _UNKNOWN_TIMEOUT_S = 30.0
-# 每次轮询之间等画面静止的窗口（ms）
-_POLL_FREEZE_MS = 2000
 # 两次选卡之间留出卡牌选中态的渲染时间。
 _PICK_DELAY_S = 0.3
 # 主战斗界面首次出现后，等待技能 CD 数字渲染完成再重新截图感知。
 _MAIN_BATTLE_SETTLE_S = 1.0
+_COMMAND_CARD_SETTLE_S = 1.5
 _NP_GLARE_MAX_FRAMES = 3
 _FRONTLINE_RECOVERY_LIMIT = 2  # 每场每个槽位最多补查两次
 _STARTUP_FRONTLINE_ATTEMPTS = 3
@@ -93,6 +93,8 @@ class AutoBattleRuntime:
     _use_positional_skills = False
     _last_seen_frontline_ids: tuple[str | None, ...] = (None,) * 3
     _hidden_frontline_pending: frozenset[int] = frozenset()
+    _scene_confirmation: tuple[Scene, float] | None = None
+    _reads_cooldowns_after_observation = False
 
     def __init__(self, context, controller, decider: Decider, profile: StrategyProfile,
                  battle_policy: BattlePolicy | None = None, *,
@@ -521,23 +523,13 @@ class AutoBattleRuntime:
 
     def _observe(self, *, settle_main: bool = False, enemy_slots=None):
         mfaalog.diagnostic("[AutoBattle] _observe() -> post_screencap")
+        previous_confirmation = self._scene_confirmation
+        self._scene_confirmation = None
+        captured_at = time.monotonic()
         img = self.controller.post_screencap().wait().get()
         scene = perception.detect_scene(self.ctx, img) if settle_main else None
-        if scene is Scene.MAIN_BATTLE:
-            mfaalog.diagnostic(
-                f"[AutoBattle] MAIN_BATTLE detected; waiting {_MAIN_BATTLE_SETTLE_S}s "
-                "before skill CD recognition"
-            )
-            time.sleep(_MAIN_BATTLE_SETTLE_S)
-            img = self.controller.post_screencap().wait().get()
-        elif scene is Scene.COMMAND_SELECTION:
-            # The upper NP cards finish appearing after the five face cards.
-            # Keep the timing in the native pipeline rather than using NP bars
-            # to predict cards that are not yet visible.
-            detail = self.ctx.run_task("战斗_选卡展开等待")
-            if not (detail and detail.status.succeeded):
-                raise RuntimeError("command_card_settle_failed")
-            img = self.controller.post_screencap().wait().get()
+        confirmed_at = (previous_confirmation[1] if previous_confirmation
+                        and previous_confirmation[0] is scene else None)
         frontline = self.roster_servant_ids[:3]
         candidates = self.candidate_servant_ids or self.roster_servant_ids
         perception_args = {}
@@ -557,7 +549,35 @@ class AutoBattleRuntime:
         read_skill_cooldowns = self._should_read_skill_cooldowns()
         if not read_skill_cooldowns:
             perception_args["read_skill_cooldowns"] = False
-        result = perception.build(self.ctx, img, **perception_args)
+        result = None
+        if scene is Scene.MAIN_BATTLE:
+            deadline = (confirmed_at if confirmed_at is not None else time.monotonic()) + _MAIN_BATTLE_SETTLE_S
+            # 没有正向 CD 证据时，技能数字仍需按原时长渲染。只有整队 HUD 和身份
+            # 均已出现、且本回合无需读 CD 的固定计划可提前采用该帧。
+            if (captured_at < deadline and not read_skill_cooldowns and not self._reads_cooldowns_after_observation
+                    and not self._use_positional_skills and all(frontline) and not is_android()
+                    and (not self._startup_frontline_pending or self.initial_formation is not None)
+                    and perception.occupied_frontline_slots(self.ctx, img) == (1, 2, 3)):
+                candidate = perception.build(self.ctx, img, **perception_args)
+                if (candidate.scene is Scene.MAIN_BATTLE
+                        and tuple(s.servant_id for s in candidate.servants) == frontline
+                        and sum(enemy.targeted for enemy in candidate.enemies) == 1):
+                    mfaalog.diagnostic("[AutoBattle] 前排 HUD 与固定计划阵容已确认")
+                    result = candidate
+            if result is None and captured_at < deadline:
+                remaining = (_MAIN_BATTLE_SETTLE_S if confirmed_at is None and read_skill_cooldowns
+                             else max(0.0, deadline - time.monotonic()))
+                if remaining:
+                    mfaalog.diagnostic(f"[AutoBattle] MAIN_BATTLE detected; waiting {remaining:.2f}s before observation")
+                    time.sleep(remaining)
+                img = self.controller.post_screencap().wait().get()
+        elif scene is Scene.COMMAND_SELECTION:
+            deadline = (confirmed_at if confirmed_at is not None else time.monotonic()) + _COMMAND_CARD_SETTLE_S
+            if captured_at < deadline:
+                img, result = self._settle_command_cards(img, deadline, perception_args, frontline,
+                                                         use_default_wait=confirmed_at is None)
+        if result is None:
+            result = perception.build(self.ctx, img, **perception_args)
         for frame_index in range(1, _NP_GLARE_MAX_FRAMES):
             uncertain = tuple(field for field in getattr(result, "unknown_fields", ())
                               if field.startswith("np[") and field.endswith(".presence:glare"))
@@ -605,6 +625,29 @@ class AutoBattleRuntime:
 
         mfaalog.diagnostic(f"[AutoBattle] _observe() -> perception built, scene={result.scene.name}")
         return result
+
+    def _settle_command_cards(self, image, deadline, perception_args, frontline, *, use_default_wait):
+        # 只在看到三张宝具实卡以及完整面卡时提前放行。空槽、闪光和仍在滚动的暴击率
+        # 继续按原展开时长读新帧。宝具条数值不用于推断卡片是否出现。
+        if all(frontline) and not is_android() and perception.has_visible_np_row(self.ctx, image):
+            candidate = perception.build(self.ctx, image, **perception_args)
+            if perception.is_complete_command_hand(candidate):
+                mfaalog.diagnostic("[AutoBattle] 五张面卡与三张宝具卡已确认")
+                return image, candidate
+            use_default_wait = False
+        wait_node = "战斗_选卡展开等待"
+        if use_default_wait:
+            detail = self.ctx.run_task(wait_node)
+        else:
+            remaining_ms = math.ceil((deadline - time.monotonic()) * 1000)
+            if remaining_ms <= 0:
+                return self.controller.post_screencap().wait().get(), None
+            detail = self.ctx.run_task(wait_node, pipeline_override={
+                wait_node: {"pre_delay": 0, "post_delay": remaining_ms},
+            })
+        if not (detail and detail.status.succeeded):
+            raise RuntimeError("command_card_settle_failed")
+        return self.controller.post_screencap().wait().get(), None
 
     def _identify_unmatched_startup_frontline(self, state, image, read_skill_cooldowns):
         original_image = image
@@ -799,6 +842,7 @@ class AutoBattleRuntime:
         )
 
     def _mark_action(self, action: str) -> None:
+        self._scene_confirmation = None
         mfaalog.info(f"[AutoBattle] action: {action}")
 
     def _execute_selection(self, action) -> bool:
@@ -1466,6 +1510,7 @@ class AutoBattleRuntime:
                     retry_download: bool = False,
                     command_selection_timeout_s: float | None = None) -> bool:
         mfaalog.diagnostic(f"[AutoBattle] _wait_until() scenes={[s.name for s in scenes]} timeout={timeout_s}s")
+        self._scene_confirmation = None
         deadline = time.monotonic() + timeout_s
         story_seen = False
         map_since = None
@@ -1483,6 +1528,8 @@ class AutoBattleRuntime:
             scene = (perception.detect_scene(self.ctx, img) if Scene.ORDER_CHANGE in scenes
                      else perception.detect_scene(self.ctx, img, check_order_change=False))
             if scene in scenes:
+                if scene in (Scene.MAIN_BATTLE, Scene.COMMAND_SELECTION):
+                    self._scene_confirmation = (scene, time.monotonic())
                 mfaalog.diagnostic(f"[AutoBattle] _wait_until() matched scene={scene.name}")
                 return True
             # 下一回合、胜利或失败优先；均未命中才检查下载重试按钮。

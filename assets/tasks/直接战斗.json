@@ -13,20 +13,25 @@
                 "battle_mode"
             ],
             "pipeline_override": {
+                "直接bbc战斗": {
+                    "pre_delay": 0,
+                    "post_delay": 0
+                },
+                "通用战斗调度": {
+                    "pre_delay": 0,
+                    "post_delay": 0
+                },
+                "原生自动战斗_首场已在战斗": {
+                    "enabled": true
+                },
                 "执行章节导航": {
-                    "next": [
-                        "全局空节点"
-                    ]
+                    "enabled": false
                 },
                 "执行队伍选择": {
-                    "next": [
-                        "全局空节点"
-                    ]
+                    "enabled": false
                 },
                 "执行回主界面": {
-                    "next": [
-                        "全局空节点"
-                    ]
+                    "enabled": false
                 }
             },
             "group": [

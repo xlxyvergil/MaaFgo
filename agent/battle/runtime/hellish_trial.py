@@ -764,6 +764,8 @@ class _Submission:
 class HellishTrialRuntime(AutoBattleRuntime):
     """Observe phase on cached frames, confirm old-bar progress after settlement."""
 
+    _reads_cooldowns_after_observation = True
+
     def __init__(self, context, controller, decider: HellishTrialDecider, *args, **kwargs):
         if not isinstance(decider, HellishTrialDecider):
             raise TypeError("HellishTrialRuntime requires an explicitly configured Trial decider")
