@@ -18,7 +18,9 @@ except ImportError:
 @unittest.skipUnless(ort, "需要 onnxruntime 以对比官方 binding")
 class NativeOrtTests(unittest.TestCase):
     def library(self):
-        filename = "onnxruntime.dll" if sys.platform == "win32" else "libonnxruntime.so*"
+        filename = {"win32": "onnxruntime.dll", "darwin": "libonnxruntime*.dylib"}.get(
+            sys.platform, "libonnxruntime.so*"
+        )
         paths = list((Path(ort.__file__).parent / "capi").glob(filename))
         if not paths:
             self.skipTest("测试平台未提供独立 ONNX Runtime 动态库")
