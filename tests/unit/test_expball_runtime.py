@@ -72,10 +72,12 @@ class FakeContext:
     def get_hit_count(self, name): return self.hits.get(name, 0)
     def run_task(self, entry, pipeline_override=None):
         self.tasks.append((entry, copy.deepcopy(pipeline_override or {})))
-        for terminal in self.terminals_by_entry.get(entry, self.next_terminal):
+        terminals = self.terminals_by_entry.get(entry, self.next_terminal)
+        for terminal in terminals:
             self.hits[terminal] = self.hits.get(terminal, 0) + 1
         if self.stop_after_task: self.tasker.stopping = True
-        return NS(status=NS(succeeded=self.task_succeeded))
+        return NS(status=NS(succeeded=self.task_succeeded),
+                  nodes=[NS(name=terminal, completed=True) for terminal in terminals])
     def run_recognition(self, *args, **kwargs): raise AssertionError("test must supply recognition result")
 
 
@@ -1954,6 +1956,37 @@ class ExpballRuntimeTests(unittest.TestCase):
                          ["搓丸子-进入从者选择", "搓丸子-从者列表复位顶部"])
         action._in_servant_select.assert_not_called()
         action._tap.assert_not_called()
+
+    def test_servant_level_read_retries_result_screen_text_until_level_is_readable(self):
+        import servant_up_action as servant_runtime
+
+        action = servant_runtime.ExecuteServantUp()
+        action.sx = action.sy = 1
+        action._shot = Mock(return_value=NS(shape=(720, 1280, 3)))
+        action._match = Mock(side_effect=AssertionError("完成后应先读等级"))
+        action._context = FakeContext()
+        action._context.next_terminal = ["强化从者-强化一次完成"]
+        action._context.run_recognition_direct = Mock(side_effect=[
+            NS(all_results=[NS(text="A1270")]),
+            NS(all_results=[NS(text="Lv.92/92")]),
+            NS(all_results=[NS(text="Lv.100/100")]),
+        ])
+        with patch.object(servant_runtime.time, "sleep") as wait:
+            self.assertEqual(action._levelup_loop(100), "target_reached")
+        wait.assert_called_once_with(1.0)
+        self.assertEqual(action._context.run_recognition_direct.call_count, 3)
+        self.assertEqual(action._context.tasks, [("强化从者-强化一次", {})])
+
+    def test_servant_level_read_exhausts_retries_without_claiming_success(self):
+        import servant_up_action as servant_runtime
+
+        action = servant_runtime.ExecuteServantUp()
+        action._context = FakeContext()
+        action._read_level = Mock(return_value=None)
+        with patch.object(servant_runtime.time, "sleep"):
+            self.assertEqual(action._levelup_loop(100), "failed")
+        self.assertEqual(action._read_level.call_count, servant_runtime.MAX_LEVEL_READ_MISSES)
+        self.assertEqual(action._context.tasks, [])
 
     def test_servant_filter_resets_before_lookup_and_legacy_path_remains_optional(self):
         import servant_up_action as servant_runtime
