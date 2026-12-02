@@ -41,6 +41,8 @@ CONTINUOUS_ENTRY = "连续出击-进本轮询"
 AFTER_QUEST = "连续出击-关卡后查弹窗"
 POPUP = "进本-关闭告知弹窗"
 STRATEGY_HINT = "进本-攻略提示关闭"
+SUPPORT_UNAVAILABLE = "全局-支援不存在"
+SUPPORT_UNAVAILABLE_FAILURE = "全局-支援不存在-失败出口"
 
 
 class EntryRoutingTests(unittest.TestCase):
@@ -138,7 +140,8 @@ class EntryRoutingTests(unittest.TestCase):
                  "进本-攻略提示关闭", "进本-战斗教程前进",
                  "进本-队伍确认", MAIN, RECONNECT, GUARD, BLIND, CHOICE, CONTINUE,
                  "跳过剧情-确认跳过", "跳过剧情-无确认弹窗", "跳过剧情-点击跳过",
-                 "跳过剧情-确认跳过-已消失", "跳过-可能在主界面", "完成跳过剧情")
+                 "跳过剧情-确认跳过-已消失", "跳过-可能在主界面", "完成跳过剧情",
+                 SUPPORT_UNAVAILABLE, SUPPORT_UNAVAILABLE_FAILURE)
         nodes = {name: copy.deepcopy(self.source[name]) for name in names}
         nodes[GUARD]["max_hit"] = limit  # 缩小生产60次上限，快速验证真实框架限制。
         for name in ("进本-队伍确认", MAIN):
@@ -368,6 +371,19 @@ class EntryRoutingTests(unittest.TestCase):
     def test_post_start_wait_is_bounded(self):
         seen = self.run_graph(self.entry_graph(), "进本-等待战斗主界面或剧情", succeeds=False)
         self.assertEqual(seen.count(BLIND), 3)
+
+    def test_unavailable_support_fails_before_any_other_entry_action(self):
+        for support in ("进本-选择助战", "助战action", "Chaldea助战action"):
+            with self.subTest(support=support):
+                nodes = self.entry_graph(support)
+                seen = self.run_graph(nodes, "进本流程", [{support}, {SUPPORT_UNAVAILABLE, MAIN}],
+                                      succeeds=False)
+                self.assertEqual(seen, ["进本流程", support, SUPPORT_UNAVAILABLE])
+
+        start = "进本-实际点击队伍确认"
+        seen = self.run_graph(self.post_start_graph(), start, [{start}, {SUPPORT_UNAVAILABLE, RECONNECT}],
+                              succeeds=False)
+        self.assertEqual(seen, [start, SUPPORT_UNAVAILABLE])
 
     def post_start_graph(self):
         nodes = self.entry_graph()

@@ -126,7 +126,7 @@ class OrdealNavigationTests(unittest.TestCase):
                 nodes[name].update(pre_delay=0, post_delay=0, timeout=40, rate_limit=1)
             for name in ("风暴罐不足", "风暴罐不足2"):
                 nodes[name]["recognition"] = {"type": "Custom", "param": {"custom_recognition": "screen"}}
-            for name in ("全局-战前吃体力", "其他异常"):
+            for name in ("全局-战前吃体力", "全局-支援不存在", "其他异常"):
                 nodes[name] = {"enabled": False}
         nodes["next-task"] = {"action": {"type": "Custom", "param": {"custom_action": "record"}}}
         if outer:
