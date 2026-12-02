@@ -1580,7 +1580,7 @@ class BondCompletionOptionTest(unittest.TestCase):
     def test_grand_popup_recognizes_at_most_three_distinct_bond_equips(self):
         action = CompleteBondFormation.__new__(CompleteBondFormation)
         action.sx = 1.0
-        action.bond_equips = [
+        action.grand_bond_equips = [
             {
                 "id": str(index),
                 "name": f"礼装{index}",
@@ -1604,6 +1604,86 @@ class BondCompletionOptionTest(unittest.TestCase):
         equips = action._recognize_grand_popup_equips(object())
 
         self.assertEqual([equip["id"] for equip in equips], ["1", "2", "3"])
+
+    def test_grand_fixed_scoring_includes_team_only_cards_without_cost(self):
+        from bond_matcher import team_bond_score
+
+        action = CompleteBondFormation.__new__(CompleteBondFormation)
+        action.sx = 1.0
+        action.equip_database = {
+            "1": {
+                "id": "1", "name": "普通候选", "cost": 12,
+                "bond": {"bonus_type": "percent", "bonus": 5, "target": "all"},
+            },
+            "2": {
+                "id": "2", "name": "仅队伍模板", "cost": 5,
+                "bond": {"bonus_type": "flat_per_servant", "bonus": 50},
+            },
+            "3": {
+                "id": "3", "name": "仅队伍模板且无COST",
+                "bond": {"bonus_type": "percent", "bonus": 10, "target": "all"},
+            },
+        }
+        action.equip_team_dirs = action.equip_list_dirs = []
+        action.face_dirs = action.narrow_dirs = []
+        action.grand_equips_by_slot = {}
+        action.grand_equip_slots = set()
+
+        def load(eid, _dirs, kind):
+            if kind == "list" and eid != 1:
+                return None
+            return f"{eid}.png", np.full((86, 152, 3), eid, dtype=np.uint8)
+
+        action._load_equip_template = load
+        action._match_template = lambda _image, template, _roi: (
+            0.99, (110 + 240 * int(template[0, 0, 0]), 300)
+        )
+        action._shot = lambda: object()
+
+        action._prepare_bond_resources()
+        action._record_grand_popup_equips(0)
+        initial, empty, unknown, _ = action._classify_current_equips(object(), [{"kind": "LOCAL"}])
+        action.fixed_equips = []
+        action._apply_new_grand_fixed_equips()
+        action._apply_new_grand_fixed_equips()
+
+        self.assertEqual([equip["id"] for equip in action.bond_equips], ["1"])
+        self.assertEqual([equip["id"] for equip in initial], ["1", "2", "3"])
+        self.assertEqual(initial, action.fixed_equips)
+        self.assertEqual((empty, unknown), ([], []))
+        self.assertEqual(team_bond_score([{"id": "10", "slot": 0}], initial, 1200), 1706)
+
+    def test_grand_popup_recognizes_two_distinct_positions_with_the_same_template(self):
+        from bond_matcher import team_bond_score
+
+        action = CompleteBondFormation.__new__(CompleteBondFormation)
+        action.grand_bond_equips = [
+            {
+                "id": "11", "name": "两张相同礼装",
+                "bond": {"bonus_type": "percent", "bonus": 5, "target": "all"},
+            },
+            {
+                "id": "12", "name": "另一张礼装",
+                "bond": {"bonus_type": "flat_per_servant", "bonus": 50},
+            },
+        ]
+        rng = np.random.default_rng(11)
+        repeated, other = rng.integers(0, 256, (2, 86, 152, 3), dtype=np.uint8)
+        action.equip_team_templates = {11: ("11.png", repeated), 12: ("12.png", other)}
+        for scale in (1.0, 1.5):
+            with self.subTest(scale=scale):
+                action.sx = action.sy = scale
+                image = np.zeros((round(720 * scale), round(1280 * scale), 3), dtype=np.uint8)
+                for x, template in zip((274, 514, 754), (repeated, other, repeated)):
+                    card = cv2.resize(template, (round(152 * scale), round(86 * scale)))
+                    left, top = round(x * scale), round(257 * scale)
+                    height, width = card.shape[:2]
+                    image[top:top + height, left:left + width] = card
+
+                equips = action._recognize_grand_popup_equips(image)
+
+                self.assertEqual([item["id"] for item in equips], ["11", "12", "11"])
+                self.assertEqual(team_bond_score([{"id": "10", "slot": 0}], equips, 1200), 1634)
 
     def test_grand_slot_is_never_cleared_by_bond_optimization(self):
         action = CompleteBondFormation.__new__(CompleteBondFormation)

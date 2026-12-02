@@ -32,6 +32,7 @@ BOND_EQUIP_FAMILIES = {
     for eid in ids
 }
 MASH_PORTRAIT_ID = "9400970"
+CHALDEA_TEATIME_ID = "9403520"
 
 
 @dataclass(frozen=True)
@@ -108,6 +109,32 @@ def equip_is_permanent_bond(equip: Mapping) -> bool:
         return False
 
 
+def bond_equip_effects(equip: Mapping, *, limit_break: bool, support: bool = False) -> dict:
+    """按实际装备方和满破要求取已收录的常驻羁绊效果。"""
+    item = dict(equip)
+    if support:
+        # 借来的一张礼装与自有库存分开。标记只用于评分和候选筛选。
+        item["_bond_support"] = True
+    if not equip_is_permanent_bond(equip):
+        return item
+
+    bond = dict(equip["bond"])
+    effects = bond.get("atlas_effects") or ()
+    if not limit_break and any(effect.get("strength_status") == 99 for effect in effects
+                               if isinstance(effect, Mapping)):
+        amount = "percent_bonus" if bond["bonus_type"] == "percent" else "flat_bonus"
+        bond["bonus"] = max(
+            (float(effect.get(amount) or 0) for effect in effects
+             if isinstance(effect, Mapping) and effect.get("strength_status") == 1),
+            default=0.0,
+        )
+    if support and str(equip.get("id")) == CHALDEA_TEATIME_ID:
+        # Atlas 默认技能值是自有加成；助战倍率另存在 raw 技能的 followerVals。
+        bond["bonus"] = 15 if limit_break else 3
+    item["bond"] = bond
+    return item
+
+
 def _best_percent(equip: Mapping, servant: Mapping) -> float:
     bond = equip.get("bond") or {}
     if bond.get("bonus_type") != "percent":
@@ -126,10 +153,11 @@ def _unique_family_equips(equips):
     seen = set()
     for equip in equips:
         family = bond_equip_family(equip)
-        if family is None or family not in seen:
+        key = family, equip.get("_bond_support") is True
+        if family is None or key not in seen:
             yield equip
         if family is not None:
-            seen.add(family)
+            seen.add(key)
 
 
 def _flat_bonus(equip):
@@ -180,8 +208,9 @@ def marginal_equip_gain(
 
 
 def _eligible_equips(candidates, fixed_equips, cost_budget):
-    fixed_ids = {str(equip.get("id")) for equip in fixed_equips}
-    fixed_families = {bond_equip_family(equip) for equip in fixed_equips}
+    fixed_own = [equip for equip in fixed_equips if equip.get("_bond_support") is not True]
+    fixed_ids = {str(equip.get("id")) for equip in fixed_own}
+    fixed_families = {bond_equip_family(equip) for equip in fixed_own}
     usable = {}
     for equip in candidates:
         eid = str(equip.get("id") or "")

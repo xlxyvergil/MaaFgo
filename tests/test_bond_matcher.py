@@ -6,6 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent" / "custom"))
 
 from bond_matcher import (  # noqa: E402
+    bond_equip_effects,
     optimize_equips,
     optimize_formation,
     rarity_order,
@@ -104,6 +105,37 @@ class BondMatcherTest(unittest.TestCase):
                 remaining = optimize_equips(own, fixed, all_candidates, 3, 26, prefer_full_equips=enabled)
                 self.assertEqual({item["id"] for item in remaining.equips}, {"9311310", "9311320"})
                 self.assertEqual(team_bond_score(own, all_candidates), team_bond_score(own, fixed + independent))
+
+    def test_support_teatime_uses_borrowed_effect_and_does_not_block_owned_copy(self):
+        own = [servant("1", 3)]
+        teatime = equip("9403520", "percent", 5)
+        teatime["bond"]["atlas_effects"] = [
+            {"strength_status": 1, "percent_bonus": 1},
+            {"strength_status": 99, "percent_bonus": 5},
+        ]
+        borrowed = bond_equip_effects(teatime, limit_break=True, support=True)
+        borrowed_base = bond_equip_effects(teatime, limit_break=False, support=True)
+        owned_base = bond_equip_effects(teatime, limit_break=False)
+
+        self.assertEqual(team_bond_score(own, [borrowed_base], 1000), 1030)
+        self.assertEqual(team_bond_score(own, [owned_base], 1000), 1010)
+        self.assertEqual(team_bond_score(own, [borrowed], 1000), 1150)
+        plan = optimize_equips(own, [borrowed], [teatime], 1, 12, 1000)
+        self.assertEqual(plan.equips, (teatime,))
+        self.assertEqual(plan.cost, 12)
+        self.assertEqual(plan.score, 1200)
+
+    def test_borrowed_and_owned_portraits_use_separate_family_limits(self):
+        own = [servant("1", 3)]
+        mash, artoria = [equip(eid, "flat_per_servant", 50, cost=5)
+                         for eid in ("9400970", "9400980")]
+        support = [bond_equip_effects(ce, limit_break=True, support=True) for ce in (mash, artoria)]
+
+        self.assertEqual(team_bond_score(own, [*support, mash, artoria], 1000), 1100)
+        plan = optimize_equips(own, support, [mash, artoria], 2, 10, 1000)
+        self.assertEqual(plan.equips, (mash,))
+        self.assertEqual(plan.cost, 5)
+        self.assertEqual(plan.score, 1100)
 
     def test_formation_keeps_fixed_percent_until_final_rounding(self):
         own = [servant("100", 0)]

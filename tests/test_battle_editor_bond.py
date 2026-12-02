@@ -94,7 +94,7 @@ class BondEditorTests(unittest.TestCase):
                     data['team']['onFieldSvts'][0]['equip1'] = {'id':10, 'limitBreak':True}
                     rows = data['team']['onFieldSvts' if slot < 3 else 'backupSvts']
                     if kind:
-                        rows[slot % 3] = {'svtId':100, 'supportType':kind, 'equip1':{'id':30},
+                        rows[slot % 3] = {'svtId':100, 'supportType':kind, 'equip1':{'id':50},
                                           'grandSvt':True, 'unknown':[1,2]}
                     result = planner.optimize(data, {'costLimit':28, 'bondBase':101,
                                              'reservedSupportSlot':slot, 'preferFullEquips':prefer_full})
@@ -103,6 +103,46 @@ class BondEditorTests(unittest.TestCase):
                     self.assertEqual(result['summary']['beforeBond'], expected)
                     self.assertEqual(result['summary']['afterBond'], 2 * expected)
                     self.assertEqual(result['summary']['reservedSupportSlot'], slot)
+
+    def test_normal_support_counts_primary_only_and_inherits_legacy_mlb(self):
+        data = self.data()
+        support = {'supportType':'friend', 'ceId':10, 'ceLimitBreak':True,
+                   'equip1':{'candidates':[{'id':20, 'limitBreak':True}, {'id':30}]}}
+        data['team']['onFieldSvts'][1] = support
+        before = copy.deepcopy(data)
+        planner = self.planner()
+        result = planner.optimize(data, {'costLimit':28})
+        self.assertEqual(result['summary']['beforeCost'], 28)
+        self.assertEqual(result['summary']['beforeBond'], 1636)
+        self.assertEqual(result['summary']['afterBond'], 3272)
+        self.assertEqual(result['data']['team']['onFieldSvts'][1], support)
+        self.assertEqual(data, before)
+        self.assertTrue(any('首选礼装估算' in text for text in result['warnings']))
+
+        support['equip1']['id'] = 0
+        result = planner.optimize(data, {'costLimit':28})
+        self.assertEqual(result['summary']['beforeBond'], 1488)
+        self.assertEqual(result['data']['team']['onFieldSvts'][1], support)
+
+    def test_grand_support_scores_three_primaries_with_borrowed_bonus_and_np50(self):
+        planner = self.planner()
+        planner.equips[9403520] = {'id':'9403520', 'cost':12,
+            'bond':{'bonus_type':'percent', 'bonus':5, 'target':'all',
+                    'atlas_effects':[{'strength_status':1, 'percent_bonus':1},
+                                     {'strength_status':99, 'percent_bonus':5}]}}
+        for np50, expected in ((False, 2058), (True, 2008)):
+            with self.subTest(np50=np50):
+                data = self.data()
+                support = {'svtId':500, 'supportType':'friend', 'grandSvt':True,
+                           'classBoardData':{'grandBondEquipSkillChange':np50, 'future':True},
+                           'equip1':{'id':9403520, 'limitBreak':True, 'candidates':[{'id':10}]},
+                           'equip2':{'id':30},
+                           'equip3':{'id':20, 'limitBreak':True, 'candidates':[{'id':50}]}}
+                data['team']['onFieldSvts'][1] = support
+                result = planner.optimize(data, {'costLimit':28, 'preferFullEquips':True})
+                self.assertEqual(result['summary']['afterCost'], 28)
+                self.assertEqual(result['summary']['beforeBond'], expected)
+                self.assertEqual(result['data']['team']['onFieldSvts'][1], support)
 
     def test_support_flags_on_empty_slots_do_not_reserve_or_conflict(self):
         data = self.data()
@@ -209,6 +249,7 @@ class BondEditorTests(unittest.TestCase):
                 self.assertEqual({m['equip1']['id'] for m in members[:5]}, {10, 20, 30, 9308100, portrait})
                 self.assertEqual(members[5], support)
                 self.assertEqual(result['summary']['afterCost'], 117)
+                self.assertEqual(result['summary']['beforeBond'], 6970)
                 self.assertGreater(result['summary']['gain'], 1000)
 
         # 清理旧版留下的同组礼装不会损失羁绊，也不该被算作少铺了一格。
@@ -264,10 +305,10 @@ class BondEditorTests(unittest.TestCase):
         result=self.planner().optimize(data,{'modifyEquips':True})
         self.assertEqual(result['data']['team']['onFieldSvts'][0],m)
         self.assertEqual(result['summary']['beforeCost'],28)
-        # The reward slot contributes 20%. The dedicated Bond CE does not score or reserve its ID.
-        self.assertEqual(result['summary']['beforeBond'],1728)
-        self.assertIn(10, [member['equip1']['id'] for member in self.members(result['data'])[1:]
-                           if member and member.get('equip1')])
+        # The two extra slots contribute 10% and 20%, and the cards stay occupied.
+        self.assertEqual(result['summary']['beforeBond'],1872)
+        self.assertNotIn(10, [member['equip1']['id'] for member in self.members(result['data'])[1:]
+                              if member and member.get('equip1')])
         self.assertLessEqual(result['summary']['afterCost'],117)
 
     def test_free_grand_slots_do_not_require_cost_catalog_entries(self):
@@ -277,7 +318,7 @@ class BondEditorTests(unittest.TestCase):
         self.assertEqual(result['summary']['beforeCost'],28)
         self.assertEqual(result['data']['team']['onFieldSvts'][0],m)
         self.assertEqual(result['summary']['beforeBond'],1440)
-        self.assertFalse(any('987654321' in text for text in result['warnings']))
+        self.assertTrue(any('987654321' in text and '零加成' in text for text in result['warnings']))
         self.assertTrue(any('987654322' in text and '零加成' in text for text in result['warnings']))
 
     def test_multiple_grand_members_charge_only_servants_and_main_equips(self):

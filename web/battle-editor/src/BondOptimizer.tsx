@@ -99,7 +99,7 @@ export function BondOptimizer({data,catalog,onApply,onClose,initialCostLimit,onC
      <div className="bond-exclusion-list" role="group" aria-label="排除补入从者">{excludedChoices.length?excludedChoices.map(s=><ExcludedServantChoice key={s.id} servant={s} catalog={catalog} checked={excluded.includes(s.id)} onChange={checked=>setExcluded(ids=>checked?[...ids,s.id]:ids.filter(id=>id!==s.id))}/>):<p className="bond-exclusion-empty" role="status">没有找到匹配的从者</p>}</div>
     </details>
    </fieldset>
-   <p className="bond-footnote">最多五名自有从者，助战不计入本地羁绊收益。库存不包含实时羁绊等级，满羁绊从者请在高级设置中排除。羁绊收益为估算。</p>
+   <p className="bond-footnote">预估总羁绊统计自有从者。助战礼装各槽按首选的已知羁绊效果估算，冠位助战的追加礼装也计入。库存不包含实时羁绊等级，满羁绊从者可在高级设置中排除。</p>
    {busy&&<div className="bond-running" role="status"><LoaderCircle size={18}/>正在规划从者与礼装组合，请稍候…</div>}
    {result&&<div ref={resultRef} className="bond-result" role="status"><h3><CheckCircle2 size={19}/>已应用到当前草稿</h3><div className="bond-result-grid"><span>COST<strong>{result.summary.beforeCost} → {result.summary.afterCost}<small> / {result.summary.costLimit}</small></strong></span><span>预估总羁绊<strong>{result.summary.beforeBond.toLocaleString()} → {result.summary.afterBond.toLocaleString()}</strong></span><span>预计变化<strong>{result.summary.gain.toLocaleString(undefined,{signDisplay:'exceptZero'})}</strong></span></div><p>补入{result.summary.addedServants}名从者，调整{result.summary.changedSlots}个槽位。关闭弹窗后可用Ctrl+Z撤销本次结果。</p><ul>{result.warnings.map((text:string)=><li key={text}>{text}</li>)}</ul></div>}
   </div>

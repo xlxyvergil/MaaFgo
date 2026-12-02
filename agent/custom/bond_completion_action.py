@@ -831,22 +831,34 @@ class CompleteBondFormation(AutoFormationFromChaldea):
 
     def _prepare_bond_resources(self):
         self.bond_equips = []
+        self.grand_bond_equips = []
         self.equip_list_templates = getattr(self, "equip_list_templates", {})
         self.equip_team_templates = getattr(self, "equip_team_templates", {})
         skipped = []
         for equip in self.equip_database.values():
-            if not equip_is_permanent_bond(equip) or "cost" not in equip:
+            if not equip_is_permanent_bond(equip):
                 continue
             eid = int(equip["id"])
-            team = self._load_equip_template(eid, self.equip_team_dirs, "team")
-            listing = self._load_equip_template(eid, self.equip_list_dirs, "list")
+            team = self.equip_team_templates.get(eid)
+            if team is None:
+                team = self._load_equip_template(eid, self.equip_team_dirs, "team")
+            if team is not None:
+                self.equip_team_templates[eid] = team
+                self.grand_bond_equips.append(equip)
+            # 冠位预设已装备，只需看到队伍卡面。普通仓库选卡才需要列表模板与 COST。
+            if "cost" not in equip:
+                continue
+            listing = (
+                self._load_equip_template(eid, self.equip_list_dirs, "list")
+                if team is not None else None
+            )
             if team is None or listing is None:
                 skipped.append(str(eid))
                 continue
-            self.equip_team_templates[eid] = team
             self.equip_list_templates[eid] = listing
             self.bond_equips.append(equip)
         self.bond_equips.sort(key=lambda item: int(item["id"]))
+        self.grand_bond_equips.sort(key=lambda item: int(item["id"]))
         if skipped:
             mfaalog.warning(
                 "[羁绊补齐] bond_completion_resource_missing: 礼装缺 list/team 模板="
@@ -861,22 +873,41 @@ class CompleteBondFormation(AutoFormationFromChaldea):
     def _recognize_grand_popup_equips(self, image):
         """在冠位弹窗内识别最多三张常驻羁绊礼装。"""
         candidates = []
-        for equip in self.bond_equips:
+        for equip in self.grand_bond_equips:
             data = self.equip_team_templates.get(int(equip["id"]))
             if data is None:
                 continue
             _name, template = data
-            match = self._match_template(
-                image, template, GRAND_EQUIP_POPUP_CONTENT_ROI
-            )
-            if match is not None and match[0] >= EQUIP_VERIFY_THRESHOLD:
-                candidates.append((float(match[0]), match[1], equip, template.shape[1]))
+            width = template.shape[1]
+            min_distance = max(40, int(round(width * self.sx * 0.55)))
+            clearance = max(0, round(min_distance / self.sx - width / 2))
+            regions = [GRAND_EQUIP_POPUP_CONTENT_ROI]
+            found = 0
+            while regions and found < 3:
+                roi = regions.pop()
+                match = self._match_template(image, template, roi)
+                if match is None or not (match[0] >= EQUIP_VERIFY_THRESHOLD):
+                    continue
+                left, top, region_width, height = roi
+                right = left + region_width
+                center = round(match[1][0] / self.sx)
+                if not left <= center < right:
+                    continue
+                candidates.append((float(match[0]), match[1], equip, min_distance))
+                found += 1
+                # 一张画面模板可能匹配到多个槽。从已命中位置左右的剩余区域继续找，
+                # 保持整张模板可落入 ROI，并排除已命中中心附近的重叠位置。
+                left_width = center - clearance - left
+                right_start = center + clearance
+                if left_width >= width:
+                    regions.append((left, top, left_width, height))
+                if right - right_start >= width:
+                    regions.append((right_start, top, right - right_start, height))
 
         # 相近模板可能同时命中同一张卡面；按分数优先并以横向位置去重。
         selected = []
         ranked = sorted(candidates, reverse=True, key=lambda row: row[0])
-        for score, center, equip, width in ranked:
-            min_distance = max(40, int(round(width * self.sx * 0.55)))
+        for score, center, equip, min_distance in ranked:
             if any(
                 abs(center[0] - old_center[0]) < min_distance
                 for _score, old_center, _equip in selected
