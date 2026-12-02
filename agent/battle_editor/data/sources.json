@@ -917,6 +917,25 @@
         }
       ],
       "method": "incremental; existing facts preserved except explicitly appended costume assets"
+    },
+    {
+      "date": "2026-12-03",
+      "equipIds": [
+        9409790
+      ],
+      "sources": [
+        {
+          "url": "https://api.atlasacademy.io/nice/JP/equip/2722",
+          "sha256": "3ad9d2ad8bc86f023cf932e61b65f99d138c68bfaa64a5ee8f6fde49a2e064f3"
+        },
+        {
+          "url": "https://fgo.wiki/index.php?title=%E5%AE%B9%E8%B5%A6%E3%81%AA%E3%81%8F%E5%AE%8C%E5%85%A8%E3%81%AB&oldid=557135",
+          "fields": [
+            "name"
+          ]
+        }
+      ],
+      "method": "incremental; JP game data and Mooncell Chinese display name"
     }
   ],
   "incrementalSources": [

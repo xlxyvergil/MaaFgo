@@ -7,11 +7,11 @@
       "dataVer": 2691,
       "dateVer": 1793264400
     },
-    "curatedSha256": "0470eabacf1cd8b0e72fa83726ac687c1146ab4b0436ca173382d8258c83aec2",
+    "curatedSha256": "643b9febc1f3303ce4b20eb2252095ad7c9a153d0d9414c61f7da4f2b9cd7e50",
     "niceEquipSha256": "f573c926b40e18c18f9e71d7c6005b9b468e07d5f4b1813bb8b5d81eae193ed2"
   },
-  "curatedCount": 1175,
-  "indexSha256": "1be93887601fe73d92addfddea831159b208c5d4d1482352ade3898bb7b1cf32",
+  "curatedCount": 1176,
+  "indexSha256": "efff2c91c70bbadf4b503698dcb42c9c28eda8563f35bf5380b380f5e3073641",
   "sources": [
     {
       "file": "JP_info.json",
@@ -767,6 +767,20 @@
         }
       ],
       "note": "The nine NiceEquip records match the existing export. The offline cache also merges the previously reviewed 2026-11-12 and 2026-11-16 incremental records for a complete rebuild."
+    },
+    {
+      "date": "2026-12-03",
+      "equipIds": [
+        9409790
+      ],
+      "sources": [
+        {
+          "file": "incremental-20261203/equip-9409790.json",
+          "url": "https://api.atlasacademy.io/nice/JP/equip/2722",
+          "sha256": "3ad9d2ad8bc86f023cf932e61b65f99d138c68bfaa64a5ee8f6fde49a2e064f3",
+          "bytes": 6843
+        }
+      ]
     }
   ]
 }

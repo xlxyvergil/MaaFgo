@@ -862,9 +862,9 @@ class BundledCatalogTests(unittest.TestCase):
         self.assertTrue(all(equip["image"] for equip in catalog["equips"]
                             if equip["common"] and equip["recognizable"]))
         self.assertEqual(sum(equip["common"] and equip["recognizable"]
-                             for equip in catalog["equips"]), 48)
+                             for equip in catalog["equips"]), 49)
         recognized = json.loads((ROOT / "agent/custom/equip_list.json").read_text(encoding="utf-8"))["equips"]
-        self.assertEqual(len(recognized), 1175)
+        self.assertEqual(len(recognized), 1176)
         expected_equip_ids = {int(row["id"]) for row in recognized
                               if any(resolve_media(ROOT, "equip", image) for image in row.get("images", []))}
         self.assertEqual({equip["id"] for equip in catalog["equips"] if equip["recognizable"]}, expected_equip_ids)
@@ -911,13 +911,13 @@ class BundledCatalogTests(unittest.TestCase):
                 record = next(row for row in local["equips"] if int(row["id"]) == item["id"])
                 self.assertEqual(record["important"], 0)
                 self.assertIsNotNone(resolve_media(ROOT, "equip", f"f_{item['id']}0.png"))
-        self.assertEqual(catalog["commonEquips"]["count"], 48)
+        self.assertEqual(catalog["commonEquips"]["count"], 49)
         self.assertEqual({item["id"] for item in catalog["equips"] if item["common"]},
                          {int(row["id"]) for row in local["equips"] if row.get("important") == 1})
         mash_portrait = next(item for item in catalog["equips"] if item["id"] == 9400970)
         self.assertTrue(mash_portrait["recognizable"] and mash_portrait["common"])
         self.assertEqual(mash_portrait["cost"], 5)
-        self.assertEqual(mash_portrait["supportRecognition"], {"limitBreak": False, "nonLimitBreak": False})
+        self.assertEqual(mash_portrait["supportRecognition"], {"limitBreak": True, "nonLimitBreak": False})
         journey = next(item for item in catalog["equips"] if item["id"] == 9400360)
         # 旅途的开始是四星特例，不能按普通四星礼装误计为9 COST。
         self.assertEqual(journey["cost"], 3)
@@ -936,6 +936,13 @@ class BundledCatalogTests(unittest.TestCase):
         record = next(row for row in local["equips"] if row["id"] == "9400180")
         self.assertEqual(record["important"], 0)
         self.assertEqual(record["images"], ["f_94001800.png"])
+
+        berserker_bond = next(item for item in catalog["equips"] if item["id"] == 9409790)
+        self.assertEqual((berserker_bond["collectionNo"], berserker_bond["name"], berserker_bond["cost"]),
+                         (2722, "无慈悲而无余地", 12))
+        self.assertTrue(berserker_bond["recognizable"] and berserker_bond["common"])
+        self.assertEqual(berserker_bond["image"], "/media/equip/f_94097900.png")
+        self.assertEqual(berserker_bond["supportRecognition"], {"limitBreak": True, "nonLimitBreak": True})
 
     def test_gudaguda_resources_include_battle_and_bond_equips_but_not_exp_cards(self):
         catalog = build_catalog(ROOT)
@@ -963,7 +970,6 @@ class BundledCatalogTests(unittest.TestCase):
         for eid in (9809900, 9809910):
             self.assertNotIn(eid, local_by_id)
             self.assertFalse(equips[eid]["recognizable"])
-        self.assertEqual(catalog["commonEquips"]["count"], 48)
 
     def test_bundled_servants_have_official_decks_and_media_hashes_match(self):
         directory = ROOT / "agent/battle_editor/data"

@@ -208,7 +208,7 @@ class BundledEquipFilterTests(unittest.TestCase):
         curated_path = ROOT / "agent/custom/equip_list.json"
         curated = json.loads(curated_path.read_text(encoding="utf-8"))["equips"]
         self.assertEqual(set(index["equips"]), {row["id"] for row in curated})
-        self.assertEqual(len(index["equips"]), 1175)
+        self.assertEqual(len(index["equips"]), 1176)
         self.assertEqual(
             index["version"]["curatedSha256"], hashlib.sha256(curated_path.read_bytes()).hexdigest(),
             "礼装清单已变更，筛选索引仍记录旧的来源。请运行 "
@@ -229,6 +229,13 @@ class BundledEquipFilterTests(unittest.TestCase):
         castle = index["equips"]["9300070"]
         self.assertEqual((castle["kind"], castle["bondOwner"]), ("bond", 700100))
         self.assertNotIn("bond", castle["base"]["tags"])
+        berserker_bond = index["equips"]["9409790"]
+        self.assertEqual(berserker_bond["source"], "shop")
+        for state, value in (("base", 4), ("mlb", 20)):
+            effect, = berserker_bond[state]["effects"]
+            self.assertEqual((effect["tags"], effect["value"]), (["bond"], value))
+            self.assertTrue(effect["conditional"])
+            self.assertIn("classBerserker", effect["condition"])
         self.assertNotIn("heal", index["equips"]["9400480"]["base"]["tags"])
         self.assertIn("guts", index["equips"]["9400410"]["base"]["tags"])
 

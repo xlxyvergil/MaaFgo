@@ -28,6 +28,20 @@ def _json(path):
     return json.loads(Path(path).read_text(encoding="utf-8-sig"))
 
 
+def builtin_templates(path, *, limit_break=True):
+    """Read the built-in filename mapping for the selected limit-break state."""
+    mapping = {}
+    for name, entry in _json(path).items():
+        if isinstance(entry, dict):
+            if entry.keys() != {"source", "limit_break_only"} or entry["limit_break_only"] is not True:
+                raise ValueError(f"内置礼装的满破专用项格式异常：{path} 中的 {name}")
+            if not limit_break:
+                continue
+            entry = entry["source"]
+        mapping[name] = entry
+    return mapping
+
+
 def _image(path, size):
     with Image.open(path) as image:
         image.load()
@@ -48,7 +62,7 @@ def plan(catalog, source_dir, builtin_manifest=None, *, ids=None, include_builti
         raise ValueError("礼装运行清单缺少 equips 列表，无法确定扩展包内容。请先重新生成 equip_list.json。")
     builtin_ids = set()
     if not include_builtin and builtin_manifest:
-        for filename in _json(builtin_manifest).values():
+        for filename in builtin_templates(builtin_manifest).values():
             match = re.fullmatch(r"f_([1-9][0-9]*)0\.png", filename)
             if match:
                 builtin_ids.add(int(match[1]))
