@@ -61,12 +61,3 @@
 !fixtures/formation_class/Pretender_Grand.png
 !fixtures/formation_class/Rider_Grand.png
 !fixtures/formation_class/UnBeast_Golden.png
-
-# 助战分值(职阶星图分值)数值行裁图, 已按 YOLO 框重定位, 不含玩家名.
-!fixtures/support_fen/
-!fixtures/support_fen/f1_1.png
-!fixtures/support_fen/f1_2.png
-!fixtures/support_fen/f2_1.png
-!fixtures/support_fen/f2_2.png
-!fixtures/support_fen/f3_1.png
-!fixtures/support_fen/f3_2.png
