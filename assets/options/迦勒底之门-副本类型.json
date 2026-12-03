@@ -20,10 +20,20 @@
           "label": "修炼场",
           "option": [
             "chaldea_gate_quest_subtype_training",
+            "chaldea_gate_quest_training_level",
             "team_index",
             "吃苹果",
             "battle_mode"
-          ]
+          ],
+          "pipeline_override": {
+            "迦门-种火副本选择": {
+              "next": [
+                "迦门-选择修炼场副本",
+                "迦门-列表触底",
+                "[JumpBack]迦门-副本列表查找下滑"
+              ]
+            }
+          }
         },
         {
           "name": "QP",
@@ -137,146 +147,169 @@
     },
     "chaldea_gate_quest_subtype_training": {
       "type": "select",
-      "label": "修炼场副本选项",
+      "label": "修炼场职阶",
       "default": "剑80",
       "cases": [
         {
           "name": "剑80",
-          "label": "剑80",
+          "label": "剑",
           "pipeline_override": {
-            "迦门-目标职阶": {
+            "迦门-修炼场职阶": {
               "recognition": {
                 "param": {
-                  "template": "chaldea_gate/剑80.png"
+                  "template": "chaldea_gate/修炼场-剑.png"
                 }
               }
-            },
-            "迦门-种火副本选择": {
-              "next": [
-                "迦门-选择修炼场副本",
-                "迦门-列表触底",
-                "[JumpBack]迦门-副本列表查找下滑"
-              ]
             }
           }
         },
         {
           "name": "弓80",
-          "label": "弓80",
+          "label": "弓",
           "pipeline_override": {
-            "迦门-目标职阶": {
+            "迦门-修炼场职阶": {
               "recognition": {
                 "param": {
-                  "template": "chaldea_gate/弓80.png"
+                  "template": "chaldea_gate/修炼场-弓.png"
                 }
               }
-            },
-            "迦门-种火副本选择": {
-              "next": [
-                "迦门-选择修炼场副本",
-                "迦门-列表触底",
-                "[JumpBack]迦门-副本列表查找下滑"
-              ]
             }
           }
         },
         {
           "name": "枪80",
-          "label": "枪80",
+          "label": "枪",
           "pipeline_override": {
-            "迦门-目标职阶": {
+            "迦门-修炼场职阶": {
               "recognition": {
                 "param": {
-                  "template": "chaldea_gate/枪80.png"
+                  "template": "chaldea_gate/修炼场-枪.png"
                 }
               }
-            },
-            "迦门-种火副本选择": {
-              "next": [
-                "迦门-选择修炼场副本",
-                "迦门-列表触底",
-                "[JumpBack]迦门-副本列表查找下滑"
-              ]
             }
           }
         },
         {
           "name": "骑80",
-          "label": "骑80",
+          "label": "骑",
           "pipeline_override": {
-            "迦门-目标职阶": {
+            "迦门-修炼场职阶": {
               "recognition": {
                 "param": {
-                  "template": "chaldea_gate/骑80.png"
+                  "template": "chaldea_gate/修炼场-骑.png"
                 }
               }
-            },
-            "迦门-种火副本选择": {
-              "next": [
-                "迦门-选择修炼场副本",
-                "迦门-列表触底",
-                "[JumpBack]迦门-副本列表查找下滑"
-              ]
             }
           }
         },
         {
           "name": "术80",
-          "label": "术80",
+          "label": "术",
           "pipeline_override": {
-            "迦门-目标职阶": {
+            "迦门-修炼场职阶": {
               "recognition": {
                 "param": {
-                  "template": "chaldea_gate/术80.png"
+                  "template": "chaldea_gate/修炼场-术.png"
                 }
               }
-            },
-            "迦门-种火副本选择": {
-              "next": [
-                "迦门-选择修炼场副本",
-                "迦门-列表触底",
-                "[JumpBack]迦门-副本列表查找下滑"
-              ]
             }
           }
         },
         {
           "name": "杀80",
-          "label": "杀80",
+          "label": "杀",
           "pipeline_override": {
-            "迦门-目标职阶": {
+            "迦门-修炼场职阶": {
               "recognition": {
                 "param": {
-                  "template": "chaldea_gate/杀80.png"
+                  "template": "chaldea_gate/修炼场-杀.png"
                 }
               }
-            },
-            "迦门-种火副本选择": {
-              "next": [
-                "迦门-选择修炼场副本",
-                "迦门-列表触底",
-                "[JumpBack]迦门-副本列表查找下滑"
-              ]
             }
           }
         },
         {
           "name": "狂80",
-          "label": "狂80",
+          "label": "狂",
           "pipeline_override": {
-            "迦门-目标职阶": {
+            "迦门-修炼场职阶": {
               "recognition": {
                 "param": {
-                  "template": "chaldea_gate/狂80.png"
+                  "template": "chaldea_gate/修炼场-狂.png"
                 }
               }
-            },
-            "迦门-种火副本选择": {
-              "next": [
-                "迦门-选择修炼场副本",
-                "迦门-列表触底",
-                "[JumpBack]迦门-副本列表查找下滑"
-              ]
+            }
+          }
+        }
+      ]
+    },
+    "chaldea_gate_quest_training_level": {
+      "type": "select",
+      "label": "修炼场难度",
+      "default": "80",
+      "cases": [
+        {
+          "name": "10",
+          "label": "初级（Lv.10）",
+          "pipeline_override": {
+            "迦门-修炼场等级": {
+              "recognition": {
+                "param": {
+                  "expected": "^[^\\d]*10$"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "25",
+          "label": "中级（Lv.25）",
+          "pipeline_override": {
+            "迦门-修炼场等级": {
+              "recognition": {
+                "param": {
+                  "expected": "^[^\\d]*25$"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "40",
+          "label": "上级（Lv.40）",
+          "pipeline_override": {
+            "迦门-修炼场等级": {
+              "recognition": {
+                "param": {
+                  "expected": "^[^\\d]*40$"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "60",
+          "label": "超级（Lv.60）",
+          "pipeline_override": {
+            "迦门-修炼场等级": {
+              "recognition": {
+                "param": {
+                  "expected": "^[^\\d]*60$"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "80",
+          "label": "极级（Lv.80）",
+          "pipeline_override": {
+            "迦门-修炼场等级": {
+              "recognition": {
+                "param": {
+                  "expected": "^[^\\d]*80$"
+                }
+              }
             }
           }
         }

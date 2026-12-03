@@ -17,7 +17,7 @@ class ChaldeaGateSelectionTests(FrameworkResources, unittest.TestCase):
         options_path = ROOT / "assets/options/迦勒底之门-副本类型.json"
         cls.options = json.loads(options_path.read_text(encoding="utf-8"))["option"]
 
-    def select(self, fixture, option, kind, server="cn", hide_lower_row=False):
+    def select(self, fixture, option, kind, server="cn", hide_lower_row=False, level=None):
         path = ROOT / "tests/fixtures/chaldea_gate" / fixture
         crop = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
         self.assertIsNotNone(crop)
@@ -30,10 +30,15 @@ class ChaldeaGateSelectionTests(FrameworkResources, unittest.TestCase):
         group = self.options[f"chaldea_gate_quest_subtype_{kind}"]
         case = next(case for case in group["cases"] if case["name"] == option)
         selector = "迦门-选择修炼场副本" if kind == "training" else "迦门-选择种火副本"
-        override = case["pipeline_override"] | {
+        override = dict(case["pipeline_override"])
+        if level is not None:
+            levels = self.options["chaldea_gate_quest_training_level"]["cases"]
+            difficulty = next(case for case in levels if case["name"] == str(level))
+            override.update(difficulty["pipeline_override"])
+        override.update({
             "测试-迦门选择": {"next": [selector], "on_error": [], "timeout": 400},
             selector: {"next": [], "on_error": [], "pre_delay": 0, "post_delay": 0},
-        }
+        })
         controller = ScreenController(screen)
         self.assertTrue(controller.post_connection().wait().succeeded)
         resource = self.resource(server)
@@ -61,11 +66,26 @@ class ChaldeaGateSelectionTests(FrameworkResources, unittest.TestCase):
         self.assert_selected_row(self.select(reversed_fixture, "骑剑60", "ember"), 517, 657)
         self.assertEqual(self.select(reversed_fixture, "剑骑60", "ember"), [])
 
-    def test_training_selects_80_and_rejects_60_as_ember(self):
+    def test_training_selects_the_requested_level_among_same_class_rows(self):
         fixture = "cn_training_60_and_80.png"
         self.assert_selected_row(self.select(fixture, "枪80", "training"), 522, 663)
+        self.assert_selected_row(self.select(fixture, "枪80", "training", level=60), 335, 476)
+        self.assert_selected_row(self.select(fixture, "枪80", "training", level=40), 148, 289)
+        self.assertEqual(self.select(fixture, "枪80", "training", level=25), [])
+        self.assertEqual(self.select(fixture, "弓80", "training", level=60), [])
         self.assertEqual(self.select(fixture, "枪杀60", "ember"), [])
+
+    def test_training_selects_the_initial_and_intermediate_levels(self):
+        fixture = "cn_training_10_and_25.png"
+        self.assert_selected_row(self.select(fixture, "术80", "training", level=10), 241, 382)
+        self.assert_selected_row(self.select(fixture, "术80", "training", level=25), 428, 569)
+        self.assertEqual(self.select("cn_ember_60.png", "弓80", "training", level=60), [])
 
     def test_japanese_level_prefix_and_list_title(self):
         clicks = self.select("jp_ember_60.png", "弓术60", "ember", server="jp")
         self.assert_selected_row(clicks, 160, 301)
+
+    def test_japanese_training_selects_the_requested_level(self):
+        fixture = "jp_training_10_and_25.png"
+        self.assert_selected_row(self.select(fixture, "骑80", "training", server="jp", level=10), 163, 304)
+        self.assert_selected_row(self.select(fixture, "骑80", "training", server="jp", level=25), 350, 491)
