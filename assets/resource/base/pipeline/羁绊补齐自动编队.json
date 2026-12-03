@@ -15,6 +15,7 @@
             "modify_unspecified_equips": true,
             "modify_unspecified_servants": true,
             "preferred_rarity": 5,
+            "prefer_full_equips": false,
             "quest_type": "",
             "grand_class": "",
             "use_local_equip_inventory": false,

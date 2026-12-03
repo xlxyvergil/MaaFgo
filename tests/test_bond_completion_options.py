@@ -83,6 +83,21 @@ class BondCompletionOptionTest(unittest.TestCase):
         attach = pipeline["执行羁绊补齐自动编队"]["attach"]
         self.assertIs(attach["use_local_servant_inventory"], False)
         self.assertIs(attach["use_local_equip_inventory"], False)
+        self.assertIs(attach["prefer_full_equips"], False)
+        enabled = next(
+            case for case in options["自动补齐从者和羁绊礼装"]["cases"] if case["name"] == "Yes"
+        )
+        rarity_index = enabled["option"].index("补齐从者优先X星")
+        self.assertEqual(enabled["option"][rarity_index + 1], "Chaldea优先铺满礼装")
+        coverage = options["Chaldea优先铺满礼装"]
+        self.assertEqual(coverage["default_case"], "No")
+        self.assertEqual(
+            {
+                case["name"]: case["pipeline_override"]["执行羁绊补齐自动编队"]["attach"]["prefer_full_equips"]
+                for case in coverage["cases"]
+            },
+            {"Yes": True, "No": False},
+        )
         self.assertEqual(attach["quest_type"], "")
         self.assertEqual(attach["grand_class"], "")
 
@@ -911,7 +926,7 @@ class BondCompletionOptionTest(unittest.TestCase):
         action._is_empty_equip_slot = lambda image, slot: False
         action._focus_user = lambda *_args: None
 
-        def fake_rank(servants, *_args):
+        def fake_rank(servants, *_args, **_kwargs):
             return [
                 {
                     "servant": servant,
@@ -931,6 +946,231 @@ class BondCompletionOptionTest(unittest.TestCase):
         self.assertEqual(action.unavailable_servants, {"10"})
         self.assertEqual(result[0]["id"], "20")
         self.assertEqual(action.added_servants[0]["id"], "20")
+
+    def test_live_plan_can_leave_a_slot_empty_for_higher_bond(self):
+        action = CompleteBondFormation.__new__(CompleteBondFormation)
+        action.used_cost, action.max_cost = 0, 10
+        action.bond_base = 100
+        action.front_supports = 1
+        action.rarity_order = [5]
+        action.unspecified_servants_by_slot = {}
+        action.empty_equip_slots = [0]
+        action.fixed_equips = []
+        action.available_equips = {"30"}
+        action._discover_owned_servants_for_plan = lambda: [{"id": "10", "cost": 8, "rarity": 5}]
+        action._candidate_bond_equips = lambda: [{
+            "id": "30", "cost": 4, "bond": {"bonus_type": "flat_per_servant", "bonus": 200},
+        }]
+
+        servant, plan = action._plan_next_servant(1, [], [{"id": "20", "slot": 0}], False)
+        self.assertIsNone(servant)
+        self.assertEqual(plan.score, 324)
+        self.assertEqual([item["id"] for item in plan.equips], ["30"])
+
+    def test_live_plan_finds_owned_variant_after_heroic_portrait_preflight_miss(self):
+        action = CompleteBondFormation.__new__(CompleteBondFormation)
+        action.used_cost, action.max_cost = 0, 10
+        action.bond_base = 100
+        action.rarity_order = [5]
+        action.unspecified_servants_by_slot = {}
+        action.empty_equip_slots = [0]
+        action.fixed_equips = []
+        action.available_equips = set()
+        action.unavailable_equips = set()
+        action.local_equip_inventory_active = False
+        action.equip_probe_slots = [0]
+        action.bond_equips = [
+            {
+                "id": eid, "name": name, "cost": 5,
+                "bond": {"bonus_type": "flat_per_servant", "bonus": 50},
+            }
+            for eid, name in (("9400970", "英灵肖像：玛修"), ("9400980", "英灵肖像：阿尔托莉雅"))
+        ]
+        action._discover_owned_servants_for_plan = lambda: []
+        action._leave_servant_select = lambda: True
+        action._enter_servant_select_new = lambda slot: True
+        action._focus_user = lambda *_args: None
+
+        def preflight(equip):
+            if equip["id"] == "9400970":
+                action.unavailable_equips.add(equip["id"])
+                return "not_found"
+            action.available_equips.add(equip["id"])
+            return "available"
+
+        action._preflight_equip = preflight
+        _, plan = action._plan_next_servant(1, [], [{"id": "20", "slot": 0}], False)
+
+        self.assertEqual(action.unavailable_equips, {"9400970"})
+        self.assertEqual([item["id"] for item in plan.equips], ["9400980"])
+
+    def test_live_plan_uses_bond_then_equip_coverage_with_inventory_updates(self):
+        servants_by_rarity = {
+            5: [{
+                "id": "10", "name": "五星从者", "cost": 16, "rarity": 5,
+                "bond": {"tags": ["targeted"]},
+            }],
+            1: [
+                {"id": "20", "name": "一星从者甲", "cost": 4, "rarity": 1},
+                {"id": "30", "name": "一星从者乙", "cost": 4, "rarity": 1},
+            ],
+        }
+        equips = [
+            {
+                "id": eid, "name": name, "cost": 9,
+                "bond": {"bonus_type": "percent", "bonus": 5, "target": "all"},
+            }
+            for eid, name in (("40", "羁绊礼装甲"), ("50", "羁绊礼装乙"))
+        ]
+        strong_equip = {
+            "id": "60", "name": "高收益特性礼装", "cost": 14,
+            "bond": {"bonus_type": "percent", "bonus": 30, "target": "targeted"},
+        }
+        for missing, extra, paid_high, expected, expected_equips in (
+            (None, [], 16, {"20", "30"}, {"40", "50"}),
+            ("40", [], 16, {"10", "20"}, {"50"}),
+            (None, [strong_equip], 16, {"10", "20"}, {"60"}),
+            (None, [strong_equip], 15, {"10", "20"}, {"60"}),
+            (None, [strong_equip], 20, {"20", "30"}, {"40", "50"}),
+        ):
+            with self.subTest(missing=missing, extra=bool(extra), paid_high=paid_high):
+                action = CompleteBondFormation.__new__(CompleteBondFormation)
+                action.prefer_full_equips = True
+                action.replaceable_slots = set()
+                action.unspecified_servants_by_slot = {}
+                action.rarity_order = [5, 1]
+                action.owned_servants_by_rarity = {}
+                action.local_servant_inventory_active = False
+                action.local_equip_inventory_active = False
+                action.unavailable_servants = set()
+                action.available_equips = set()
+                action.unavailable_equips = set()
+                action.used_cost, action.max_cost = 0, 34
+                action.bond_base = 1200
+                action.empty_equip_slots = []
+                action.truly_empty_servant_slots = {1, 2}
+                action.grand_equip_slots = set()
+                action.equip_probe_slots = [0]
+                action.equip_list_prepared = False
+                action.fixed_equips = []
+                action.added_servants = {}
+                action.added_equips = {}
+                action.local_templates = {}
+                action.bond_equips = [*equips, *extra]
+                active_slot = []
+                paid_servants, paid_equips = {}, {}
+                servant_attempts = []
+
+                def open_slot(slot):
+                    active_slot[:] = [slot]
+                    return True
+
+                action._enter_servant_select_new = open_slot
+                action._leave_servant_select = lambda: True
+                action._filter_servant_rarity = lambda rarity: True
+                action._servant_candidates = lambda rarity: [
+                    dict(item) for item in servants_by_rarity[rarity]
+                    if item["id"] not in {row["id"] for row in action.added_servants.values()}
+                ]
+                action._scan_owned_servants = lambda rarity, rows: {item["id"] for item in rows}
+                action._verify_servant_slot = lambda slot, servant: True
+                action._check_new_servant_bond = lambda slot, servant: "available"
+                action._servant_templates = lambda servant_id, for_list: []
+                action._probe_grand_equip_slots = lambda slots: True
+                action._shot = lambda: object()
+                action._is_empty_equip_slot = lambda image, slot: True
+                action._focus_user = lambda *_args: None
+                action._read_cost_consistent = lambda: (
+                    sum(paid_servants.values()) + sum(paid_equips.values()), 34
+                )
+
+                def preflight(equip):
+                    equip_id = equip["id"]
+                    if equip_id == missing:
+                        action.unavailable_equips.add(equip_id)
+                        return "not_found"
+                    action.available_equips.add(equip_id)
+                    return "available"
+
+                def select_servant(item, _candidates):
+                    slot = active_slot[0]
+                    servant_attempts.append((slot, item["id"]))
+                    paid_servants[slot] = paid_high if item["id"] == "10" else item["cost"]
+                    return "selected"
+
+                def select_equip(slot, item):
+                    paid_equips[slot] = item["cost"]
+                    return "selected"
+
+                action._preflight_equip = preflight
+                action._select_scanned_servant = select_servant
+                result = action._fill_servants([1, 2], [])
+                self.assertEqual({item["id"] for item in result}, expected)
+                self.assertEqual(action.unavailable_equips, {missing} if missing else set())
+                if paid_high == 20:
+                    self.assertEqual([slot for slot, _ in servant_attempts], [1, 1, 2])
+                if paid_high == 15:
+                    self.assertEqual([row for row in servant_attempts if row[1] == "10"], [(1, "10")])
+
+                action._select_equip = select_equip
+                action._wait_for_equip_slot_match = lambda slot, eid: (True, 1.0)
+                self.assertTrue(action._fill_equips(result))
+                self.assertEqual({equip["id"] for equip in action.added_equips.values()}, expected_equips)
+                self.assertLessEqual(action.used_cost, action.max_cost)
+
+    def test_equip_cost_replan_keeps_locks_and_only_rolls_back_excluded_equips(self):
+        for paid_a, expected, rolled_back in (
+            (2, {"A", "B"}, []),
+            (8, {"B", "C"}, ["A"]),
+            (11, {"B", "C"}, ["A"]),
+        ):
+            with self.subTest(paid_a=paid_a):
+                action = CompleteBondFormation.__new__(CompleteBondFormation)
+                action.prefer_full_equips = True
+                action.used_cost, action.max_cost = 107, 117
+                action.bond_base = 1200
+                action.empty_equip_slots = [1, 4]
+                action.added_equips = {}
+                action.unavailable_equips = set()
+                action.local_equip_inventory_active = False
+                action._focus_user = lambda *_args: None
+
+                def ce(eid, cost, bonus):
+                    return {
+                        "id": eid, "name": eid, "cost": cost,
+                        "bond": {"bonus_type": "percent", "bonus": bonus, "target": "all"},
+                    }
+
+                placed = {0: ce("Locked", 12, 5)}
+                action.fixed_equips = [placed[0]]
+                action.bond_equips = [ce("A", 5, 20), ce("B", 6, 16), ce("C", 4, 15)]
+                action.available_equips = {row["id"] for row in action.bond_equips}
+                paid = {"A": paid_a, "B": 6, "C": 4}
+                unequipped = []
+
+                def select(slot, equip):
+                    placed[slot] = equip
+                    return "selected"
+
+                def read_cost():
+                    return 107 + sum(paid[equip["id"]] for slot, equip in placed.items() if slot), 117
+
+                def unequip(slot):
+                    self.assertNotEqual(slot, 0)
+                    unequipped.append(placed.pop(slot)["id"])
+                    action.used_cost, action.max_cost = read_cost()
+                    return True
+
+                action._select_equip = select
+                action._wait_for_equip_slot_match = lambda slot, eid: (placed[slot]["id"] == eid, 1.0)
+                action._read_cost_consistent = read_cost
+                action._unequip_slot = unequip
+
+                self.assertTrue(action._fill_equips([{"id": "10", "slot": 1}, {"id": "20", "slot": 4}]))
+                self.assertEqual({equip["id"] for equip in placed.values()}, {"Locked", *expected})
+                self.assertEqual(unequipped, rolled_back)
+                self.assertEqual(action.unavailable_equips, set())
+                self.assertLessEqual(action.used_cost, action.max_cost)
 
     def test_boolean_option_values(self):
         self.assertTrue(_truthy(True))
@@ -1340,7 +1580,7 @@ class BondCompletionOptionTest(unittest.TestCase):
     def test_grand_popup_recognizes_at_most_three_distinct_bond_equips(self):
         action = CompleteBondFormation.__new__(CompleteBondFormation)
         action.sx = 1.0
-        action.bond_equips = [
+        action.grand_bond_equips = [
             {
                 "id": str(index),
                 "name": f"礼装{index}",
@@ -1364,6 +1604,86 @@ class BondCompletionOptionTest(unittest.TestCase):
         equips = action._recognize_grand_popup_equips(object())
 
         self.assertEqual([equip["id"] for equip in equips], ["1", "2", "3"])
+
+    def test_grand_fixed_scoring_includes_team_only_cards_without_cost(self):
+        from bond_matcher import team_bond_score
+
+        action = CompleteBondFormation.__new__(CompleteBondFormation)
+        action.sx = 1.0
+        action.equip_database = {
+            "1": {
+                "id": "1", "name": "普通候选", "cost": 12,
+                "bond": {"bonus_type": "percent", "bonus": 5, "target": "all"},
+            },
+            "2": {
+                "id": "2", "name": "仅队伍模板", "cost": 5,
+                "bond": {"bonus_type": "flat_per_servant", "bonus": 50},
+            },
+            "3": {
+                "id": "3", "name": "仅队伍模板且无COST",
+                "bond": {"bonus_type": "percent", "bonus": 10, "target": "all"},
+            },
+        }
+        action.equip_team_dirs = action.equip_list_dirs = []
+        action.face_dirs = action.narrow_dirs = []
+        action.grand_equips_by_slot = {}
+        action.grand_equip_slots = set()
+
+        def load(eid, _dirs, kind):
+            if kind == "list" and eid != 1:
+                return None
+            return f"{eid}.png", np.full((86, 152, 3), eid, dtype=np.uint8)
+
+        action._load_equip_template = load
+        action._match_template = lambda _image, template, _roi: (
+            0.99, (110 + 240 * int(template[0, 0, 0]), 300)
+        )
+        action._shot = lambda: object()
+
+        action._prepare_bond_resources()
+        action._record_grand_popup_equips(0)
+        initial, empty, unknown, _ = action._classify_current_equips(object(), [{"kind": "LOCAL"}])
+        action.fixed_equips = []
+        action._apply_new_grand_fixed_equips()
+        action._apply_new_grand_fixed_equips()
+
+        self.assertEqual([equip["id"] for equip in action.bond_equips], ["1"])
+        self.assertEqual([equip["id"] for equip in initial], ["1", "2", "3"])
+        self.assertEqual(initial, action.fixed_equips)
+        self.assertEqual((empty, unknown), ([], []))
+        self.assertEqual(team_bond_score([{"id": "10", "slot": 0}], initial, 1200), 1706)
+
+    def test_grand_popup_recognizes_two_distinct_positions_with_the_same_template(self):
+        from bond_matcher import team_bond_score
+
+        action = CompleteBondFormation.__new__(CompleteBondFormation)
+        action.grand_bond_equips = [
+            {
+                "id": "11", "name": "两张相同礼装",
+                "bond": {"bonus_type": "percent", "bonus": 5, "target": "all"},
+            },
+            {
+                "id": "12", "name": "另一张礼装",
+                "bond": {"bonus_type": "flat_per_servant", "bonus": 50},
+            },
+        ]
+        rng = np.random.default_rng(11)
+        repeated, other = rng.integers(0, 256, (2, 86, 152, 3), dtype=np.uint8)
+        action.equip_team_templates = {11: ("11.png", repeated), 12: ("12.png", other)}
+        for scale in (1.0, 1.5):
+            with self.subTest(scale=scale):
+                action.sx = action.sy = scale
+                image = np.zeros((round(720 * scale), round(1280 * scale), 3), dtype=np.uint8)
+                for x, template in zip((274, 514, 754), (repeated, other, repeated)):
+                    card = cv2.resize(template, (round(152 * scale), round(86 * scale)))
+                    left, top = round(x * scale), round(257 * scale)
+                    height, width = card.shape[:2]
+                    image[top:top + height, left:left + width] = card
+
+                equips = action._recognize_grand_popup_equips(image)
+
+                self.assertEqual([item["id"] for item in equips], ["11", "12", "11"])
+                self.assertEqual(team_bond_score([{"id": "10", "slot": 0}], equips, 1200), 1634)
 
     def test_grand_slot_is_never_cleared_by_bond_optimization(self):
         action = CompleteBondFormation.__new__(CompleteBondFormation)

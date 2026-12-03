@@ -1,12 +1,12 @@
 {
     "option": {
         "整理礼物盒-整理大类": {
-            "type": "select",
+            "type": "switch",
             "label": "整理礼物盒",
-            "default": "on",
+            "default": "Yes",
             "cases": [
                 {
-                    "name": "off",
+                    "name": "No",
                     "label": "不整理",
                     "pipeline_override": {
                         "执行整理礼物盒": {
@@ -22,7 +22,7 @@
                     }
                 },
                 {
-                    "name": "on",
+                    "name": "Yes",
                     "label": "整理",
                     "option": [
                         "整理礼物盒-一键领取三星",
@@ -36,12 +36,12 @@
             ]
         },
         "整理礼物盒-贩卖大类": {
-            "type": "select",
+            "type": "switch",
             "label": "贩卖狗粮",
-            "default": "off",
+            "default": "No",
             "cases": [
                 {
-                    "name": "off",
+                    "name": "No",
                     "label": "不贩卖",
                     "pipeline_override": {
                         "执行整理礼物盒": {
@@ -54,7 +54,7 @@
                     }
                 },
                 {
-                    "name": "on",
+                    "name": "Yes",
                     "label": "贩卖",
                     "option": [
                         "整理礼物盒-贩卖三星",
@@ -66,12 +66,12 @@
             ]
         },
         "整理礼物盒-一键领取三星": {
-            "type": "select",
+            "type": "switch",
             "label": "一键领取三星狗粮",
-            "default": "on",
+            "default": "Yes",
             "cases": [
                 {
-                    "name": "off",
+                    "name": "No",
                     "label": "不领",
                     "pipeline_override": {
                         "执行整理礼物盒": {
@@ -82,18 +82,18 @@
                     }
                 },
                 {
-                    "name": "on",
+                    "name": "Yes",
                     "label": "领取"
                 }
             ]
         },
         "整理礼物盒-一键领取四星": {
-            "type": "select",
+            "type": "switch",
             "label": "一键领取四星狗粮",
-            "default": "on",
+            "default": "Yes",
             "cases": [
                 {
-                    "name": "off",
+                    "name": "No",
                     "label": "不领",
                     "pipeline_override": {
                         "执行整理礼物盒": {
@@ -104,18 +104,18 @@
                     }
                 },
                 {
-                    "name": "on",
+                    "name": "Yes",
                     "label": "领取"
                 }
             ]
         },
         "整理礼物盒-一键领取五星": {
-            "type": "select",
+            "type": "switch",
             "label": "一键领取五星狗粮",
-            "default": "on",
+            "default": "Yes",
             "cases": [
                 {
-                    "name": "off",
+                    "name": "No",
                     "label": "不领",
                     "pipeline_override": {
                         "执行整理礼物盒": {
@@ -126,22 +126,22 @@
                     }
                 },
                 {
-                    "name": "on",
+                    "name": "Yes",
                     "label": "领取"
                 }
             ]
         },
         "整理礼物盒-保留三星": {
-            "type": "select",
+            "type": "switch",
             "label": "保留三星狗粮",
-            "default": "off",
+            "default": "No",
             "cases": [
                 {
-                    "name": "off",
+                    "name": "No",
                     "label": "不保留"
                 },
                 {
-                    "name": "on",
+                    "name": "Yes",
                     "label": "保留",
                     "option": [
                         "整理礼物盒-保留三星数量"
@@ -157,16 +157,16 @@
             ]
         },
         "整理礼物盒-保留四星": {
-            "type": "select",
+            "type": "switch",
             "label": "保留四星狗粮",
-            "default": "off",
+            "default": "No",
             "cases": [
                 {
-                    "name": "off",
+                    "name": "No",
                     "label": "不保留"
                 },
                 {
-                    "name": "on",
+                    "name": "Yes",
                     "label": "保留",
                     "option": [
                         "整理礼物盒-保留四星数量"
@@ -182,16 +182,16 @@
             ]
         },
         "整理礼物盒-保留五星": {
-            "type": "select",
+            "type": "switch",
             "label": "保留五星狗粮",
-            "default": "off",
+            "default": "No",
             "cases": [
                 {
-                    "name": "off",
+                    "name": "No",
                     "label": "不保留"
                 },
                 {
-                    "name": "on",
+                    "name": "Yes",
                     "label": "保留",
                     "option": [
                         "整理礼物盒-保留五星数量"
@@ -267,16 +267,16 @@
             }
         },
         "整理礼物盒-贩卖三星": {
-            "type": "select",
+            "type": "switch",
             "label": "贩卖三星狗粮",
-            "default": "off",
+            "default": "No",
             "cases": [
                 {
-                    "name": "off",
+                    "name": "No",
                     "label": "不卖"
                 },
                 {
-                    "name": "on",
+                    "name": "Yes",
                     "label": "贩卖",
                     "pipeline_override": {
                         "执行整理礼物盒": {
@@ -294,16 +294,16 @@
             ]
         },
         "整理礼物盒-贩卖四星": {
-            "type": "select",
+            "type": "switch",
             "label": "贩卖四星狗粮",
-            "default": "off",
+            "default": "No",
             "cases": [
                 {
-                    "name": "off",
+                    "name": "No",
                     "label": "不卖"
                 },
                 {
-                    "name": "on",
+                    "name": "Yes",
                     "label": "贩卖",
                     "pipeline_override": {
                         "执行整理礼物盒": {
@@ -321,16 +321,16 @@
             ]
         },
         "整理礼物盒-贩卖五星": {
-            "type": "select",
+            "type": "switch",
             "label": "贩卖五星狗粮",
-            "default": "off",
+            "default": "No",
             "cases": [
                 {
-                    "name": "off",
+                    "name": "No",
                     "label": "不卖"
                 },
                 {
-                    "name": "on",
+                    "name": "Yes",
                     "label": "贩卖",
                     "pipeline_override": {
                         "执行整理礼物盒": {
@@ -348,16 +348,17 @@
             ]
         },
         "整理礼物盒-QP满处理": {
-            "type": "select",
+            "type": "switch",
             "label": "贩卖时 QP 满自动处理",
-            "default": "on",
+            "description": "开启后关闭 QP 已满提示并继续贩卖，关闭后在 QP 满时停止贩卖。",
+            "default": "Yes",
             "cases": [
                 {
-                    "name": "on",
+                    "name": "Yes",
                     "label": "自动点掉继续"
                 },
                 {
-                    "name": "off",
+                    "name": "No",
                     "label": "停止贩卖",
                     "pipeline_override": {
                         "执行整理礼物盒": {

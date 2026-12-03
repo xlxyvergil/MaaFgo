@@ -423,13 +423,17 @@ def chaldea_to_bbc(share_data: dict) -> dict:
 
     # The editor's isolated share-fetcher can load Chaldea without battle code.
     try:
-        from ..battle.data.chaldea_roster import is_empty_member
+        from ..battle.data.chaldea_roster import SUPPORT_STAR_MAP_FIELDS, is_empty_member
     except ImportError:
-        from battle.data.chaldea_roster import is_empty_member
+        from battle.data.chaldea_roster import SUPPORT_STAR_MAP_FIELDS, is_empty_member
 
     team_data = dict(team_data)
     for key in ("onFieldSvts", "backupSvts"):
         if isinstance(team_data.get(key), list):
+            if any(isinstance(member, dict) and any(member.get(field) is not None for field in SUPPORT_STAR_MAP_FIELDS)
+                   for member in team_data[key]):
+                raise ValueError("这份方案设置了助战星图等级筛选，BBC 无法按星图分值选择助战。"
+                                 "请将‘战斗方式’改为‘原生自动战斗（推荐）’，再导入这份方案。")
             # Keep explicit Grand support requests so the exporter can explain
             # when they need an additional constraint to be representable in BBC.
             team_data[key] = [

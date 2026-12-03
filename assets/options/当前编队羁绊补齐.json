@@ -74,6 +74,36 @@
         }
       ]
     },
+    "当前编队优先铺满礼装": {
+      "type": "switch",
+      "label": "优先铺满礼装",
+      "description": "先比较预计羁绊收益。收益相同时，优先给更多自有从者装备羁绊礼装，可能补入较低星级从者。",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "No",
+          "label": "否",
+          "pipeline_override": {
+            "当前编队羁绊补齐": {
+              "attach": {
+                "prefer_full_equips": false
+              }
+            }
+          }
+        },
+        {
+          "name": "Yes",
+          "label": "是",
+          "pipeline_override": {
+            "当前编队羁绊补齐": {
+              "attach": {
+                "prefer_full_equips": true
+              }
+            }
+          }
+        }
+      ]
+    },
     "当前编队羁绊基础值": {
       "type": "input",
       "label": "关卡基础羁绊",

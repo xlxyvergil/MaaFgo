@@ -74,6 +74,18 @@ class CurrentBondCompletionTest(unittest.TestCase):
         )
         attach = pipeline["当前编队羁绊补齐"]["attach"]
         self.assertIs(attach["modify_all_equips"], False)
+        self.assertIs(attach["prefer_full_equips"], False)
+        rarity_index = task["option"].index("当前编队补齐从者优先星级")
+        self.assertEqual(task["option"][rarity_index + 1], "当前编队优先铺满礼装")
+        coverage = options["当前编队优先铺满礼装"]
+        self.assertEqual(coverage["default_case"], "No")
+        self.assertEqual(
+            {
+                case["name"]: case["pipeline_override"][task["entry"]]["attach"]["prefer_full_equips"]
+                for case in coverage["cases"]
+            },
+            {"Yes": True, "No": False},
+        )
         self.assertNotIn("chaldea_import_source", attach)
         self.assertEqual(
             pipeline["当前编队羁绊补齐"]["action"]["param"]["custom_action"],

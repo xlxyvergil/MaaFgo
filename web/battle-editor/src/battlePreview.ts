@@ -4,6 +4,7 @@ import type {Catalog,Entry,Json,Mystic,Servant} from './model';
 import {advanceActionRoster,initialActionRoster,isRetire,resolveActionActor} from './actionRoster';
 import {isAutoAttackCard} from './attackCards';
 import {specialSkillChoiceFor,specialSkillChoiceNP} from './specialSkillChoices';
+import {hasSupportStarMapRequirement} from './supportStarMap';
 
 /** Display-only cooldown information. This module never edits BattleShareData. */
 export interface CooldownBounds {
@@ -206,7 +207,7 @@ export function previewTurn(data:Json,catalog:Catalog,turnIndex:number):BattlePr
       if(binding?.issue){warnings.push({...binding.issue,actionIndex:entry.index});continue;}
       const actor=!isMaster&&Number.isInteger(action.svt)&&action.svt>=0&&action.svt<3?roster[action.svt]:undefined;
       const state=isMaster?master.skills[skillIndex]:hasServantIdentity(actor?.member)?actor?.skills[skillIndex]:undefined;
-      if(!state){warnings.push({code:'missing-actor',actionIndex:entry.index,message:isUnspecifiedSupport(actor?.member)?'该技能引用仅要求礼装的助战，未指定从者，无法安排技能。':'该技能动作时点的从者槽位为空或未指定有效从者。'});continue;}
+      if(!state){warnings.push({code:'missing-actor',actionIndex:entry.index,message:isUnspecifiedSupport(actor?.member)?(hasSupportStarMapRequirement(actor?.member)?'该技能引用的助战未指定从者，无法安排技能。':'该技能引用仅要求礼装的助战，未指定从者，无法安排技能。'):'该技能动作时点的从者槽位为空或未指定有效从者。'});continue;}
       if(state.usedThisTurn)warnings.push({code:'repeat-skill',actionIndex:entry.index,message:'同一回合重复施法；需要实战存在相应减 CD 或再次使用机制。'});
       else if(!state.ready)warnings.push({code:'cooldown-skill',actionIndex:entry.index,message:'此动作超出基础 CD 预览；计划保留，需要实战减 CD 等机制。'});
       const level=isMaster?data.team?.mysticCode?.level:actor?.member?.skillLvs?.[skillIndex];

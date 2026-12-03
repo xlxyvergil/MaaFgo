@@ -35,6 +35,7 @@
         "next": [
             "全局-战前吃体力",
             "风暴罐不足",
+            "全局-支援不存在",
             "风暴罐不足2",
             "其他异常"
         ]
@@ -71,6 +72,71 @@
         "action": {
             "type": "StopTask"
         }
+    },
+    "全局-支援不存在": {
+        "doc": "先确认底部退出按钮，再以正文模板或 OCR 确认支援不存在。点击识别出的退出按钮，并将本次进本报告为失败。",
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    {
+                        "recognition": {
+                            "type": "TemplateMatch",
+                            "param": {
+                                "template": "退出.png",
+                                "roi": [500, 520, 280, 90]
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "Or",
+                            "param": {
+                                "any_of": [
+                                    {
+                                        "recognition": {
+                                            "type": "TemplateMatch",
+                                            "param": {
+                                                "template": [
+                                                    "errorcode/支援不存在-加载.png",
+                                                    "支援不存在.png"
+                                                ],
+                                                "roi": [350, 270, 580, 160]
+                                            }
+                                        }
+                                    },
+                                    {
+                                        "sub_name": "base/Dummy/全局-支援不存在/OCR1",
+                                        "recognition": {
+                                            "type": "OCR",
+                                            "param": {
+                                                "expected": "支\\s*援\\s*角\\s*色\\s*不\\s*存\\s*在",
+                                                "roi": [350, 270, 580, 160]
+                                            }
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                ],
+                "box_index": 0
+            }
+        },
+        "action": {
+            "type": "Click"
+        },
+        "focus": {
+            "Node.Recognition.Succeeded": "<span style=\"color: #FF0000;\">游戏提示「该支援角色不存在」，无法进入战斗。请回到关卡，重新选择助战后再试。</span>"
+        },
+        "next": ["全局-支援不存在-失败出口"],
+        "timeout": 1,
+        "on_error": []
+    },
+    "全局-支援不存在-失败出口": {
+        "doc": "点击退出后向调用方返回失败，防止连续出击将本场计为成功。",
+        "enabled": false,
+        "on_error": []
     },
     "其他异常": {
         "focus": {

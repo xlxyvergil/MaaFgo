@@ -1,10 +1,16 @@
 """Interpret empty slots and Laplace replay positions in Chaldea teams."""
 
 SUPPORT_TYPES = {"friend", "fixed", "npc"}
+SUPPORT_STAR_MAP_FIELDS = {"starMapLevel": "星图等级", "grandStarMapLevel": "冠位星图等级"}
+SUPPORT_STAR_MAP_MAX_LEVEL = 9999
+
+
+def is_star_map_level(value: object) -> bool:
+    return type(value) is int and 0 <= value <= SUPPORT_STAR_MAP_MAX_LEVEL
 
 
 def is_empty_member(member: object) -> bool:
-    """A role alone does not fill a slot. Keep intentional CE-only support."""
+    """A friend role with explicit search criteria still occupies a slot."""
     if member is None:
         return True
     if not isinstance(member, dict):
@@ -15,6 +21,8 @@ def is_empty_member(member: object) -> bool:
     role = str(member.get("supportType") or "").lower()
     if role not in SUPPORT_TYPES:
         return not member
+    if any(member.get(key) is not None for key in SUPPORT_STAR_MAP_FIELDS):
+        return False
     if role != "friend":
         return True
     equip1 = member.get("equip1")

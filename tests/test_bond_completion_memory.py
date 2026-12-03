@@ -98,6 +98,8 @@ class BondCompletionMemoryTests(unittest.TestCase):
                 lambda: action.equip_database["9400010"].update(cost=9),
                 lambda: setattr(action, "local_servant_inventory_active", False),
                 lambda: setattr(action, "max_cost", 115),
+                lambda: setattr(action, "prefer_full_equips", True),
+                lambda: setattr(action, "front_supports", 1),
             ):
                 before = action.memory_task_key
                 change()

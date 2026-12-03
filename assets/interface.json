@@ -71,6 +71,8 @@
     "options/资源包类型.json",
     "tasks/preset/default.json",
     "tasks/登录.json",
+    "tasks/地图导航.json",
+    "options/地图导航.json",
     "tasks/启动bbc.json",
     "tasks/关闭bbc.json",
     "tasks/种树.json",

@@ -15,8 +15,8 @@ from pathlib import Path
 SERVANT_COST_BY_RARITY = {1: 3, 2: 4, 3: 7, 4: 12, 5: 16}
 EQUIP_COST_BY_RARITY = {1: 1, 2: 3, 3: 5, 4: 9, 5: 12}
 SERVANT_SPECIAL_COST = {"800100": 0, "1100100": 4}
-# 英灵肖像：玛修·基列莱特虽为四星，实际 COST 为 5（普通四星礼装为 9）。
-EQUIP_SPECIAL_COST = {"9400970": 5}
+# 英灵肖像的十种卡面均为四星、COST 5（Atlas 图鉴 No.99–108）。
+EQUIP_SPECIAL_COST = {str(equip_id): 5 for equip_id in range(9400970, 9401070, 10)}
 
 
 def load(path: Path) -> dict:

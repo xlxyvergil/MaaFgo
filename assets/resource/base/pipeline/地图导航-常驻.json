@@ -1,0 +1,227 @@
+{
+    "地图导航-修炼场": {
+        "anchor": {
+            "地图导航-迦门目标": "地图导航-进入每日任务",
+            "地图导航-每日任务目标": "地图导航-看到修炼场"
+        },
+        "next": ["地图导航-查找迦门入口"]
+    },
+    "地图导航-种火": {
+        "anchor": {
+            "地图导航-迦门目标": "地图导航-进入每日任务",
+            "地图导航-每日任务目标": "地图导航-看到种火"
+        },
+        "next": ["地图导航-查找迦门入口"]
+    },
+    "地图导航-宝物库": {
+        "anchor": {
+            "地图导航-迦门目标": "地图导航-进入每日任务",
+            "地图导航-每日任务目标": "地图导航-看到宝物库"
+        },
+        "next": ["地图导航-查找迦门入口"]
+    },
+    "地图导航-强化本": {
+        "anchor": {"地图导航-迦门目标": "地图导航-进入强化列表"},
+        "next": ["地图导航-查找迦门入口"]
+    },
+    "地图导航-幕间副本": {
+        "anchor": {"地图导航-迦门目标": "地图导航-进入幕间列表"},
+        "next": ["地图导航-查找迦门入口"]
+    },
+    "地图导航-进阶关卡": {
+        "anchor": {"地图导航-迦门目标": "地图导航-进入进阶列表"},
+        "next": ["地图导航-查找迦门入口"]
+    },
+    "地图导航-查找迦门入口": {
+        "next": ["地图导航-打开迦勒底之门", "[JumpBack]幕间-主界面查找下滑"],
+        "timeout": 3500,
+        "on_error": ["地图导航-未抵达"]
+    },
+    "地图导航-打开迦勒底之门": {
+        "recognition": {"type": "And", "param": {
+            "all_of": ["地图导航-主界面", "幕间-进入迦勒底之门"], "box_index": 1
+        }},
+        "action": {"type": "Click"},
+        "post_delay": 1200,
+        "next": ["地图导航-迦门列表归位"],
+        "timeout": 8000,
+        "on_error": ["地图导航-未抵达"]
+    },
+    "地图导航-迦门列表归位": {
+        "recognition": {"type": "And", "param": {"all_of": ["幕间-迦勒底之门界面"]}},
+        "action": {"type": "Swipe", "param": {"begin": [929, 130], "end": [929, 600], "duration": 500}},
+        "repeat": 3,
+        "repeat_delay": 450,
+        "post_delay": 800,
+        "next": ["地图导航-查找迦门页签"],
+        "on_error": ["地图导航-未抵达"]
+    },
+    "地图导航-查找迦门页签": {
+        "next": ["[Anchor]地图导航-迦门目标", "地图导航-迦门触底", "[JumpBack]幕间-迦门查找下滑"],
+        "timeout": 3500,
+        "on_error": ["地图导航-迦门没有目标"]
+    },
+    "地图导航-迦门触底": {
+        "recognition": {"type": "And", "param": {"all_of": [
+            "幕间-迦勒底之门界面",
+            {"recognition": {"type": "TemplateMatch", "param": {
+                "roi": [1237, 549, 43, 38], "template": "chaldea_gate/每日任务-底部滑块.png", "threshold": 0.88
+            }}}
+        ]}},
+        "next": ["地图导航-迦门没有目标"]
+    },
+    "地图导航-迦门没有目标": {
+        "focus": {"Node.Recognition.Succeeded": "迦勒底之门里未能找到所选列表的入口。请确认游戏已开放该列表，关闭可能遮挡入口的提示后重试。"},
+        "next": ["地图导航-失败"],
+        "timeout": 1,
+        "on_error": []
+    },
+    "地图导航-进入每日任务": {
+        "recognition": {"type": "And", "param": {
+            "all_of": ["幕间-迦勒底之门界面", "迦门-日常副本"], "box_index": 1
+        }},
+        "action": {"type": "Click"},
+        "post_delay": 1200,
+        "next": ["地图导航-每日任务列表归位"],
+        "timeout": 8000,
+        "on_error": ["地图导航-未抵达"]
+    },
+    "地图导航-每日任务列表": {
+        "recognition": {"type": "And", "param": {"all_of": ["主线-列表后退", "迦门-每日任务列表"]}}
+    },
+    "地图导航-每日任务列表归位": {
+        "recognition": {"type": "And", "param": {"all_of": ["地图导航-每日任务列表"]}},
+        "action": {"type": "Click", "param": {"target": [1246, 97, 22, 34]}},
+        "post_delay": 650,
+        "next": ["地图导航-查看每日列表顶部", "[JumpBack]迦门-副本列表归位上滑"],
+        "timeout": 3500,
+        "on_error": ["地图导航-未抵达"]
+    },
+    "地图导航-查看每日列表顶部": {
+        "recognition": {"type": "And", "param": {"all_of": ["地图导航-每日任务列表", "迦门-先上滑到最上面"]}},
+        "next": ["地图导航-查找每日任务类型"]
+    },
+    "地图导航-查找每日任务类型": {
+        "doc": "三个类型共用每日任务列表，定位到可见的对应条目后结束。2026-12-03 国服 MaaMCP 活动期间，修炼场排在多组种火条目后，复用「迦门-副本列表查找下滑」翻七次后识别到剑之修炼场，保留每日任务列表供下一项任务使用。",
+        "next": ["[Anchor]地图导航-每日任务目标", "地图导航-每日任务触底", "[JumpBack]迦门-副本列表查找下滑"],
+        "timeout": 3500,
+        "on_error": ["地图导航-每日任务没有目标"]
+    },
+    "地图导航-每日任务触底": {
+        "recognition": {"type": "And", "param": {"all_of": ["地图导航-每日任务列表", "迦门-底部滑块"]}},
+        "next": ["地图导航-每日任务没有目标"]
+    },
+    "地图导航-每日任务没有目标": {
+        "focus": {"Node.Recognition.Succeeded": "每日任务列表中未能确认所选类别的副本。请查看游戏中今天开放的副本，再在「地图导航」中选择目的地重试。"},
+        "next": ["地图导航-失败"],
+        "timeout": 1,
+        "on_error": []
+    },
+    "地图导航-看到修炼场": {
+        "recognition": {"type": "And", "param": {"all_of": [
+            "地图导航-每日任务列表",
+            {"sub_name": "base/地图导航-常驻/地图导航-看到修炼场/OCR1", "recognition": {"type": "OCR", "param": {
+                "roi": [770, 100, 338, 508], "expected": ["修炼场|修練場"], "threshold": 0.7
+            }}}
+        ]}},
+        "next": ["地图导航-抵达"]
+    },
+    "地图导航-看到种火": {
+        "recognition": {"type": "And", "param": {"all_of": [
+            "地图导航-每日任务列表",
+            {"recognition": {"type": "Or", "param": {"any_of": [
+                {"sub_name": "base/地图导航-常驻/地图导航-看到种火/OCR1", "recognition": {"type": "OCR", "param": {
+                    "roi": [770, 100, 338, 508], "expected": ["种火|種火"], "threshold": 0.7
+                }}},
+                {"recognition": {"type": "TemplateMatch", "param": {
+                    "roi": [624, 100, 151, 508],
+                    "template": ["chaldea_gate/种火-弓术副本.png", "chaldea_gate/种火-枪杀副本.png", "chaldea_gate/种火-剑骑副本.png", "chaldea_gate/种火-问号副本.png"],
+                    "threshold": 0.85
+                }}},
+                {"recognition": {"type": "And", "param": {"all_of": [
+                    "地图导航-种火职阶徽章",
+                    {"recognition": {"type": "ColorMatch", "param": {
+                        "roi": "地图导航-种火职阶徽章", "roi_offset": [-25, 4, -89, -63], "method": 40,
+                        "lower": [[0, 55, 54], [164, 55, 54]], "upper": [[16, 255, 255], [180, 255, 255]], "count": 100
+                    }}}
+                ]}}}
+            ]}}}
+        ]}},
+        "next": ["地图导航-抵达"]
+    },
+    "地图导航-种火职阶徽章": {
+        "doc": "副本标题未完整露出时，在种火双职阶徽章左上核对同一条目的红色底。",
+        "recognition": {"type": "TemplateMatch", "param": {
+            "roi": [1109, 96, 125, 524],
+            "template": ["chaldea_gate/剑骑60.png", "chaldea_gate/骑剑60.png", "chaldea_gate/弓术60.png", "chaldea_gate/术弓60.png", "chaldea_gate/枪杀60.png", "chaldea_gate/杀枪60.png", "chaldea_gate/问号60.png"],
+            "threshold": 0.72, "green_mask": true
+        }}
+    },
+    "地图导航-看到宝物库": {
+        "recognition": {"type": "And", "param": {"all_of": [
+            "地图导航-每日任务列表",
+            {"recognition": {"type": "Or", "param": {"any_of": [
+                {"sub_name": "base/地图导航-常驻/地图导航-看到宝物库/OCR1", "recognition": {"type": "OCR", "param": {
+                    "roi": [770, 100, 338, 508], "expected": ["宝物库|宝物庫"], "threshold": 0.7
+                }}},
+                {"recognition": {"type": "TemplateMatch", "param": {
+                    "roi": [624, 100, 151, 508], "template": "chaldea_gate/QP副本.png", "threshold": 0.85
+                }}}
+            ]}}}
+        ]}},
+        "next": ["地图导航-抵达"]
+    },
+    "地图导航-进入幕间列表": {
+        "recognition": {"type": "And", "param": {"all_of": ["幕间-确认并选择页签"]}},
+        "action": {"type": "Click"},
+        "post_delay": 1000,
+        "next": ["地图导航-看到幕间列表"],
+        "timeout": 8000,
+        "on_error": ["地图导航-未抵达"]
+    },
+    "地图导航-看到幕间列表": {
+        "recognition": {"type": "And", "param": {"all_of": ["幕间-列表界面"]}},
+        "next": ["地图导航-抵达"]
+    },
+    "地图导航-进入强化列表": {
+        "recognition": {"type": "And", "param": {"all_of": [
+            "幕间-迦勒底之门界面",
+            {"sub_name": "base/地图导航-常驻/地图导航-进入强化列表/OCR1", "recognition": {"type": "OCR", "param": {
+                "roi": [840, 110, 325, 488], "expected": ["^(?:强化任务|強化クエスト)$"], "threshold": 0.8
+            }}}
+        ], "box_index": 1}},
+        "action": {"type": "Click"},
+        "post_delay": 1000,
+        "next": ["地图导航-看到强化列表"],
+        "timeout": 8000,
+        "on_error": ["地图导航-未抵达"]
+    },
+    "地图导航-看到强化列表": {
+        "doc": "2026-12-03 国服 MaaMCP 实测从每日任务列表开始，经「回主界面」和迦勒底之门进入强化任务。本节点复用「强化-列表界面」确认标题与关闭按钮，交接时保留列表。",
+        "recognition": {"type": "And", "param": {"all_of": ["强化-列表界面"]}},
+        "next": ["地图导航-抵达"]
+    },
+    "地图导航-进入进阶列表": {
+        "recognition": {"type": "And", "param": {"all_of": [
+            "幕间-迦勒底之门界面",
+            {"sub_name": "base/地图导航-常驻/地图导航-进入进阶列表/OCR1", "recognition": {"type": "OCR", "param": {
+                "roi": [685, 110, 390, 570], "expected": ["^(?:进阶关卡|アドバンスドクエスト)$"], "threshold": 0.8
+            }}}
+        ], "box_index": 1}},
+        "action": {"type": "Click"},
+        "post_delay": 1000,
+        "next": ["地图导航-看到进阶列表"],
+        "timeout": 8000,
+        "on_error": ["地图导航-未抵达"]
+    },
+    "地图导航-看到进阶列表": {
+        "recognition": {"type": "And", "param": {"all_of": [
+            "主线-列表后退",
+            {"sub_name": "base/地图导航-常驻/地图导航-看到进阶列表/OCR1", "recognition": {"type": "OCR", "param": {
+                "roi": [700, 0, 580, 90], "expected": ["^(?:进阶关卡|アドバンスドクエスト)$"], "threshold": 0.8,
+                "color_filter": "剧情奖励-前景白字过滤"
+            }}}
+        ]}},
+        "next": ["地图导航-抵达"]
+    }
+}

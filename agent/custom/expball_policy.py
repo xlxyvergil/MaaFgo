@@ -41,8 +41,8 @@ def read_number(text):
 
 
 def read_level(text):
-    value = unicodedata.normalize("NFKC", str(text))
-    match = re.search(r"(?:Lv\.?\s*)?(\d{1,3})\s*/\s*(\d{1,3})", value, re.I)
+    value = unicodedata.normalize("NFKC", str(text)).strip()
+    match = re.fullmatch(r"(?:(?:Lv\.?|等级|等級)\s*)?([0-9]{1,3})\s*/\s*([0-9]{1,3})", value, re.I)
     if not match:
         return None
     current, maximum = map(int, match.groups())

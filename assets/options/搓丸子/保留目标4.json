@@ -38514,6 +38514,19 @@
           "description": "利休＆駒姫ストラップ · ID 9312650\n\n<img src=\"resource/base/image/EquipFaces/team/f_93126500.png\" width=\"79\" alt=\"利休＆駒姫ストラップ\" />"
         },
         {
+          "name": "9409790",
+          "label": "2722. 无慈悲而无余地（5星）[9409790]",
+          "pipeline_override": {
+            "执行搓丸子": {
+              "attach": {
+                "target_4_id": "9409790"
+              }
+            }
+          },
+          "icon": "resource/base/image/EquipFaces/team/f_94097900.png",
+          "description": "无慈悲而无余地 · ID 9409790\n\n<img src=\"resource/base/image/EquipFaces/team/f_94097900.png\" width=\"79\" alt=\"无慈悲而无余地\" />"
+        },
+        {
           "name": "90086002",
           "label": "102019. 简中版3周年纪念（4星）[90086002]",
           "pipeline_override": {

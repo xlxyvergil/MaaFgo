@@ -33,6 +33,7 @@ export function BondOptimizer({data,catalog,onApply,onClose,initialCostLimit,onC
  const [preferences]=useState(loadBondOptimizerPreferences);
  const [settings,setSettings]=useState<Json|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[result,setResult]=useState<Json|null>(null);
  const [costLimit,setCostLimit]=useState(String(initialCostLimit)),[bondBase,setBondBase]=useState(String(preferences.bondBase)),[rarity,setRarity]=useState(preferences.preferredRarity);
+ const [preferFullEquips,setPreferFullEquips]=useState(preferences.preferFullEquips);
  const [ownedServants,setOwnedServants]=useState(preferences.ownedServantsOnly),[ownedEquips,setOwnedEquips]=useState(preferences.ownedEquipsOnly),[modifyEquips,setModifyEquips]=useState(preferences.modifyEquips),[confirmedMlb,setConfirmedMlb]=useState(preferences.confirmedMlbOnly);
  const [reserved,setReserved]=useState<number|null>(()=>reservedBondSupport(data,preferences.reservedSupportSlot??preferredSupportSlot));
  const [excluded,setExcluded]=useState<number[]>(preferences.excludeServantIds),[query,setQuery]=useState(''),[rememberFailed,setRememberFailed]=useState(false);
@@ -55,16 +56,15 @@ export function BondOptimizer({data,catalog,onApply,onClose,initialCostLimit,onC
   :blocked?'勾选的本地库存不可用。请先在Maa构建个人从者礼装库，或取消对应的“仅使用本地已持有”选项。':invalidReason;
  const execute=async()=>{
   if(!settings||busy||blocked||invalid)return;
-  const remembered=saveBondOptimizerPreferences({version:1,bondBase:Number(bondBase),preferredRarity:rarity,
+  const options={bondBase:Number(bondBase),preferredRarity:rarity,preferFullEquips,
    ownedServantsOnly:ownedServants,ownedEquipsOnly:ownedEquips,modifyEquips,confirmedMlbOnly:confirmedMlb,
-   reservedSupportSlot:effectiveReserved,excludeServantIds:excluded});
+   reservedSupportSlot:effectiveReserved,excludeServantIds:excluded};
+  const remembered=saveBondOptimizerPreferences({version:1,...options});
   const costRemembered=savePartyCostLimit(Number(costLimit));
   setRememberFailed(!remembered||!costRemembered);onCostLimitChange(Number(costLimit));
   const snapshot=data;setBusy(true);setError('');setResult(null);
   try {
-   const response=await api('/bond/optimize','POST',{data:snapshot,options:{costLimit:Number(costLimit),bondBase:Number(bondBase),preferredRarity:rarity,
-    ownedServantsOnly:ownedServants,ownedEquipsOnly:ownedEquips,modifyEquips,confirmedMlbOnly:confirmedMlb,
-    reservedSupportSlot:effectiveReserved,excludeServantIds:excluded,currentCost:null}});
+   const response=await api('/bond/optimize','POST',{data:snapshot,options:{...options,costLimit:Number(costLimit),currentCost:null}});
    onApply(response,snapshot);setResult(response);
   } catch(e){setError((e as Error).message);} finally {setBusy(false);}
  };
@@ -80,6 +80,8 @@ export function BondOptimizer({data,catalog,onApply,onClose,initialCostLimit,onC
      <label className="field"><span>关卡基础羁绊</span><input aria-label="关卡基础羁绊" type="number" min={1} max={1000000} value={bondBase} onChange={e=>setBondBase(e.target.value)}/><small>用于比较固定点数与百分比礼装</small></label>
      <label className="field"><span>补齐从者优先星级</span><select aria-label="补齐从者优先星级" value={rarity} onChange={e=>setRarity(Number(e.target.value))}>{[5,4,3,2,1,0].map(n=><option value={n} key={n}>{n}星</option>)}</select><small>无合适候选时按5→0星回退</small></label>
     </div>
+    <label className="check-field"><input type="checkbox" checked={preferFullEquips} aria-describedby="bond-full-equips-help" onChange={e=>setPreferFullEquips(e.target.checked)}/>优先铺满礼装</label>
+    <p className="bond-option-help" id="bond-full-equips-help">先选预估总羁绊最高的组合，收益相同时优先让更多自有从者装备礼装，再考虑所选星级。只补入能增加羁绊的礼装，COST 不足时可能选用较低星级的从者。</p>
     <div className="bond-inventories">{([['servants','仅使用本地已持有从者',ownedServants,setOwnedServants],['equips','仅使用本地已持有礼装',ownedEquips,setOwnedEquips]] as const).map(([kind,label,checked,setter])=><div className="bond-inventory" key={kind}><label className="check-field"><input type="checkbox" checked={checked} onChange={e=>setter(e.target.checked)}/>{label}</label><small>{!settings?'正在读取…':inventory[kind]?.available?`${inventory[kind].count}项 · 扫描于 ${inventory[kind].generatedAt?new Date(inventory[kind].generatedAt).toLocaleString('zh-CN'):'未知时间'}`:'没有可用的完整扫描库存'}</small>{settings&&inventory[kind]?.catalogComplete===false&&<small>库存可能遗漏缺模板的对象</small>}</div>)}</div>
     {blocked&&<div className="bond-message" role="status"><AlertTriangle size={16}/><span>已启用的本地库不可用。请先在Maa构建个人从者礼装库，或取消对应选项，使用工程可识别范围规划。</span></div>}
     {(!ownedServants||!ownedEquips)&&<div className="bond-message"><AlertTriangle size={16}/><span>已取消部分持有限制，可能补入尚未持有的从者或礼装；礼装仍限工程可识别范围，请在执行后核对。</span></div>}
@@ -97,9 +99,9 @@ export function BondOptimizer({data,catalog,onApply,onClose,initialCostLimit,onC
      <div className="bond-exclusion-list" role="group" aria-label="排除补入从者">{excludedChoices.length?excludedChoices.map(s=><ExcludedServantChoice key={s.id} servant={s} catalog={catalog} checked={excluded.includes(s.id)} onChange={checked=>setExcluded(ids=>checked?[...ids,s.id]:ids.filter(id=>id!==s.id))}/>):<p className="bond-exclusion-empty" role="status">没有找到匹配的从者</p>}</div>
     </details>
    </fieldset>
-   <p className="bond-footnote">最多五名自有从者；助战不计入本地羁绊收益。库存不包含实时羁绊等级，满羁绊从者请在高级设置中排除。算法按星级优先进行有界优化，结果为估算。</p>
+   <p className="bond-footnote">预估总羁绊统计自有从者。助战礼装各槽按首选的已知羁绊效果估算，冠位助战的追加礼装也计入。库存不包含实时羁绊等级，满羁绊从者可在高级设置中排除。</p>
    {busy&&<div className="bond-running" role="status"><LoaderCircle size={18}/>正在规划从者与礼装组合，请稍候…</div>}
-   {result&&<div ref={resultRef} className="bond-result" role="status"><h3><CheckCircle2 size={19}/>已应用到当前草稿</h3><div className="bond-result-grid"><span>COST<strong>{result.summary.beforeCost} → {result.summary.afterCost}<small> / {result.summary.costLimit}</small></strong></span><span>预估总羁绊<strong>{result.summary.beforeBond.toLocaleString()} → {result.summary.afterBond.toLocaleString()}</strong></span><span>预计增加<strong>+{result.summary.gain.toLocaleString()}</strong></span></div><p>补入{result.summary.addedServants}名从者，调整{result.summary.changedSlots}个槽位。关闭弹窗后可用Ctrl+Z撤销本次结果。</p><ul>{result.warnings.map((text:string)=><li key={text}>{text}</li>)}</ul></div>}
+   {result&&<div ref={resultRef} className="bond-result" role="status"><h3><CheckCircle2 size={19}/>已应用到当前草稿</h3><div className="bond-result-grid"><span>COST<strong>{result.summary.beforeCost} → {result.summary.afterCost}<small> / {result.summary.costLimit}</small></strong></span><span>预估总羁绊<strong>{result.summary.beforeBond.toLocaleString()} → {result.summary.afterBond.toLocaleString()}</strong></span><span>预计变化<strong>{result.summary.gain.toLocaleString(undefined,{signDisplay:'exceptZero'})}</strong></span></div><p>补入{result.summary.addedServants}名从者，调整{result.summary.changedSlots}个槽位。关闭弹窗后可用Ctrl+Z撤销本次结果。</p><ul>{result.warnings.map((text:string)=><li key={text}>{text}</li>)}</ul></div>}
   </div>
   <div className="modal-bottom bond-modal-footer"><p id="bond-disabled-reason" className="bond-disabled-reason" role="status">{!busy&&disabledReason}</p><div className="bond-footer-actions"><button className="button" disabled={busy} onClick={onClose}>{result?'完成':'取消'}</button><button className="button primary" aria-describedby={!busy&&disabledReason?'bond-disabled-reason':undefined} disabled={!settings||busy||blocked||invalid} onClick={()=>void execute()}>{busy?<LoaderCircle className="bond-spinner" size={16}/>:<Play size={16}/>}执行羁绊最大化</button></div></div>
  </Modal>;

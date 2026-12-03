@@ -244,11 +244,16 @@ class CheckedInReleaseInputsTests(unittest.TestCase):
         self.assertEqual(selected, {path.name for path in generator.DEFAULT_SOURCES.glob("*.png")})
 
     def test_builtin_exclusions_match_shipped_templates(self):
-        mapping = json.loads((generator.INPUTS / "builtin.json").read_text("utf8"))
+        manifest = generator.INPUTS / "builtin.json"
+        mapping = generator.builtin_templates(manifest)
         self.assertEqual(len(mapping.values()), len(set(mapping.values())))
         for state in generator.STATUSES:
             directory = ROOT / "assets/resource/base/image/lizhuang" / state
-            self.assertEqual(set(mapping), {path.name for path in directory.glob("*.png")} - {"0_空.png"})
+            limit_break = state == "满破"
+            expected = generator.builtin_templates(manifest, limit_break=limit_break)
+            if formal is not None:
+                self.assertEqual(expected, formal.support_manifest(limit_break=limit_break))
+            self.assertEqual(set(expected), {path.name for path in directory.glob("*.png")} - {"0_空.png"})
 
     def test_release_waits_for_dlc_and_uploads_separate_zip(self):
         workflow = (ROOT / ".github/workflows/install.yml").read_text("utf8")

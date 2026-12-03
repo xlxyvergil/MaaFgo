@@ -51,8 +51,10 @@
 !fixtures/chaldea_gate/
 !fixtures/chaldea_gate/cn_ember_60.png
 !fixtures/chaldea_gate/cn_reversed_60.png
+!fixtures/chaldea_gate/cn_training_10_and_25.png
 !fixtures/chaldea_gate/cn_training_60_and_80.png
 !fixtures/chaldea_gate/jp_ember_60.png
+!fixtures/chaldea_gate/jp_training_10_and_25.png
 # Original release screenshots for formation class recognition.
 !fixtures/formation_class/
 !fixtures/formation_class/Avenger_Grand.png

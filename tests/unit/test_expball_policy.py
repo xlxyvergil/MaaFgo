@@ -116,8 +116,12 @@ class ExpballPolicyTests(unittest.TestCase):
 
     def test_level_requires_current_and_maximum_in_range(self):
         self.assertEqual(read_level("Lv. 1 / 50"), (1, 50))
+        self.assertEqual(read_level("等级 90/92"), (90, 92))
         self.assertEqual(read_level("５０／５０"), (50, 50))
-        for value in ("50", "0/50", "51/50", "1/999", "unknown"):
+        for value in (
+            "50", "0/50", "51/50", "1/999", "unknown",
+            "A1270", "100/1200", "1900/99", "ATK 90/92",
+        ):
             with self.subTest(value=value): self.assertIsNone(read_level(value))
 
     def test_material_rules_preserve_locks_marks_experience_and_targets(self):

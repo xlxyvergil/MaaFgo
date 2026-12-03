@@ -8,7 +8,7 @@ const preferences=(extra:Partial<BondOptimizerPreferences>={}):BondOptimizerPref
 function storage(raw?:string){const entries=new Map<string,string>();if(raw!==undefined)entries.set(BOND_OPTIMIZER_STORAGE_KEY,raw);return {entries,getItem:(key:string)=>entries.get(key)??null,setItem:(key:string,value:string)=>{entries.set(key,value);}};}
 
 test('fresh optimizer preferences use explicit defaults and independent exclusion lists',()=>{
- assert.deepEqual(defaultBondOptimizerPreferences(),{version:1,bondBase:1200,preferredRarity:5,ownedServantsOnly:true,ownedEquipsOnly:true,modifyEquips:false,confirmedMlbOnly:false,reservedSupportSlot:null,excludeServantIds:[]});
+ assert.deepEqual(defaultBondOptimizerPreferences(),{version:1,bondBase:1200,preferredRarity:5,preferFullEquips:false,ownedServantsOnly:true,ownedEquipsOnly:true,modifyEquips:false,confirmedMlbOnly:false,reservedSupportSlot:null,excludeServantIds:[]});
  const first=defaultBondOptimizerPreferences(),second=defaultBondOptimizerPreferences();first.excludeServantIds.push(100100);assert.deepEqual(second.excludeServantIds,[]);assert.deepEqual(loadBondOptimizerPreferences(storage()),second);
 });
 test('bond base accepts integer endpoints but rejects coercion fractions and out-of-range numbers',()=>{
@@ -24,7 +24,7 @@ test('rarity and reserved support require real 0-based integers and keep null un
  }
 });
 test('each boolean is strict and invalid values do not erase other valid execution options',()=>{
- const keys=['ownedServantsOnly','ownedEquipsOnly','modifyEquips','confirmedMlbOnly'] as const;
+ const keys=['preferFullEquips','ownedServantsOnly','ownedEquipsOnly','modifyEquips','confirmedMlbOnly'] as const;
  for(const key of keys){
   for(const value of [true,false])assert.equal(normalizeBondOptimizerPreferences({...preferences(),[key]:value})[key],value);
   for(const value of ['true','false',0,1,null,undefined,[],{}]){const normalized=normalizeBondOptimizerPreferences({...preferences({bondBase:1500,reservedSupportSlot:0}),[key]:value});assert.equal(normalized[key],defaultBondOptimizerPreferences()[key]);assert.equal(normalized.bondBase,1500);assert.equal(normalized.reservedSupportSlot,0);}
@@ -46,7 +46,7 @@ test('unsupported schemas shapes and broken JSON fall back without attempting co
 });
 test('all reusable options round-trip through a fresh load while other storage keys remain intact',()=>{
  const store=storage(),sharedCost=JSON.stringify({version:1,limit:117});store.entries.set(PARTY_COST_STORAGE_KEY,sharedCost);
- const selected=preferences({bondBase:1,preferredRarity:0,ownedServantsOnly:false,ownedEquipsOnly:false,modifyEquips:true,confirmedMlbOnly:true,reservedSupportSlot:0,excludeServantIds:[100100,200100]});
+ const selected=preferences({bondBase:1,preferredRarity:0,preferFullEquips:true,ownedServantsOnly:false,ownedEquipsOnly:false,modifyEquips:true,confirmedMlbOnly:true,reservedSupportSlot:0,excludeServantIds:[100100,200100]});
  assert.equal(saveBondOptimizerPreferences(selected,store),true);assert.deepEqual(loadBondOptimizerPreferences(store),selected);assert.deepEqual(loadBondOptimizerPreferences(storage(store.entries.get(BOND_OPTIMIZER_STORAGE_KEY)!)),selected);assert.equal(store.entries.get(PARTY_COST_STORAGE_KEY),sharedCost);assert.equal(store.entries.size,2);
 });
 test('only known reusable fields are written and loading or changing an unsaved draft never writes',()=>{

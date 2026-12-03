@@ -1,0 +1,332 @@
+{
+  "option": {
+    "地图导航-目的地类型": {
+      "type": "select",
+      "label": "目的地类型",
+      "default_case": "主线",
+      "cases": [
+        {
+          "name": "主线",
+          "option": ["地图导航-主线篇章"],
+          "pipeline_override": {
+            "地图导航-选择目的地": {"next": ["地图导航-主线"]}
+          }
+        },
+        {
+          "name": "日常",
+          "option": ["地图导航-日常列表"]
+        },
+        {
+          "name": "其他常驻",
+          "option": ["地图导航-其他常驻列表"]
+        }
+      ]
+    },
+    "地图导航-主线篇章": {
+      "type": "select",
+      "label": "篇章",
+      "default_case": "第一部",
+      "cases": [
+        {
+          "name": "第一部",
+          "option": ["地图导航-第一部地图"]
+        },
+        {
+          "name": "亚种特异点",
+          "option": ["地图导航-亚种特异点地图"],
+          "pipeline_override": {
+            "地图导航-主线记录入口": {"recognition": {"param": {"template": ["EoRemnant/主线记录1-5.png"]}}},
+            "地图导航-主线记录标题": {"recognition": {"param": {"template": ["EoRemnant/主线记录1-5-1.png"]}}}
+          }
+        },
+        {
+          "name": "第二部",
+          "option": ["地图导航-第二部地图"],
+          "pipeline_override": {
+            "地图导航-主线记录入口": {"recognition": {"param": {"template": ["CitLostbelt/主线记录-2.0.png"]}}},
+            "地图导航-主线记录标题": {"recognition": {"param": {"template": ["CitLostbelt/主线记录-2.0.png"]}}},
+            "地图导航-主线记录2入口文字": {"enabled": true},
+            "地图导航-主线记录界面": {"recognition": {"param": {"any_of": ["地图导航-主线记录标题", "地图导航-主线记录2标题文字"]}}}
+          }
+        },
+        {
+          "name": "奏章",
+          "option": ["地图导航-奏章地图"],
+          "pipeline_override": {
+            "地图导航-主线": {
+              "next": [
+                "地图导航-主线直接打开章节",
+                "地图导航-主线打开记录",
+                "地图导航-主线记录2入口文字",
+                "地图导航-白纸化地球入口",
+                "[JumpBack]地图导航-主线查找入口"
+              ]
+            },
+            "地图导航-主线记录入口": {"recognition": {"param": {"template": ["CitLostbelt/主线记录-2.0.png"]}}},
+            "地图导航-主线记录标题": {"recognition": {"param": {"template": ["CitLostbelt/主线记录-2.0.png"]}}},
+            "地图导航-主线记录2入口文字": {"enabled": true},
+            "地图导航-主线记录界面": {"recognition": {"param": {"any_of": ["地图导航-主线记录标题", "地图导航-主线记录2标题文字"]}}},
+            "地图导航-白纸化地球入口": {"next": ["地图导航-奏章地球选择章节"]},
+            "地图导航-主线直接打开章节": {"next": ["地图导航-奏章地球选择章节", "地图导航-主线确认地图", "地图导航-奏章二次入口"]},
+            "地图导航-主线记录打开章节": {"next": ["地图导航-奏章地球选择章节", "地图导航-主线确认地图", "地图导航-奏章二次入口"]}
+          }
+        },
+        {
+          "name": "白纸化地球",
+          "pipeline_override": {
+            "地图导航-主线": {"next": ["地图导航-白纸化地球入口", "[JumpBack]地图导航-主线查找入口"]}
+          }
+        }
+      ]
+    },
+    "地图导航-第一部地图": {
+      "type": "select",
+      "label": "地图",
+      "default_case": "冬木",
+      "cases": [
+        {
+          "name": "冬木",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["OoTTemple/冬木.png"]}}}
+          }
+        },
+        {
+          "name": "奥尔良",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["OoTTemple/奥尔良.png"]}}}
+          }
+        },
+        {
+          "name": "七丘之城",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["OoTTemple/七丘之城.png"]}}}
+          }
+        },
+        {
+          "name": "俄刻阿诺斯",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["OoTTemple/俄刻阿诺斯.png"]}}}
+          }
+        },
+        {
+          "name": "伦敦",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["OoTTemple/伦敦.png"]}}}
+          }
+        },
+        {
+          "name": "合众为一",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["OoTTemple/合众为一.png"]}}}
+          }
+        },
+        {
+          "name": "卡美洛",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["OoTTemple/卡美洛.png"]}}}
+          }
+        },
+        {
+          "name": "巴比伦尼亚",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["OoTTemple/巴比伦尼亚.png"]}}}
+          }
+        }
+      ]
+    },
+    "地图导航-亚种特异点地图": {
+      "type": "select",
+      "label": "地图",
+      "default_case": "新宿",
+      "cases": [
+        {
+          "name": "新宿",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["EoRemnant/新宿.png"]}}}
+          }
+        },
+        {
+          "name": "雅戈泰",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["EoRemnant/雅戈泰.png"]}}}
+          }
+        },
+        {
+          "name": "下总国",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["EoRemnant/下总国.png"]}}}
+          }
+        },
+        {
+          "name": "塞勒姆",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["EoRemnant/塞勒姆.png"]}}}
+          }
+        }
+      ]
+    },
+    "地图导航-第二部地图": {
+      "type": "select",
+      "label": "地图",
+      "default_case": "阿纳斯塔西娅",
+      "cases": [
+        {
+          "name": "阿纳斯塔西娅",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["CitLostbelt/阿纳斯塔西娅.png"]}}}
+          }
+        },
+        {
+          "name": "诸神黄昏",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["CitLostbelt/诸神黄昏.png"]}}}
+          }
+        },
+        {
+          "name": "SIN",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["CitLostbelt/SIN.png"]}}}
+          }
+        },
+        {
+          "name": "由伽刹多罗",
+          "label": "由伽·刹多罗",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["CitLostbelt/由伽刹多罗.png"]}}}
+          }
+        },
+        {
+          "name": "亚特兰蒂斯",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["CitLostbelt/亚特兰蒂斯.png"]}}}
+          }
+        },
+        {
+          "name": "奥林波斯",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["CitLostbelt/奥林波斯.png"]}}}
+          }
+        },
+        {
+          "name": "阿瓦隆勒菲",
+          "label": "阿瓦隆·勒·菲",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["CitLostbelt/阿瓦隆勒菲.png"]}}}
+          }
+        },
+        {
+          "name": "纳维米克特兰",
+          "label": "纳维·米克特兰",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["CitLostbelt/纳维米克特兰.png"]}}}
+          }
+        },
+        {
+          "name": "平安京",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["CitLostbelt/平安京.png"]}}},
+            "地图导航-主线记录入口": {"recognition": {"param": {"template": ["CitLostbelt/主线物语.png"]}}},
+            "地图导航-主线记录标题": {"recognition": {"param": {"template": ["CitLostbelt/主线物语-1.png"]}}},
+            "地图导航-主线记录2入口文字": {"enabled": false},
+            "地图导航-主线记录界面": {"recognition": {"param": {"any_of": ["地图导航-主线记录标题"]}}}
+          }
+        },
+        {
+          "name": "Traum",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["CitLostbelt/Traum.png"]}}},
+            "地图导航-主线记录入口": {"recognition": {"param": {"template": ["CitLostbelt/主线物语.png"]}}},
+            "地图导航-主线记录标题": {"recognition": {"param": {"template": ["CitLostbelt/主线物语-1.png"]}}},
+            "地图导航-主线记录2入口文字": {"enabled": false},
+            "地图导航-主线记录界面": {"recognition": {"param": {"any_of": ["地图导航-主线记录标题"]}}}
+          }
+        }
+      ]
+    },
+    "地图导航-奏章地图": {
+      "type": "select",
+      "label": "地图",
+      "default_case": "平面之月",
+      "cases": [
+        {
+          "name": "平面之月",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["ordealcall/平面之月.png"]}}},
+            "地图导航-奏章地球入口文字": {"recognition": {"param": {"expected": ["平面之月", "ペーパー\\s*ムーン"]}}}
+          }
+        },
+        {
+          "name": "伊底",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["ordealcall/伊底.png"]}}},
+            "地图导航-奏章地球入口文字": {"recognition": {"param": {"expected": ["^伊底$", "^イド$"]}}}
+          }
+        },
+        {
+          "name": "原型肇始",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["ordealcall/原型肇始.png"]}}},
+            "地图导航-奏章地球入口文字": {"recognition": {"param": {"expected": ["原型肇始", "アーキタイプ", "インセプション"]}}}
+          }
+        },
+        {
+          "name": "梅塔特洛尼俄斯",
+          "pipeline_override": {
+            "地图导航-主线目标章节": {"recognition": {"param": {"template": ["ordealcall/梅塔特洛尼俄斯.png"]}}},
+            "地图导航-奏章地球入口文字": {"recognition": {"param": {"expected": ["梅塔特洛尼俄斯", "メタトロニオス"]}}}
+          }
+        }
+      ]
+    },
+    "地图导航-日常列表": {
+      "type": "select",
+      "label": "日常列表",
+      "default_case": "修炼场",
+      "cases": [
+        {
+          "name": "修炼场",
+          "pipeline_override": {
+            "地图导航-选择目的地": {"next": ["地图导航-修炼场"]}
+          }
+        },
+        {
+          "name": "种火",
+          "pipeline_override": {
+            "地图导航-选择目的地": {"next": ["地图导航-种火"]}
+          }
+        },
+        {
+          "name": "宝物库",
+          "pipeline_override": {
+            "地图导航-选择目的地": {"next": ["地图导航-宝物库"]}
+          }
+        }
+      ]
+    },
+    "地图导航-其他常驻列表": {
+      "type": "select",
+      "label": "常驻列表",
+      "default_case": "强化本",
+      "cases": [
+        {
+          "name": "强化本",
+          "pipeline_override": {
+            "地图导航-选择目的地": {"next": ["地图导航-强化本"]}
+          }
+        },
+        {
+          "name": "幕间副本",
+          "pipeline_override": {
+            "地图导航-选择目的地": {"next": ["地图导航-幕间副本"]}
+          }
+        },
+        {
+          "name": "进阶关卡",
+          "pipeline_override": {
+            "地图导航-选择目的地": {"next": ["地图导航-进阶关卡"]}
+          }
+        }
+      ]
+    }
+  }
+}

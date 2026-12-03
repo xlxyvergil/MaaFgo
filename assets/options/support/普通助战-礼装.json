@@ -12998,6 +12998,17 @@
                             }
                         }
                     }
+                },
+                {
+                    "name": "support-ce:9409790",
+                    "label": "无慈悲而无余地",
+                    "pipeline_override": {
+                        "助战action": {
+                            "attach": {
+                                "普通助战-礼装-满破-扩展候选:support-ce:9409790": true
+                            }
+                        }
+                    }
                 }
             ]
         },
@@ -13195,6 +13206,18 @@
                         "助战action": {
                             "attach": {
                                 "普通助战-礼装-满破-候选:旅途的开始.png": true
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "无慈悲而无余地.png",
+                    "label": "无慈悲而无余地",
+                    "icon": "resource/base/image/lizhuang/满破/无慈悲而无余地.png",
+                    "pipeline_override": {
+                        "助战action": {
+                            "attach": {
+                                "普通助战-礼装-满破-候选:无慈悲而无余地.png": true
                             }
                         }
                     }
@@ -13399,6 +13422,18 @@
                         "助战action": {
                             "attach": {
                                 "普通助战-礼装-满破-候选:至诚的一针.png": true
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "英灵肖像：玛修·基列莱特.png",
+                    "label": "英灵肖像：玛修·基列莱特",
+                    "icon": "resource/base/image/lizhuang/满破/英灵肖像：玛修·基列莱特.png",
+                    "pipeline_override": {
+                        "助战action": {
+                            "attach": {
+                                "普通助战-礼装-满破-候选:英灵肖像：玛修·基列莱特.png": true
                             }
                         }
                     }
@@ -26571,6 +26606,17 @@
                             }
                         }
                     }
+                },
+                {
+                    "name": "support-ce:9409790",
+                    "label": "无慈悲而无余地",
+                    "pipeline_override": {
+                        "助战action": {
+                            "attach": {
+                                "普通助战-礼装-非满破-扩展候选:support-ce:9409790": true
+                            }
+                        }
+                    }
                 }
             ]
         },
@@ -26768,6 +26814,18 @@
                         "助战action": {
                             "attach": {
                                 "普通助战-礼装-非满破-候选:旅途的开始.png": true
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "无慈悲而无余地.png",
+                    "label": "无慈悲而无余地",
+                    "icon": "resource/base/image/lizhuang/非满破/无慈悲而无余地.png",
+                    "pipeline_override": {
+                        "助战action": {
+                            "attach": {
+                                "普通助战-礼装-非满破-候选:无慈悲而无余地.png": true
                             }
                         }
                     }

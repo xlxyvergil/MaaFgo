@@ -1,0 +1,157 @@
+{
+  "地图导航-主线": {
+    "next": [
+      "地图导航-主线直接打开章节",
+      "地图导航-主线打开记录",
+      "地图导航-主线记录2入口文字",
+      "[JumpBack]地图导航-主线查找入口"
+    ],
+    "timeout": 5000,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-主线目标章节": {
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [646, 95, 589, 509], "template": "OoTTemple/冬木.png", "threshold": 0.7
+    }}
+  },
+  "地图导航-主线直接打开章节": {
+    "recognition": {"type": "And", "param": {
+      "all_of": ["地图导航-主界面", "地图导航-主线目标章节"], "box_index": 1
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 1200,
+    "next": ["地图导航-主线确认地图"],
+    "timeout": 12000,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-主线记录入口": {
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [647, 101, 586, 482], "template": "OoTTemple/主线记录1.png"
+    }}
+  },
+  "地图导航-主线打开记录": {
+    "recognition": {"type": "And", "param": {
+      "all_of": ["地图导航-主界面", "地图导航-主线记录入口"], "box_index": 1
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 1000,
+    "next": ["地图导航-主线记录归位"],
+    "timeout": 8000,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-主线记录2入口文字": {
+    "enabled": false,
+    "recognition": {"type": "And", "param": {"all_of": [
+      "地图导航-主界面",
+      {"sub_name": "base/地图导航-主线/地图导航-主线记录2入口文字/OCR1", "recognition": {"type": "OCR", "param": {
+        "roi": [647, 101, 586, 482], "expected": ["^(?:主线记录|メインレコード)\\s*[2２]$"], "threshold": 0.8
+      }}}
+    ], "box_index": 1}},
+    "action": {"type": "Click"},
+    "post_delay": 1000,
+    "next": ["地图导航-主线记录归位"],
+    "timeout": 8000,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-主线查找入口": {
+    "recognition": {"type": "And", "param": {"all_of": ["地图导航-主界面"]}},
+    "action": {"type": "Swipe", "param": {"begin": [941, 520, 1, 1], "end": [941, 220, 1, 1], "duration": 700}},
+    "max_hit": 20,
+    "post_delay": 1000,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-主线记录标题": {
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [795, 0, 485, 93], "template": ["OoTTemple/主线记录1-1.png", "OoTTemple/主线记录1-jp.png"]
+    }}
+  },
+  "地图导航-主线记录2标题文字": {
+    "recognition": {"type": "OCR", "param": {
+      "roi": [795, 0, 485, 93], "expected": ["^(?:主线记录|メインレコード)\\s*[2２]$"], "threshold": 0.8
+    }}
+  },
+  "地图导航-主线记录界面": {
+    "recognition": {"type": "Or", "param": {"any_of": ["地图导航-主线记录标题"]}}
+  },
+  "地图导航-主线记录归位": {
+    "recognition": {"type": "And", "param": {"all_of": ["地图导航-主线记录界面"]}},
+    "action": {"type": "Swipe", "param": {"begin": [929, 130, 1, 1], "end": [929, 600, 1, 1], "duration": 500}},
+    "repeat": 4,
+    "repeat_delay": 500,
+    "post_delay": 1000,
+    "next": ["地图导航-主线记录打开章节", "[JumpBack]地图导航-主线记录查找章节"],
+    "timeout": 5000,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-主线记录打开章节": {
+    "doc": "2026-12-03 国服 MaaMCP 实测从强化任务列表导航冬木：返回主界面后通过「地图导航-主线打开记录」进入主线记录，命中冬木徽记后由「地图导航-主线确认地图」收尾，保留冬木地图。",
+    "recognition": {"type": "And", "param": {
+      "all_of": ["地图导航-主线记录界面", "地图导航-主线目标章节"], "box_index": 1
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 1200,
+    "next": ["地图导航-主线确认地图"],
+    "timeout": 12000,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-主线记录查找章节": {
+    "recognition": {"type": "And", "param": {"all_of": ["地图导航-主线记录界面"]}},
+    "action": {"type": "Swipe", "param": {"begin": [941, 520, 1, 1], "end": [941, 220, 1, 1], "duration": 700}},
+    "max_hit": 20,
+    "post_delay": 1000,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-奏章章节列表": {
+    "recognition": {"type": "Or", "param": {"any_of": [
+      "地图导航-白纸化地球标题", "地图导航-主线记录界面", "主线-列表后退"
+    ]}}
+  },
+  "地图导航-奏章二次入口": {
+    "doc": "首次选中章节后，部分奏章会在 Ordeal Call 页面显示同一章节的大卡片。2026-12-03 日服平面之月实图中，右上标题与目标章节徽记均命中，左上“戻る”未命中共享列表后退模板。这一步同时确认页面和同一章节徽记，在徽记内点击后继续等待实际地图。",
+    "recognition": {"type": "And", "param": {
+      "all_of": ["地图导航-奏章章节列表", "地图导航-主线目标章节"], "box_index": 1
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 1200,
+    "next": ["地图导航-主线确认地图"],
+    "timeout": 12000,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-主线确认地图": {
+    "doc": "点击已识别的章节徽记后，复核地图菜单与隐藏界面控件，只在地图上收尾。",
+    "recognition": {"type": "And", "param": {"all_of": ["主线-地图菜单", "主线-地图控件"]}},
+    "next": ["地图导航-抵达"]
+  },
+  "地图导航-白纸化地球入口": {
+    "recognition": {"type": "And", "param": {
+      "all_of": ["地图导航-主界面", "OrdealCall-识别"], "box_index": 1
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 1200,
+    "next": ["地图导航-白纸化地球标题"],
+    "timeout": 12000,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-奏章地球入口文字": {
+    "doc": "国服白纸化地球实图四章入口使用右侧窄蓝按钮，徽记尺寸与主界面卡片不同。2026-11-17截图在此区域的四个简称文字分数均超过0.95，选项限定目标章节。",
+    "recognition": {"type": "OCR", "param": {
+      "roi": [1092, 95, 165, 216], "expected": ["平面之月", "ペーパー\\s*ムーン"], "threshold": 0.8
+    }}
+  },
+  "地图导航-奏章地球选择章节": {
+    "recognition": {"type": "And", "param": {
+      "all_of": ["地图导航-白纸化地球标题", "地图导航-奏章地球入口文字"], "box_index": 1
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 1200,
+    "next": ["地图导航-主线确认地图"],
+    "timeout": 12000,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-白纸化地球标题": {
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [799, 1, 481, 84], "template": "ordealcall/oc.png"
+    }},
+    "next": ["地图导航-抵达"]
+  }
+}
