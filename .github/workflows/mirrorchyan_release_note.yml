@@ -11,7 +11,9 @@ on:
 
 jobs:
   mirrorchyan:
-    runs-on: macos-latest
+    # 该任务只需 Python 与 bash，不需要 macOS；macos-latest(arm64) 容量紧张，
+    # 排队超时会被取消，导致对应版本在 MirrorChyan 上缺更新日志。
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       issues: write
