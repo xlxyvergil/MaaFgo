@@ -535,4 +535,3 @@ skills/fgo-servant-icon-pipeline/
 
 # 可提交的离线回归测试由 tests/.gitignore 限定，覆盖本机 /tests/ 排除规则。
 !tests/
-/tests
