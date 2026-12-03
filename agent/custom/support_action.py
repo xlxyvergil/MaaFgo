@@ -20,6 +20,8 @@
      e. 英灵等级: 等级区域 x62-180,y15-42 数字拼接识别 >= 期望
      f. 被动技能: skill_passive_1~5 独立键: 全0跳过;
                  有非0 -> 运行被动切换流水线 -> 重新截图 -> 按被动锚点匹配
+     g. 助战星图等级: attach.star_map_level / attach.grand_star_map_level(纯数字, 空=不要求)
+                 蓝色面板数值行 OCR; 实际 >= 期望, 填了上限时上限也须 >= 期望
   3. 全部条件满足 -> 点击该框中心; 否则判定下一框
   4. 无框满足 -> 失败
 
@@ -93,6 +95,9 @@ TH_BOND = 0.40                     # 较高分须严格超过此值，才确认�
 SKILL_ACTIVE = [(791, 154, 27, 22), (836, 154, 29, 22), (881, 154, 28, 22)]   # 主动技能 1-3 数字方框 (x,y,w,h)
 SKILL_PASSIVE = [(791, 156, 25, 20), (828, 156, 29, 20), (866, 156, 26, 20),
                  (903, 156, 24, 20), (941, 156, 25, 20)]        # 被动技能 1-5 数字方框 (x,y,w,h)
+# 助战分值(职阶星图分值): 蓝色底面板, 只识别数值行 "+58/+16"; 左边界 960 是技能数字"10"
+# 右缘的分界, 再往左会把 10 的残尾切进 ROI(实测 950 起会读出 "0+58/+16")。
+FEN_VALUE = (960, 150, 104, 26)    # x,y,w,h; 可容纳 3 位数分值, 右侧到 1065 无文字干扰
 # 宝具: x200-780 y74-178。日服贞德 Lv.4 的底部超出旧 y168 边界，
 # 向下保留 10px 余量，避免完整模板被裁断；阈值和多尺度匹配规则不变。
 NP_ROI = (200, 74, 580, 104)
@@ -821,6 +826,78 @@ class SupportAction(CustomAction):
             return "10"
         return s[0]
 
+    # ---------- 助战分值(职阶星图分值) ----------
+    @staticmethod
+    def _ocr_fen_text(roi):
+        """OCR 识别分值数值行 ROI(104x26), 返回 "+58/+16" / "+60" 这类原文。"""
+        import cv2
+        if roi is None:
+            return None
+        g = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+        return SupportAction._ocr_run(g, 3)
+
+    @staticmethod
+    def _parse_fen_text(text):
+        """从 OCR 原文解析 (当前值, 上限|None)。
+
+        ROI 左侧可能混入技能数字残尾(如 "10+58/+16"), 用末尾锚定只取最后一组;
+        斜杠偶被识别成 7 时按 "58/7+16" -> (58, 16) 兜底。
+        """
+        if not text:
+            return None
+        t = str(text).strip()
+        m = None
+        if "/" in t:
+            m = re.search(r"\+?(\d{1,4})(?:/\s*\+?(\d{1,4}))?\s*$", t)
+        else:
+            # 斜杠整段丢失/被读成 7 时: "58716" 或 "58 7+16" -> (58, 16)
+            m = re.search(r"^\+?(\d{1,3})\s*7\s*\+?(\d{1,3})\s*$", t)
+            if m is None:
+                m = re.search(r"\+?(\d{1,4})\s*$", t)
+        if m is None:
+            return None
+        cur = int(m.group(1))
+        cap = int(m.group(2)) if m.re.groups > 1 and m.group(2) else None
+        return cur, cap
+
+    @staticmethod
+    def _read_fen(img, bx, by):
+        """读取该条目的分值: (当前值, 上限|None); 无法识别返回 None。"""
+        roi = _roi(img, bx, by, FEN_VALUE[0], FEN_VALUE[1], FEN_VALUE[2], FEN_VALUE[3])
+        text = SupportAction._ocr_fen_text(roi)
+        got = SupportAction._parse_fen_text(text)
+        if got is None:
+            mfaalog.diagnostic(f"[SupportAction] 分值区域 OCR 无法解析, 原文={text!r}")
+        return got
+
+    @staticmethod
+    def _parse_fen_level(text, name):
+        """把玩家输入的一级数值(星图等级/冠位星图等级)解析为 int;
+        空串返回 None(不筛选), 非数字抛 ValueError。"""
+        t = str(text if text is not None else "").strip()
+        if not t:
+            return None
+        if not t.isdigit() or len(t) > 4:
+            raise ValueError(f"{name}={t!r}")
+        return int(t)
+
+    def _match_fen(self, img, bx, by, need_cur, need_cap):
+        """星图等级 >= 输入值; 填了冠位星图等级时, 对方必须也有且 >= 输入值。"""
+        got = SupportAction._read_fen(img, bx, by)
+        if got is None:
+            return False
+        cur, cap = got
+        ok = True
+        if need_cur is not None and cur < need_cur:
+            ok = False
+        if need_cap is not None and (cap is None or cap < need_cap):
+            ok = False
+        want = "/".join("(不要求)" if v is None else f">={v}" for v in (need_cur, need_cap))
+        mfaalog.diagnostic(f"[SupportAction] 分值 星图/冠位={want} "
+                           f"识别={cur}" + (f"/{cap}" if cap is not None else "") +
+                           f" -> {'OK' if ok else 'NO'}")
+        return ok
+
     # ---------- 英灵等级匹配(仅 OCR) ----------
     def _match_level(self, img, bx, by, expect):
         if expect <= 0:
@@ -1119,6 +1196,16 @@ class SupportAction(CustomAction):
             source_mode = param.get("source_mode")
             node = context.get_node_data(argv.node_name)
             attach = node.get("attach") or {}
+            try:
+                fen_cur = SupportAction._parse_fen_level(attach.get("star_map_level"), "星图等级")
+                fen_cap = SupportAction._parse_fen_level(attach.get("grand_star_map_level"), "冠位星图等级")
+            except ValueError as exc:
+                mfaalog.error(
+                    f"[SupportAction] 助战星图等级输入无效: {exc}，"
+                    f"星图等级/冠位星图等级 只能填数字（留空表示不筛选）。"
+                )
+                return CustomAction.RunResult(success=False)
+            fen_expect = (fen_cur, fen_cap) if (fen_cur is not None or fen_cap is not None) else None
             max_swipes_before_refresh = _max_swipes_before_refresh(attach)
             fallback_enabled = attach.get("fallback_after_refresh") is True
             root, token = None, ""
@@ -1211,10 +1298,15 @@ class SupportAction(CustomAction):
             passive_need = any(v > 0 for v in passive)
 
             ce_names = ["|".join(name for name, _ in choices) for choices, _ in ce_targets]
+            if fen_expect is None:
+                fen_text = "(不要求)"
+            else:
+                fen_text = "/".join("(不要求)" if v is None else f">={v}" for v in fen_expect)
             mfaalog.info(f"[SupportAction] 助战类型={support_type} 职介={class_name or '(未选)'} "
                          f"英灵={servant_id or ('(不要求)' if skip_servant else '(未选)')} "
                          f"礼装={'/'.join(ce_names) if ce_names else '(空)'} 主动={active} 被动={passive} "
-                         f"宝具={np_level} 等级={level} 每轮最多滑动={max_swipes_before_refresh}")
+                         f"宝具={np_level} 等级={level} 分值={fen_text} "
+                         f"每轮最多滑动={max_swipes_before_refresh}")
 
             pkg = _resolve_resource_package(context)
             base_dir = _image_dir(pkg)
@@ -1322,6 +1414,9 @@ class SupportAction(CustomAction):
                         continue
                     # 主动视图(主动技能+宝具+英灵等级): 单帧判定, 失败跳过该条目
                     if not skip_servant and not self._check_active_view(img, bx, by, active, np_dir, np_level, level):
+                        continue
+                    # 助战分值(职阶星图分值): 与英灵无关, 任何模式下都按面板数值筛选
+                    if fen_expect is not None and not self._match_fen(img, bx, by, *fen_expect):
                         continue
 
                     # 主动/宝具/等级 均满足, 剩被动

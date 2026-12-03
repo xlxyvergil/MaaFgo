@@ -1,0 +1,35 @@
+{
+    "option": {
+        "原生自动战斗星图等级": {
+            "type": "input",
+            "label": "助战星图等级",
+            "description": "按助战卡片蓝色面板上的“分值”筛选从者，和英灵、礼装、技能等条件一起生效。\n\n面板上的数字形如 +62/+16：斜杠前是星图等级，斜杠后是冠位星图等级（只有带冠位星图的玩家才显示）。\n两行分开填纯数字即可，留空表示这一级不筛选。\n填了冠位星图等级时，对方必须也有冠位星图且数值不小于输入值。",
+            "inputs": [
+                {
+                    "name": "star_map_level",
+                    "label": "星图等级",
+                    "description": "面板斜杠前的数字，例如 +62 就填 62。留空表示不比较。",
+                    "default": "",
+                    "verify": "^\\d{0,4}$",
+                    "pipeline_type": "string"
+                },
+                {
+                    "name": "grand_star_map_level",
+                    "label": "冠位星图等级",
+                    "description": "面板斜杠后的数字，例如 +16 就填 16。留空表示不比较；填了则要求对方也有冠位星图。",
+                    "default": "",
+                    "verify": "^\\d{0,4}$",
+                    "pipeline_type": "string"
+                }
+            ],
+            "pipeline_override": {
+                "助战action": {
+                    "attach": {
+                        "star_map_level": "{star_map_level}",
+                        "grand_star_map_level": "{grand_star_map_level}"
+                    }
+                }
+            }
+        }
+    }
+}
