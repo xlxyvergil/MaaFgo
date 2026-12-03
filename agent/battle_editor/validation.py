@@ -11,10 +11,14 @@ from typing import Any
 from .special_choices import match_special_skill
 try:  # Both packaged ``battle_editor`` and repository ``agent.battle_editor``.
     from ..battle.core.advanced_strategy import default_advanced_strategy, validate_advanced_strategy
-    from ..battle.data.chaldea_roster import is_empty_member, laplace_team_order
+    from ..battle.data.chaldea_roster import (
+        SUPPORT_STAR_MAP_FIELDS, is_empty_member, is_star_map_level, laplace_team_order,
+    )
 except ImportError:
     from battle.core.advanced_strategy import default_advanced_strategy, validate_advanced_strategy
-    from battle.data.chaldea_roster import is_empty_member, laplace_team_order
+    from battle.data.chaldea_roster import (
+        SUPPORT_STAR_MAP_FIELDS, is_empty_member, is_star_map_level, laplace_team_order,
+    )
 
 ORDER_CHANGE_IDS = {20, 210, 440}
 MAX_VALIDATION_ISSUES = 200
@@ -44,7 +48,9 @@ def _identified_member(member: Any) -> bool:
             and member["svtId"] > 0)
 
 
-def _has_support_equip_filter(member: dict) -> bool:
+def _has_support_filter(member: dict) -> bool:
+    if any(is_star_map_level(member.get(key)) for key in SUPPORT_STAR_MAP_FIELDS):
+        return True
     equip1 = member.get("equip1")
     first_id = equip1.get("id") if isinstance(equip1, dict) else None
     if first_id is None:
@@ -176,6 +182,7 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
     owned_servants: dict[int, int] = {}
     supports = 0
     servant_keys = {"svtId", "limitCount", "transformVal", "skillLvs", "skillIds", "appendLvs", "tdId", "tdLv", "lv", "atkFou", "hpFou", "fixedAtk", "fixedHp", "ceId", "ceLimitBreak", "ceLv", "equip1", "equip2", "equip3", "supportType", "cardStrengthens", "commandCodeIds", "disabledExtraSkills", "allowedExtraSkills", "customPassives", "customPassiveLvs", "grandSvt", "classBoardData"}
+    servant_keys.update(SUPPORT_STAR_MAP_FIELDS)
     for group in ("onFieldSvts", "backupSvts"):
         raw_slots = team.get(group)
         if not isinstance(raw_slots, list) or len(raw_slots) != 3:
@@ -198,7 +205,7 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
             unspecified_friend = _unspecified_friend(member)
             if not unspecified_friend:
                 if member.get("svtId") is None:
-                    error(path + ".svtId", "missing_servant", "请选择从者或将空位写为 null；好友助战可只配置礼装", **loc)
+                    error(path + ".svtId", "missing_servant", "请选择从者或将空位写为 null。好友助战也可只设置礼装或星图筛选。", **loc)
                 integer(member, "svtId", path, 1, **loc)
             for key, lo, hi in (("lv", 1, 120), ("tdLv", 1, 5), ("tdId", 0, None), ("limitCount", 0, None), ("transformVal", 0, None), ("atkFou", 0, None), ("hpFou", 0, None), ("fixedAtk", 0, None), ("fixedHp", 0, None), ("ceId", 0, None), ("ceLv", 0, 100)):
                 integer(member, key, path, lo, hi, **loc)
@@ -225,6 +232,17 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
                 supports += 1
             if support_type == "fixed":
                 warning(path + ".supportType", "legacy_support", "保留历史 fixed 助战类型；Chaldea 官方类型为 none / friend / npc", **loc)
+            for key, label in SUPPORT_STAR_MAP_FIELDS.items():
+                value = member.get(key)
+                if value is None:
+                    continue
+                field_path = f"{path}.{key}"
+                if support_type not in ("friend", "npc", "fixed"):
+                    error(field_path, "star_map_support_only",
+                          f"“{label}”只用于助战筛选。请清空该项，或将需要借用的成员标记为好友助战。", **loc)
+                elif not is_star_map_level(value):
+                    error(field_path, "invalid_star_map_level",
+                          f"“{label}”需要 0 到 9999 的整数。请在助战设置中填写最多四位数字，或留空。", **loc)
             if unspecified_friend:
                 identity_fields = ("lv", "tdLv", "tdId", "skillLvs", "appendLvs", "skillIds",
                                    "limitCount", "transformVal", "atkFou", "hpFou", "fixedAtk", "fixedHp",
@@ -233,9 +251,9 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
                 if any(any(member[key]) if isinstance(member.get(key), list) else bool(member.get(key))
                        for key in identity_fields):
                     warning(path, "unspecified_support_attributes",
-                            "此助战未指定从者，等级、技能和宝具等从者条件不参与筛选；仅按礼装要求选择。请核对保留的属性。", **loc)
-                if not _has_support_equip_filter(member):
-                    warning(path, "unrestricted_support", "此好友助战未指定从者或礼装筛选，可能选择任意助战；请确认是否符合预期。", **loc)
+                            "此助战未指定从者，筛选时会忽略从者等级、技能和宝具等属性。请核对保留的属性。", **loc)
+                if not _has_support_filter(member):
+                    warning(path, "unrestricted_support", "此好友助战未设置从者、礼装或星图筛选，可能选择任意助战。请确认是否符合预期。", **loc)
             sid = member.get("svtId")
             if support_type in (None, "none") and type(sid) is int and sid > 0:
                 meta = by_id.get(sid, {})

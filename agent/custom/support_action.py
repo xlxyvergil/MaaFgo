@@ -84,7 +84,7 @@ LEVEL_ROI = (62, 15, 118, 27)      # 英灵等级: x62-180 y15-42 -> (x,y,w,h)
 # 顶边从 y45 开始，避免等级文字混入头发区域；左上斜切及右下缺口仍保留。
 FACE_POLY = [(27, 57), (27, 108), (140, 108), (140, 84), (166, 84), (166, 45), (43, 45)]
 TH_FACE = 0.75
-TH_UNRESTRICTED_FACE_MARGIN = 0.10   # 仅礼装助战补身份须排除相似的其他从者
+TH_UNRESTRICTED_FACE_MARGIN = 0.10   # 为未指定从者的助战复核身份时，须排除相似的其他从者
 CE_ANCHOR_NORMAL = (6, 134)        # 普通助战 礼装 左上角(166x53 窗口)
 CE_ANCHOR_GRAND = [(179, 35), (179, 129)]   # 冠位助战 礼装1/礼装2 左上角(166x53 窗口)
 # 日服现场图标左上角约为框内 (186,93)，旧 29x29 区域会截断图案。
@@ -1015,7 +1015,7 @@ class SupportAction(CustomAction):
             return None
         score, sid, template = ranked[0]
         second = ranked[1][0] if len(ranked) > 1 else 0.0
-        mfaalog.diagnostic(f"[SupportAction] 仅礼装助战身份复核：候选={sid} "
+        mfaalog.diagnostic(f"[SupportAction] 未指定从者的助战身份复核：候选={sid} "
                           f"score={score:.4f}/{TH_FACE:.2f} second={second:.4f} "
                           f"margin={score - second:.4f}/{TH_UNRESTRICTED_FACE_MARGIN:.2f} "
                           f"template={template}")
@@ -1205,7 +1205,6 @@ class SupportAction(CustomAction):
                     f"星图等级/冠位星图等级 只能填数字（留空表示不筛选）。"
                 )
                 return CustomAction.RunResult(success=False)
-            fen_expect = (fen_cur, fen_cap) if (fen_cur is not None or fen_cap is not None) else None
             max_swipes_before_refresh = _max_swipes_before_refresh(attach)
             fallback_enabled = attach.get("fallback_after_refresh") is True
             root, token = None, ""
@@ -1270,6 +1269,10 @@ class SupportAction(CustomAction):
                 passive = criteria["passive"]
                 np_level = criteria["np_level"]
                 level = criteria["level"]
+                if criteria.get("star_map_level") is not None:
+                    fen_cur = criteria["star_map_level"]
+                if criteria.get("grand_star_map_level") is not None:
+                    fen_cap = criteria["grand_star_map_level"]
             else:
                 support_type = param.get("support_type", "normal")
                 class_name = str(attach["class_name"]).strip()   # 玩家点击的职介
@@ -1295,6 +1298,7 @@ class SupportAction(CustomAction):
                 np_level = 0 if skip_servant else int(attach["np_level"])
                 level = 0 if skip_servant else int(attach["level"])
 
+            fen_expect = (fen_cur, fen_cap) if (fen_cur is not None or fen_cap is not None) else None
             passive_need = any(v > 0 for v in passive)
 
             ce_names = ["|".join(name for name, _ in choices) for choices, _ in ce_targets]

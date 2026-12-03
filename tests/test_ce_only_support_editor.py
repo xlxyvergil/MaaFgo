@@ -13,7 +13,9 @@ from unittest.mock import Mock, call, patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'tests'), str(ROOT / 'agent'), str(ROOT / 'agent/custom')]
 from agent.battle_editor.server import create_server
+from agent.battle_editor.storage import BattleStorage
 from agent.battle_editor.validation import validate_battle
+from chaldea.bbc_formatter import chaldea_to_bbc
 from chaldea.support_criteria import build_support_criteria
 from formation_test_support import formation
 from test_support_fallback import Context
@@ -168,6 +170,54 @@ class CeOnlySupportValidationTests(unittest.TestCase):
         data['actions'][1]['svt'] = 1
         data['actions'][2]['attacks'][0]['svt'] = 1
         self.assertIn('unspecified_support_actor', {issue['code'] for issue in errors(validate_battle(data))})
+
+
+class StarMapSupportTests(unittest.TestCase):
+    def test_saved_star_map_only_support_filters_candidates(self):
+        data = team({'supportType': 'friend', 'starMapLevel': 62, 'grandStarMapLevel': 0})
+        report = validate_battle(data)
+        self.assertTrue(report['valid'], report)
+        self.assertFalse({'missing_support', 'unrestricted_support', 'preserved_field'} &
+                         {issue['code'] for issue in report['issues']})
+
+        context = Context(enabled=False)
+        self.addCleanup(support_action.sessions.stop_owner, '')
+        action = support_action.SupportAction()
+        action._get_servant_map = Mock(return_value={})
+        action._get_detector = Mock(return_value=NS(detect=Mock(return_value=[
+            (0, 0, 100, 100, .99), (0, 100, 100, 200, .99), (0, 200, 100, 300, .99),
+        ])))
+        action._init_scale = Mock()
+        action._tap = Mock()
+        action._shot_base = Mock(return_value=object())
+        action._ref_shift = Mock(return_value=(0, 0))
+        with tempfile.TemporaryDirectory() as folder:
+            store = BattleStorage(folder)
+            saved = store.save_battle('星图助战.json', data, create=True)
+            self.assertEqual(store.read_battle(saved['name'])['data'], data)
+            context.attach.update(chaldea_enabled=True, chaldea_import_source=str(store.battle_dir / saved['name']))
+            # The first card has a low normal score, the second lacks a grand score.
+            with patch.object(support_action.SupportAction, '_read_fen',
+                              side_effect=[(61, 16), (62, None), (62, 0)]) as scores, \
+                    patch('support_action.time.sleep'), patch('support_action.mfaalog.info'):
+                result = action.run(context, NS(node_name='Chaldea助战action',
+                                               custom_action_param='{"source_mode":"chaldea"}'))
+        self.assertTrue(result.success)
+        self.assertEqual(scores.call_count, 3)
+        action._tap.assert_called_once_with(context.tasker.controller, 50, 250)
+
+    def test_invalid_star_map_levels_are_rejected_by_editor_and_import(self):
+        for value in (-1, 10000, True, 1.5, '16'):
+            with self.subTest(value=value):
+                data = team({'supportType': 'friend', 'grandStarMapLevel': value})
+                self.assertIn('invalid_star_map_level', {i['code'] for i in errors(validate_battle(data))})
+                with self.assertRaisesRegex(ValueError, '冠位星图等级'):
+                    build_support_criteria(data, {})
+
+    def test_bbc_cannot_discard_a_star_map_requirement(self):
+        data = team({'supportType': 'friend', 'grandStarMapLevel': 0})
+        with self.assertRaisesRegex(ValueError, '原生自动战斗'):
+            chaldea_to_bbc(data)
 
 
 class CeOnlySupportFormationTests(unittest.TestCase):

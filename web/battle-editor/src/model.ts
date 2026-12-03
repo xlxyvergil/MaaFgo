@@ -10,6 +10,7 @@ import type {EquipAdvancedFilters,EquipFilterCatalog,EquipFilterMetadata} from '
 import {actionRosterAt,actionSlotLayout,actorBinding,availableActionActor,battleSlotNumber,bindActionActors,initialActionRoster,isRetire,materializeActionActors,resolveActionActor,usesActorGuards,validActorBinding} from './actionRoster';
 import type {ActionActor,ActorCardBinding} from './actionRoster';
 import {hasServantIdentity,isUnspecifiedSupport,isSupportMember,partyMembers} from './partyMembers';
+import {hasSupportStarMapRequirement,supportStarMapFields} from './supportStarMap';
 export {isRetire} from './actionRoster';
 export {hasServantIdentity,isUnspecifiedSupport,isSupportMember} from './partyMembers';
 
@@ -27,14 +28,19 @@ export const clone = <T,>(v:T):T => structuredClone(v);
 export const newBattle = ():Json => ({team:{name:'未命名方案',onFieldSvts:[null,null,null],backupSvts:[null,null,null],mysticCode:{mysticCodeId:210,level:10}},actions:[],maaAdvancedStrategy:defaultAdvancedStrategy()});
 export const newServantDefaults=():Json=>({supportType:'none',skillLvs:[10,10,10],appendLvs:[0,0,0,0,0]});
 export function memberLabel(member:Json|null|undefined,catalog:Catalog):string {
- if(isUnspecifiedSupport(member))return '助战（仅要求礼装）';
+ if(isUnspecifiedSupport(member))return hasSupportStarMapRequirement(member)?'助战（未指定从者）':'助战（仅要求礼装）';
  if(hasServantIdentity(member)){const servant=servantFor(catalog,member!.svtId,member);return servant?`${servant.name}${servant.formLabel?`【${servant.formLabel}】`:''}`:`从者 #${member!.svtId}`;}
  return '未配置从者';
 }
-/** Explicitly remove identity requirements, retaining CE and unrelated imported fields. */
+/** Explicitly remove identity requirements, retaining CE, star-map limits and unrelated fields. */
 export function clearSupportServantRequirement(member:Json):void {
  if(member?.supportType!=='friend')throw new Error('仅好友助战支持不要求从者。');
  for(const key of ['svtId','limitCount','transformVal','skillLvs','skillIds','appendLvs','tdId','tdLv','lv','atkFou','hpFou','fixedAtk','fixedHp','cardStrengthens','commandCodeIds','disabledExtraSkills','allowedExtraSkills','customPassives','customPassiveLvs'])delete member[key];
+}
+export function setMemberSupportType(member:Json,type:string):void {
+ if(type)member.supportType=type;
+ else delete member.supportType;
+ if(!type||type==='none')for(const {key} of supportStarMapFields)delete member[key];
 }
 export function setMemberEquipRequirement(data:Json,slot:number,key:string,id:number,newTeamDefault=false,createSupport=false):void {
  if(!Number.isInteger(slot)||slot<0||slot>=6||!['equip1','equip2','equip3'].includes(key)||!Number.isSafeInteger(id)||id<=0)throw new Error('礼装或槽位无效，请重新选择。');

@@ -3,9 +3,13 @@
 from .game_data import get_equip_name
 
 try:  # The action and editor can import from different package roots.
-    from ..battle.data.chaldea_roster import SUPPORT_TYPES, is_empty_member
+    from ..battle.data.chaldea_roster import (
+        SUPPORT_STAR_MAP_FIELDS, SUPPORT_TYPES, is_empty_member, is_star_map_level,
+    )
 except ImportError:
-    from battle.data.chaldea_roster import SUPPORT_TYPES, is_empty_member
+    from battle.data.chaldea_roster import (
+        SUPPORT_STAR_MAP_FIELDS, SUPPORT_TYPES, is_empty_member, is_star_map_level,
+    )
 
 _FULLWIDTH_ALNUM = str.maketrans({
     codepoint: codepoint - 0xFEE0
@@ -166,6 +170,13 @@ def build_support_criteria(share_data, servant_map, resolve_name=get_equip_name)
             if slot not in allowed:
                 raise ValueError("候选礼装只支持普通助战主礼装及冠位助战的普通、追加礼装槽；羁绊礼装使用效果筛选")
     support = supports[0]
+    for key, label in SUPPORT_STAR_MAP_FIELDS.items():
+        value = support.get(key)
+        if value is not None and not is_star_map_level(value):
+            raise ValueError(
+                f"队伍方案中助战的“{label}”无效，无法按分值筛选。"
+                f"请在编队与战斗编辑器中将“{label}”留空或填入最多四位数字，保存方案后重试。"
+            )
     raw_id = support.get("svtId")
     any_servant = (str(support.get("supportType") or "").lower() == "friend"
                    and (raw_id is None or type(raw_id) is int and raw_id == 0))
@@ -220,5 +231,7 @@ def build_support_criteria(share_data, servant_map, resolve_name=get_equip_name)
         "passive": [0] * 5 if any_servant else _levels(support.get("appendLvs"), 5, "追加技能"),
         "np_level": 0 if any_servant else _level(support.get("tdLv"), "宝具等级", 5),
         "level": 0 if any_servant else _level(support.get("lv"), "从者等级", 130),
+        "star_map_level": support.get("starMapLevel"),
+        "grand_star_map_level": support.get("grandStarMapLevel"),
         "ce_bond": ce_bond,
     }
