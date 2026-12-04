@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -14,11 +15,15 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'agent'), str(ROOT / 'agent/custom')]
 from battle.card_composer import CommandCardComposer
-from battle.core.enums import CardColor
+from battle.core.decider import RuleDecider
+from battle.core.enums import CardColor, PrimitiveKind
+from battle.core.models import BattlePlan, CardPick, PlannedCard, TurnPlan
+from battle.core.policy import CardPolicy, NativeCardStrategy
+from battle.perception import perception
 from battle.perception.composed_card import ComposedCardRecognizer
 
 ROSTER = ('504500', '105900', '505400')
-ASSET_SERVANTS = (*ROSTER, '800100', '202200')
+ASSET_SERVANTS = (*ROSTER, '800100', '202200', '501900', '505300', '504400', '500200', '501500')
 
 
 def canvas():
@@ -123,6 +128,42 @@ class ComposedCardTests(unittest.TestCase):
         self.assertTrue(results[0].authoritative)
         self.assertTrue(results[1].visual_present)
         self.assertFalse(results[2].visual_present)
+
+    def test_three_np_plan_recovers_tonelico_after_the_hud_misses_her(self):
+        image = canvas()
+        frontline = ('501900', None, '504400')
+        candidates = ('504500', '505300', '504400', '501900', '500200', '501500')
+        order = (1, 3, 2)
+        plan = BattlePlan(turns=(TurnPlan(
+            np_order=order,
+            card_sequence=tuple(PlannedCard(PrimitiveKind.SELECT_NP, slot) for slot in order),
+        ),))
+        decider = RuleDecider(CardPolicy(native_strategy=NativeCardStrategy(enabled=True)), plan=plan)
+
+        place(image, self.compose('501900', kind='np', variant=2, region='CN'), 1, 'np')
+        place(image, self.compose('504400', kind='np', region='CN'), 3, 'np')
+        cv2.putText(image, 'TARGET', (600, 205), cv2.FONT_HERSHEY_SIMPLEX, .8, (230, 230, 230), 2)
+
+        def observe(*, blocked=False, formation_candidates=candidates):
+            def recognize(node, _):
+                hit = node == '战斗_选卡场景' or (blocked and node == '战斗_宝具卡2_封印')
+                return SimpleNamespace(hit=hit, best_result=SimpleNamespace(score=.99) if hit else None)
+
+            return perception.build(SimpleNamespace(run_recognition=recognize), image,
+                                    frontline_servant_ids=frontline, candidate_servant_ids=formation_candidates,
+                                    composed_recognizer=self.recognizer)
+
+        self.assertEqual([card.servant_slot for card in observe().np_cards], [1, 3])
+        place(image, self.compose('505300', 'buster', kind='np', region='CN', file='505310.png'), 2, 'np')
+        self.assertEqual([card.servant_slot for card in observe(formation_candidates=()).np_cards], [1, 3])
+        state = observe()
+        self.assertEqual([(card.servant_slot, card.owner_servant_id, card.available) for card in state.np_cards],
+                         [(1, '501900', True), (2, '505300', True), (3, '504400', True)])
+        self.assertEqual(decider.decide(state).picks,
+                         tuple(CardPick(PrimitiveKind.SELECT_NP, slot) for slot in order))
+        sealed = observe(blocked=True)
+        self.assertFalse(sealed.np_cards[1].available)
+        self.assertNotIn(CardPick(PrimitiveKind.SELECT_NP, 2), decider.decide(sealed).picks)
 
     def test_duplicate_face_identity_does_not_guess_slot_but_np_uses_physical_slot(self):
         image = canvas()

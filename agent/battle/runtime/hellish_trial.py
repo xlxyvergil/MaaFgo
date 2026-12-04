@@ -817,8 +817,8 @@ class HellishTrialRuntime(AutoBattleRuntime):
             raise TrialStrategyError("trial_phase_unknown", "无法可靠识别当前敌人职阶，不能确认血条进度，已停止。请保持主战斗或选卡界面，确认敌人职阶无遮挡后重试。")
         return hits[0]
 
-    def _observe(self, *, settle_main=False, enemy_slots=None):
-        state = super()._observe(settle_main=settle_main, enemy_slots=enemy_slots)
+    def _observe(self, *, settle_main=False, enemy_slots=None, verify_frontline=False):
+        state = super()._observe(settle_main=settle_main, enemy_slots=enemy_slots, verify_frontline=verify_frontline)
         self._check_cleanser_survival(state)
         if state.scene in (Scene.MAIN_BATTLE, Scene.COMMAND_SELECTION):
             phase = self._read_phase()

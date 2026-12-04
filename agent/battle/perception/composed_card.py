@@ -1,4 +1,4 @@
-"""Full composed-card matching among the current three frontline identities.
+"""Full composed-card matching among known frontline and formation identities.
 
 No device, OCR, NP-gauge, or catalog-wide identity search is performed here.
 All artwork/name states come from the local composition metadata. Unknown
@@ -109,8 +109,8 @@ class ComposedCardRecognizer:
 
     ``auto`` compares explicitly registered JP and CN text independently; it
     never substitutes JP text for missing CN assets. All three face colours are
-    tested, including colours changed by skills. No-identity generic recognition
-    is deliberately left to the caller's existing fallback in this version.
+    tested, including colours changed by skills. For unknown NP slots, callers
+    can supply formation candidates to match against the visible card.
     """
 
     def __init__(self, project_root: str | Path | None = None, *, region='auto',
@@ -338,18 +338,18 @@ class ComposedCardRecognizer:
                              (round(1280 * _WORK_SCALE), round(720 * _WORK_SCALE)), interpolation=cv2.INTER_AREA)
         return reduced
 
-    def detect_all(self, image, frontline_servant_ids):
+    def detect_all(self, image, frontline_servant_ids, *, candidate_servant_ids=()):
         frame = self._image(image)
         return (self._detect(frame, frontline_servant_ids, 'face'),
-                self._detect(frame, frontline_servant_ids, 'np'))
+                self._detect(frame, frontline_servant_ids, 'np', candidate_servant_ids))
 
     def detect(self, image, frontline_servant_ids):
         return self._detect(self._image(image), frontline_servant_ids, 'face')
 
-    def detect_np(self, image, frontline_servant_ids):
-        return self._detect(self._image(image), frontline_servant_ids, 'np')
+    def detect_np(self, image, frontline_servant_ids, *, candidate_servant_ids=()):
+        return self._detect(self._image(image), frontline_servant_ids, 'np', candidate_servant_ids)
 
-    def _detect(self, frame, identities, kind):
+    def _detect(self, frame, identities, kind, formation_candidates=()):
         count = 5 if kind == 'face' else 3
         if frame is None:
             return tuple(ComposedCardDetection(i, reason='image_unreadable') for i in range(1, count + 1))
@@ -358,7 +358,13 @@ class ComposedCardRecognizer:
         roster = tuple(_identity(v) for v in identities)
         if kind == 'face':
             frame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        candidates = {sid: self._prepare(sid, kind) for sid in dict.fromkeys(roster) if sid}
+        known_ids = tuple(sid for sid in dict.fromkeys(roster) if sid)
+        fallback_ids = ()
+        if kind == 'np' and None in roster:
+            formation_ids = tuple(sid for value in formation_candidates if (sid := _identity(value)))
+            if formation_ids:
+                fallback_ids = tuple(dict.fromkeys((*known_ids, *formation_ids)))
+        candidates = {sid: self._prepare(sid, kind) for sid in (fallback_ids or known_ids)}
         if not candidates:
             return tuple(ComposedCardDetection(i, reason='frontline_identity_unknown') for i in range(1, count + 1))
         outputs = []
@@ -371,11 +377,14 @@ class ComposedCardRecognizer:
             # stopping at y=350 prevents the correct template from aligning.
             y, bottom = (375, 655) if kind == 'face' else (70, 370)
             crop = frame[round(y * _WORK_SCALE):round(bottom * _WORK_SCALE), x:right]
+            expected = None
+            slot_candidates = known_ids
+            if kind == 'np':
+                expected = roster[slot - 1]
+                slot_candidates = (expected,) if expected is not None else fallback_ids
             ranked = {}
-            for sid, prepared in candidates.items():
-                if kind == 'np' and sid != roster[slot - 1]:
-                    continue
-                for template in prepared.templates:
+            for sid in slot_candidates:
+                for template in candidates[sid].templates:
                     if template.pixels.shape[0] > crop.shape[0] or template.pixels.shape[1] > crop.shape[1]:
                         continue
                     result = cv2.matchTemplate(crop, template.pixels, cv2.TM_CCOEFF_NORMED, mask=template.mask)
@@ -384,7 +393,7 @@ class ComposedCardRecognizer:
                     key = sid, template.color
                     if key not in ranked or score > ranked[key][0]:
                         ranked[key] = score, template.name, template, location
-            own = candidates.get(roster[slot - 1]) if kind == 'np' else None
+            own = candidates.get(expected)
             authoritative = own.complete if own is not None else (kind == 'face' and all(roster)
                               and all(p.complete for p in candidates.values()))
             if not ranked:
@@ -403,7 +412,8 @@ class ComposedCardRecognizer:
             glare_fraction = 0.0
             if not present:
                 reason = 'card_not_present' if score < threshold else 'card_margin_insufficient'
-                if kind == 'np' and threshold - _NP_GLARE_SCORE_WINDOW <= score < threshold:
+                if (kind == 'np' and threshold - _NP_GLARE_SCORE_WINDOW <= score < threshold
+                        and (expected is not None or margin >= self.min_margin)):
                     left, top = location
                     height, width = template.mask.shape
                     actual = crop[top:top + height, left:left + width]
@@ -416,12 +426,9 @@ class ComposedCardRecognizer:
                         reason, authoritative = 'np_glare_uncertain', False
                 owner_slot, sid, color = None, None, None
             elif kind == 'np':
-                if roster[slot - 1] == sid:
-                    owner_slot = slot
-                else:
-                    owner_slot = None
-                    reason = 'unexpected_np_owner'
-                    present = False
+                # The matched card's column supplies the frontline slot even
+                # when the HUD missed that servant or two copies share an ID.
+                owner_slot = slot
             elif owner_slot is None:
                 reason = 'duplicate_frontline_identity'
             outputs.append(ComposedCardDetection(slot, owner_slot, sid, color, score, margin, name,

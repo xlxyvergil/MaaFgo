@@ -40,6 +40,7 @@ def build(
     composed_recognizer: ComposedCardRecognizer | None = None,
     enemy_slots: Sequence[int] | None = None,
     read_skill_cooldowns: bool = True,
+    use_verified_frontline: bool = False,
 ) -> BattleState:
     scene, sconf = _detect_scene(context, img)
 
@@ -59,7 +60,10 @@ def build(
             recognizer = composed_recognizer or ComposedCardRecognizer.default()
             roster = frontline_servant_ids if frontline_servant_ids is not None else (None, None, None)
             if callable(getattr(recognizer, "detect_all", None)):
-                faces, nps = recognizer.detect_all(img, roster)
+                if any(candidate_servant_ids or ()) and not all(roster):
+                    faces, nps = recognizer.detect_all(img, roster, candidate_servant_ids=candidate_servant_ids)
+                else:
+                    faces, nps = recognizer.detect_all(img, roster)
             else:
                 faces, nps = recognizer.detect(img, roster), recognizer.detect_np(img, roster)
             composed_faces = {item.ui_slot: item for item in faces}
@@ -117,12 +121,22 @@ def build(
             if c.owner_slot is None:
                 unknown.append(f"card[{c.ui_slot}].owner_slot")
     elif scene is Scene.MAIN_BATTLE:
-        servants = _detect_servants(
-            context, img, (candidate_servant_ids if candidate_servant_ids is not None
-                           else frontline_servant_ids or ()),
-            recognizer=servant_recognizer,
-            read_skill_cooldowns=read_skill_cooldowns,
-        )
+        if use_verified_frontline:
+            servants = tuple(
+                servant_state_from_identity(
+                    context, img, FrontlineIdentity(slot, sid, Confidence(1.0, "formation:position")),
+                    read_skill_cooldowns=read_skill_cooldowns,
+                )
+                for slot, raw_id in enumerate(frontline_servant_ids or (), 1)
+                if (sid := canonical_servant_id(raw_id)) is not None
+            )
+        else:
+            servants = _detect_servants(
+                context, img, (candidate_servant_ids if candidate_servant_ids is not None
+                               else frontline_servant_ids or ()),
+                recognizer=servant_recognizer,
+                read_skill_cooldowns=read_skill_cooldowns,
+            )
         for servant in servants:
             for index, skill in enumerate(servant.skills, start=1):
                 if skill.available is None:

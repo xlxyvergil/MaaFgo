@@ -14,6 +14,7 @@
             "keep4_num": 5,
             "keep5": false,
             "keep5_num": 5,
+            "lottery": false,
             "one_key3": true,
             "one_key4": true,
             "one_key5": true,
@@ -21,11 +22,13 @@
             "sell4": false,
             "sell5": false
         },
+        "on_error": [],
         "next": [
             "整理礼物盒完成"
         ]
     },
     "整理礼物盒": {
+        "on_error": [],
         "next": [
             "执行整理礼物盒"
         ]
@@ -302,11 +305,38 @@
         ]
     },
     "整理礼物盒-点领取确认": {
+        "doc": "国服实测确认弹窗的左键是「取消」，其按钮边缘曾误命中领取模板。先核对弹窗标题，识别和点击均限定在右侧领取按钮。",
         "recognition": {
-            "type": "TemplateMatch",
+            "type": "And",
             "param": {
-                "template": "整理礼物盒/领取确认按钮.png",
-                "threshold": 0.65
+                "all_of": [
+                    {
+                        "sub_name": "base/整理礼物盒/整理礼物盒-点领取确认/OCR1",
+                        "recognition": {"type": "OCR", "param": {
+                            "roi": [470, 83, 345, 67],
+                            "expected": ["确认领取|確認領取|受け取り確認|受取確認|受け取りの確認"]
+                        }}
+                    },
+                    {
+                        "recognition": {"type": "Or", "param": {"any_of": [
+                            {
+                                "sub_name": "base/整理礼物盒/整理礼物盒-点领取确认/OCR2",
+                                "recognition": {"type": "OCR", "param": {
+                                    "roi": [700, 518, 271, 79],
+                                    "expected": ["^领取$|^領取$|^受け取る$|^受け取り$|^受取$"]
+                                }}
+                            },
+                            {
+                                "recognition": {"type": "TemplateMatch", "param": {
+                                    "roi": [700, 518, 271, 79],
+                                    "template": "整理礼物盒/领取确认按钮.png",
+                                    "threshold": 0.8
+                                }}
+                            }
+                        ]}}
+                    }
+                ],
+                "box_index": 1
             }
         },
         "action": {

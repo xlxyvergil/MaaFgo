@@ -62,6 +62,7 @@ _SKILL_ANIM_TIMEOUT_S = 60.0        # 施放技能后动画结束回到主界面
 _MASTER_SKILL_RETURN_TIMEOUT_S = platform_timeout(10.0, 20.0)  # 御主技能后回主界面或进换人界面
 _ORDER_CHANGE_OPEN_TIMEOUT_S = platform_timeout(10.0, 20.0)    # 换人界面出现
 _ORDER_CHANGE_RETURN_TIMEOUT_S = platform_timeout(25.0, 45.0)  # 换人完成后回主界面
+_PLANNED_SWAP_CONFIRM_TIMEOUT_S = platform_timeout(3.0, 8.0)
 _ENEMY_TARGET_READY_TIMEOUT_S = platform_timeout(5.0, 20.0)   # 动画收尾后敌方目标可确认
 
 _TERMINAL_OR_MAIN = (Scene.MAIN_BATTLE, Scene.VICTORY, Scene.DEFEAT)
@@ -106,7 +107,7 @@ class AutoBattleRuntime:
         self.decider = decider
         self.profile = profile
         self.battle_policy = battle_policy or BattlePolicy()
-        # 这是初始编队证据，不参与当前回合 owner_slot 或换人/退场推断。
+        # 本场核验通过的初始编队可作为固定回合的起始站位。
         self.initial_formation = initial_formation
         self.initial_formation_reused = (
             initial_formation is not None and (
@@ -151,6 +152,13 @@ class AutoBattleRuntime:
         """只有实际执行固定计划时跳过 CD；计划外及策略等待仍读取真实状态。"""
         return getattr(self, "_opening_hand_pending", False) or not self._has_active_plan()
 
+    def _uses_planned_frontline(self) -> bool:
+        """只在本场已核验编队的普通固定回合内沿用跟踪的站位。"""
+        return (getattr(self, "_special_skill_scope_reason", "") == "complete_actual_formation"
+                and not self._use_positional_skills
+                and not self._reads_cooldowns_after_observation
+                and not self._should_read_skill_cooldowns())
+
     def run(self) -> BattleResult:
         scope = getattr(self, "_special_skill_servant_ids", None)
         mfaalog.info(
@@ -162,8 +170,7 @@ class AutoBattleRuntime:
             mfaalog.info(
                 f"[AutoBattle] initial_formation task={initial.task_id} session={initial.session_id} "
                 f"revision={initial.revision} captured_at={initial.captured_at} "
-                f"reused={self.initial_formation_reused} source={initial.source}; "
-                "初始编队仅供身份候选，当前前排仍按本场画面识别"
+                f"reused={self.initial_formation_reused} source={initial.source}"
             )
         else:
             mfaalog.info("[AutoBattle] initial_formation=none; 使用通用策略")
@@ -522,7 +529,7 @@ class AutoBattleRuntime:
         action = RuleDecider(recovery).decide(state)
         return replace(action, rationale_tag="opening_hand:wait_without_skills_or_np")
 
-    def _observe(self, *, settle_main: bool = False, enemy_slots=None):
+    def _observe(self, *, settle_main: bool = False, enemy_slots=None, verify_frontline: bool = False):
         mfaalog.diagnostic("[AutoBattle] _observe() -> post_screencap")
         previous_confirmation = self._scene_confirmation
         self._scene_confirmation = None
@@ -533,8 +540,12 @@ class AutoBattleRuntime:
                         and previous_confirmation[0] is scene else None)
         frontline = self.roster_servant_ids[:3]
         candidates = self.candidate_servant_ids or self.roster_servant_ids
+        use_planned_frontline = not verify_frontline and self._uses_planned_frontline()
         perception_args = {}
-        if self._use_positional_skills:
+        if use_planned_frontline:
+            perception_args = dict(frontline_servant_ids=frontline, candidate_servant_ids=candidates,
+                                   use_verified_frontline=True)
+        elif self._use_positional_skills:
             # Portraits learned in battle are evidence for card matching.
             # They are not a complete roster for filtering skill cooldown reads.
             perception_args = dict(frontline_servant_ids=frontline, candidate_servant_ids=())
@@ -553,8 +564,7 @@ class AutoBattleRuntime:
         result = None
         if scene is Scene.MAIN_BATTLE:
             deadline = (confirmed_at if confirmed_at is not None else time.monotonic()) + _MAIN_BATTLE_SETTLE_S
-            # 没有正向 CD 证据时，技能数字仍需按原时长渲染。只有整队 HUD 和身份
-            # 均已出现、且本回合无需读 CD 的固定计划可提前采用该帧。
+            # 无需读 CD 的固定回合可在血条和敌方目标出现后提前采用该帧。
             if (captured_at < deadline and not read_skill_cooldowns and not self._reads_cooldowns_after_observation
                     and not self._use_positional_skills and all(frontline) and not is_android()
                     and (not self._startup_frontline_pending or self.initial_formation is not None)
@@ -563,7 +573,7 @@ class AutoBattleRuntime:
                 if (candidate.scene is Scene.MAIN_BATTLE
                         and tuple(s.servant_id for s in candidate.servants) == frontline
                         and sum(enemy.targeted for enemy in candidate.enemies) == 1):
-                    mfaalog.diagnostic("[AutoBattle] 前排 HUD 与固定计划阵容已确认")
+                    mfaalog.diagnostic("[AutoBattle] 固定回合的站位与敌方目标可用")
                     result = candidate
             if result is None and captured_at < deadline:
                 remaining = (_MAIN_BATTLE_SETTLE_S if confirmed_at is None and read_skill_cooldowns
@@ -602,7 +612,12 @@ class AutoBattleRuntime:
             raise RuntimeError("np_glare_unresolved")
         # 阶段策略可能在确定本帧计划行后才决定补读 CD，必须使用同一张感知截图。
         self._observation_image = img
-        if result.scene is Scene.MAIN_BATTLE:
+        if result.scene is Scene.MAIN_BATTLE and use_planned_frontline:
+            if self._startup_frontline_pending:
+                mfaalog.info("[AutoBattle] 固定回合沿用本场已核验的编队站位")
+                self._startup_frontline_pending = False
+            self._last_seen_frontline_ids = frontline
+        elif result.scene is Scene.MAIN_BATTLE:
             if settle_main:
                 scan = self._startup_frontline_pending and not any(candidates)
                 unmatched_startup = (self._startup_frontline_pending and self.initial_formation is None
@@ -1114,6 +1129,14 @@ class AutoBattleRuntime:
             if self._member_order[oc.sub_member_idx - 1] in self._retired_instances:
                 mfaalog.error("[AutoBattle] 已退场从者不能再次换入；未点击换人")
                 return False
+            front = oc.starting_member_idx - 1
+            back = oc.sub_member_idx - 1
+            planned_incoming = None
+            if self._uses_planned_frontline():
+                planned_incoming = canonical_servant_id(self.roster_servant_ids[back])
+                if planned_incoming is None:
+                    mfaalog.error("[自动战斗] 换人的候补位置没有确认的从者，无法执行换人。请检查方案中的换人位置。")
+                    return False
             mfaalog.info(f"[AutoBattle] order_change(starting={oc.starting_member_idx}, sub={oc.sub_member_idx})")
             # 换人技能已由前面的 master_skills 触发（御主换人服技能）
             # 等待换人界面出现
@@ -1128,13 +1151,14 @@ class AutoBattleRuntime:
             # 战斗画面持续有动画，不以画面冻结作为换人完成条件。
             if not self._wait_order_change_settled():
                 return False
-            front = oc.starting_member_idx - 1
-            back = oc.sub_member_idx - 1
-            self._ensure_member_tracking()
+            if planned_incoming is not None and not self._confirm_planned_swap(oc.starting_member_idx, planned_incoming):
+                return False
             self._member_order[front], self._member_order[back] = self._member_order[back], self._member_order[front]
             roster = list(self.roster_servant_ids)
             roster[front], roster[back] = roster[back], roster[front]
             self.roster_servant_ids = tuple(roster)
+            if planned_incoming is not None:
+                self._last_seen_frontline_ids = self.roster_servant_ids[:3]
             mfaalog.info(
                 "[AutoBattle] order change roster updated: "
                 f"{tuple(self.roster_servant_ids)}"
@@ -1214,7 +1238,7 @@ class AutoBattleRuntime:
                 return False
             if self.ctx.tasker.stopping:
                 return False
-            state = self._observe()
+            state = self._observe(verify_frontline=True)
             if self.ctx.tasker.stopping or time.monotonic() >= deadline:
                 return False
             servant = next((s for s in state.servants if s.slot == step.servant_slot), None)
@@ -1243,6 +1267,28 @@ class AutoBattleRuntime:
                 mfaalog.info(f"[AutoBattle] 自然退场已确认: initialSlot={outgoing}, incoming={expected}, order={order}")
                 return True
         mfaalog.error("[AutoBattle] 未确认预期候补入场；保留画面停止，不发送后续技能")
+        return False
+
+    def _confirm_planned_swap(self, slot: int, expected: str) -> bool:
+        """确认换入者已到达目标位置，再按方案提交换人后的站位。"""
+        if self.servant_recognizer is None:
+            self.servant_recognizer = perception.FrontlineServantRecognizer.from_context(self.ctx)
+        deadline = time.monotonic() + _PLANNED_SWAP_CONFIRM_TIMEOUT_S
+        while not self.ctx.tasker.stopping and time.monotonic() < deadline:
+            image = self.controller.post_screencap().wait().get()
+            if image is not None and perception.detect_scene(self.ctx, image) is Scene.MAIN_BATTLE:
+                identities = self.servant_recognizer.detect(image, self.candidate_servant_ids, slots=(slot,))
+                if self.ctx.tasker.stopping:
+                    return False
+                if time.monotonic() >= deadline:
+                    break
+                if any(match.slot == slot and canonical_servant_id(match.servant_id) == expected
+                       for match in identities):
+                    return True
+            time.sleep(_STARTUP_FRONTLINE_RETRY_S)
+        if not self.ctx.tasker.stopping:
+            mfaalog.error(f"[自动战斗] 换人后未能确认前排第{slot}位是{servant_name(expected)}，无法继续执行方案。"
+                          "请检查游戏中的换人结果和方案中的换人位置。")
         return False
 
     def _wait_order_change_settled(self, *, timeout=None) -> bool:

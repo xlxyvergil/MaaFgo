@@ -86,7 +86,8 @@ class FrontlineServantRecognizer:
         node = context.get_node_data("战斗_前排身份识别配置")
         return cls(**node["attach"])
 
-    def detect(self, image, candidate_servant_ids: Sequence[str | int | None]):
+    def detect(self, image, candidate_servant_ids: Sequence[str | int | None], *,
+               slots: Sequence[int] | None = None):
         frame = _normalize_image(image)
         candidates = tuple(dict.fromkeys(str(sid) for sid in candidate_servant_ids if sid))
         if candidates != self._candidates:
@@ -95,7 +96,7 @@ class FrontlineServantRecognizer:
             self._unmatched.clear()
         if frame is None or not candidates:
             return tuple(FrontlineIdentity(slot, None, Confidence(0.0, "status_template"))
-                         for slot in (1, 2, 3))
+                         for slot in (slots if slots is not None else (1, 2, 3)))
 
         frame = cv2.resize(frame, None, fx=self.analysis_scale, fy=self.analysis_scale,
                            interpolation=cv2.INTER_AREA)
@@ -105,6 +106,8 @@ class FrontlineServantRecognizer:
                      for sid in candidates}
         results = []
         for slot, (x, y, w, h) in enumerate(self.rois, start=1):
+            if slots is not None and slot not in slots:
+                continue
             region = frame[round(y * sy):round((y + h) * sy),
                            round(x * sx):round((x + w) * sx)]
             cached = self._verified.get(slot)

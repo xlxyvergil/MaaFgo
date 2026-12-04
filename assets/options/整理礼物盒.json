@@ -1,5 +1,28 @@
 {
     "option": {
+        "整理礼物盒-无限池": {
+            "type": "switch",
+            "label": "无限池",
+            "description": "从主界面或活动无限池页面开始抽奖，自动重置可重置的奖池。礼物盒满后，按下方设置整理和贩卖。",
+            "default_case": "No",
+            "cases": [
+                {
+                    "name": "No",
+                    "label": "关闭"
+                },
+                {
+                    "name": "Yes",
+                    "label": "开启",
+                    "pipeline_override": {
+                        "执行整理礼物盒": {
+                            "attach": {
+                                "lottery": true
+                            }
+                        }
+                    }
+                }
+            ]
+        },
         "整理礼物盒-整理大类": {
             "type": "switch",
             "label": "整理礼物盒",

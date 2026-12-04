@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-整理礼物盒（理盒盒）—— 一键领取 + 按数量保留 + 贩卖狗粮
+无限池/整理礼物盒：抽奖、一键领取、按数量保留和贩卖狗粮。
 
 架构分工：
 - pipeline（整理礼物盒.json）负责「导航」「一键领取循环」等纯
@@ -12,6 +12,7 @@
 post_click / post_swipe / 模板匹配 / 取色 ROI（基准 1280x720）。
 
 attach 参数（pipeline 节点「执行整理礼物盒」定义默认值，option 覆盖）：
+    lottery       bool  是否抽取活动无限池
     one_key3/4/5  bool  一键领取 3/4/5 星狗粮（不管数量，全部领走）
     keep3/4/5     bool  是否按数量保留 3/4/5 星狗粮
     keep3_num / keep4_num / keep5_num  int  保留数量（>= 该值则保留，< 该值则领取）
@@ -25,6 +26,7 @@ attach 参数（pipeline 节点「执行整理礼物盒」定义默认值，opti
 import os
 import re
 import time
+from enum import Enum, auto
 
 import numpy as np
 import cv2
@@ -35,6 +37,12 @@ from maa.context import Context
 from maa.pipeline import JOCR
 
 import mfaalog
+from lottery_action import (
+    LotteryResult,
+    enter_giftbox_from_lottery,
+    leave_lottery_for_main,
+    run_lottery,
+)
 from platform_waits import platform_timeout
 from resource_package import resolve_resource_package
 
@@ -52,8 +60,8 @@ TPL_UNCHOSEN = "勾选框未选中.png"
 TPL_LJBH = "灵基变还界面标志.png"         # 判断已进入灵基变还界面
 TPL_QP_FULL = "QP已满提示.png"            # QP 已满弹窗
 
-# Context 的命中计数会在同一个 task 内跨 run_task 调用保留。下列节点在每轮
-# 「整理礼物盒 -> 贩卖 -> 回主界面」开始前必须重置，否则达到 max_hit 后会被跳过。
+# Context 的命中计数会在同一个 task 内跨 run_task 调用保留。每轮重置这些节点，
+# 避免上一轮已达到 max_hit 而跳过本轮导航或筛选。
 _CYCLE_RESET_HIT_NODES = [
     "整理礼物盒-执行回主界面",
     "整理礼物盒-筛卖下滑找经验值",
@@ -63,6 +71,7 @@ _CYCLE_RESET_HIT_NODES = [
 
 # 在强化循环中，此节点命中代表通过「全部领取」实际领到过东西。
 _ALL_RECEIVE_NODE = "整理礼物盒-点全部领取"
+_SALE_REWARD_CLOSED_NODE = "整理礼物盒-贩关奖励"
 
 # ==================== 坐标（基准 720p，运行时 × scale 自适应）====================
 # 筛选固定动作（点筛选、重置、从者经验值、下滑）已移到 pipeline「整理礼物盒-筛选准备」，
@@ -73,6 +82,7 @@ STAR_TAP = [(640, 483), (453, 483), (265, 483)]                          # 3/4/5
 ROI_DF_COL = (100, 183, 107, 553)          # 狗粮图标列（左侧竖列）
 TAP_GET_CHOSEN = (1150, 372)               # 「领取选中」按钮
 TAP_GIFT_FULL_CLOSE = (640, 560)           # 持有上限提示的「关闭」按钮
+ROI_RECEIVE_CONFIRM = (700, 518, 271, 79)  # 只匹配右边「领取」，左边是「取消」
 # 数字 OCR（相对狗粮图标中心 p 的偏移）
 NUM_ROI_DX = 179                           # 数字区左偏移
 NUM_ROI_DY = -51                           # 数字区上偏移
@@ -172,18 +182,25 @@ def _ocr_number(context, roi, image):
 
 # ==================== 核心 Action ====================
 
+class SellResult(Enum):
+    NO_TARGET = auto()
+    SOLD = auto()
+    QP_FULL = auto()
+    FAILED = auto()
+
+
 @AgentServer.custom_action("execute_boxtask")
 class ExecuteBoxTask(CustomAction):
-    """整理礼物盒：一键领取 + 按数量保留 + 贩卖狗粮"""
+    """按顺序执行已启用的抽奖、整理及贩卖环节。"""
 
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
         try:
             self._context = context
-            self._controller = context.tasker.controller
 
             node = context.get_node_data(argv.node_name) or {}
             attach = node.get("attach") or {}
 
+            do_lottery = bool(attach.get("lottery", False))
             one_key3 = bool(attach.get("one_key3", True))
             one_key4 = bool(attach.get("one_key4", True))
             one_key5 = bool(attach.get("one_key5", True))
@@ -198,59 +215,98 @@ class ExecuteBoxTask(CustomAction):
             sell5 = bool(attach.get("sell5", False))
             aqf = bool(attach.get("aqf", True))
 
-            if not (one_key3 or one_key4 or one_key5) and not (keep3 or keep4 or keep5) \
-                    and not (sell3 or sell4 or sell5):
-                mfaalog.error("[整理礼物盒] 未选择任何操作（一键领取/按数量保留/贩卖均为关）")
-                return CustomAction.RunResult(success=False)
-
-            self._init_dirs()
-
-            # 坐标自适应：截图拿实际分辨率算缩放系数
-            self._init_scale()
-
-            # 推断是否整理、是否贩卖
             do_tidy = one_key3 or one_key4 or one_key5 or keep3 or keep4 or keep5
             do_sell = sell3 or sell4 or sell5
+            if not (do_lottery or do_tidy or do_sell):
+                mfaalog.error(
+                    "[无限池/整理礼物盒] 没有可执行的操作。请开启「无限池」，"
+                    "或在「整理礼物盒」「贩卖狗粮」中至少选择一个星级。"
+                )
+                return CustomAction.RunResult(success=False)
 
-            # 同时开启整理和贩卖时，持续循环至用户手动停止；单独开启其中
-            # 一项时保留原来的单轮行为。
-            repeat_cycle = do_tidy and do_sell
+            self._controller = context.tasker.controller
+            if do_tidy or do_sell:
+                self._init_dirs()
+                self._init_scale()
+
+            stages = " → ".join(
+                name for enabled, name in (
+                    (do_lottery, "无限池抽奖"),
+                    (do_tidy, "整理礼物盒"),
+                    (do_sell, "贩卖狗粮"),
+                ) if enabled
+            )
             cycle = 0
-            while True:
+            while not context.tasker.stopping:
                 cycle += 1
                 self._reset_cycle_hit_counts()
-                if repeat_cycle:
-                    mfaalog.info(f"[整理礼物盒] ===== 第 {cycle} 轮：整理 -> 贩卖 =====")
+                mfaalog.info(f"[无限池/整理礼物盒] 第 {cycle} 轮：{stages}")
 
-                # 「全部领取」的命中计数会跨循环保留，必须按每次进入礼物盒清零。
-                self._context.clear_hit_count(_ALL_RECEIVE_NODE)
-                tidy_ok, _giftbox_exhausted = self._tidy_giftbox(
-                    one_key3, one_key4, one_key5,
-                    keep3, keep4, keep5,
-                    keep3_num, keep4_num, keep5_num,
-                ) if do_tidy else (True, False)
-                if not tidy_ok:
-                    return CustomAction.RunResult(success=False)
-                # 停止条件与「整理 -> 强化」一致：本次进入礼物盒若一次也没有
-                # 成功提交领取，则不再进入贩卖。已经领过后再扫空属于同一轮整理，
-                # 仍要完成贩卖并继续下一轮。
-                if do_tidy and not self._received_any_this_entry():
-                    mfaalog.info("[整理礼物盒] 本次进入礼物盒未领取任何内容，任务完成")
-                    break
-
-                if do_sell:
-                    mfaalog.info("[整理礼物盒] ===== 贩卖狗粮 =====")
-                    self._sell_dogfood(sell3, sell4, sell5, aqf)
-                    if context.tasker.stopping:
+                lottery_result = None
+                if do_lottery:
+                    lottery_result = run_lottery(context, self._controller)
+                    if context.tasker.stopping or lottery_result is LotteryResult.FAILED:
+                        return CustomAction.RunResult(success=False)
+                    if lottery_result is LotteryResult.BOX_FULL:
+                        if not do_tidy:
+                            mfaalog.warning(
+                                "[无限池] 礼物盒已满，抽奖结束。请清理礼物盒，"
+                                "或在本任务的「整理礼物盒」中开启要领取的星级后重试。"
+                            )
+                            break
+                        if not enter_giftbox_from_lottery(context):
+                            return CustomAction.RunResult(success=False)
+                    elif (do_tidy or do_sell) and not leave_lottery_for_main(context):
                         return CustomAction.RunResult(success=False)
 
-                if not repeat_cycle:
+                received_any = False
+                if do_tidy:
+                    # 「全部领取」的命中计数会跨循环保留。
+                    self._context.clear_hit_count(_ALL_RECEIVE_NODE)
+                    tidy_ok, _ = self._tidy_giftbox(
+                        one_key3, one_key4, one_key5,
+                        keep3, keep4, keep5,
+                        keep3_num, keep4_num, keep5_num,
+                    )
+                    if not tidy_ok:
+                        return CustomAction.RunResult(success=False)
+                    received_any = self._received_any_this_entry()
+                    if not do_lottery and not received_any:
+                        mfaalog.info("[整理礼物盒] 本次进入礼物盒未领取任何内容，任务完成")
+                        break
+
+                sell_result = SellResult.NO_TARGET
+                if do_sell:
+                    sell_result = self._sell_dogfood(sell3, sell4, sell5, aqf)
+                    if context.tasker.stopping or sell_result is SellResult.FAILED:
+                        return CustomAction.RunResult(success=False)
+                    if sell_result is SellResult.QP_FULL:
+                        break
+
+                if do_lottery:
+                    if lottery_result is LotteryResult.EXHAUSTED:
+                        break
+                    if self._giftbox_full and sell_result is not SellResult.SOLD:
+                        mfaalog.warning(
+                            "[无限池] 背包中的从者已达持有上限，无法继续从礼物盒领取。"
+                            "请先腾出背包空间，或在「贩卖狗粮」中开启背包里可贩卖的星级后重试。"
+                        )
+                        break
+                    if not received_any and not self._giftbox_full:
+                        mfaalog.warning(
+                            "[无限池] 礼物盒已满，本轮没有领出内容。"
+                            "请手动清理礼物盒，或在「整理礼物盒」中调整领取星级和保留数量后重试。"
+                        )
+                        break
+                elif not (do_tidy and do_sell):
                     break
 
                 if not self._return_to_main():
                     return CustomAction.RunResult(success=False)
 
-            mfaalog.info("[整理礼物盒] 完成")
+            if context.tasker.stopping:
+                return CustomAction.RunResult(success=False)
+            mfaalog.info("[无限池/整理礼物盒] 完成")
             return CustomAction.RunResult(success=True)
 
         except Exception as e:
@@ -335,7 +391,7 @@ class ExecuteBoxTask(CustomAction):
         )
 
     def _return_to_main(self):
-        """完成一轮贩卖后回主界面，为下一轮重新导航做准备。"""
+        """完成一轮整理或贩卖后回主界面，为下一轮重新导航做准备。"""
         mfaalog.info("[整理礼物盒] 回主界面，准备下一轮...")
         try:
             detail = self._context.run_task("回主界面")
@@ -632,7 +688,7 @@ class ExecuteBoxTask(CustomAction):
                     mfaalog.warning("[整理礼物盒] 持有上限已满，停止继续整理并进入后续流程")
                     self._dismiss_giftbox_full()
                     return False
-                m = self._match(TPL_RECEIVE)
+                m = self._match(TPL_RECEIVE, roi=ROI_RECEIVE_CONFIRM, threshold=0.8)
                 if m is not None:
                     self._controller.post_click(m[1], m[2]).wait()
                     time.sleep(1.0)
@@ -680,21 +736,24 @@ class ExecuteBoxTask(CustomAction):
         except Exception as e:
             mfaalog.warning(f"[整理礼物盒] 导航到灵基变还 pipeline 异常: {e}")
         if self._context.tasker.stopping:
-            return
+            return SellResult.FAILED
         if not self._wait_in_ljbh():
             mfaalog.error(
                 f"[整理礼物盒] 导航失败，{LJBH_NAV_TIMEOUT:.0f} 秒内未到达灵基变还界面"
             )
-            return
+            return SellResult.FAILED
         # 筛选（pipeline：点筛选按钮→点顶部→选星级(option override 控制)→下滑找经验值→决定）
         try:
-            self._context.run_task("整理礼物盒-筛卖准备")
+            detail = self._context.run_task("整理礼物盒-筛卖准备")
         except Exception as e:
-            mfaalog.warning(f"[整理礼物盒] 筛卖准备 pipeline 异常: {e}")
+            mfaalog.error(f"[整理礼物盒] 打开贩卖筛选失败：{e}")
+            return SellResult.FAILED
         if self._context.tasker.stopping:
-            return
-        # 贩卖循环
-        self._sell_loop(aqf, [sell3, sell4, sell5])
+            return SellResult.FAILED
+        if detail is None or not detail.status.succeeded:
+            mfaalog.error("[整理礼物盒] 未能确认贩卖筛选已完成。请检查「灵基变还」筛选面板后重试。")
+            return SellResult.FAILED
+        return self._sell_loop(aqf, [sell3, sell4, sell5])
 
     def _in_ljbh(self):
         """判断当前是否在灵基变还界面"""
@@ -714,27 +773,38 @@ class ExecuteBoxTask(CustomAction):
 
     def _sell_loop(self, aqf, target_stars):
         """判断有无目标狗粮 → 滑动全选 → 点决定 → pipeline(贩卖→QP满轮巡→关闭) → 循环"""
+        result = SellResult.NO_TARGET
         for _round in range(MAX_SELL_ROUND):
             if self._context.tasker.stopping:
-                return
+                return SellResult.FAILED
             # 1. 判断画面里有没有目标星级的狗粮
             if not self._has_target_dogfood(target_stars):
                 mfaalog.info("[整理礼物盒] 画面无目标狗粮，贩卖结束")
-                return
+                return result
             # 2. 长按第一张 + 右滑 + 下滑到底（滑动轨迹框选整屏宫格）
             self._swipe_select_all()
             # 3. 点「决定」
             self._tap(*TAP_SELL_JD, delay=1.0)
             # 4. pipeline：点贩卖 → QP满轮巡处理 → 关闭奖励弹窗
+            closed_before = self._context.get_hit_count(_SALE_REWARD_CLOSED_NODE)
             try:
-                self._context.run_task("整理礼物盒-贩点贩卖")
+                detail = self._context.run_task("整理礼物盒-贩点贩卖")
             except Exception as e:
-                mfaalog.warning(f"[整理礼物盒] 贩点贩卖 pipeline 异常: {e}")
+                mfaalog.error(f"[整理礼物盒] 确认变还时发生错误：{e}")
+                return SellResult.FAILED
+            if self._context.tasker.stopping:
+                return SellResult.FAILED
             # 5. aqf=false 时 pipeline 对 QP 满 DoNothing，这里检查并停止
             if not aqf and self._match(TPL_QP_FULL) is not None:
                 mfaalog.warning("[整理礼物盒] QP 已满，按设置停止贩卖")
-                return
-        mfaalog.warning("[整理礼物盒] 贩卖达到最大轮数")
+                return SellResult.QP_FULL
+            if (detail is None or not detail.status.succeeded
+                    or self._context.get_hit_count(_SALE_REWARD_CLOSED_NODE) <= closed_before):
+                mfaalog.error("[整理礼物盒] 未能确认本批狗粮已变还。请查看「灵基变还」当前提示后重试。")
+                return SellResult.FAILED
+            result = SellResult.SOLD
+        mfaalog.warning("[整理礼物盒] 贩卖已达到单轮上限。请查看「灵基变还」剩余狗粮后重试。")
+        return SellResult.FAILED
 
     def _has_target_dogfood(self, target_stars):
         """判断画面里有没有目标星级的狗粮（用狗粮图标匹配）"""

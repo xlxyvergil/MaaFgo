@@ -1,0 +1,618 @@
+{
+    "无限池-进入": {
+        "on_error": [],
+        "timeout": 8000,
+        "next": [
+            "无限池-礼物盒已满", "无限池-奖池页面",
+            "无限池-当前抽取结果", "无限池-选择最终物资补给作战",
+            "无限池-等待确认活动", "无限池-打开活动报酬"
+        ]
+    },
+    "无限池-打开活动报酬": {
+        "on_error": [],
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["无限池-活动报酬入口", "无限池-活动报酬前景亮字"], "box_index": 0}
+        },
+        "action": {"type": "Click"},
+        "post_delay": 500,
+        "timeout": 10000,
+        "next": ["无限池-奖池页面", "无限池-选择最终物资补给作战", "无限池-等待确认活动"]
+    },
+    "无限池-活动报酬入口": {
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [1080, 0, 200, 105], "expected": ["活动报酬|活動報酬|イベント報酬"]}
+        }
+    },
+    "无限池-活动报酬前景亮字": {
+        "recognition": {
+            "type": "ColorMatch",
+            "param": {"roi": [1108, 5, 150, 69], "method": 4, "lower": [220, 220, 220], "upper": [255, 255, 255], "count": 65}
+        }
+    },
+    "无限池-活动报酬选择": {
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [395, 30, 490, 68], "expected": ["活动奖励画面选择|活動獎勵畫面選擇|イベント報酬画面選択"]}
+        }
+    },
+    "无限池-等待确认活动": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["无限池-活动报酬选择"]}
+        }
+    },
+    "无限池-活动奖池候选文字": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [358, 103, 562, 468],
+                "expected": ["无限池|無限池|资源生成|資源生成|活动抽奖|活動抽獎|ボックスガチャ|ボックス抽選"],
+                "threshold": 0.9
+            }
+        }
+    },
+    "无限池-选择唯一奖池候选": {
+        "on_error": [],
+        "timeout": 4000,
+        "next": ["无限池-点击奖池候选横幅"]
+    },
+    "无限池-点击奖池候选横幅": {
+        "on_error": [],
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["无限池-活动报酬选择", "无限池-活动奖池候选文字"], "box_index": 1}
+        },
+        "action": {"type": "Click"},
+        "post_delay": 500,
+        "timeout": 15000,
+        "next": ["无限池-奖池页面", "无限池-礼物盒已满"]
+    },
+    "无限池-选择最终物资补给作战": {
+        "on_error": [],
+        "doc": "国服最终物资补给作战入口实图。先确认活动奖励选择弹窗，再点匹配到的活动横幅；其它活动的入口不按排序推断。",
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "无限池-活动报酬选择",
+                    {"recognition": {"type": "TemplateMatch", "param": {
+                        "roi": [356, 101, 580, 473],
+                        "template": "无限池/final_supply_banner.png",
+                        "threshold": 0.88
+                    }}}
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {"type": "Click"},
+        "post_delay": 500,
+        "timeout": 15000,
+        "next": ["无限池-奖池页面", "无限池-礼物盒已满"]
+    },
+    "无限池-奖池页面": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["无限池-抽奖详情", "无限池-剩余数量标签"]}
+        }
+    },
+    "无限池-抽奖详情": {
+        "recognition": {
+            "type": "Or",
+            "param": {"any_of": [
+                {"recognition": {"type": "TemplateMatch", "param": {
+                    "roi": [234, 607, 365, 113],
+                    "template": ["无限池/lottery_details_cn.png", "无限池/draw_detail_jp.png"],
+                    "threshold": 0.86
+                }}},
+                {"sub_name": "base/无限池/无限池-抽奖详情/OCR1", "recognition": {"type": "OCR", "param": {
+                    "roi": [234, 607, 365, 113],
+                    "expected": ["抽奖详情|抽獎詳情|抽選詳細"]
+                }}}
+            ]}
+        }
+    },
+    "无限池-剩余数量标签": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [545, 116, 300, 80],
+                "expected": ["剩余生成数|剩[余餘](奖品|獎品|礼物|禮物|奖品数|獎品數)|景品[残殘]り|残り[景賞]品|残り"]
+            }
+        }
+    },
+    "无限池-连续抽取": {
+        "on_error": [],
+        "doc": "国服最终物资补给作战第十箱圣杯演出实测会使「返回」超过 12 秒不可操作。等待已亮的返回按钮、可操作奖池或明确的停止状态。",
+        "timeout": 32000,
+        "next": [
+            "无限池-礼物盒已满", "无限池-奖券不足提示", "无限池-抽奖券不足", "无限池-处理抽取结果",
+            "无限池-奖池已抽空时重置", "无限池-长按连续生成", "无限池-抽取百个",
+            "无限池-抽取十个", "无限池-抽取剩余批量", "无限池-抽取一个"
+        ]
+    },
+    "无限池-礼物盒已满": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [730, 508, 320, 92],
+                "expected": ["移[动動].{0,4}[礼禮]物盒|前往[礼禮]物盒|プレゼントボックス"]
+            }
+        },
+        "focus": {"Node.Recognition.Succeeded": "无限池抽奖已填满礼物盒"}
+    },
+    "无限池-抽奖券不足": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "无限池-奖池页面",
+                    {"sub_name": "base/无限池/无限池-抽奖券不足/OCR1", "recognition": {"type": "OCR", "param": {
+                        "roi": [983, 41, 126, 39],
+                        "expected": ["^\\s*[01]\\s*$"]
+                    }}}
+                ]
+            }
+        },
+        "focus": {"Node.Recognition.Succeeded": "无限池抽奖券不足，抽奖结束"}
+    },
+    "无限池-抽奖券读数": {
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [983, 41, 126, 39], "expected": ["^[0-9][0-9,，]*$"], "threshold": 0.9}
+        }
+    },
+    "无限池-奖券不足提示": {
+        "on_error": [],
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [276, 169, 724, 310],
+                "expected": ["(抽奖券|生成券|兑换道具|抽選券|交換アイテム).{0,10}(不足|不够|足りません)|不足以.{0,6}(生成|抽奖|抽獎|抽選)"]
+            }
+        },
+        "next": ["无限池-结束抽奖"]
+    },
+    "无限池-结束抽奖": {},
+    "无限池-超时处理换箱提示": {
+        "doc": "常规进入、抽取或结算超时后才调用。清单更新公告可以在后续换箱再次出现；百抽教学只展示一次。普通抽取和结算不扫描这两项。",
+        "on_error": [],
+        "timeout": 2500,
+        "next": ["无限池-关闭清单更新提示", "无限池-关闭百抽解锁说明"]
+    },
+    "无限池-清单更新提示": {
+        "doc": "国服最终物资补给作战实测第十箱抽完会锁住结果页，显示清单列表的更新。联合识别提示标题及其关闭文字，避免把底层抽取结果或手动更新确认当成此公告。",
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["无限池-清单更新提示标题", "无限池-清单更新提示关闭文字"],
+                "box_index": 1
+            }
+        }
+    },
+    "无限池-清单更新提示标题": {
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [492, 148, 303, 85], "expected": ["清[单單]列表的更新"]}
+        }
+    },
+    "无限池-清单更新提示关闭文字": {
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [500, 488, 280, 76], "expected": ["点击界面关闭|點擊界面關閉"]}
+        }
+    },
+    "无限池-关闭清单更新提示": {
+        "on_error": [],
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["无限池-清单更新提示"]}
+        },
+        "action": {"type": "Click"},
+        "post_delay": 550,
+        "timeout": 15000,
+        "next": [
+            "无限池-礼物盒已满", "无限池-关闭百抽解锁说明", "无限池-结算后奖池已恢复", "无限池-结果页返回可用",
+            "无限池-奖券不足提示"
+        ]
+    },
+    "无限池-百抽解锁说明": {
+        "doc": "国服最终物资补给作战实测第十一箱在关闭清单更新提示后还会显示百抽教学。确认解锁说明后点右上角叉号；教学图中高亮的生成按钮只是示意图。",
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["无限池-百抽说明文字", "无限池-百抽说明关闭叉号"],
+                "box_index": 1
+            }
+        }
+    },
+    "无限池-百抽说明文字": {
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [351, 601, 577, 57], "expected": ["100\\s*[个個]生成的功能"]}
+        }
+    },
+    "无限池-百抽说明关闭叉号": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "roi": [1204, 0, 76, 79],
+                "template": "无限池/draw100_help_close_cn.png",
+                "threshold": 0.9
+            }
+        }
+    },
+    "无限池-关闭百抽解锁说明": {
+        "on_error": [],
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["无限池-百抽解锁说明"]}
+        },
+        "action": {"type": "Click"},
+        "post_delay": 550,
+        "timeout": 15000,
+        "next": [
+            "无限池-礼物盒已满", "无限池-结算后奖池已恢复", "无限池-结果页返回可用",
+            "无限池-奖券不足提示"
+        ]
+    },
+    "无限池-当前抽取结果": {
+        "doc": "抽奖结果顶栏可以在演出尚未出现返回按钮时确认本批已进入结算，也允许任务从国服资源生成的结果页接管。",
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [675, 0, 429, 41],
+                "expected": ["第\\s*[0-9]+\\s*次的生成[兑兌][换換]中"]
+            }
+        }
+    },
+    "无限池-处理抽取结果": {
+        "on_error": [],
+        "doc": "国服最终物资补给作战实测演出期间会显示灰色「返回」。亮起后点击，随后等待「无限池-结算后奖池已恢复」或明确的停止状态。",
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["无限池-结果页返回可用"]}
+        },
+        "action": {"type": "Click"},
+        "post_delay": 550
+    },
+    "无限池-结果页返回可用": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["无限池-抽取结果返回文字", "无限池-抽取结果返回按钮可用"],
+                "box_index": 0
+            }
+        }
+    },
+    "无限池-抽取结果返回文字": {
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [12, 4, 165, 80], "expected": ["^返回$|^戻る$"]}
+        }
+    },
+    "无限池-抽取结果返回按钮可用": {
+        "recognition": {
+            "type": "ColorMatch",
+            "param": {
+                "roi": [18, 8, 153, 64], "method": 4, "lower": [218, 218, 218],
+                "upper": [255, 255, 255], "count": 1500
+            }
+        }
+    },
+    "无限池-重试返回抽取结果": {
+        "on_error": [],
+        "timeout": 1500,
+        "next": [
+            "无限池-结算后奖池已恢复", "无限池-礼物盒已满", "无限池-奖券不足提示", "无限池-处理抽取结果"
+        ]
+    },
+    "无限池-结算后奖池已恢复": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["无限池-奖池页面", "无限池-奖池关闭按钮"]}
+        }
+    },
+    "无限池-奖池关闭按钮": {
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [8, 2, 172, 81], "expected": ["^关闭$|^關閉$|^閉じる$"]}
+        }
+    },
+    "无限池-奖池已抽空时重置": {
+        "on_error": [],
+        "doc": "仅在剩余数量明确为 0 时重置。国服最终物资补给作战会自动更新生成清单，领取大奖时出现更新按钮不代表该池抽完。",
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["无限池-奖池页面", "无限池-奖品剩余为零", "无限池-重置奖池按钮"], "box_index": 2}
+        },
+        "action": {"type": "Click"},
+        "post_delay": 600,
+        "timeout": 8000,
+        "next": ["无限池-确认重置"]
+    },
+    "无限池-奖品剩余为零": {
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [749, 136, 206, 54], "expected": ["^\\s*0\\s*(个|個|件|次|回)?\\s*$"]}
+        }
+    },
+    "无限池-重置奖池按钮": {
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [977, 125, 285, 195], "expected": ["重置(奖品|獎品|礼物|禮物|奖池|獎池)|景品リセット|プレゼントリセット|生成(清单|清單)?更新|更新生成(清单|清單)"]}
+        }
+    },
+    "无限池-重置奖池确认文案": {
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [250, 140, 780, 355], "expected": ["重置(奖品|獎品|礼物|禮物|奖池|獎池)|景品.{0,12}リセット|プレゼント.{0,12}リセット|生成(清单|清單)?.{0,6}更新|更新生成(清单|清單)"]}
+        }
+    },
+    "无限池-确认重置": {
+        "on_error": [],
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "无限池-重置奖池确认文案",
+                    {"sub_name": "base/无限池/无限池-确认重置/OCR1", "recognition": {"type": "OCR", "param": {
+                        "roi": [722, 491, 263, 132],
+                        "expected": ["^执行$|^執行$|^実行$|^重置$|^リセット$|^更新$"]
+                    }}}
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {"type": "Click"},
+        "post_delay": 900,
+        "timeout": 8000,
+        "next": ["无限池-关闭重置完成提示", "无限池-重置后恢复抽奖"]
+    },
+    "无限池-关闭重置完成提示": {
+        "on_error": [],
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    {"sub_name": "base/无限池/无限池-关闭重置完成提示/OCR1", "recognition": {"type": "OCR", "param": {
+                        "roi": [236, 129, 807, 363],
+                        "expected": ["已重[置设設]|重置.{0,8}(完成|成功)|リセット.{0,8}(しま|されました|完了)|已更新生成|生成.{0,8}更新.{0,5}(完成|しました)"]
+                    }}},
+                    "无限池-关闭提示按钮"
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {"type": "Click"},
+        "post_delay": 500,
+        "timeout": 8000,
+        "next": ["无限池-重置后恢复抽奖"]
+    },
+    "无限池-重置后恢复抽奖": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "无限池-奖池页面",
+                    {"sub_name": "base/无限池/无限池-重置后恢复抽奖/OCR1", "recognition": {"type": "OCR", "param": {
+                        "roi": [749, 136, 206, 54],
+                        "expected": ["^[1-9][0-9]*\\s*(个|個|件|次|回)?$"]
+                    }}}
+                ]
+            }
+        }
+    },
+    "无限池-关闭提示按钮": {
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [501, 496, 275, 136], "expected": ["^关闭$|^關閉$|^閉じる$|^确定$|^確定$|^OK$"]}
+        }
+    },
+    "无限池-批量按钮亮字": {
+        "recognition": {
+            "type": "ColorMatch",
+            "param": {"roi": [327, 419, 218, 87], "method": 4, "lower": [218, 218, 218], "upper": [255, 255, 255], "count": 190}
+        }
+    },
+    "无限池-单抽按钮亮字": {
+        "recognition": {
+            "type": "ColorMatch",
+            "param": {"roi": [65, 418, 190, 87], "method": 4, "lower": [218, 218, 218], "upper": [255, 255, 255], "count": 180}
+        }
+    },
+    "无限池-抽取百个": {
+        "on_error": [],
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["无限池-奖池页面", "无限池-批量按钮亮字", "无限池-百抽数量"], "box_index": 2}
+        },
+        "action": {"type": "Click"},
+        "post_delay": 850
+    },
+    "无限池-长按连续生成": {
+        "on_error": [],
+        "doc": "只有国服资源生成主页面明确显示「长按进行连续兑换」，且十抽或百抽按钮亮起时才长按。每次有界长按后仍需校验抽取结果或券数。",
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["无限池-奖池页面", "无限池-批量按钮亮字", "无限池-标准批量生成数量", "无限池-连续兑换提示"],
+                "box_index": 2
+            }
+        },
+        "action": {"type": "LongPress", "param": {"duration": 10000}},
+        "post_delay": 850
+    },
+    "无限池-标准批量生成数量": {
+        "recognition": {
+            "type": "Or",
+            "param": {"any_of": ["无限池-百抽数量", "无限池-十抽数量"]}
+        }
+    },
+    "无限池-连续兑换提示": {
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [341, 390, 172, 40], "expected": ["^长按进行连续兑换$"]}
+        }
+    },
+    "无限池-抽取十个": {
+        "on_error": [],
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["无限池-奖池页面", "无限池-批量按钮亮字", "无限池-十抽数量"], "box_index": 2}
+        },
+        "action": {"type": "Click"},
+        "post_delay": 850
+    },
+    "无限池-抽取剩余批量": {
+        "on_error": [],
+        "doc": "国服实测余额不足百抽时，右侧可按剩余道具显示实际数量，如 195 个道具对应「97个生成」。直接点有明确数量的可用按钮。",
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "无限池-奖池页面", "无限池-批量按钮亮字",
+                    "无限池-生成按钮文字", "无限池-剩余批量数量"
+                ],
+                "box_index": 3
+            }
+        },
+        "action": {"type": "Click"},
+        "post_delay": 850
+    },
+    "无限池-生成按钮文字": {
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [324, 470, 218, 47], "expected": ["^生成$"]}
+        }
+    },
+    "无限池-剩余批量数量": {
+        "doc": "本区只读取数量。实机批量 OCR 也会在同一按钮上只返回数字，独立的生成文字和亮色按钮由上层共同确认。",
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [343, 421, 171, 63], "expected": ["^(?:[2-9]|[1-9][0-9])\\s*[个個次回]?$"]}
+        }
+    },
+    "无限池-抽取一个": {
+        "on_error": [],
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["无限池-奖池页面", "无限池-单抽按钮亮字", "无限池-单抽数量"], "box_index": 2}
+        },
+        "action": {"type": "Click"},
+        "post_delay": 750
+    },
+    "无限池-单抽数量": {
+        "recognition": {
+            "type": "Or",
+            "param": {"any_of": [
+                {"recognition": {"type": "TemplateMatch", "param": {
+                    "roi": [63, 397, 211, 130], "template": "无限池/draw_one_cn.png", "threshold": 0.89
+                }}},
+                {"sub_name": "base/无限池/无限池-单抽数量/OCR1", "recognition": {"type": "OCR", "param": {
+                    "roi": [63, 401, 211, 103], "expected": ["^1\\s*(个|個|次|回)(生成|抽取|抽選)?$"]
+                }}}
+            ]}
+        }
+    },
+    "无限池-十抽数量": {
+        "recognition": {
+            "type": "Or",
+            "param": {"any_of": [
+                {"recognition": {"type": "TemplateMatch", "param": {
+                    "roi": [322, 394, 224, 126], "template": "无限池/draw_ten_cn.png", "threshold": 0.89
+                }}},
+                {"sub_name": "base/无限池/无限池-十抽数量/OCR1", "recognition": {"type": "OCR", "param": {
+                    "roi": [322, 404, 224, 94], "expected": ["^10\\s*(个|個|次|回)(生成|抽取|抽選)?$"]
+                }}}
+            ]}
+        }
+    },
+    "无限池-百抽数量": {
+        "recognition": {
+            "type": "Or",
+            "param": {"any_of": [
+                {"recognition": {"type": "TemplateMatch", "param": {
+                    "roi": [299, 386, 258, 134],
+                    "template": ["无限池/draw100_ch.png", "无限池/draw100_jp.png"],
+                    "threshold": 0.87
+                }}},
+                {"sub_name": "base/无限池/无限池-百抽数量/OCR1", "recognition": {"type": "OCR", "param": {
+                    "roi": [299, 391, 258, 119], "expected": ["^100\\s*(个|個|次|回)(生成|抽取|抽選)?$"]
+                }}}
+            ]}
+        }
+    },
+    "无限池-转入礼物盒": {
+        "on_error": [],
+        "timeout": 3500,
+        "next": ["整理礼物盒-已在礼物盒", "无限池-点击移至礼物盒"]
+    },
+    "无限池-点击移至礼物盒": {
+        "on_error": [],
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["无限池-礼物盒已满"]}
+        },
+        "action": {"type": "Click"},
+        "post_delay": 800,
+        "timeout": 10000,
+        "next": ["整理礼物盒-已在礼物盒"]
+    },
+    "无限池-返回主界面": {
+        "on_error": [],
+        "timeout": 4500,
+        "next": ["无限池-主界面识别", "无限池-关闭奖券不足提示", "无限池-关闭奖池", "无限池-关闭活动列表"]
+    },
+    "无限池-主界面识别": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["主界面判断-main-ui", "无弹窗"]}
+        }
+    },
+    "无限池-关闭奖券不足提示": {
+        "on_error": [],
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["无限池-奖券不足提示", "无限池-关闭提示按钮"], "box_index": 1}
+        },
+        "action": {"type": "Click"},
+        "post_delay": 550,
+        "next": ["无限池-关闭奖池"]
+    },
+    "无限池-关闭奖池": {
+        "on_error": [],
+        "doc": "国服实测奖池关闭后跨场景加载超过 8 秒。只延长确认主界面的上限，命中后立即继续。",
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["无限池-奖池页面", "无限池-奖池关闭按钮"],
+                "box_index": 1
+            }
+        },
+        "action": {"type": "Click"},
+        "post_delay": 550,
+        "timeout": 28000,
+        "next": ["无限池-关闭活动列表", "无限池-主界面识别"]
+    },
+    "无限池-关闭活动列表": {
+        "on_error": [],
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "无限池-活动报酬选择",
+                    {"sub_name": "base/无限池/无限池-关闭活动列表/OCR1", "recognition": {"type": "OCR", "param": {
+                        "roi": [505, 576, 267, 88], "expected": ["^关闭$|^關閉$|^閉じる$"]
+                    }}}
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {"type": "Click"},
+        "post_delay": 500,
+        "timeout": 28000,
+        "next": ["无限池-主界面识别"]
+    }
+}
