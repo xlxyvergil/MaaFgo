@@ -72,6 +72,8 @@ _CYCLE_RESET_HIT_NODES = [
 # 在强化循环中，此节点命中代表通过「全部领取」实际领到过东西。
 _ALL_RECEIVE_NODE = "整理礼物盒-点全部领取"
 _SALE_REWARD_CLOSED_NODE = "整理礼物盒-贩关奖励"
+_FILTER_EMPTY_NODE = "整理礼物盒-筛选无结果"
+_GIFTBOX_SORT_CLICK_NODE = "整理礼物盒-点击排序"
 
 # ==================== 坐标（基准 720p，运行时 × scale 自适应）====================
 # 筛选固定动作（点筛选、重置、从者经验值、下滑）已移到 pipeline「整理礼物盒-筛选准备」，
@@ -181,6 +183,12 @@ def _ocr_number(context, roi, image):
 
 
 # ==================== 核心 Action ====================
+
+class GiftboxFilterResult(Enum):
+    READY = auto()
+    EMPTY = auto()
+    FAILED = auto()
+
 
 class SellResult(Enum):
     NO_TARGET = auto()
@@ -424,27 +432,31 @@ class ExecuteBoxTask(CustomAction):
             return False, False
 
         # 一键领取：筛选勾选的星级 -> pipeline 循环领空
+        giftbox_exhausted = False
         if one_key3 or one_key4 or one_key5:
             mfaalog.info("[整理礼物盒] ===== 一键领取 =====")
-            ok_flags = [one_key3, one_key4, one_key5]
-            self._filter_giftbox([1 if f else 0 for f in ok_flags])
-            if self._in_giftbox():
+            outcome = self._filter_giftbox([int(one_key3), int(one_key4), int(one_key5)])
+            if outcome is GiftboxFilterResult.FAILED:
+                return False, False
+            giftbox_exhausted = outcome is GiftboxFilterResult.EMPTY
+            if outcome is GiftboxFilterResult.READY:
                 self._context.run_task("整理礼物盒-一键领取循环")
-            if self._match(TPL_GIFT_FULL) is not None:
-                self._giftbox_full = True
-                mfaalog.warning("[整理礼物盒] 持有上限已满，停止继续整理并进入后续流程")
-                self._dismiss_giftbox_full()
-                return not self._context.tasker.stopping, False
+                if self._match(TPL_GIFT_FULL) is not None:
+                    self._giftbox_full = True
+                    mfaalog.warning("[整理礼物盒] 持有上限已满，停止继续整理并进入后续流程")
+                    self._dismiss_giftbox_full()
+                    return not self._context.tasker.stopping, False
 
         # 按数量保留：筛选目标星级 -> 数量 < 阈值才领取
         if keep3 or keep4 or keep5:
             mfaalog.info("[整理礼物盒] ===== 按数量保留 =====")
             keep_flags = [keep3, keep4, keep5]
             nums = [keep3_num, keep4_num, keep5_num]
-            self._filter_giftbox([1 if f else 0 for f in keep_flags])
-            giftbox_exhausted = self._filter_get(keep_flags, nums)
-            return not self._context.tasker.stopping, giftbox_exhausted
-        return not self._context.tasker.stopping, False
+            outcome = self._filter_giftbox([int(flag) for flag in keep_flags])
+            if outcome is GiftboxFilterResult.FAILED:
+                return False, False
+            giftbox_exhausted = outcome is GiftboxFilterResult.EMPTY or self._filter_get(keep_flags, nums)
+        return not self._context.tasker.stopping, giftbox_exhausted
 
     def _init_scale(self):
         """截图获取实际分辨率，计算缩放系数（基准 1280x720）。"""
@@ -586,7 +598,9 @@ class ExecuteBoxTask(CustomAction):
     # ---------- 筛选 ----------
 
     def _filter_giftbox(self, star_lst):
-        """设置礼物盒筛选：star_lst=[3星,4星,5星] 是否选中（1/0）"""
+        """设置三星、四星、五星筛选，确认列表为空或可按排序继续领取。"""
+        if self._context.tasker.stopping:
+            return GiftboxFilterResult.FAILED
         mfaalog.info(f"[整理礼物盒] 筛选星级 {star_lst}")
         # pipeline 做固定动作：点筛选按钮、等决定、重置 3 次、点从者经验值、下滑
         try:
@@ -608,17 +622,34 @@ class ExecuteBoxTask(CustomAction):
             time.sleep(0.5)
         # 点决定
         m = self._match(TPL_DECIDE)
-        if m is not None:
-            self._controller.post_click(m[1], m[2]).wait()
-            time.sleep(1.0)
+        if m is None:
+            mfaalog.error("[整理礼物盒] 未找到筛选面板的「决定」，无法应用本次筛选。请打开礼物盒后重试。")
+            return GiftboxFilterResult.FAILED
+        self._controller.post_click(m[1], m[2]).wait()
+        time.sleep(1.0)
 
-        # 筛选完成后确保列表按预期排序；检测节点在不符合时会点击排序按钮。
-        # 后续的一键领取或按数量选择均依赖这个列表顺序。
+        # 空列表仍显示排序箭头。先确认筛选结果，只有可领取的列表才检查排序。
+        self._context.clear_hit_count(_FILTER_EMPTY_NODE)
+        self._context.clear_hit_count(_GIFTBOX_SORT_CLICK_NODE)
         try:
-            self._context.run_task("整理礼物盒-礼物盒排序检测")
+            detail = self._context.run_task("整理礼物盒-礼物盒排序检测")
         except Exception as e:
-            mfaalog.warning(f"[整理礼物盒] 礼物盒排序检测 pipeline 异常: {e}")
-        time.sleep(0.5)
+            mfaalog.debug(f"[整理礼物盒] 筛选结果识别异常：{e}")
+            detail = None
+        if self._context.tasker.stopping:
+            return GiftboxFilterResult.FAILED
+        if self._context.get_hit_count(_FILTER_EMPTY_NODE):
+            return GiftboxFilterResult.EMPTY
+        if detail is not None and detail.status.succeeded:
+            return GiftboxFilterResult.READY
+        sort_clicks = self._context.get_hit_count(_GIFTBOX_SORT_CLICK_NODE)
+        if sort_clicks:
+            mfaalog.error(f"[整理礼物盒] 已点击排序 {sort_clicks} 次，仍未能确认「从旧到新」，无法继续领取。"
+                          "请在礼物盒右上角手动确认排序为「从旧到新」后重试。")
+        else:
+            mfaalog.error("[整理礼物盒] 未能确认筛选后的礼物列表，无法开始领取。"
+                          "请确认礼物盒已显示筛选结果后重试。")
+        return GiftboxFilterResult.FAILED
 
     # ---------- 按数量保留 ----------
 
