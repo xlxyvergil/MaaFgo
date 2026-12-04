@@ -3,8 +3,8 @@
     "原生自动战斗高级策略": {
       "type": "select",
       "label": "高级策略",
-      "description": "调整自动补牌、等牌和补放技能；方案中已安排的操作优先。",
-      "default": "default",
+      "description": "调整自动补牌、等牌和补放技能。默认读取导入方案的全局高级策略，未导入方案或方案未设置高级策略时使用内置默认值。方案中已安排的操作优先。",
+      "default_case": "editor",
       "cases": [
         {
           "name": "default",

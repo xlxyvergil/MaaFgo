@@ -49,7 +49,7 @@ class NativeAdvancedStrategyResourcesTests(unittest.TestCase):
 
     def test_only_manual_mode_exposes_child_options(self):
         option = self.shared[KEY]
-        self.assertEqual(option["default"], "default")
+        self.assertEqual(option["default_case"], "editor")
         cases = {case["name"]: case for case in option["cases"]}
         self.assertEqual(list(cases), ["default", "editor", "manual"])
         self.assertEqual([case["label"] for case in cases.values()],
@@ -188,7 +188,8 @@ class NativeAdvancedStrategyResourcesTests(unittest.TestCase):
 
     def test_only_shared_node_receives_manual_overrides(self):
         source = load("assets/resource/base/pipeline/原生自动战斗.json")
-        self.assertEqual(source[CONFIG]["attach"]["native_battle_strategy_source"], "default")
+        default = self.shared[KEY]["default_case"]
+        self.assertEqual(source[CONFIG]["attach"]["native_battle_strategy_source"], default)
         for entry in ("原生自动战斗入口", "原生自动战斗_Chaldea入口"):
             self.assertEqual(source[entry]["attach"]["native_battle_config_node"], CONFIG)
         for name, option in self.shared.items():
