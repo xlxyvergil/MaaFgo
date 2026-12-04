@@ -84,9 +84,9 @@
     }
   },
   "原生自动战斗-高级策略配置": {
-    "doc": "所有原生自动战斗共享的高级策略来源和手动配置。默认值由运行时共用策略模块提供；default/editor模式不读取隐藏的手动字段。独立attach配置不随编队或多次战斗重写action参数而丢失。",
+    "doc": "所有原生自动战斗共享的高级策略来源和手动配置。默认读导入方案的策略，未导入或方案缺少高级策略时使用运行时内置默认值。default/editor模式不读取隐藏的手动字段。独立attach配置不随编队或多次战斗重写action参数而丢失。",
     "attach": {
-      "native_battle_strategy_source": "default",
+      "native_battle_strategy_source": "editor",
       "native_battle_config": {}
     }
   }

@@ -248,13 +248,22 @@ class StrategyActionHandoffTests(unittest.TestCase):
 
     def test_no_configuration_no_plan_and_no_formation_use_new_defaults(self):
         ctx = NS(get_node_data=lambda name: {}, tasker=NS(stopping=False, controller=object()))
-        result, runtime = self.run_action(ctx, {})
-        self.assertTrue(result.success)
-        self.assertEqual(runtime.call_args.args[3].max_turns, 40)
-        self.assertTrue(runtime.call_args.args[4].card.native_strategy.enabled)
-        self.assertTrue(runtime.call_args.args[4].skill.auto_servant_skills)
-        self.assertIsNone(runtime.call_args.args[2].plan)
-        self.assertEqual(runtime.call_args.kwargs["roster_servant_ids"], (None,) * 6)
+        for label, battle_context, param in (
+            ("direct invocation", ctx, {}),
+            ("editor without import", context("editor"), {}),
+            ("editor with blank import", context("editor"), {"chaldea_import_source": " "}),
+        ):
+            with self.subTest(label=label), patch.object(action, "fetch_share_data") as fetch:
+                result, runtime = self.run_action(battle_context, param)
+                fetch.assert_not_called()
+                self.assertTrue(result.success)
+                self.assertEqual(runtime.call_args.args[3].max_turns, 40)
+                policy = runtime.call_args.args[4]
+                self.assertTrue(policy.card.native_strategy.enabled)
+                self.assertTrue(policy.skill.auto_servant_skills)
+                self.assertFalse(policy.card.native_strategy.opening_hand.enabled)
+                self.assertIsNone(runtime.call_args.args[2].plan)
+                self.assertEqual(runtime.call_args.kwargs["roster_servant_ids"], (None,) * 6)
 
     def test_single_fetch_supplies_editor_config_and_keeps_explicit_plan(self):
         share = {"maaAdvancedStrategy": {"maxTurns": 76, "autoServantSkills": False,
