@@ -14,6 +14,7 @@ from battle.core.models import (ActorBinding, BattlePlan, BattleState, CommandCa
                                Confidence, NpCard, ServantSkillAction, ServantState,
                                SkillState, TurnPlan)
 from battle.core.policy import StrategyProfile
+from battle.perception.frontline import FrontlineIdentity
 from battle.runtime.runtime import (AutoBattleRuntime, BattleResult, STARTUP_FRONTLINE_PLAN_MISMATCH,
                                     STARTUP_FRONTLINE_UNCONFIRMED)
 
@@ -62,6 +63,38 @@ class PresetFallbackHandoffTests(unittest.TestCase):
         self.assertEqual(factory.call_args.kwargs['roster_servant_ids'], (None,) * 6)
         self.assertEqual(set(factory.return_value.candidate_servant_ids),
                          {'304800', '1000200', '4000100', '504500'})
+
+    def test_default_uses_frontline_from_a_fresh_battle_frame(self):
+        ctx = context()
+        frame = object()
+        controller = Mock()
+        controller.post_screencap.return_value.wait.return_value.get.return_value = frame
+        ctx.run_recognition = lambda node, _: NS(hit=node == '战斗_主界面', best_result=NS(score=.99))
+        planned = ('504500', '505300', '504400')
+        current = ('504400', '505300', '504500')
+        old = NS(roster_servant_ids=planned + (None,) * 3, _selection_in_flight=False)
+        portraits = Mock()
+        portraits.detect.return_value = tuple(
+            FrontlineIdentity(slot, sid, Confidence(.99)) for slot, sid in enumerate(current, 1)
+        )
+
+        def run_default(runtime):
+            self.assertEqual(runtime.roster_servant_ids, (None,) * 6)
+            state = runtime._observe(settle_main=True)
+            self.assertEqual(tuple(servant.servant_id for servant in state.servants), current)
+            self.assertEqual(runtime.roster_servant_ids[:3], current)
+            return BattleResult.success(1)
+
+        with patch.object(entry, 'recover_for_default_battle', return_value=True), \
+             patch.object(AutoBattleRuntime, 'run', autospec=True, side_effect=run_default), \
+             patch('battle.perception.frontline.FrontlineServantRecognizer.from_context',
+                   return_value=portraits), patch('battle.runtime.runtime.time.sleep'):
+            result = entry._continue_without_preset(
+                ctx, controller, old, BattleResult.fail('skill_execution_failed', 0),
+                StrategyProfile(), enabled=True, preset_active=True,
+            )
+        self.assertEqual(result, BattleResult.success(1))
+        portraits.detect.assert_called_once_with(frame, tuple(sorted(planned)))
 
     def test_normal_tasks_default_only_and_stop_requests_never_clean_or_restart(self):
         for changes in ({'enabled': False}, {'preset': False}, {'stopping': True},

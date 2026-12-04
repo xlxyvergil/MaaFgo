@@ -151,6 +151,7 @@ class RetirementRuntimeTests(unittest.TestCase):
         departure = RetireAction(1, ActorBinding(0, str(IDS[0])))
         self.assertTrue(runtime._execute_skills(BattleAction(None, (), (new,), skill_sequence=(departure, new))))
         runtime._wait_order_change_settled.assert_called_once()
+        runtime._observe.assert_called_once_with(verify_frontline=True)
         runtime.executor.cast_servant_skill.assert_called_once_with(1, 1)
         self.assertEqual(runtime.executor.mock_calls, [unittest.mock.call.cast_servant_skill(1, 1)])
         self.assertEqual(runtime._member_order, [3, 1, 2, 4, 5, 0])
@@ -217,7 +218,8 @@ class RetirementRuntimeTests(unittest.TestCase):
 
     def test_cancellation_during_confirmation_does_not_commit(self):
         runtime = self.runtime()
-        def cancelled_observation():
+        def cancelled_observation(*, verify_frontline):
+            self.assertTrue(verify_frontline)
             runtime.ctx.tasker.stopping = True
             return state(IDS[3])
         runtime._observe.side_effect = cancelled_observation
