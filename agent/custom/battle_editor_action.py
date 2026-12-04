@@ -2,6 +2,7 @@
 from pathlib import Path
 import os
 import sys
+import threading
 
 from maa.agent.agent_server import AgentServer
 from maa.context import Context
@@ -13,7 +14,18 @@ _AGENT_DIR = Path(__file__).resolve().parents[1]
 if str(_AGENT_DIR) not in sys.path:
     sys.path.insert(0, str(_AGENT_DIR))
 
-from battle_editor.launcher import EditorLaunchError, open_editor, stop_editor
+from battle_editor.launcher import EditorLaunchError, open_editor, refresh_running_editor, stop_editor
+
+
+def refresh_editor_on_agent_start() -> None:
+    # A pre-update server cannot watch for new packages until it has been replaced once.
+    def refresh() -> None:
+        try:
+            refresh_running_editor(_AGENT_DIR.parent)
+        except (EditorLaunchError, OSError) as exc:
+            mfaalog.warning(f"[编队编辑器] 启动时检查旧服务：{exc}")
+
+    threading.Thread(target=refresh, name="battle-editor-update", daemon=True).start()
 
 
 def _mxu_owner():

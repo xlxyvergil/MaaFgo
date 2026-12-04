@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import DEFAULT_PORT, PROTOCOL_VERSION, SERVICE_NAME
+from .build_info import MANIFEST, EditorBuildError, editor_python_args, installed_build_id, release_id, static_directory
 from .storage import BattleStorage, EditorError, MAX_JSON_BYTES, battle_name, decode_json, project_identity, utc_now, within
 from .validation import DEFAULTS, validate_battle
 from .screenshot_import import IMAGE_TYPES, MAX_IMAGE_BYTES, ScreenshotWorker
@@ -36,7 +37,7 @@ class EditorHTTPServer(ThreadingHTTPServer):
     # TIME_WAIT. Keep Windows' existing bind behavior; never enable SO_REUSEPORT.
     allow_reuse_address = os.name != "nt"
 
-    def __init__(self, root: str | Path, port: int = DEFAULT_PORT, *, owner_pid: int | None = None, owner_created: float | None = None, idle_timeout: float = 3600, require_project_binding: bool = False):
+    def __init__(self, root: str | Path, port: int = DEFAULT_PORT, *, owner_pid: int | None = None, owner_created: float | None = None, idle_timeout: float = 3600, require_project_binding: bool = False, watch_updates: bool = False):
         if owner_pid is not None and owner_created is None:
             raise ValueError("MXU 宿主必须同时提供 PID 与进程创建时间")
         self.storage = BattleStorage(root)
@@ -63,15 +64,16 @@ class EditorHTTPServer(ThreadingHTTPServer):
         self._card_renderer_lock = threading.Lock()
         self._screenshot_worker = ScreenshotWorker(self.root)
         self._stopping = threading.Event()
-        candidates = (self.root / "assets" / "web" / "battle-editor", self.root / "web" / "battle-editor")
-        self.static_root = next((directory for directory in candidates if (directory / "index.html").is_file() and not (directory / "src").is_dir()), None)
+        self.static_root = static_directory(self.root)
         if self.static_root is None:
             raise FileNotFoundError("编队编辑器静态产物缺失；请构建前端或重新安装完整资源包，不能直接托管 Vite 源码页面")
         within(self.static_root, self.root)
+        self.build_id = installed_build_id(self.root)
+        self.watch_updates = watch_updates
         super().__init__(("127.0.0.1", port), EditorHandler)
 
     def health(self) -> dict:
-        return {"service": SERVICE_NAME, "protocolVersion": PROTOCOL_VERSION, "projectId": project_identity(self.root), "pid": os.getpid(), "projectRoot": str(self.root), "mode": self.mode, "ownerPid": self.owner_pid, "ownerCreated": self.owner_created, "startedAt": self.started_at, "idleTimeout": self.idle_timeout, "requiresProjectBinding": self.require_project_binding}
+        return {"service": SERVICE_NAME, "protocolVersion": PROTOCOL_VERSION, "buildId": self.build_id, "projectId": project_identity(self.root), "pid": os.getpid(), "projectRoot": str(self.root), "mode": self.mode, "ownerPid": self.owner_pid, "ownerCreated": self.owner_created, "startedAt": self.started_at, "idleTimeout": self.idle_timeout, "requiresProjectBinding": self.require_project_binding}
 
     def capabilities(self) -> dict:
         return {"projectRoot": str(self.root), "battleDirectory": str(self.storage.battle_dir), "mode": self.mode, "idleTimeout": self.idle_timeout, "features": {"formation": True, "skills": True, "masterSkills": True, "orderChange": True, "retirement": True, "mixedCards": True, "enemyTarget": True, "drafts": True, "hashConflicts": True, "backups": True, "conditionalActions": False, "customSkillSelections": True, "applyToCurrentTask": False}, "supportedSpecialSkillFields": ["tdTypeChanges", "skillActSelectSelections"], "defaults": DEFAULTS, "npCardPreview": {"enabled": True, "regions": ["JP", "CN"], "defaultRegion": "JP", "endpoint": "/api/np-card", "faceEndpoint": "/api/command-card"}}
@@ -217,6 +219,8 @@ print(json.dumps(response, ensure_ascii=False, allow_nan=False))
 
     def monitor(self):
         """PID and creation time survive Agent restarts without following a reused PID."""
+        refresh = None
+        next_build_check = 0.0
         while not self._stopping.wait(1):
             if self.owner_pid is not None:
                 try:
@@ -233,6 +237,28 @@ print(json.dumps(response, ensure_ascii=False, allow_nan=False))
             elif time.monotonic() - self.last_activity >= self.idle_timeout:
                 logger.info("独立模式空闲超时，停止编队编辑服务")
                 self.stop()
+            if (self.watch_updates and not self._stopping.is_set() and time.monotonic() >= next_build_check
+                    and (refresh is None or refresh.poll() is not None)):
+                next_build_check = time.monotonic() + 5
+                refresh = self._refresh_updated_build()
+
+    def _refresh_updated_build(self) -> subprocess.Popen | None:
+        try:
+            target = release_id((self.root / MANIFEST).read_bytes())
+            if target == self.build_id or installed_build_id(self.root) != target:
+                return None
+            # The updated launcher must run outside this PID so it can drain and wait for us.
+            return subprocess.Popen(
+                [sys.executable, *editor_python_args(target), str(self.root / "agent/battle_editor/launcher.py"),
+                 "--project-root", str(self.root), "--port", str(self.server_port), "--refresh-pid", str(os.getpid())],
+                cwd=self.root, stdin=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+            )
+        except (FileNotFoundError, EditorBuildError):
+            return None  # A release may still be copying its manifest or entry points.
+        except OSError as exc:
+            logger.warning("暂时无法检查编辑器更新：%s", exc)
+            return None
 
     def serve_forever(self, poll_interval=0.25):
         watcher = threading.Thread(target=self.monitor, name="battle-editor-lifecycle", daemon=True)
