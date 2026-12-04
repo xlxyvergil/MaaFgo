@@ -2,6 +2,7 @@
 import sys
 import unittest
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
@@ -10,8 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 
 from battle.core.decider import RuleDecider
-from battle.core.enums import Scene
-from battle.core.models import (BattleAction, BattlePlan, BattleState, Confidence, EnemyState,
+from battle.core.enums import CardColor, Scene
+from battle.core.models import (BattleAction, BattlePlan, BattleState, CommandCard, Confidence, EnemyState,
                                 MasterSkillAction, OrderChangeAction,
                                 ServantSkillAction, ServantState, SkillState, TurnPlan)
 from battle.core.plan_parser import _parse_plan
@@ -343,6 +344,80 @@ class SkillEnemyTargetTests(unittest.TestCase):
         self.assertTrue(runtime.run().ok)
         self.assertEqual(runtime.events, [("enemy", 1), ("enemy", 2), ("servant", 1, 1),
                                           ("enemy", 3), ("master", 1), ("enemy", 1), ("attack",)])
+
+    def test_run_reselects_explicit_attack_target_after_skill_without_an_enemy_override(self):
+        runtime = self.runtime(selected=1)
+        action = action_for([MasterSkillAction(2)], target=1)
+        runtime.initial_formation = None
+        runtime.initial_formation_reused = False
+        runtime.candidate_servant_ids = ()
+        runtime.decider = NS(plan=BattlePlan(turns=(TurnPlan(target_enemy=1),)),
+                             decide=lambda *_args, **_kw: action)
+        opened = False
+
+        def cast_master_skill(skill):
+            runtime.events.append(("master", skill))
+            runtime.selected = 3
+            return True
+
+        def open_cards():
+            nonlocal opened
+            runtime.events.append(("attack", runtime.selected))
+            opened = True
+            return True
+
+        runtime._observe = Mock(side_effect=lambda **_kw: state(
+            selected=runtime.selected, scene=Scene.VICTORY if opened else Scene.MAIN_BATTLE))
+        runtime.executor.cast_master_skill = Mock(side_effect=cast_master_skill)
+        runtime.executor.open_command_cards = Mock(side_effect=open_cards)
+        self.assertTrue(runtime.run().ok)
+        self.assertEqual(runtime.events, [("master", 2), ("enemy", 1), ("attack", 1)])
+
+    def test_run_submits_cards_when_attack_target_confirmation_times_out(self):
+        runtime = self.runtime()
+        runtime.initial_formation = None
+        runtime.initial_formation_reused = False
+        runtime.candidate_servant_ids = ()
+        runtime._post_attack_returned_to_map = False
+        skill = MasterSkillAction(2)
+        runtime.decider = RuleDecider(plan=BattlePlan(turns=(
+            TurnPlan(target_enemy=1, master_skills=(skill,), skill_sequence=(skill,)),
+        )))
+        scene = Scene.MAIN_BATTLE
+        cards = tuple(CommandCard(slot, CardColor.ARTS, 1, Confidence(1.0))
+                      for slot in range(1, 6))
+
+        def cast(skill_index):
+            runtime.events.append(("master", skill_index))
+            runtime.selected = 3
+            return True
+
+        def open_cards():
+            nonlocal scene
+            scene = Scene.COMMAND_SELECTION
+            return True
+
+        def execute_selection(action):
+            nonlocal scene
+            runtime.events.append(("attack", runtime.selected, len(action.picks)))
+            scene = Scene.VICTORY
+            return True
+
+        runtime._observe = Mock(side_effect=lambda **_kw: replace(
+            state(selected=runtime.selected, scene=scene), cards=cards))
+        runtime.executor.cast_master_skill = Mock(side_effect=cast)
+        runtime.executor.select_enemy = Mock(return_value=True)
+        runtime.executor.open_command_cards = Mock(side_effect=open_cards)
+        runtime._execute_selection = Mock(side_effect=execute_selection)
+        runtime._wait_turn_settled = Mock(return_value=True)
+        with fast_clock(), patch("battle.runtime.runtime.mfaalog.warning") as warning:
+            result = runtime.run()
+        self.assertTrue(result.ok)
+        runtime.executor.select_enemy.assert_called_once_with(1)
+        self.assertEqual(runtime.events, [("master", 2), ("attack", 3, 3)])
+        warning.assert_called_once()
+        self.assertIn("未能确认敌人1已选中", warning.call_args.args[0])
+        self.assertIn("沿用游戏当前目标继续执行", warning.call_args.args[0])
 
     def test_enemy_defeated_by_first_skill_does_not_stop_remaining_skills_or_attack(self):
         runtime = self.runtime(selected=2)

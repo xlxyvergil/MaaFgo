@@ -601,27 +601,20 @@
         }
     },
     "战斗_敌人1_选中": {
+        "doc": "职阶框上尖与左尖须同时出现亮蓝描边。术阶冠位钻研战实测，未选中的冠位图标内部本身有蓝色，右侧目标集中另有红框。敌人2、3的选中节点复用同一判据。",
         "recognition": {
-            "type": "ColorMatch",
+            "type": "And",
             "param": {
-                "roi": [
-                    0,
-                    0,
-                    90,
-                    95
-                ],
-                "method": 40,
-                "lower": [
-                    95,
-                    80,
-                    80
-                ],
-                "upper": [
-                    115,
-                    255,
-                    255
-                ],
-                "count": 100
+                "all_of": [
+                    {"recognition": {"type": "ColorMatch", "param": {
+                        "roi": [24, 0, 40, 17], "method": 40,
+                        "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+                    }}},
+                    {"recognition": {"type": "ColorMatch", "param": {
+                        "roi": [0, 29, 21, 29], "method": 40,
+                        "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+                    }}}
+                ]
             }
         }
     },
@@ -641,26 +634,18 @@
     },
     "战斗_敌人2_选中": {
         "recognition": {
-            "type": "ColorMatch",
+            "type": "And",
             "param": {
-                "roi": [
-                    245,
-                    0,
-                    100,
-                    95
-                ],
-                "method": 40,
-                "lower": [
-                    95,
-                    80,
-                    80
-                ],
-                "upper": [
-                    115,
-                    255,
-                    255
-                ],
-                "count": 100
+                "all_of": [
+                    {"recognition": {"type": "ColorMatch", "param": {
+                        "roi": [274, 0, 40, 17], "method": 40,
+                        "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+                    }}},
+                    {"recognition": {"type": "ColorMatch", "param": {
+                        "roi": [245, 29, 26, 29], "method": 40,
+                        "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+                    }}}
+                ]
             }
         }
     },
@@ -680,26 +665,18 @@
     },
     "战斗_敌人3_选中": {
         "recognition": {
-            "type": "ColorMatch",
+            "type": "And",
             "param": {
-                "roi": [
-                    495,
-                    0,
-                    100,
-                    95
-                ],
-                "method": 40,
-                "lower": [
-                    95,
-                    80,
-                    80
-                ],
-                "upper": [
-                    115,
-                    255,
-                    255
-                ],
-                "count": 100
+                "all_of": [
+                    {"recognition": {"type": "ColorMatch", "param": {
+                        "roi": [524, 0, 40, 17], "method": 40,
+                        "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+                    }}},
+                    {"recognition": {"type": "ColorMatch", "param": {
+                        "roi": [495, 29, 26, 29], "method": 40,
+                        "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+                    }}}
+                ]
             }
         }
     },

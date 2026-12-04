@@ -287,10 +287,12 @@ class AutoBattleRuntime:
                         )
                         self._mark_action("select_enemy")
                         if not self.executor.select_enemy(action.target_enemy):
-                            mfaalog.warning("[自动战斗] 切换敌方目标的点击未成功，继续当前战斗。")
-                        if not self._wait_until_enemy_targeted(action.target_enemy):
                             mfaalog.warning(
-                                "[自动战斗] 未能确认敌方目标已选中，继续当前战斗。"
+                                f"[自动战斗] 点击敌人{action.target_enemy}未成功，沿用游戏当前目标继续执行。"
+                            )
+                        elif not self._wait_until_enemy_targeted(action.target_enemy):
+                            mfaalog.warning(
+                                f"[自动战斗] 未能确认敌人{action.target_enemy}已选中，沿用游戏当前目标继续执行。"
                             )
 
                 if not self._execute_skills(action):
@@ -992,7 +994,7 @@ class AutoBattleRuntime:
                 return False
             phase = "恢复攻击目标" if label == "restore_attack_enemy" else "技能选敌"
             mfaalog.warning(
-                f"[AutoBattle] {phase}：{reason}；跳过本次选敌，沿用游戏当前目标继续执行。"
+                f"[AutoBattle] {phase}：{reason}。沿用游戏当前目标继续执行。"
             )
             return True
 
@@ -1028,13 +1030,15 @@ class AutoBattleRuntime:
 
     def _execute_skills(self, action) -> bool:
         plan = getattr(self.decider, "plan", None)
+        turn_index = getattr(self, "_turn_index", -1)
+        turn = plan.active_turn(turn_index) if isinstance(plan, BattlePlan) else None
         if (isinstance(plan, BattlePlan) and plan.special_choices.configured
-                and 0 <= self._turn_index < len(plan.turns)):
+                and turn is not None):
             if getattr(self, "_special_choice_dispatcher", None) is None:
                 self._special_choice_dispatcher = SpecialSkillDispatcher(plan.special_choices)
             try:
                 self._special_choice_dispatcher.check_skipped(
-                    plan.turns[self._turn_index], action, self._semantic_roster(),
+                    turn, action, self._semantic_roster(),
                 )
             except SpecialSkillChoiceError as exc:
                 mfaalog.error(f"[AutoBattle] Chaldea 特殊技能选择失败: {exc}")
@@ -1169,10 +1173,10 @@ class AutoBattleRuntime:
                 f"{tuple(self.roster_servant_ids)}"
             )
 
-        # run() retains the original pre-skill attack-target selection. A new
-        # per-skill override can change it; try restoring the attack group's
-        # chosen target after all skills, before opening the command cards. Old plans
-        # without a per-skill target keep their original observation/click path.
+        # 技能可能改变选中目标或使目标集中失效，即使技能本身没有指定敌人。
+        # 保留技能前的选敌；执行完队列后，再按攻击组指定的目标复核一次。
+        if sequence and turn is not None and turn.target_enemy is not None:
+            return self._ensure_enemy_target(turn.target_enemy, label="restore_attack_enemy")
         if action.target_enemy is not None and any(
             isinstance(step, (ServantSkillAction, MasterSkillAction))
             and step.target_enemy is not None for step in sequence
