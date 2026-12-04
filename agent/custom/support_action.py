@@ -1196,15 +1196,6 @@ class SupportAction(CustomAction):
             source_mode = param.get("source_mode")
             node = context.get_node_data(argv.node_name)
             attach = node.get("attach") or {}
-            try:
-                fen_cur = SupportAction._parse_fen_level(attach.get("star_map_level"), "星图等级")
-                fen_cap = SupportAction._parse_fen_level(attach.get("grand_star_map_level"), "冠位星图等级")
-            except ValueError as exc:
-                mfaalog.error(
-                    f"[SupportAction] 助战星图等级输入无效: {exc}，"
-                    f"星图等级/冠位星图等级 只能填数字（留空表示不筛选）。"
-                )
-                return CustomAction.RunResult(success=False)
             max_swipes_before_refresh = _max_swipes_before_refresh(attach)
             fallback_enabled = attach.get("fallback_after_refresh") is True
             root, token = None, ""
@@ -1269,11 +1260,18 @@ class SupportAction(CustomAction):
                 passive = criteria["passive"]
                 np_level = criteria["np_level"]
                 level = criteria["level"]
-                if criteria.get("star_map_level") is not None:
-                    fen_cur = criteria["star_map_level"]
-                if criteria.get("grand_star_map_level") is not None:
-                    fen_cap = criteria["grand_star_map_level"]
+                fen_cur = criteria.get("star_map_level")
+                fen_cap = criteria.get("grand_star_map_level")
             else:
+                try:
+                    fen_cur = SupportAction._parse_fen_level(attach.get("star_map_level"), "星图等级")
+                    fen_cap = SupportAction._parse_fen_level(attach.get("grand_star_map_level"), "冠位星图等级")
+                except ValueError as exc:
+                    mfaalog.error(
+                        f"[SupportAction] 输入的助战星图等级无法用于筛选（{exc}）。"
+                        "请在‘自定义助战’下的‘助战星图等级’中填写最多四位数字，或留空后重试。"
+                    )
+                    return CustomAction.RunResult(success=False)
                 support_type = param.get("support_type", "normal")
                 class_name = str(attach["class_name"]).strip()   # 玩家点击的职介
                 class_all = str(attach["class_all"]).strip()     # all=ALL 阶, def=按职介
