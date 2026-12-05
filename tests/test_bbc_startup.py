@@ -189,6 +189,7 @@ class AgentStartTests(unittest.TestCase):
             "CustomAction": CustomAction, "IntEnum": IntEnum, "threading": threading,
             "mfaalog": self.log, "time": NS(sleep=Mock()), "get_manager": lambda: self.manager,
             "map_battle_attempt": Mock(return_value=None),
+            "close_bbc_processes": Mock(),
         })
         self.action = self.ns["ExecuteBbcTask"]()
         self.context = NS(tasker=NS(stopping=False), override_pipeline=Mock(), get_node_data=lambda _: {
@@ -296,7 +297,29 @@ class AgentStartTests(unittest.TestCase):
         self.action._restart_bbc = Mock(return_value=True)
         self.assertTrue(self.action.run(self.context, None).success)
         self.action._restart_bbc.assert_called_once()
+        self.ns["close_bbc_processes"].assert_not_called()
         self.assertTrue(any("startup timeout" in str(c) for c in self.log.warning.call_args_list))
+
+    def test_stop_during_bbc_battle_closes_processes_without_retrying(self):
+        def interrupted(*args):
+            self.context.tasker.stopping = True
+            return {"success": False, "error": "interrupted", "need_restart": True}
+
+        self.action._execute_single_battle = Mock(side_effect=interrupted)
+        self.action._restart_bbc = Mock()
+        self.assertFalse(self.action.run(self.context, None).success)
+        self.action._restart_bbc.assert_not_called()
+        self.ns["close_bbc_processes"].assert_called_once_with(scan_cmdline=False)
+
+    def test_stop_during_restart_wait_skips_relaunch(self):
+        def stop_during_process_exit_wait(seconds):
+            if seconds == 3:
+                self.context.tasker.stopping = True
+
+        self.context.run_task = Mock(return_value=True)
+        self.ns["time"].sleep.side_effect = stop_during_process_exit_wait
+        self.assertFalse(self.action._restart_bbc(self.context))
+        self.context.run_task.assert_called_once_with("停止bbc")
 
     def test_mixed_map_failure_is_reported_without_restarting_bbc(self):
         self.ns["map_battle_attempt"].return_value = NS(started=False, bbc_idle=True)
@@ -307,6 +330,7 @@ class AgentStartTests(unittest.TestCase):
         self.assertFalse(self.action.run(self.context, None).success)
         self.action._execute_single_battle.assert_called_once()
         self.action._restart_bbc.assert_not_called()
+        self.ns["close_bbc_processes"].assert_not_called()
 
     def test_game_exception_keeps_restart_reason_in_failure_result(self):
         self.action._ensure_bbc_connected = Mock(return_value=True)

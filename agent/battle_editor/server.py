@@ -16,8 +16,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import DEFAULT_PORT, PROTOCOL_VERSION, SERVICE_NAME
-from .build_info import MANIFEST, EditorBuildError, editor_python_args, installed_build_id, release_id, static_directory
+from . import DEFAULT_PORT, PROTOCOL_VERSION, SERVICE_NAME, uncached_python_args
+from .capture_inventory import MAX_CAPTURE_BYTES, parse_capture_inventory
 from .storage import BattleStorage, EditorError, MAX_JSON_BYTES, battle_name, decode_json, project_identity, utc_now, within
 from .validation import DEFAULTS, validate_battle
 from .screenshot_import import IMAGE_TYPES, MAX_IMAGE_BYTES, ScreenshotWorker
@@ -37,7 +37,7 @@ class EditorHTTPServer(ThreadingHTTPServer):
     # TIME_WAIT. Keep Windows' existing bind behavior; never enable SO_REUSEPORT.
     allow_reuse_address = os.name != "nt"
 
-    def __init__(self, root: str | Path, port: int = DEFAULT_PORT, *, owner_pid: int | None = None, owner_created: float | None = None, idle_timeout: float = 3600, require_project_binding: bool = False, watch_updates: bool = False):
+    def __init__(self, root: str | Path, port: int = DEFAULT_PORT, *, owner_pid: int | None = None, owner_created: float | None = None, idle_timeout: float = 3600, require_project_binding: bool = False):
         if owner_pid is not None and owner_created is None:
             raise ValueError("MXU 宿主必须同时提供 PID 与进程创建时间")
         self.storage = BattleStorage(root)
@@ -57,23 +57,22 @@ class EditorHTTPServer(ThreadingHTTPServer):
         self.started_at = utc_now()
         self.token = secrets.token_urlsafe(32)
         self._catalog = None
-        self._catalog_support_ce_signature = self._support_ce_signature()
+        self._catalog_data_signature = self._data_signature()
         self._catalog_lock = threading.Lock()
         self._bond_planning = threading.BoundedSemaphore(1)
         self._card_renderer = None
         self._card_renderer_lock = threading.Lock()
         self._screenshot_worker = ScreenshotWorker(self.root)
         self._stopping = threading.Event()
-        self.static_root = static_directory(self.root)
+        candidates = (self.root / "assets" / "web" / "battle-editor", self.root / "web" / "battle-editor")
+        self.static_root = next((directory for directory in candidates if (directory / "index.html").is_file() and not (directory / "src").is_dir()), None)
         if self.static_root is None:
             raise FileNotFoundError("编队编辑器静态产物缺失；请构建前端或重新安装完整资源包，不能直接托管 Vite 源码页面")
         within(self.static_root, self.root)
-        self.build_id = installed_build_id(self.root)
-        self.watch_updates = watch_updates
         super().__init__(("127.0.0.1", port), EditorHandler)
 
     def health(self) -> dict:
-        return {"service": SERVICE_NAME, "protocolVersion": PROTOCOL_VERSION, "buildId": self.build_id, "projectId": project_identity(self.root), "pid": os.getpid(), "projectRoot": str(self.root), "mode": self.mode, "ownerPid": self.owner_pid, "ownerCreated": self.owner_created, "startedAt": self.started_at, "idleTimeout": self.idle_timeout, "requiresProjectBinding": self.require_project_binding}
+        return {"service": SERVICE_NAME, "protocolVersion": PROTOCOL_VERSION, "projectId": project_identity(self.root), "pid": os.getpid(), "projectRoot": str(self.root), "mode": self.mode, "ownerPid": self.owner_pid, "ownerCreated": self.owner_created, "startedAt": self.started_at, "idleTimeout": self.idle_timeout, "requiresProjectBinding": self.require_project_binding}
 
     def capabilities(self) -> dict:
         return {"projectRoot": str(self.root), "battleDirectory": str(self.storage.battle_dir), "mode": self.mode, "idleTimeout": self.idle_timeout, "features": {"formation": True, "skills": True, "masterSkills": True, "orderChange": True, "retirement": True, "mixedCards": True, "enemyTarget": True, "drafts": True, "hashConflicts": True, "backups": True, "conditionalActions": False, "customSkillSelections": True, "applyToCurrentTask": False}, "supportedSpecialSkillFields": ["tdTypeChanges", "skillActSelectSelections"], "defaults": DEFAULTS, "npCardPreview": {"enabled": True, "regions": ["JP", "CN"], "defaultRegion": "JP", "endpoint": "/api/np-card", "faceEndpoint": "/api/command-card"}}
@@ -92,16 +91,18 @@ class EditorHTTPServer(ThreadingHTTPServer):
         finally:
             self._screenshot_worker.close()
 
-    def _support_ce_signature(self):
-        """Detect optional packs installed outside this HTTP process as well."""
-        directory = self.root / "config/SupportCE"
+    def _data_signature(self):
+        """Detect changes made by the Maa scanner or an external support pack install."""
+        config = self.root / "config"
+        paths = [config / "SupportCE" / name for name in ("manifest.json", "满破", "非满破", "list", "team")]
+        paths += [config / "Inventory" / f"player_{kind}.json" for kind in ("servants", "equips")]
         signature = []
         # A manual extraction can write its manifest before its PNG files.
         # Directory metadata catches referenced images added or removed later,
         # without scanning the image collection on every catalog request.
-        for relative in ("manifest.json", "满破", "非满破", "list", "team"):
+        for path in paths:
             try:
-                info = (directory / relative).stat()
+                info = path.stat()
                 signature.append((info.st_mtime_ns, info.st_ctime_ns, info.st_size, info.st_ino))
             except OSError:
                 signature.append(None)
@@ -109,11 +110,11 @@ class EditorHTTPServer(ThreadingHTTPServer):
 
     def catalog(self) -> dict:
         with self._catalog_lock:
-            signature = self._support_ce_signature()
-            if self._catalog is None or signature != self._catalog_support_ce_signature:
+            signature = self._data_signature()
+            if self._catalog is None or signature != self._catalog_data_signature:
                 from .catalog import build_catalog
                 self._catalog = build_catalog(self.root)
-                self._catalog_support_ce_signature = signature
+                self._catalog_data_signature = signature
             return self._catalog
 
     def install_support_ce(self, payload):
@@ -136,6 +137,30 @@ class EditorHTTPServer(ThreadingHTTPServer):
     def bond_settings(self):
         from .bond_optimizer import BondPlanner
         return BondPlanner(self.root, self.catalog()).settings()
+
+    def import_capture_inventory(self, raw):
+        from .inventory_storage import save_capture_inventory
+
+        if not self._bond_planning.acquire(blocking=False):
+            raise EditorError("bond_busy", "羁绊规划或抓包导入正在执行。请等当前操作结束后再导入。", 409)
+        try:
+            capture = parse_capture_inventory(raw, self.catalog())
+            inventories, backup_created = save_capture_inventory(self.root, capture)
+            with self._catalog_lock:
+                self._catalog = None
+            return {
+                "inventory": inventories,
+                "imported": {
+                    "region": capture.get("region"),
+                    "servants": len(capture["servants"]),
+                    "equips": len(capture["equips"]),
+                    "bondKnown": inventories["servants"]["bondKnown"],
+                    "unmatchedCardCount": capture.get("unmatched_card_count", 0),
+                    "backupCreated": backup_created,
+                },
+            }
+        finally:
+            self._bond_planning.release()
 
     def common_team_catalog(self):
         from .common_teams import common_team_catalog
@@ -197,7 +222,8 @@ print(json.dumps(response, ensure_ascii=False, allow_nan=False))
                       'capture_output':True, 'encoding':'utf-8', 'timeout':45,
                       'env':os.environ | {'PYTHONIOENCODING':'utf-8'}}
             if os.name == 'nt': kwargs['creationflags'] = subprocess.CREATE_NO_WINDOW
-            process = subprocess.run([sys.executable,'-c',worker,str(self.root)], **kwargs)
+            process = subprocess.run(
+                [sys.executable, *uncached_python_args(), "-c", worker, str(self.root)], **kwargs)
             if process.returncode or len(process.stdout.encode('utf-8')) > 8 * 1024 * 1024:
                 raise EditorError('bond_planning_failed', '羁绊规划未完成，当前方案未修改', 422)
             response = json.loads(process.stdout)
@@ -219,8 +245,6 @@ print(json.dumps(response, ensure_ascii=False, allow_nan=False))
 
     def monitor(self):
         """PID and creation time survive Agent restarts without following a reused PID."""
-        refresh = None
-        next_build_check = 0.0
         while not self._stopping.wait(1):
             if self.owner_pid is not None:
                 try:
@@ -237,28 +261,6 @@ print(json.dumps(response, ensure_ascii=False, allow_nan=False))
             elif time.monotonic() - self.last_activity >= self.idle_timeout:
                 logger.info("独立模式空闲超时，停止编队编辑服务")
                 self.stop()
-            if (self.watch_updates and not self._stopping.is_set() and time.monotonic() >= next_build_check
-                    and (refresh is None or refresh.poll() is not None)):
-                next_build_check = time.monotonic() + 5
-                refresh = self._refresh_updated_build()
-
-    def _refresh_updated_build(self) -> subprocess.Popen | None:
-        try:
-            target = release_id((self.root / MANIFEST).read_bytes())
-            if target == self.build_id or installed_build_id(self.root) != target:
-                return None
-            # The updated launcher must run outside this PID so it can drain and wait for us.
-            return subprocess.Popen(
-                [sys.executable, *editor_python_args(target), str(self.root / "agent/battle_editor/launcher.py"),
-                 "--project-root", str(self.root), "--port", str(self.server_port), "--refresh-pid", str(os.getpid())],
-                cwd=self.root, stdin=subprocess.DEVNULL,
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
-            )
-        except (FileNotFoundError, EditorBuildError):
-            return None  # A release may still be copying its manifest or entry points.
-        except OSError as exc:
-            logger.warning("暂时无法检查编辑器更新：%s", exc)
-            return None
 
     def serve_forever(self, poll_interval=0.25):
         watcher = threading.Thread(target=self.monitor, name="battle-editor-lifecycle", daemon=True)
@@ -334,7 +336,8 @@ json.dump({'data': data, 'questId': qid, 'teamId': tid}, sys.stdout, ensure_asci
         if os.name == "nt":
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
         try:
-            proc = subprocess.run([sys.executable, "-c", worker, str(self.root)], **kwargs)
+            proc = subprocess.run(
+                [sys.executable, *uncached_python_args(), "-c", worker, str(self.root)], **kwargs)
         except subprocess.TimeoutExpired as exc:
             raise EditorError("import_timeout", "分享导入超时，请检查网络后重试", 504) from exc
         if proc.returncode:
@@ -431,6 +434,8 @@ class EditorHandler(BaseHTTPRequestHandler):
                 limit = MAX_PACK_BYTES
             elif path == "/api/import-image":
                 limit = MAX_IMAGE_BYTES
+            elif path == "/api/bond/import-inventory":
+                limit = MAX_CAPTURE_BYTES
         remaining = length - self._body_read
         if length > limit or remaining <= 0:
             return
@@ -462,18 +467,31 @@ class EditorHandler(BaseHTTPRequestHandler):
         length = self._content_length()
         if length > MAX_JSON_BYTES:
             raise EditorError("too_large", "请求正文超过 4 MiB 限制", 413)
-        chunks = []
-        while self._body_read < length:
-            chunk = self.rfile.read1(min(length - self._body_read, 65536))
-            if not chunk:
-                raise EditorError("invalid_body", "请求正文未完整接收")
-            self._body_read += len(chunk)
-            chunks.append(chunk)
-        raw = b"".join(chunks)
+        raw = self._read_body_bytes(length, "请求正文未完整接收")
         value = decode_json(raw)
         if not isinstance(value, dict):
             raise EditorError("invalid_body", "请求正文必须是 JSON 对象")
         return value
+
+    def _read_body_bytes(self, length, incomplete_message):
+        chunks = []
+        while self._body_read < length:
+            chunk = self.rfile.read1(min(length - self._body_read, 65536))
+            if not chunk:
+                raise EditorError("invalid_body", incomplete_message)
+            self._body_read += len(chunk)
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+    def _capture_inventory_body(self):
+        if self.headers.get_all("Transfer-Encoding", []):
+            raise EditorError("invalid_body", "抓包文件未完整接收。请刷新编辑器，再点击‘导入抓包文件’重试。")
+        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+            raise EditorError("capture_format", "抓包格式无法读取。请通过‘导入抓包文件’选择已解码的登录 JSON。", 415)
+        length = self._content_length()
+        if not 0 < length <= MAX_CAPTURE_BYTES:
+            raise EditorError("capture_size", "抓包文件为空或超过 64 MiB，无法导入。请选择大小不超过 64 MiB 的完整登录 JSON。", 413)
+        return self._read_body_bytes(length, "抓包文件未完整接收。请重新选择该登录 JSON 后重试。")
 
     def _image_body(self):
         if self.headers.get_all('Transfer-Encoding', []):
@@ -555,8 +573,10 @@ class EditorHandler(BaseHTTPRequestHandler):
                 raise EditorError("service_stopping", "编辑服务正在停止，请重新运行启动入口", 503)
             image_request = method == 'POST' and path == '/api/import-image'
             support_ce_request = method == 'POST' and path == '/api/support-ce/install'
+            capture_request = method == 'POST' and path == '/api/bond/import-inventory'
             body = (self._support_ce_body() if support_ce_request else self._image_body()
-                    if image_request else self._body() if method in ("POST", "PUT") else None)
+                    if image_request else self._capture_inventory_body() if capture_request
+                    else self._body() if method in ("POST", "PUT") else None)
             storage = self.server.storage
             if method == "GET" and path in ("/api/np-card", "/api/command-card"):
                 preview = self.server.card_preview(urlsplit(self.path).query, card_type="np" if path == "/api/np-card" else "face")
@@ -580,6 +600,8 @@ class EditorHandler(BaseHTTPRequestHandler):
                 self._json(200, self.server.common_teams(urlsplit(self.path).query))
             elif method == 'GET' and path == '/api/bond/settings':
                 self._json(200, self.server.bond_settings())
+            elif capture_request:
+                self._json(200, self.server.import_capture_inventory(body))
             elif method == 'POST' and path == '/api/bond/optimize':
                 self._json(200, self.server.optimize_bond(body.get('data'), body.get('options')))
             elif method == "GET" and path == "/api/battles":
@@ -637,7 +659,7 @@ class EditorHandler(BaseHTTPRequestHandler):
                     result = result | {"validation": self.server.validate(result["data"])}
                 self._json(200, result)
             elif method == "POST" and path == "/api/heartbeat":
-                self._json(200, {"ok": True, "mode": self.server.mode})
+                self._json(200, {"ok": True, "mode": self.server.mode, "bondInventoryImport": True})
             elif method == "POST" and path == "/api/shutdown":
                 self._json(200, {"ok": True})
                 self.server.stop()

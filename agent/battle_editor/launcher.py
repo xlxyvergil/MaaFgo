@@ -22,14 +22,16 @@ import webbrowser
 if __package__ in (None, ""):
     # The portable CMD executes this file directly, including with embedded Python.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from battle_editor.build_info import editor_python_args, installed_build_id, static_directory
+    from battle_editor import uncached_python_args
     from battle_editor.storage import project_identity
 else:
-    from .build_info import editor_python_args, installed_build_id, static_directory
+    from . import uncached_python_args
     from .storage import project_identity
 
 
 DEFAULT_PORT = 18765
+DEFAULT_LAUNCH_TIMEOUT = 20.0
+RESTART_TIMEOUT = 60.0
 PROTOCOL_VERSION = 1
 SERVICE_NAME = "maafgo-battle-editor"
 
@@ -230,7 +232,8 @@ def _check_install(root: Path):
     entry = root / "agent" / "battle_editor" / "main.py"
     if not entry.is_file():
         raise EditorLaunchError(f"编辑器服务文件缺失：{entry}")
-    if static_directory(root) is None:
+    static_roots = (root / "assets" / "web" / "battle-editor", root / "web" / "battle-editor")
+    if not any((path / "index.html").is_file() and not (path / "src").is_dir() for path in static_roots):
         raise EditorLaunchError("编辑器页面未构建或缺失，请在开发目录运行 npm --prefix web/battle-editor run build")
     return entry
 
@@ -260,48 +263,38 @@ def _started_by_launcher(child: subprocess.Popen, pid: int) -> bool:
         return False
 
 
-def _ready_health(root: Path, port: int, expected_build: str) -> dict | None:
-    health = service_status(root, port)
-    if health is not None and health.get("buildId") != expected_build:
-        raise EditorLaunchError("端口上的编辑器构建与本次启动不一致，请在更新结束后重试。")
-    return health
-
-
 def _open_editor_locked(
     project_root: str | Path | None = None,
     *,
-    health: dict | None,
     port: int = DEFAULT_PORT,
     open_browser: bool = True,
     owner_pid: int | None = None,
     owner_created: float | None = None,
     idle_timeout: int = 3600,
-    timeout: float = 20.0,
+    timeout: float = DEFAULT_LAUNCH_TIMEOUT,
     replace_existing: bool = True,
+    restart_existing: bool = False,
 ) -> LaunchResult:
     """Start or reuse the detached server, confirm readiness, then open its UI."""
     root = _root(project_root)
     base = _url(port)
     log_path = root / "config" / "BattleEditor" / "service.log"
-    entry = _check_install(root)
-    try:
-        expected_build = installed_build_id(root)
-    except (OSError, ValueError) as exc:
-        raise EditorLaunchError(f"无法确认编辑器构建：{exc}") from exc
+    health = _service_health(port)
     replaced = None
-    same_root = health is not None and _same_root(health["projectRoot"], root)
-    if same_root and str(health.get("buildId", "")).startswith("release:") and expected_build.startswith("source:"):
-        raise EditorLaunchError("安装目录的编辑器构建清单缺失，请在更新完成后重试。")
-    if health is not None and (not same_root or health.get("buildId") != expected_build):
-        if not replace_existing:
-            reason = "同目录的编辑器版本已更新" if same_root else f"正在服务另一份 MaaFGO：{health['projectRoot']}"
-            raise EditorLaunchError(f"端口 {port} {reason}；自动接管已禁用。")
-        _retire_service(health, port, min(timeout, 10.0))
-        replaced, health = health, None
+    if health is not None:
+        same_installation = _same_root(health["projectRoot"], root)
+        if not same_installation and not replace_existing:
+            raise EditorLaunchError(f"端口 {port} 正在服务另一份 MaaFGO：{health['projectRoot']}；自动接管已禁用。")
+        if restart_existing or not same_installation:
+            _check_install(root)
+            _retire_service(health, port, timeout if same_installation else min(timeout, 10.0))
+            replaced, health = health, None
     reused = health is not None
     if health is None:
+        entry = _check_install(root)
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        args = [sys.executable, *editor_python_args(expected_build), str(entry), "--project-root", str(root), "--port", str(port),
+        args = [sys.executable, "-X", "utf8", *uncached_python_args(), str(entry),
+                "--project-root", str(root), "--port", str(port),
                 "--idle-timeout", str(idle_timeout), "--require-project-binding"]
         if owner_pid is not None:
             args += ["--owner-pid", str(owner_pid)]
@@ -327,7 +320,7 @@ def _open_editor_locked(
         last_error: Exception | None = None
         while time.monotonic() < deadline:
             try:
-                health = _ready_health(root, port, expected_build)
+                health = service_status(root, port)
             except EditorLaunchError as exc:
                 # A listener can become reachable before its first health response.
                 last_error = exc
@@ -339,7 +332,7 @@ def _open_editor_locked(
                 # Another simultaneous launcher might have won the bind race.
                 time.sleep(0.15)
                 try:
-                    health = _ready_health(root, port, expected_build)
+                    health = service_status(root, port)
                 except EditorLaunchError as exc:
                     last_error = exc
                 if health is not None:
@@ -372,24 +365,13 @@ def _open_editor_locked(
 def open_editor(project_root: str | Path | None = None, *, port: int = DEFAULT_PORT,
                 open_browser: bool = True, owner_pid: int | None = None,
                 owner_created: float | None = None, idle_timeout: int = 3600,
-                timeout: float = 20.0, replace_existing: bool = True) -> LaunchResult:
+                timeout: float = DEFAULT_LAUNCH_TIMEOUT, replace_existing: bool = True,
+                restart_existing: bool = False) -> LaunchResult:
     _url(port)
     with _launch_lock(port, timeout):
-        return _open_editor_locked(project_root, health=_service_health(port), port=port, open_browser=open_browser,
+        return _open_editor_locked(project_root, port=port, open_browser=open_browser,
             owner_pid=owner_pid, owner_created=owner_created, idle_timeout=idle_timeout,
-            timeout=timeout, replace_existing=replace_existing)
-
-
-def refresh_running_editor(project_root: str | Path, *, port: int = DEFAULT_PORT, pid: int | None = None) -> None:
-    """Refresh only an existing service from this install, retaining its owner and idle policy."""
-    root = _root(project_root)
-    with _launch_lock(port, 20):
-        health = _service_health(port)
-        if (health is None or not _same_root(health["projectRoot"], root)
-                or (pid is not None and health["pid"] != pid)):
-            return
-        _open_editor_locked(root, health=health, port=port, open_browser=False, owner_pid=health.get("ownerPid"),
-                            owner_created=health.get("ownerCreated"), idle_timeout=health.get("idleTimeout", 3600))
+            timeout=timeout, replace_existing=replace_existing, restart_existing=restart_existing)
 
 
 def stop_editor(project_root: str | Path | None = None, *, port: int = DEFAULT_PORT) -> bool:
@@ -418,25 +400,23 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--stop", action="store_true")
     parser.add_argument("--status", action="store_true")
+    parser.add_argument("--restart", action="store_true", help="启动时等待同一安装目录的旧编辑服务退出，再启动新进程")
     parser.add_argument("--owner-pid", type=int)
     parser.add_argument("--owner-created", type=float)
     parser.add_argument("--idle-timeout", type=int, default=3600)
-    parser.add_argument("--refresh-pid", type=int, help=argparse.SUPPRESS)
-    parser.add_argument("--no-takeover", action="store_true", help="不自动替换旧版本或另一安装目录的编辑服务")
+    parser.add_argument("--no-takeover", action="store_true", help="不自动替换另一安装目录的编辑服务")
     args = parser.parse_args(argv)
     try:
         if args.stop:
             value = {"stopped": stop_editor(args.project_root, port=args.port)}
-        elif args.refresh_pid is not None:
-            refresh_running_editor(_root(args.project_root), port=args.port, pid=args.refresh_pid)
-            return 0
         elif args.status:
             value = {"health": service_status(args.project_root, args.port)}
         else:
             value = asdict(open_editor(
                 args.project_root, port=args.port, open_browser=not args.no_browser,
                 owner_pid=args.owner_pid, owner_created=args.owner_created, idle_timeout=args.idle_timeout,
-                replace_existing=not args.no_takeover,
+                timeout=RESTART_TIMEOUT if args.restart else DEFAULT_LAUNCH_TIMEOUT,
+                replace_existing=not args.no_takeover, restart_existing=args.restart,
             ))
         if sys.stdout is not None:
             print(json.dumps(value, ensure_ascii=False))

@@ -41,6 +41,7 @@ class EditorTakeoverTests(unittest.TestCase):
             shutil.copytree(ROOT / 'agent/battle_editor', root / 'agent/battle_editor',
                             ignore=shutil.ignore_patterns('__pycache__', 'data'))
             shutil.copy2(ROOT / 'agent/support_ce.py', root / 'agent/support_ce.py')
+            shutil.copy2(ROOT / 'agent/inventory_lock.py', root / 'agent/inventory_lock.py')
             (root / 'agent/chaldea').mkdir()
             shutil.copy2(ROOT / 'agent/chaldea/servant_aliases.py', root / 'agent/chaldea')
             (root / 'agent/battle/core').mkdir(parents=True)
@@ -145,123 +146,83 @@ class EditorTakeoverTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(session['token'])
 
-    def test_same_directory_legacy_backend_is_replaced_and_new_routes_work(self):
-        root, port = self.install('原目录升级', portable=True), self.free_port()
+    def test_explicit_restart_after_update_loads_new_api_and_worker_and_keeps_draft(self):
+        root = self.install('原目录覆盖升级', portable=True)
+        port = self.free_port()
+        project = project_identity(root)
+        events_path = '/api/common-teams/events'
+        bond_path = '/api/bond/optimize'
+        draft_path = '/api/drafts/updating'
+
         backend = root / 'agent/battle_editor/server.py'
         current = backend.read_bytes()
         legacy = current.replace(b'"/api/common-teams/events"', b'"/api/common-teams/legacy"')
-        legacy = legacy.replace(b'"buildId":', b'"olderId":')
-        self.assertEqual(len(legacy), len(current))
-        backend.write_bytes(legacy)
-        timestamp = backend.stat()
-        py_compile.compile(str(backend), doraise=True, invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
-        child = subprocess.Popen([sys.executable, str(root / 'agent/battle_editor/main.py'),
-                                  '--project-root', str(root), '--port', str(port), '--idle-timeout', '60'],
-                                 cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                 stderr=subprocess.DEVNULL,
-                                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+        self.assertNotEqual(legacy, current)
+        worker = root / 'agent/battle_editor/bond_optimizer.py'
+        legacy_worker = (
+            b"class BondPlanner:\n"
+            b"    def __init__(self, root): pass\n"
+            b"    def optimize(self, data, options): return {'build': 'old'}\n"
+        )
+
+        # Create the original release and its timestamp-based bytecode.
+        updates = ((backend, legacy, current), (worker, legacy_worker, legacy_worker.replace(b'old', b'new')))
+        timestamps = {}
+        for path, old, new in updates:
+            self.assertEqual(len(old), len(new))
+            path.write_bytes(old)
+            timestamps[path] = path.stat()
+            py_compile.compile(str(path), doraise=True, invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
+        with (root / 'agent/battle_editor/common_teams.py').open('a', encoding='utf-8') as teams:
+            teams.write("\n\ndef _event_index():\n    return 0, {'1': {'id': '1', 'name': 'fixture'}}\n")
+
+        old_process = subprocess.Popen(
+            [sys.executable, str(root / 'agent/battle_editor/main.py'), '--project-root', str(root),
+             '--port', str(port), '--idle-timeout', '60'],
+            cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
+        )
+
         def cleanup():
-            if service_status(root, port):
-                stop_editor(root, port=port)
-            if child.poll() is None:
-                child.terminate()
-            child.wait(timeout=5)
+            try:
+                if service_status(root, port):
+                    stop_editor(root, port=port)
+            finally:
+                if old_process.poll() is None:
+                    old_process.terminate()
+                old_process.wait(timeout=5)
+
         self.addCleanup(cleanup)
         deadline = time.monotonic() + 10
         while not (health := service_status(root, port)):
-            self.assertIsNone(child.poll())
+            self.assertIsNone(old_process.poll())
             self.assertLess(time.monotonic(), deadline)
             time.sleep(.05)
-        self.assertNotIn('buildId', health)
-        project = project_identity(root)
+
         _, session = self.request(port, 'GET', '/api/session', project=project)
-        query = '/api/common-teams/events'
-        self.assertEqual(self.request(port, 'GET', query, project=project, token=session['token'])[0], 404)
-        backend.write_bytes(current)
-        # Archive extraction can retain the old bytecode's size and timestamp.
-        os.utime(backend, ns=(timestamp.st_atime_ns, timestamp.st_mtime_ns))
-        # Supply the upstream catalogue offline; both HTTP requests use the real dispatcher.
-        with (root / 'agent/battle_editor/common_teams.py').open('a', encoding='utf-8') as teams:
-            teams.write("\n\ndef _event_index():\n    return 0, {'1': {'id': '1', 'name': 'fixture'}}\n")
-        with self.assertRaisesRegex(EditorLaunchError, '接管'):
-            open_editor(root, port=port, open_browser=False, replace_existing=False)
-        self.assertEqual(service_status(root, port)['pid'], health['pid'])
-        result = open_editor(root, port=port, open_browser=False)
+        token = session['token']
+        self.assertEqual(self.request(port, 'GET', events_path, project=project, token=token)[0], 404)
+        self.assertEqual(self.request(port, 'POST', bond_path, {}, project=project, token=token),
+                         (200, {'build': 'old'}))
+        payload = {'revision': 0, 'data': {'team': {'name': '更新前草稿'}, 'actions': []}}
+        self.assertEqual(self.request(port, 'PUT', draft_path, payload, project=project, token=token)[0], 200)
+
+        # The archive can preserve both the bytecode's source size and mtime.
+        for path, _, new in updates:
+            path.write_bytes(new)
+            original_times = timestamps[path]
+            os.utime(path, ns=(original_times.st_atime_ns, original_times.st_mtime_ns))
+        result = open_editor(root, port=port, open_browser=False, restart_existing=True)
         self.assertEqual(result.replaced_pid, health['pid'])
         self.assertNotEqual(result.pid, health['pid'])
         _, session = self.request(port, 'GET', '/api/session', project=project)
-        status, detail = self.request(port, 'GET', query, project=project, token=session['token'])
-        self.assertEqual((status, detail), (200, {'events': [{'id': '1', 'name': 'fixture'}]}))
-        self.assertEqual(open_editor(root, port=port, open_browser=False).pid, result.pid)
-
-    def test_running_release_waits_for_complete_update_then_restarts_and_keeps_draft(self):
-        from battle_editor.build_info import write_build_manifest
-
-        root, port = self.install('完整包覆盖', portable=True), self.free_port()
-        index = root / 'web/battle-editor/index.html'
-        interface = root / 'interface.json'
-        files = [index, root / 'agent/battle_editor/server.py']
-        interface.write_text('{"version":"v1"}', encoding='utf-8')
-        write_build_manifest(root, 'v1', files)
-        old = open_editor(root, port=port, open_browser=False, idle_timeout=77)
-        def cleanup():
-            if service_status(root, port):
-                stop_editor(root, port=port)
-        self.addCleanup(cleanup)
-        old_id = service_status(root, port)['buildId']
-        project = project_identity(root)
-        _, session = self.request(port, 'GET', '/api/session', project=project)
-        payload = {'revision': 0, 'data': {'team': {'name': '更新前草稿'}, 'actions': []}}
-        self.assertEqual(self.request(port, 'PUT', '/api/drafts/updating', payload,
-                                      project=project, token=session['token'])[0], 200)
-
-        # A partially copied package must keep the last working service available.
-        stamp = root / 'agent/battle_editor/build.json'
-        stamp.unlink()
-        with self.assertRaisesRegex(EditorLaunchError, '构建清单缺失'):
-            open_editor(root, port=port, open_browser=False)
-        self.assertEqual(service_status(root, port)['pid'], old.pid)
-
-        # Publish the new manifest before its last page asset has finished copying.
-        old_html = index.read_bytes()
-        new_html = old_html + b'<!-- updated -->'
-        index.write_bytes(new_html)
-        write_build_manifest(root, 'v2', files)
-        index.write_bytes(old_html)
-        interface.write_text('{"version":"v2"}', encoding='utf-8')
-        with self.assertRaisesRegex(EditorLaunchError, '更新|完整'):
-            open_editor(root, port=port, open_browser=False)
-        self.assertEqual(service_status(root, port)['buildId'], old_id)
-        index.write_bytes(new_html)
-
-        # No launcher call after completing the update: the running editor hands over.
-        deadline = time.monotonic() + 20
-        while time.monotonic() < deadline:
-            health = service_status(root, port)
-            if health is not None and health['pid'] != old.pid:
-                break
-            time.sleep(.1)
-        self.assertIsNotNone(health)
-        self.assertNotEqual(health['pid'], old.pid)
-        self.assertNotEqual(health['buildId'], old_id)
-        self.assertEqual((health['mode'], health['idleTimeout']), ('standalone', 77))
-        _, session = self.request(port, 'GET', '/api/session', project=project)
-        status, draft = self.request(port, 'GET', '/api/drafts/updating', project=project, token=session['token'])
+        token = session['token']
+        self.assertEqual(self.request(port, 'GET', events_path, project=project, token=token),
+                         (200, {'events': [{'id': '1', 'name': 'fixture'}]}))
+        self.assertEqual(self.request(port, 'POST', bond_path, {}, project=project, token=token),
+                         (200, {'build': 'new'}))
+        status, draft = self.request(port, 'GET', draft_path, project=project, token=token)
         self.assertEqual((status, draft['data']), (200, payload['data']))
-        self.assertEqual(open_editor(root, port=port, open_browser=False).pid, health['pid'])
-
-    def test_background_refresh_only_adopts_the_running_pid_in_its_own_directory(self):
-        root, other, port = self.install('后台检查'), self.install('另一目录'), self.free_port()
-        with patch.object(launcher, '_open_editor_locked') as launch:
-            for health, pid in ((None, None), (self.health(other), None), (self.health(root), os.getpid() + 1)):
-                with self.subTest(health=health, pid=pid), patch.object(launcher, '_service_health', return_value=health):
-                    launcher.refresh_running_editor(root, port=port, pid=pid)
-            launch.assert_not_called()
-            health = {**self.health(root), 'ownerPid': 1234, 'ownerCreated': 55.0, 'idleTimeout': 432}
-            with patch.object(launcher, '_service_health', return_value=health):
-                launcher.refresh_running_editor(root, port=port)
-            launch.assert_called_once_with(root.resolve(), health=health, port=port, open_browser=False,
-                                           owner_pid=1234, owner_created=55.0, idle_timeout=432)
 
     def test_unknown_service_is_never_stopped_or_replaced(self):
         root = self.install('新安装')

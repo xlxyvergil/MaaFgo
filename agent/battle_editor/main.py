@@ -25,7 +25,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     root = args.project_root.resolve()
     try:
-        server = create_server(root, args.port, owner_pid=args.owner_pid, owner_created=args.owner_created, idle_timeout=args.idle_timeout, require_project_binding=args.require_project_binding, watch_updates=True)
+        server = create_server(root, args.port, owner_pid=args.owner_pid, owner_created=args.owner_created, idle_timeout=args.idle_timeout, require_project_binding=args.require_project_binding)
         log_dir = server.storage.editor_dir
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s", handlers=[logging.FileHandler(log_dir / "service.log", encoding="utf-8")], force=True)
         logging.info("编队编辑器已启动：%s", server.health())

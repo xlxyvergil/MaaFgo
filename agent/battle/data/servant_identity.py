@@ -1,4 +1,4 @@
-"""Local servant identities and names for battle rosters and logs."""
+"""Local servant identities and skill targeting data for the battle runtime."""
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -38,6 +38,29 @@ def canonical_servant_id(servant_id: object) -> str | None:
         return None
     servant = _servant_lookup().get(sid)
     return str(servant["id"]) if servant is not None else sid
+
+
+@lru_cache(maxsize=1)
+def _untargeted_servant_skills() -> frozenset[tuple[str, int]]:
+    path = Path(__file__).resolve().parents[2] / "battle_editor" / "data" / "catalog.json"
+    try:
+        with path.open(encoding="utf-8-sig") as stream:
+            catalog = json.load(stream)
+    except (OSError, ValueError):
+        return frozenset()
+    targets = {}
+    for servant in catalog.get("servants", ()):
+        sid = canonical_servant_id(servant.get("id"))
+        if sid is None:
+            continue
+        for skill in servant.get("skillVariants") or servant.get("skills", ()):
+            targets.setdefault((sid, skill.get("num")), set()).add(skill.get("target"))
+    return frozenset(key for key, values in targets.items() if values == {"none"})
+
+
+def servant_skill_has_no_target(servant_id: str, skill_index: int) -> bool:
+    """All known strengthenings of the skill slot can cast without selecting a target."""
+    return (servant_id, skill_index) in _untargeted_servant_skills()
 
 
 def servant_has_attack_np(servant_id: str) -> bool:

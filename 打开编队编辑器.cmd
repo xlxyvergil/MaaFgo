@@ -82,15 +82,15 @@ echo [编队编辑器] 安装目录缺少 python\python.exe，无法启动随包
 echo [编队编辑器] 随包 Python 未能正常运行，编辑器尚未启动。 & echo 请重新解压完整 MaaFGO MXU 安装包到新目录后重试；不要混用不同版本的 Python 文件。 & goto failed
 
 :launch_python
-"%EDITOR_PYTHON%" -X utf8 "%~dp0agent\battle_editor\launcher.py" %*
+"%EDITOR_PYTHON%" -X utf8 "%~dp0agent\battle_editor\launcher.py" --restart %*
 goto launch_result
 
 :launch_py312
-py -3.12 -X utf8 "%~dp0agent\battle_editor\launcher.py" %*
+py -3.12 -X utf8 "%~dp0agent\battle_editor\launcher.py" --restart %*
 goto launch_result
 
 :launch_py3
-py -3 -X utf8 "%~dp0agent\battle_editor\launcher.py" %*
+py -3 -X utf8 "%~dp0agent\battle_editor\launcher.py" --restart %*
 
 :launch_result
 if not errorlevel 1 exit /b 0

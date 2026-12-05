@@ -1,0 +1,234 @@
+"""Fixed-turn casts accelerate only when safe and keep modal checks at the Attack gate."""
+from pathlib import Path
+import sys
+from types import SimpleNamespace as NS
+import unittest
+from unittest.mock import Mock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
+
+from battle.core.decider import RuleDecider
+from battle.core.enums import Scene
+from battle.core.models import (
+    ActorBinding, BattleAction, BattlePlan, BattleState, Confidence, FormationSlot,
+    InitialFormation, MasterSkillAction, OrderChangeAction, ServantSkillAction,
+    ServantState, TurnPlan, CONTINUOUS_FORMATION_SOURCE,
+)
+from battle.core.policy import StrategyProfile
+from battle.runtime.runtime import AutoBattleRuntime
+
+
+ACCELERATION = "战斗_技能末步加速"
+NO_OVERLAY = "战斗_特殊技能_无覆盖层"
+ATTACK = "战斗_主界面"
+SKILL_DIALOGS = ("战斗_技能使用弹窗", "战斗_技能无法使用弹窗")
+
+
+def make_runtime(*, sid="100100", skill_index=1, target_ally=None, fixed=True, visible=True,
+                 master=False):
+    skill = (MasterSkillAction(skill_index, target_ally=target_ally) if master else
+             ServantSkillAction(1, skill_index, target_ally=target_ally,
+                                actor=ActorBinding(0, sid)))
+    if master:
+        turn = TurnPlan(master_skills=(skill,), skill_sequence=(skill,))
+    else:
+        turn = TurnPlan(servant_skills=(skill,), skill_sequence=(skill,))
+    plan = BattlePlan((turn,)) if fixed else None
+    context = NS(tasker=NS(stopping=False), run_recognition=Mock(return_value=None),
+                 run_task=Mock(return_value=NS(status=NS(succeeded=True, failed=False))))
+    controller = Mock()
+    runtime = AutoBattleRuntime(
+        context, controller, RuleDecider(plan=plan), StrategyProfile(),
+        roster_servant_ids=(sid, None, None, None, None, None),
+    )
+    if visible:
+        state = BattleState(
+            scene=Scene.MAIN_BATTLE, scene_confidence=Confidence(.99),
+            cards=(), np_cards=(), enemies=(),
+            servants=(ServantState(1, (), Confidence(.99), sid),),
+        )
+        runtime._skill_frontline_observation = (state, None)
+    return runtime, skill
+
+
+def execute(runtime, skill, cast, *, scenes=(Scene.MAIN_BATTLE,)):
+    return runtime._execute_skill_cast(
+        "cast_master_skill" if isinstance(skill, MasterSkillAction) else "cast_servant_skill",
+        cast, skill.target_ally, scenes, 10, skill=skill,
+    )
+
+
+class PlannedSkillExecutionTests(unittest.TestCase):
+    def test_fast_cast_runs_acceleration_before_wait_without_overlay_pipeline(self):
+        runtime, skill = make_runtime()
+        events = Mock()
+        events.accelerate.return_value = runtime.ctx.run_task.return_value
+        runtime.ctx.run_task = events.accelerate
+        runtime._wait_until = events.wait
+        events.wait.return_value = True
+        runtime._run_special_skill_pipeline = Mock()
+
+        with patch("battle.runtime.runtime.time.sleep", side_effect=events.sleep):
+            self.assertTrue(execute(runtime, skill, events.cast))
+
+        self.assertEqual([item[0] for item in events.mock_calls], ["cast", "accelerate", "wait"])
+        self.assertEqual(events.accelerate.call_args.args[0], ACCELERATION)
+        self.assertTrue(events.wait.call_args.kwargs["check_skill_overlays"])
+        runtime._run_special_skill_pipeline.assert_not_called()
+
+    def test_first_skill_after_continuous_swap_uses_new_frontline_frame(self):
+        roster = ("704700", "1100300", "504500", "500800", "502300", "500400")
+        formation = InitialFormation(
+            tuple(FormationSlot(slot, "identified", sid) for slot, sid in enumerate(roster, 1)),
+            task_id=1, session_id="continuous", revision=2, captured_at="test",
+            captured_battle=2, source=CONTINUOUS_FORMATION_SOURCE,
+        )
+        swap, skill = OrderChangeAction(3, 4), ServantSkillAction(3, 1)
+        turn = TurnPlan(servant_skills=(skill,), skill_sequence=(swap, skill))
+        action = BattleAction(None, (), (skill,), order_change=swap, skill_sequence=(swap, skill))
+
+        for detected_id in ("500800", "504500"):
+            with self.subTest(detected_id=detected_id):
+                confirmed = detected_id == "500800"
+                frame = object()
+                context = NS(tasker=NS(stopping=False), run_task=Mock(
+                    return_value=NS(status=NS(succeeded=True)),
+                ))
+                runtime = AutoBattleRuntime(
+                    context, NS(cached_image=frame), RuleDecider(plan=BattlePlan((turn,))),
+                    StrategyProfile(), initial_formation=formation, formation_battle=2,
+                )
+                runtime.executor = NS(order_change=Mock(return_value=True),
+                                      cast_servant_skill=Mock(return_value=True))
+                runtime.servant_recognizer = NS(detect=Mock(
+                    return_value=(NS(slot=3, servant_id=detected_id, confidence=Confidence(.99)),),
+                ))
+                runtime._wait_until = Mock(return_value=True)
+                runtime._run_special_skill_pipeline = Mock(return_value=NO_OVERLAY)
+
+                with patch("battle.runtime.runtime.time.sleep"):
+                    self.assertTrue(runtime._execute_skills(action))
+
+                self.assertFalse(runtime._uses_planned_frontline())
+                runtime.servant_recognizer.detect.assert_called_once_with(frame, roster, slots=(3,))
+                runtime.executor.cast_servant_skill.assert_called_once_with(3, 1)
+                tasks = [call.args[0] for call in context.run_task.call_args_list]
+                expected_tasks = ["战斗_御主换人后等待主界面"]
+                if confirmed:
+                    expected_tasks.append(ACCELERATION)
+                self.assertEqual(tasks, expected_tasks)
+                self.assertEqual(runtime._run_special_skill_pipeline.call_count, 0 if confirmed else 1)
+
+    def test_fast_wait_timeout_rechecks_overlay_without_recasting_or_repeating_acceleration(self):
+        for branch in (NO_OVERLAY, ACCELERATION):
+            with self.subTest(branch=branch):
+                self.assert_fast_wait_recovery(branch)
+
+    def assert_fast_wait_recovery(self, branch):
+        runtime, skill = make_runtime()
+        before_cast = runtime._skill_frontline_observation
+        events = Mock()
+        events.accelerate.return_value = runtime.ctx.run_task.return_value
+        runtime.ctx.run_task = events.accelerate
+        runtime._wait_until = events.wait
+
+        def wait(*_args, **_kwargs):
+            runtime._skill_frontline_observation = (None, None)
+            return events.wait.call_count == 2
+
+        def recover(*_args, **_kwargs):
+            self.assertIs(runtime._skill_frontline_observation[0], before_cast[0])
+            return branch
+
+        events.wait.side_effect = wait
+        events.recover.side_effect = recover
+        runtime._run_special_skill_pipeline = events.recover
+
+        with patch("battle.runtime.runtime.time.sleep"):
+            self.assertTrue(execute(runtime, skill, events.cast))
+
+        self.assertEqual([item[0] for item in events.mock_calls],
+                         ["cast", "accelerate", "wait", "recover", "wait"])
+        no_overlay = events.recover.call_args.args[0][NO_OVERLAY]
+        self.assertEqual(no_overlay["action"]["type"], "DoNothing")
+        self.assertEqual(no_overlay["repeat"], 1)
+        self.assertTrue(all(call.kwargs["check_skill_overlays"]
+                            for call in events.wait.call_args_list))
+        self.assertFalse(any(call.kwargs.get("tap_close", False)
+                             for call in events.wait.call_args_list))
+
+    def test_attack_behind_a_skill_popup_enters_recovery_without_releasing_next_skill(self):
+        for popup in SKILL_DIALOGS:
+            with self.subTest(popup=popup):
+                runtime, skill = make_runtime()
+                covered, clean = object(), object()
+                controller = runtime.controller
+                controller.post_screencap.return_value.wait.return_value.get.side_effect = [covered, clean]
+                overlay = runtime._SKILL_RETURN_OVERLAY
+                runtime.ctx.run_recognition.side_effect = lambda name, image, **_: NS(
+                    hit=name == ATTACK or (name == overlay and image is covered),
+                    best_result=NS(score=.99),
+                )
+                runtime._run_special_skill_pipeline = Mock(return_value=popup)
+                cast = Mock()
+
+                with patch("battle.runtime.runtime.time.sleep"):
+                    self.assertFalse(execute(runtime, skill, cast))
+
+                cast.assert_called_once_with()
+                runtime._run_special_skill_pipeline.assert_called_once()
+                self.assertIn((overlay, covered),
+                              [call.args for call in runtime.ctx.run_recognition.call_args_list])
+                self.assertIsNot(runtime._skill_frontline_observation[1], covered)
+
+    def test_attack_behind_popup_remains_blocked_after_recovery(self):
+        runtime, skill = make_runtime()
+        covered = object()
+        runtime.controller.post_screencap.return_value.wait.return_value.get.return_value = covered
+        overlay = runtime._SKILL_RETURN_OVERLAY
+        runtime.ctx.run_recognition.side_effect = lambda name, image, **_: NS(
+            hit=name in (ATTACK, overlay), best_result=NS(score=.99),
+        )
+        runtime._run_special_skill_pipeline = Mock(return_value=NO_OVERLAY)
+        cast = Mock()
+
+        with patch("battle.runtime.runtime.time.sleep"):
+            self.assertFalse(execute(runtime, skill, cast))
+
+        cast.assert_called_once_with()
+        runtime._run_special_skill_pipeline.assert_called_once()
+        self.assertIsNone(runtime._scene_confirmation)
+        self.assertGreaterEqual(sum(
+            call.args == (overlay, covered)
+            for call in runtime.ctx.run_recognition.call_args_list
+        ), 2)
+
+    def test_target_special_unknown_variants_and_unplanned_casts_keep_normal_recognition(self):
+        cases = [
+            {"target_ally": 2},
+            {"sid": "404200"},  # Ally-target skill even without an explicit target.
+            {"sid": "2501100"},  # Kukulkan has a special menu on all three skills.
+            {"sid": "500100", "skill_index": 3},  # Some variants do not guarantee a direct cast.
+            {"fixed": False},
+            {"visible": False},
+            {"master": True},
+        ]
+        for options in cases:
+            with self.subTest(options=options):
+                runtime, skill = make_runtime(**options)
+                events = Mock()
+                runtime._run_special_skill_pipeline = events.pipeline
+                events.pipeline.return_value = NO_OVERLAY
+                runtime._wait_until = events.wait
+                events.wait.return_value = True
+
+                with patch("battle.runtime.runtime.time.sleep"):
+                    self.assertTrue(execute(runtime, skill, events.cast))
+
+                self.assertEqual([item[0] for item in events.mock_calls], ["cast", "pipeline", "wait"])
+                runtime.ctx.run_task.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -18,9 +18,6 @@ working_dir = Path(__file__).parent.parent
 install_path = working_dir / Path("install-mxu")
 version = len(sys.argv) > 1 and sys.argv[1] or "v0.0.1"
 
-sys.path.insert(0, str(working_dir / "agent"))
-from battle_editor.build_info import write_build_manifest
-
 
 def validate_editor_bundle(root, *, packaged=False):
     """Fail before packaging an incomplete offline editor; no build/network IO."""
@@ -67,9 +64,7 @@ def validate_editor_bundle(root, *, packaged=False):
                 self.styles.append(attrs["href"])
 
     parser = EntryAssets()
-    entry = required(static / "index.html")
-    runtime_files = [entry]
-    parser.feed(entry.read_text(encoding="utf-8"))
+    parser.feed(required(static / "index.html").read_text(encoding="utf-8"))
     if not parser.scripts or not parser.styles or (static / "src").exists():
         raise RuntimeError("编队编辑器静态产物缺失，请先运行 npm --prefix web/battle-editor run build")
     for reference in parser.scripts + parser.styles:
@@ -77,13 +72,14 @@ def validate_editor_bundle(root, *, packaged=False):
         path = (static / unquote(url.path).lstrip("/")).resolve()
         if url.scheme or url.netloc or not path.is_relative_to(static.resolve()):
             raise RuntimeError(f"编队编辑器首页必须使用随包静态资源：{reference}")
-        runtime_files.append(required(path))
+        required(path)
 
     for relative in (
         "agent/battle_editor/__init__.py", "agent/battle_editor/main.py",
-        "agent/battle_editor/launcher.py", "agent/battle_editor/server.py", "agent/battle_editor/build_info.py",
+        "agent/battle_editor/launcher.py", "agent/battle_editor/server.py",
         "agent/battle_editor/catalog.py", "agent/battle_editor/storage.py",
-        "agent/support_ce.py",
+        "agent/support_ce.py", "agent/inventory_lock.py",
+        "agent/battle_editor/capture_inventory.py", "agent/battle_editor/inventory_storage.py",
         "agent/battle_editor/validation.py", "agent/battle_editor/bond_optimizer.py",
         "agent/battle_editor/special_choices.py", "agent/battle/core/special_skills.py",
         "agent/battle/core/advanced_strategy.py",
@@ -101,9 +97,7 @@ def validate_editor_bundle(root, *, packaged=False):
         "agent/battle/perception/composed_card.py",
         "打开编队编辑器.cmd", "docs/HTML编队与战斗逻辑工具使用说明.md",
     ):
-        path = required(root / relative)
-        if path.suffix == ".py":
-            runtime_files.append(path)
+        required(root / relative)
     for relative in ("agent/custom/servant_list.json", "agent/custom/equip_list.json",
                      "agent/chaldea/bbc_servant_ids.json", "agent/utils/Chaldea/equip_names_CN.json",
                      "agent/custom/bond_completion_costs.json"):
@@ -175,8 +169,6 @@ def validate_editor_bundle(root, *, packaged=False):
         if not isinstance(entry, dict) or entry.get("pack") not in {"base", "cn"}:
             raise RuntimeError("编队编辑器指令卡资源包无效")
         checked_asset(resource / entry["pack"] / "image/CommandCards", entry.get("relative"), entry)
-
-    return runtime_files
 
 
 def install_deps():
@@ -373,7 +365,6 @@ if __name__ == "__main__":
     install_chores()
     install_agent()
     install_bbcdll()  # 复制 bbcdll 目录（MaaFgo 特有）
-    files = validate_editor_bundle(install_path, packaged=True)
-    write_build_manifest(install_path, version, files)
+    validate_editor_bundle(install_path, packaged=True)
 
     print(f"Install MXU to {install_path} successfully.")

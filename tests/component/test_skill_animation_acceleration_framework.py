@@ -146,33 +146,37 @@ class AnimationAccelerationFrameworkTests(unittest.TestCase):
                         state, _ = self.run_case(group=group, index=index, follow_target=follow_target)
                         events = state["events"]
                         self.assertEqual([event[1] for event in events],
-                                         ["option", "target", "animation"] if follow_target
-                                         else ["option", "animation"])
-                        self.assertEqual(events[-1][0], TOP_RIGHT_CLOSE)
+                                         ["option", "target", "animation", "animation"] if follow_target
+                                         else ["option", "animation", "animation"])
+                        self.assertEqual([event[0] for event in events[-2:]], [TOP_RIGHT_CLOSE] * 2)
                         self.assertEqual(state["positions"][group.field], 1)
 
-    def test_final_ally_target_clicks_top_right_then_waits_one_second(self):
+    def test_final_ally_target_clicks_top_right_twice_then_waits_one_second(self):
         state, elapsed = self.run_case(entry=TARGET, keep_delays=True)
         events = state["events"]
         self.assertEqual([(event[0], event[1]) for event in events],
-                         [((633, 386), "target"), (TOP_RIGHT_CLOSE, "animation")])
+                         [((633, 386), "target"), *[(TOP_RIGHT_CLOSE, "animation")] * 2])
         self.assertGreaterEqual(events[1][2] - events[0][2], .09)
+        self.assertGreaterEqual(events[2][2] - events[1][2], .045)
+        self.assertLess(events[2][2] - events[1][2], .5)
         self.assertGreaterEqual(elapsed - (events[-1][2] - events[0][2]), .95)
 
     def test_intermediate_option_waits_600ms_without_clicking_the_wrong_target(self):
         group = next(group for group in SPECIAL_SKILL_GROUPS if "库库尔坎" in group.root)
         state, _ = self.run_case(group=group, index=1, follow_target=True, keep_delays=True)
         events = state["events"]
-        self.assertEqual([event[1] for event in events], ["option", "target", "animation"])
+        self.assertEqual([event[1] for event in events], ["option", "target", "animation", "animation"])
         self.assertGreaterEqual(events[1][2] - events[0][2], .59)
-        self.assertEqual([event[0] for event in events[1:]], [(633, 386), TOP_RIGHT_CLOSE])
+        self.assertEqual([event[0] for event in events[1:]], [(633, 386), TOP_RIGHT_CLOSE, TOP_RIGHT_CLOSE])
         self.assertNotEqual(events[0][0], events[1][0])
 
-    def test_no_overlay_taps_top_right_once_then_waits(self):
+    def test_no_overlay_taps_top_right_twice_then_waits(self):
         state, elapsed = self.run_case(entry=NO_OVERLAY, keep_delays=True)
-        self.assertEqual([(event[0], event[1]) for event in state["events"]],
-                         [(TOP_RIGHT_CLOSE, "animation")])
-        self.assertGreaterEqual(elapsed, .95)
+        events = state["events"]
+        self.assertEqual([(event[0], event[1]) for event in events], [(TOP_RIGHT_CLOSE, "animation")] * 2)
+        self.assertGreaterEqual(events[1][2] - events[0][2], .045)
+        self.assertLess(events[1][2] - events[0][2], .5)
+        self.assertGreaterEqual(elapsed - (events[-1][2] - events[0][2]), .95)
 
     def test_servant_skill_icon_remains_a_single_click(self):
         state, _ = self.run_case(icon_only=True)

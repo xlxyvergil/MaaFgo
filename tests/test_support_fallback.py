@@ -304,6 +304,32 @@ class SupportFallbackTests(unittest.TestCase):
         self.assertNotIn("助战兜底-选择首个助战", ctx.entries)
         self.assertFalse(sessions.support_fallback(ctx.root, ctx.token))
 
+    def test_chaldea_star_map_uses_only_levels_from_the_plan(self):
+        for plan_level in (None, 0, 62):
+            with self.subTest(plan_level=plan_level):
+                ctx = self.chaldea_context(enabled=False)
+                ctx.attach.update(star_map_level="旧输入", grand_star_map_level="16")
+                share = self.chaldea_share()
+                share["team"]["onFieldSvts"][0].update(starMapLevel=plan_level, grandStarMapLevel=None)
+                with patch("support_action.fetch_share_data", return_value=(share, None, None)), \
+                     patch.object(SupportAction, "_match_fen", return_value=True) as match_fen:
+                    result, _ = self.search(ctx, lambda *args: True, chaldea=True)
+                self.assertTrue(result.success)
+                if plan_level is None:
+                    match_fen.assert_not_called()
+                else:
+                    self.assertEqual(match_fen.call_count, 1)
+                    self.assertEqual(match_fen.call_args.args[-2:], (plan_level, None))
+
+    def test_custom_support_uses_maa_star_map_levels(self):
+        ctx = Context(enabled=False)
+        ctx.attach.update(star_map_level="62", grand_star_map_level="16")
+        with patch.object(SupportAction, "_match_fen", return_value=True) as match_fen:
+            result, _ = self.search(ctx, lambda *args: True)
+        self.assertTrue(result.success)
+        self.assertEqual(match_fen.call_count, 1)
+        self.assertEqual(match_fen.call_args.args[-2:], (62, 16))
+
     def test_chaldea_default_disabled_does_not_fallback(self):
         ctx = self.chaldea_context(enabled=False)
         def match(*args):
@@ -493,6 +519,18 @@ class SupportFallbackTests(unittest.TestCase):
                         self.assertEqual(case["pipeline_override"][node]["attach"]["fallback_after_refresh"],
                                          case["name"] == "Yes")
                 self.assertIn("羁绊最大化", switch["description"])
+
+    def test_star_map_inputs_are_only_in_custom_support_options(self):
+        options_dir = ROOT / "assets/options"
+        methods = json.loads((options_dir / "原生自动战斗助战方式.json").read_text("utf-8"))["option"]
+        battle_mode = json.loads((options_dir / "战斗方式.json").read_text("utf-8"))["option"]["battle_mode"]
+        star_map = "原生自动战斗星图等级"
+        for case in battle_mode["cases"]:
+            self.assertNotIn(star_map, case.get("option", []))
+        for method in ("原生自动战斗助战方式", "幕间与强化-助战方式"):
+            with self.subTest(method=method):
+                self.assertEqual([case["name"] for case in methods[method]["cases"]
+                                  if star_map in case.get("option", [])], ["自定义助战"])
 
 
 if __name__ == "__main__":

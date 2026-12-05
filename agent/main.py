@@ -23,7 +23,6 @@ if not IS_ANDROID:
     import bbc_action
     import bbc_start
     import bbc_stop
-    import bbc_stop_listener
     import chaldea_import_action
     import bbc_to_chaldea_action
     import battle_editor_action
@@ -70,8 +69,6 @@ def main():
     socket_id = sys.argv[-1]
     mfaalog.debug(f"[Agent] Starting Agent Server with socket_id: {socket_id}")
 
-    if not IS_ANDROID:
-        battle_editor_action.refresh_editor_on_agent_start()
     AgentServer.start_up(socket_id)
     AgentServer.join()
     AgentServer.shut_down()

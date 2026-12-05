@@ -234,6 +234,26 @@ class BondCompletionOptionTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "scan_complete"):
                 CompleteBondFormation._read_player_inventory(path, "equips", "equips")
 
+    def test_incomplete_imported_inventory_uses_capture_notice(self):
+        action = CompleteBondFormation.__new__(CompleteBondFormation)
+        action.use_local_servant_inventory = True
+        action.use_local_equip_inventory = True
+        action.servant_database = {"10": {"rarity": 5}}
+        action.equip_database = {"20": {}}
+        action.available_equips = set()
+        messages = []
+        action._focus_user = lambda message, *_args: messages.append(message)
+        with patch.object(action, "_read_player_inventory", side_effect=[
+            ({"10"}, {"source": "capture", "catalog_complete": False}),
+            ({"20"}, {"source": "scan", "catalog_complete": False}),
+        ]):
+            action._configure_local_inventories()
+        self.assertEqual(action.local_servant_ids, {"10"})
+        self.assertEqual(action.local_equip_ids, {"20"})
+        self.assertTrue(any("本地从者库来自抓包" in message for message in messages))
+        self.assertTrue(any("本地礼装库缺少部分模板" in message for message in messages))
+        self.assertFalse(any("本地从者库缺少部分模板" in message for message in messages))
+
     def test_local_equip_inventory_is_a_candidate_whitelist(self):
         action = CompleteBondFormation.__new__(CompleteBondFormation)
         action.bond_equips = [{"id": "10"}, {"id": "20"}, {"id": "30"}]

@@ -30,9 +30,10 @@ class MxuPackagingTests(unittest.TestCase):
             self.write("assets/web/battle-editor/assets/" + name, "fixture")
         for relative in (
             "agent/battle_editor/__init__.py", "agent/battle_editor/main.py",
-            "agent/battle_editor/launcher.py", "agent/battle_editor/server.py", "agent/battle_editor/build_info.py",
+            "agent/battle_editor/launcher.py", "agent/battle_editor/server.py",
             "agent/battle_editor/catalog.py", "agent/battle_editor/storage.py",
-            "agent/support_ce.py",
+            "agent/support_ce.py", "agent/inventory_lock.py",
+            "agent/battle_editor/capture_inventory.py", "agent/battle_editor/inventory_storage.py",
             "agent/battle_editor/validation.py", "agent/battle_editor/bond_optimizer.py",
             "agent/battle_editor/special_choices.py", "agent/battle/core/special_skills.py",
             "agent/battle/core/advanced_strategy.py",
@@ -115,11 +116,7 @@ class MxuPackagingTests(unittest.TestCase):
             mxu.install_chores()
             mxu.install_agent()
         ocr.assert_called_once_with()
-        files = mxu.validate_editor_bundle(self.output, packaged=True)
-        mxu.write_build_manifest(self.output, "v1.2.3-test", files)
-        stamp = json.loads((self.output / "agent/battle_editor/build.json").read_bytes())
-        self.assertIn("web/battle-editor/assets/editor.js", stamp["files"])
-        self.assertIn("agent/battle_editor/server.py", stamp["files"])
+        mxu.validate_editor_bundle(self.output, packaged=True)
         interface = json.loads((self.output / "interface.json").read_text("utf-8"))
         self.assertEqual(interface["version"], "v1.2.3-test")
         self.assertEqual(interface["agent"]["child_args"], ["-u", "./agent/main.py"])

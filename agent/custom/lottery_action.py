@@ -17,18 +17,19 @@ _INSUFFICIENT_DIALOG_DONE = "无限池-结束抽奖"
 _RESULT = "无限池-处理抽取结果"
 _RESULT_VISIBLE = "无限池-抽取结果返回文字"
 _CURRENT_RESULT = "无限池-当前抽取结果"
+_DRAW_NOTICE = "无限池-抽取中提示"
 _POOL_RESTORED = "无限池-结算后奖池已恢复"
 _RETRY_RESULT_BACK = "无限池-重试返回抽取结果"
 _RESET = "无限池-重置后恢复抽奖"
 _REWARD_PICKER = "无限池-等待确认活动"
 _PICK_REWARD_BANNER = "无限池-点击奖池候选横幅"
 _DRAW_NODES = (
-    "无限池-长按连续生成", "无限池-抽取百个", "无限池-抽取十个",
+    "无限池-长按百抽", "无限池-长按连续生成", "无限池-抽取百个", "无限池-抽取十个",
     "无限池-抽取剩余批量", "无限池-抽取一个",
 )
 _STEP_NODES = (
     _BOX_FULL, _INSUFFICIENT_TICKETS, _INSUFFICIENT_DIALOG_DONE,
-    _RESULT, _RESET, *_DRAW_NODES,
+    _RESULT, _RESET, _DRAW_NOTICE, *_DRAW_NODES,
 )
 
 
@@ -48,7 +49,7 @@ def _frame(controller):
 
 
 def _recover_notices(context):
-    """常规界面状态超时后才检查换箱公告与百抽教学。"""
+    """状态确认超时后复检换箱公告与百抽教学。"""
     return _run(context, "无限池-超时处理换箱提示")
 
 
@@ -77,16 +78,19 @@ def _ticket_count(context, image):
 
 def _draw_confirmed(context, controller, before):
     """抽取后等待票数减少、结算或明确的停止状态，期间不提交第二次抽取。"""
-    deadline = monotonic() + platform_timeout(8.0, 16.0)
+    deadline = monotonic() + platform_timeout(14.0, 24.0)
     while monotonic() < deadline and not context.tasker.stopping:
         image = _frame(controller)
         if image is not None:
-            remaining = _ticket_count(context, image)
-            if before is not None and remaining is not None and remaining < before:
-                return True
-            for node in (_BOX_FULL, _CURRENT_RESULT, _RESULT_VISIBLE, "无限池-奖券不足提示"):
+            for node in (_BOX_FULL, _CURRENT_RESULT, _RESULT_VISIBLE, _DRAW_NOTICE):
                 detail = context.run_recognition(node, image)
                 if detail is not None and detail.hit:
+                    return True
+            remaining = _ticket_count(context, image)
+            # 结算页右上也可能出现奖励数字，只有在已确认的奖池主页才比较余额。
+            if before is not None and remaining is not None and remaining < before:
+                pool = context.run_recognition(_POOL_RESTORED, image)
+                if pool is not None and pool.hit:
                     return True
         sleep(0.25)
     return False
@@ -94,9 +98,11 @@ def _draw_confirmed(context, controller, before):
 
 def _wait_after_result(context, controller):
     """等待结算返回。演出中持续显示「返回」时，先等转场再确认是否重试。"""
-    terminal_nodes = (_POOL_RESTORED, _BOX_FULL, "无限池-奖券不足提示")
-    for attempt in range(3):
-        deadline = monotonic() + platform_timeout(4.0, 7.0)
+    terminal_nodes = (_POOL_RESTORED, _BOX_FULL, _DRAW_NOTICE)
+    retry_wait = platform_timeout(4.0, 7.0)
+    wait_after_last_try = platform_timeout(12.0, 18.0)
+    for attempt, wait in enumerate((retry_wait, retry_wait, wait_after_last_try)):
+        deadline = monotonic() + wait
         last_frame = None
         while monotonic() < deadline and not context.tasker.stopping:
             last_frame = _frame(controller)
@@ -167,7 +173,7 @@ def run_lottery(context, controller):
                     "请等演出结束，点击左上角的「返回」后重试。"
                 )
             return LotteryResult.FAILED
-        if _RESET in hits:
+        if _RESET in hits or _DRAW_NOTICE in hits:
             continue
         if hits.intersection(_DRAW_NODES):
             if _draw_confirmed(context, controller, before) or _recover_notices(context):

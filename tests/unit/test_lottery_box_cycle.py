@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace as NS
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
@@ -229,3 +229,104 @@ class LotteryBoxCycleTests(unittest.TestCase):
             self.assertIs(action._sell_loop(False, [True, False, False]), box.SellResult.QP_FULL)
         action._match.assert_called_once_with(box.TPL_QP_FULL)
         action._context.run_task.assert_called_once_with("整理礼物盒-贩点贩卖")
+
+
+class GiftboxFilterTests(unittest.TestCase):
+    def test_sorting_skips_empty_lists_and_limits_retry_clicks_to_three(self):
+        path = ROOT / "assets/resource/base/pipeline/整理礼物盒.json"
+        nodes = json.loads(path.read_text(encoding="utf-8"))
+        entry = "整理礼物盒-礼物盒排序检测"
+        empty = "整理礼物盒-筛选无结果"
+        sorted_list = "整理礼物盒-礼物盒排序检测标准"
+        sort_click = "整理礼物盒-点击排序"
+
+        self.assertEqual(nodes[entry]["next"], [empty, sorted_list, sort_click])
+        self.assertEqual(nodes[sort_click]["next"], [sorted_list, sort_click])
+        self.assertEqual(nodes[sort_click]["max_hit"], 3)
+        self.assertIn("整理礼物盒-全部领取可用", nodes[sort_click]["recognition"]["param"]["all_of"])
+
+    def make_filter_action(self, hits, run_task):
+        action = box.ExecuteBoxTask()
+        action._context = NS(
+            tasker=NS(stopping=False),
+            run_task=Mock(side_effect=run_task),
+            clear_hit_count=Mock(side_effect=lambda node: hits.pop(node, None)),
+            get_hit_count=Mock(side_effect=lambda node: hits.get(node, 0)),
+        )
+        action._controller = Mock()
+        action._pick_color = Mock(side_effect=itertools.cycle((1, 0, 0)))
+        action._match = Mock(return_value=(0.99, 1054, 636))
+        return action
+
+    def test_empty_and_sort_click_counts_are_reset_before_every_filter(self):
+        empty_node = "整理礼物盒-筛选无结果"
+        sorting_node = "整理礼物盒-礼物盒排序检测"
+        sort_click = "整理礼物盒-点击排序"
+        hits = {sort_click: 3}
+        sorting_results = iter((True, False))
+
+        def run_task(node):
+            if node == sorting_node:
+                self.assertEqual(hits.get(empty_node, 0), 0)
+                self.assertEqual(hits.get(sort_click, 0), 0)
+                if next(sorting_results):
+                    hits[empty_node] = 1
+            return NS(status=NS(succeeded=True))
+
+        action = self.make_filter_action(hits, run_task)
+        with patch.object(box.time, "sleep"), patch.object(box, "mfaalog"):
+            first = action._filter_giftbox([1, 0, 0])
+            hits[sort_click] = 3
+            second = action._filter_giftbox([1, 0, 0])
+        self.assertIs(first, box.GiftboxFilterResult.EMPTY)
+        self.assertIs(second, box.GiftboxFilterResult.READY)
+        self.assertEqual(action._context.clear_hit_count.call_args_list.count(call(empty_node)), 2)
+        self.assertEqual(action._context.clear_hit_count.call_args_list.count(call(sort_click)), 2)
+        self.assertEqual(action._context.run_task.call_args_list.count(call(sorting_node)), 2)
+
+    def test_failed_sort_reports_actual_click_count_and_differs_from_unconfirmed_filter(self):
+        sort_click = "整理礼物盒-点击排序"
+        for clicks in (0, 2, 3):
+            with self.subTest(clicks=clicks):
+                hits = {}
+
+                def run_task(node):
+                    is_sorting = node == "整理礼物盒-礼物盒排序检测"
+                    if is_sorting:
+                        hits[sort_click] = clicks
+                    return NS(status=NS(succeeded=not is_sorting))
+
+                action = self.make_filter_action(hits, run_task)
+                with patch.object(box.time, "sleep"), patch.object(box, "mfaalog") as log:
+                    result = action._filter_giftbox([1, 0, 0])
+                self.assertIs(result, box.GiftboxFilterResult.FAILED)
+                log.error.assert_called_once()
+                message = log.error.call_args.args[0]
+                if clicks:
+                    self.assertRegex(message, rf"{clicks}\s*次")
+                    self.assertIn("从旧到新", message)
+                else:
+                    self.assertIn("筛选", message)
+                    self.assertNotRegex(message, r"\d+\s*次")
+
+    def test_the_receive_and_keep_filters_are_independent_when_either_is_empty(self):
+        empty = box.GiftboxFilterResult.EMPTY
+        ready = box.GiftboxFilterResult.READY
+        all_receive = "整理礼物盒-一键领取循环"
+        for receive, keep in ((empty, ready), (ready, empty), (empty, empty)):
+            with self.subTest(receive=receive, keep=keep):
+                action = box.ExecuteBoxTask()
+                action._context = NS(tasker=NS(stopping=False), run_task=Mock())
+                action._in_giftbox = Mock(return_value=True)
+                action._match = Mock(return_value=None)
+                action._filter_giftbox = Mock(side_effect=(receive, keep))
+                action._filter_get = Mock(return_value=False)
+                with patch.object(box, "mfaalog"):
+                    result = action._tidy_giftbox(True, False, False, False, True, False, 2, 3, 4)
+                self.assertEqual(result, (True, keep is empty))
+                self.assertEqual(action._filter_giftbox.call_args_list, [call([1, 0, 0]), call([0, 1, 0])])
+                self.assertEqual(call(all_receive) in action._context.run_task.call_args_list, receive is ready)
+                if keep is ready:
+                    action._filter_get.assert_called_once_with([False, True, False], [2, 3, 4])
+                else:
+                    action._filter_get.assert_not_called()

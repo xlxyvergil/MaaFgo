@@ -13,6 +13,7 @@ if _custom_dir not in sys.path:
     sys.path.insert(0, _custom_dir)
 
 from bbc_connection_manager import get_manager
+from bbc_stop import close_bbc_processes
 from ordeal_call_action import BATTLE_SCREEN, map_battle_attempt
 import mfaalog
 
@@ -34,6 +35,14 @@ class ExecuteBbcTask(CustomAction):
     """执行BBC战斗任务 - 事件驱动模式"""
 
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
+        try:
+            return self._run_battle(context)
+        finally:
+            # 在 BBC 动作返回前读取停止状态，确保清理归属当前任务。
+            if context.tasker.stopping:
+                close_bbc_processes(scan_cmdline=False)
+
+    def _run_battle(self, context: Context) -> CustomAction.RunResult:
         """主入口：带自动重启的战斗流程
         
         执行逻辑：
@@ -48,6 +57,8 @@ class ExecuteBbcTask(CustomAction):
         last_error = None
         
         for attempt in range(max_retries):
+            if context.tasker.stopping:
+                return CustomAction.RunResult(success=False)
             if attempt > 0:
                 mfaalog.warning(f"[ExecuteBbcTask] 第{attempt}次重试...")
                 # 执行BBC重启：先停止再启动，等待进程完全退出
@@ -288,6 +299,8 @@ class ExecuteBbcTask(CustomAction):
             # 先断开当前连接，避免旧连接干扰
             manager.disconnect_tcp()
             time.sleep(1)
+            if context.tasker.stopping:
+                return False
             
             mfaalog.info("[Restart] 停止BBC进程...")
             stop_result = context.run_task("停止bbc")
@@ -298,6 +311,8 @@ class ExecuteBbcTask(CustomAction):
             # 等待进程完全退出，防止残留窗口
             time.sleep(3)
             
+            if context.tasker.stopping:
+                return False
             mfaalog.info("[Restart] 启动BBC进程...")
             start_result = context.run_task("启动bbc")
             if not start_result:
@@ -420,7 +435,10 @@ class ExecuteBbcTask(CustomAction):
             }
         
         # 调用Manager的完整重启流程（杀进程->启动->等待就绪->连接模拟器）
-        success = manager.restart_bbc_and_connect(connect_cmd, connect_args, max_retries=3)
+        success = manager.restart_bbc_and_connect(
+            connect_cmd, connect_args, max_retries=3,
+            stop_check=lambda: context.tasker.stopping,
+        )
         
         if success:
             mfaalog.info("[ExecuteBbcTask] BBC重启并连接成功")

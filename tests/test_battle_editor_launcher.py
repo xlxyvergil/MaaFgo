@@ -18,7 +18,6 @@ import venv
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "agent"))
 
-from battle_editor.build_info import installed_build_id
 from battle_editor.launcher import EditorLaunchError, open_editor, service_status, stop_editor
 from battle_editor.server import create_server
 
@@ -61,7 +60,7 @@ class LauncherTest(unittest.TestCase):
     def test_existing_service_is_reused_without_spawning(self):
         port = self._listener({
             "service": "maafgo-battle-editor", "protocolVersion": 1,
-            "projectRoot": str(ROOT), "pid": 123, "mode": "standalone", "buildId": installed_build_id(ROOT),
+            "projectRoot": str(ROOT), "pid": 123, "mode": "standalone",
         })
         with patch("battle_editor.launcher.subprocess.Popen") as spawn:
             result = open_editor(ROOT, port=port, open_browser=False)
@@ -74,8 +73,7 @@ class LauncherTest(unittest.TestCase):
             root = Path(temporary)
             child = Mock(pid=2 ** 31 - 1)
             child.poll.return_value = None
-            health = {"pid": os.getpid(), "projectRoot": str(root), "mode": "standalone",
-                      "buildId": installed_build_id(root)}
+            health = {"pid": os.getpid(), "projectRoot": str(root), "mode": "standalone"}
             with socket.socket() as listener:
                 listener.bind(("127.0.0.1", 0))
                 port = listener.getsockname()[1]
@@ -88,21 +86,6 @@ class LauncherTest(unittest.TestCase):
             self.assertEqual(result.pid, os.getpid())
             child.terminate.assert_not_called()
             child.kill.assert_not_called()
-
-    def test_competing_stale_build_cannot_win_the_readiness_check(self):
-        child = Mock()
-        child.poll.return_value = 1
-        child.returncode = 1
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            with patch("battle_editor.launcher._service_health", return_value=None), \
-                    patch("battle_editor.launcher._check_install", return_value=root / "main.py"), \
-                    patch("battle_editor.launcher.service_status", return_value={"pid": 123, "buildId": "old"}), \
-                    patch("battle_editor.launcher.subprocess.Popen", return_value=child), \
-                    patch("battle_editor.launcher.webbrowser.open") as browser:
-                with self.assertRaisesRegex(EditorLaunchError, "构建与本次启动不一致"):
-                    open_editor(root, port=6543)
-            browser.assert_not_called()
 
     def test_same_port_restarts_after_real_http_requests(self):
         with tempfile.TemporaryDirectory(prefix="MaaFGO 服务重启 ") as temporary:
@@ -153,6 +136,7 @@ class LauncherTest(unittest.TestCase):
             shutil.copytree(ROOT / "agent" / "battle_editor", root / "agent" / "battle_editor",
                             ignore=shutil.ignore_patterns("__pycache__", "data"))
             shutil.copy2(ROOT / "agent/support_ce.py", root / "agent/support_ce.py")
+            shutil.copy2(ROOT / "agent/inventory_lock.py", root / "agent/inventory_lock.py")
             (root / "agent" / "chaldea").mkdir()
             shutil.copy2(ROOT / "agent" / "chaldea" / "servant_aliases.py", root / "agent" / "chaldea")
             (root / "agent/battle/core").mkdir(parents=True)
