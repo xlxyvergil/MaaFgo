@@ -26,8 +26,46 @@
             }
         }
     },
+    "战斗_御主换人后等待主界面": {
+        "doc": "只在发送御主换人确认后进入。先等换人界面的特征消失，再加速和确认主界面。换人界面底下仍可能看到作战按钮。",
+        "action": {"type": "DoNothing"},
+        "pre_delay": 0,
+        "post_delay": 150,
+        "timeout": 8000,
+        "next": ["战斗_换人界面关闭后加速"],
+        "on_error": []
+    },
+    "战斗_换人界面关闭后加速": {
+        "doc": "换人界面的标题和右上角关闭按钮均已消失时才点击加速，避免提前点掉换人界面。之后复用战斗_换人后主界面。",
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": ["战斗_换人界面关闭按钮", "战斗_换人界面"]
+            }
+        },
+        "inverse": true,
+        "action": {"type": "Click", "param": {"target": [1240, 20]}},
+        "pre_delay": 0,
+        "repeat": 2,
+        "repeat_delay": 50,
+        "post_delay": 3000,
+        "timeout": 8000,
+        "next": ["战斗_换人后主界面"],
+        "on_error": []
+    },
+    "战斗_换人界面关闭按钮": {
+        "doc": "换人子屏右上角菱形关闭按钮。模板取自日服实拍，补足标题在退场过渡时暂未读到的情况。",
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "roi": [1188, 102, 69, 67],
+                "template": "battle/skill/御主换人关闭.png",
+                "threshold": 0.80
+            }
+        }
+    },
     "战斗_换人后等待主界面": {
-        "doc": "由runtime在换人或候补入场后调用：固定等待3秒过渡，再由next在8秒内识别主界面；不点击，不更新阵容，不做画面冻结检测。",
+        "doc": "用于自然退场后的候补入场，固定等待3秒过渡，再由next在8秒内识别主界面；界面检查不发送点击。",
         "action": {
             "type": "DoNothing"
         },

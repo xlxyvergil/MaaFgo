@@ -19,6 +19,7 @@ from battle.runtime.runtime import AutoBattleRuntime, _ORDER_CHANGE_RETURN_TIMEO
 INITIAL = ('miner', 'flora', 'kuku', None, 'iori', 'tomoe')
 SWAPPED = ('iori', 'flora', 'kuku', None, 'miner', 'tomoe')
 ENTRY = '战斗_换人后等待主界面'
+ACCELERATED_ENTRY = '战斗_御主换人后等待主界面'
 RETURNED = '战斗_换人后主界面'
 
 
@@ -35,6 +36,7 @@ class OrderChangeSettleTests(unittest.TestCase):
         runtime.decider = NS(plan=BattlePlan(turns=(TurnPlan(),)))
         runtime._turn_index = 0
         runtime.battle_policy = BattlePolicy(skill=SkillPolicy(use_master_skills=True))
+        runtime.controller = NS(cached_image=object())
         runtime.events = []
         runtime._mark_action = Mock()
         runtime._wait_until = Mock(return_value=True)
@@ -62,11 +64,12 @@ class OrderChangeSettleTests(unittest.TestCase):
         self.assertTrue(runtime._execute_skills(action()))
         self.assertEqual(runtime.events, [('master', INITIAL), ('swap', INITIAL),
                                          ('pipeline', INITIAL), ('skill', SWAPPED)])
-        runtime.ctx.run_task.assert_called_once_with(ENTRY)
+        runtime.ctx.run_task.assert_called_once_with(ACCELERATED_ENTRY)
         runtime.ctx.get_node_object.assert_not_called()
         runtime.ctx.wait_freezes.assert_not_called()
         self.assertEqual(runtime.roster_servant_ids, SWAPPED)
         self.assertEqual(runtime._member_order, [4, 1, 2, 3, 0, 5])
+        self.assertEqual(runtime._skill_frontline_observation, (None, runtime.controller.cached_image))
         # 只剩换人页轮询；主界面返回交给专用Pipeline。
         self.assertEqual(runtime._wait_until.call_count, 1)
 
