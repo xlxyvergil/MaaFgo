@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import DEFAULT_PORT, PROTOCOL_VERSION, SERVICE_NAME
+from . import DEFAULT_PORT, PROTOCOL_VERSION, SERVICE_NAME, uncached_python_args
 from .capture_inventory import MAX_CAPTURE_BYTES, parse_capture_inventory
 from .storage import BattleStorage, EditorError, MAX_JSON_BYTES, battle_name, decode_json, project_identity, utc_now, within
 from .validation import DEFAULTS, validate_battle
@@ -222,7 +222,8 @@ print(json.dumps(response, ensure_ascii=False, allow_nan=False))
                       'capture_output':True, 'encoding':'utf-8', 'timeout':45,
                       'env':os.environ | {'PYTHONIOENCODING':'utf-8'}}
             if os.name == 'nt': kwargs['creationflags'] = subprocess.CREATE_NO_WINDOW
-            process = subprocess.run([sys.executable,'-c',worker,str(self.root)], **kwargs)
+            process = subprocess.run(
+                [sys.executable, *uncached_python_args(), "-c", worker, str(self.root)], **kwargs)
             if process.returncode or len(process.stdout.encode('utf-8')) > 8 * 1024 * 1024:
                 raise EditorError('bond_planning_failed', '羁绊规划未完成，当前方案未修改', 422)
             response = json.loads(process.stdout)
@@ -335,7 +336,8 @@ json.dump({'data': data, 'questId': qid, 'teamId': tid}, sys.stdout, ensure_asci
         if os.name == "nt":
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
         try:
-            proc = subprocess.run([sys.executable, "-c", worker, str(self.root)], **kwargs)
+            proc = subprocess.run(
+                [sys.executable, *uncached_python_args(), "-c", worker, str(self.root)], **kwargs)
         except subprocess.TimeoutExpired as exc:
             raise EditorError("import_timeout", "分享导入超时，请检查网络后重试", 504) from exc
         if proc.returncode:

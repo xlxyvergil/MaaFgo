@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 
+from . import uncached_python_args
 from .storage import EditorError, MAX_JSON_BYTES
 
 MAX_IMAGE_BYTES = 16 * 1024 * 1024
@@ -381,7 +382,9 @@ class ScreenshotWorker:
             if self.process is None or self.process.poll() is not None:
                 self.close()
                 entry='import sys;sys.path.insert(0,sys.argv[1]);from battle_editor.screenshot_import import stream_worker;stream_worker(sys.argv[2])'
-                self.process=subprocess.Popen([sys.executable,'-u','-c',entry,str(Path(__file__).resolve().parent.parent),self.root],
+                args = [sys.executable, *uncached_python_args(), '-u', '-c', entry,
+                        str(Path(__file__).resolve().parent.parent), self.root]
+                self.process=subprocess.Popen(args,
                     stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
                     creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0,
                     env=os.environ|{'PYTHONUTF8':'1','OPENBLAS_NUM_THREADS':'1','MKL_NUM_THREADS':'1'})

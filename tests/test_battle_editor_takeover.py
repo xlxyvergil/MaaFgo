@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import py_compile
 import shutil
 import socket
 import subprocess
@@ -144,6 +145,84 @@ class EditorTakeoverTests(unittest.TestCase):
         status, session = self.request(server.server_port, 'GET', '/api/session')
         self.assertEqual(status, 200)
         self.assertTrue(session['token'])
+
+    def test_explicit_restart_after_update_loads_new_api_and_worker_and_keeps_draft(self):
+        root = self.install('原目录覆盖升级', portable=True)
+        port = self.free_port()
+        project = project_identity(root)
+        events_path = '/api/common-teams/events'
+        bond_path = '/api/bond/optimize'
+        draft_path = '/api/drafts/updating'
+
+        backend = root / 'agent/battle_editor/server.py'
+        current = backend.read_bytes()
+        legacy = current.replace(b'"/api/common-teams/events"', b'"/api/common-teams/legacy"')
+        self.assertNotEqual(legacy, current)
+        worker = root / 'agent/battle_editor/bond_optimizer.py'
+        legacy_worker = (
+            b"class BondPlanner:\n"
+            b"    def __init__(self, root): pass\n"
+            b"    def optimize(self, data, options): return {'build': 'old'}\n"
+        )
+
+        # Create the original release and its timestamp-based bytecode.
+        updates = ((backend, legacy, current), (worker, legacy_worker, legacy_worker.replace(b'old', b'new')))
+        timestamps = {}
+        for path, old, new in updates:
+            self.assertEqual(len(old), len(new))
+            path.write_bytes(old)
+            timestamps[path] = path.stat()
+            py_compile.compile(str(path), doraise=True, invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP)
+        with (root / 'agent/battle_editor/common_teams.py').open('a', encoding='utf-8') as teams:
+            teams.write("\n\ndef _event_index():\n    return 0, {'1': {'id': '1', 'name': 'fixture'}}\n")
+
+        old_process = subprocess.Popen(
+            [sys.executable, str(root / 'agent/battle_editor/main.py'), '--project-root', str(root),
+             '--port', str(port), '--idle-timeout', '60'],
+            cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0,
+        )
+
+        def cleanup():
+            try:
+                if service_status(root, port):
+                    stop_editor(root, port=port)
+            finally:
+                if old_process.poll() is None:
+                    old_process.terminate()
+                old_process.wait(timeout=5)
+
+        self.addCleanup(cleanup)
+        deadline = time.monotonic() + 10
+        while not (health := service_status(root, port)):
+            self.assertIsNone(old_process.poll())
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(.05)
+
+        _, session = self.request(port, 'GET', '/api/session', project=project)
+        token = session['token']
+        self.assertEqual(self.request(port, 'GET', events_path, project=project, token=token)[0], 404)
+        self.assertEqual(self.request(port, 'POST', bond_path, {}, project=project, token=token),
+                         (200, {'build': 'old'}))
+        payload = {'revision': 0, 'data': {'team': {'name': '更新前草稿'}, 'actions': []}}
+        self.assertEqual(self.request(port, 'PUT', draft_path, payload, project=project, token=token)[0], 200)
+
+        # The archive can preserve both the bytecode's source size and mtime.
+        for path, _, new in updates:
+            path.write_bytes(new)
+            original_times = timestamps[path]
+            os.utime(path, ns=(original_times.st_atime_ns, original_times.st_mtime_ns))
+        result = open_editor(root, port=port, open_browser=False, restart_existing=True)
+        self.assertEqual(result.replaced_pid, health['pid'])
+        self.assertNotEqual(result.pid, health['pid'])
+        _, session = self.request(port, 'GET', '/api/session', project=project)
+        token = session['token']
+        self.assertEqual(self.request(port, 'GET', events_path, project=project, token=token),
+                         (200, {'events': [{'id': '1', 'name': 'fixture'}]}))
+        self.assertEqual(self.request(port, 'POST', bond_path, {}, project=project, token=token),
+                         (200, {'build': 'new'}))
+        status, draft = self.request(port, 'GET', draft_path, project=project, token=token)
+        self.assertEqual((status, draft['data']), (200, payload['data']))
 
     def test_unknown_service_is_never_stopped_or_replaced(self):
         root = self.install('新安装')

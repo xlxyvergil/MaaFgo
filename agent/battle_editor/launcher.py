@@ -22,8 +22,10 @@ import webbrowser
 if __package__ in (None, ""):
     # The portable CMD executes this file directly, including with embedded Python.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from battle_editor import uncached_python_args
     from battle_editor.storage import project_identity
 else:
+    from . import uncached_python_args
     from .storage import project_identity
 
 
@@ -180,9 +182,10 @@ def _verify_backend_process(health: dict, port: int):
                 or option("--project-root") is None or not _same_root(option("--project-root"), root)
                 or option("--port") != str(port)):
             raise EditorLaunchError("旧服务的启动参数不能确认为编队后端，拒绝自动停止")
+        connections = getattr(process, "net_connections", None) or process.connections  # psutil 5.x
         if not any(connection.status == psutil.CONN_LISTEN and connection.laddr
                    and connection.laddr.ip == "127.0.0.1" and connection.laddr.port == port
-                   for connection in process.net_connections(kind="tcp")):
+                   for connection in connections(kind="tcp")):
             raise EditorLaunchError("旧服务PID与端口监听身份不一致，拒绝自动停止")
         if not process.is_running() or process.create_time() != created:
             raise EditorLaunchError("旧服务进程身份已变化，请重试启动")
@@ -290,7 +293,8 @@ def _open_editor_locked(
     if health is None:
         entry = _check_install(root)
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        args = [sys.executable, "-X", "utf8", str(entry), "--project-root", str(root), "--port", str(port),
+        args = [sys.executable, "-X", "utf8", *uncached_python_args(), str(entry),
+                "--project-root", str(root), "--port", str(port),
                 "--idle-timeout", str(idle_timeout), "--require-project-binding"]
         if owner_pid is not None:
             args += ["--owner-pid", str(owner_pid)]
