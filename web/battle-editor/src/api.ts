@@ -14,12 +14,12 @@ function bindProjectFromUrl():void {
  projectId=values[0];projectFromUrlRead=true;
 }
 export async function api<T=any>(path:string,method='GET',data?:any,signal?:AbortSignal):Promise<T> {
- const res=await fetch(`/api${path}`,{method,headers:{...sessionHeaders(),...(data===undefined?{}:{'Content-Type':'application/json'})},body:data===undefined?undefined:JSON.stringify(data),signal,credentials:'same-origin'});
+ const res=await fetch(`/api${path}`,{method,headers:{...sessionHeaders(),...(data===undefined?{}:{'Content-Type':'application/json'})},body:data===undefined?undefined:JSON.stringify(data),signal,credentials:'same-origin',redirect:'error'});
  const body=await res.json();if(!res.ok)throw new ApiError(res.status,body);return body;
 }
 export async function session(){
  token='';bindProjectFromUrl();
- const res=await fetch('/health',{cache:'no-store',credentials:'same-origin'});
+ const res=await fetch('/health',{cache:'no-store',credentials:'same-origin',redirect:'error'});
  let health:any;try{health=await res.json();}catch{throw new ApiError(502,{error:{code:'invalid_health',message:'本地服务没有返回有效的编队编辑器身份。'}});}
  if(!res.ok)throw new ApiError(res.status,health);
  if(health?.service!=='maafgo-battle-editor'||health?.protocolVersion!==1||typeof health?.projectId!=='string'||!projectPattern.test(health.projectId))throw new ApiError(409,{error:{code:'invalid_health',message:'当前端口不是兼容的 MaaFGO 编队编辑器，请从启动工具重新打开。'}});

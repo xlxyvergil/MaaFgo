@@ -6,6 +6,7 @@ from uuid import uuid4
 
 SERVICE_NAME = "maafgo-battle-editor"
 PROTOCOL_VERSION = 1
+COMMON_TEAM_EVENTS_VERSION = 1
 DEFAULT_PORT = 18765
 
 

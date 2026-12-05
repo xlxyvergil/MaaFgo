@@ -3,12 +3,18 @@ import {AlertTriangle,ArrowDownWideNarrow,CalendarDays,CloudDownload,ExternalLin
 import {api} from './api';
 import {Modal} from './EditorModal';
 import type {Catalog,Equip,Servant} from './model';
-import {appendCommonTeams,commonTeamDate,commonTeamEquipId,commonTeamQuery,GRAND_CLASS_ICONS,readCommonTeamCatalog,readCommonTeamEvents,readCommonTeamEventQuests,readCommonTeamPage} from './commonTeamsModel';
-import type {CommonTeam,CommonTeamEventQuest,CommonTeamMember,CommonTeamPage,CommonTeamRequest,CommonTeamSort} from './commonTeamsModel';
+import {appendCommonTeams,commonTeamDate,commonTeamEquipId,commonTeamEventEnd,commonTeamQuery,GRAND_CLASS_ICONS,readCommonTeamCatalog,readCommonTeamEvents,readCommonTeamEventQuests,readCommonTeamPage} from './commonTeamsModel';
+import type {CommonTeam,CommonTeamEvent,CommonTeamEventQuest,CommonTeamEventScope,CommonTeamMember,CommonTeamPage,CommonTeamRegion,CommonTeamRequest,CommonTeamSort} from './commonTeamsModel';
 import './commonTeams.css';
 
-type Props={catalog:Catalog;onClose:()=>void;onImport:(teamId:number)=>Promise<boolean>};
+type Props={catalog:Catalog;region:CommonTeamRegion;onRegionChange:(region:CommonTeamRegion)=>void;onClose:()=>void;onImport:(teamId:number)=>Promise<boolean>};
 type TeamCategory='grand'|'event';
+const REGION_LABELS:Record<CommonTeamRegion,string>={CN:'国服',JP:'日服'};
+const SCOPE_LABELS:Record<CommonTeamEventScope,string>={active:'进行中',all:'全部'};
+
+function EventOption({event,showEnd}:{event:CommonTeamEvent;showEnd:boolean}){
+ return <option value={event.id}>{showEnd?`${event.name}（至 ${commonTeamEventEnd(event.endedAt)}）`:event.name}</option>;
+}
 
 function eventQuestLabel(quest:CommonTeamEventQuest):string {
  return quest.level==='—'?quest.name:`${quest.name} · Lv.${quest.level}`;
@@ -71,8 +77,9 @@ function TeamCard({team,servants,equips,bondOwners,importing,blocked,onImport}:{
  </li>;
 }
 
-export function CommonTeamsDialog({catalog,onClose,onImport}:Props){
+export function CommonTeamsDialog({catalog,region,onRegionChange,onClose,onImport}:Props){
  const [category,setCategory]=useState<TeamCategory>('grand');
+ const [scope,setScope]=useState<CommonTeamEventScope>('active');
  const [grandClassId,setGrandClassId]=useState(''),[grandQuestId,setGrandQuestId]=useState('');
  const [eventId,setEventId]=useState(''),[eventQuestId,setEventQuestId]=useState('');
  const [sort,setSort]=useState<CommonTeamSort>('upvotes');
@@ -82,10 +89,12 @@ export function CommonTeamsDialog({catalog,onClose,onImport}:Props){
  const equips=useMemo(()=>new Map(catalog.equips.map(item=>[item.id,item])),[catalog.equips]);
  const bondOwners=useMemo(()=>new Map(catalog.equips.filter(equip=>equip.filters?.bondOwner).map(equip=>[equip.filters!.bondOwner!,equip.id])),[catalog.equips]);
  const grand=useCommonTeamsDirectory(category==='grand'?'/common-teams/catalog':null,readCommonTeamCatalog,'无法读取冠位战副本目录，请点击“重试”。');
- const events=useCommonTeamsDirectory(category==='event'?'/common-teams/events':null,readCommonTeamEvents,'未能连接 Chaldea 获取活动目录，请检查网络后点击“重试”。');
+ const readEvents=useCallback((value:unknown)=>readCommonTeamEvents(value,region,scope),[region,scope]);
+ const events=useCommonTeamsDirectory(category==='event'?`/common-teams/events?${new URLSearchParams({region,scope})}`:null,readEvents,'未能连接 Chaldea 获取活动目录，请检查网络后点击“重试”。');
  const selectedEvent=events.data?.find(item=>item.id===eventId);
- const readFreeQuests=useCallback((value:unknown)=>readCommonTeamEventQuests(value,eventId),[eventId]);
- const free=useCommonTeamsDirectory(selectedEvent?`/common-teams/event-quests?${new URLSearchParams({eventId})}`:null,readFreeQuests,'未能获取所选活动的 Free 本，请检查网络后点击“重试”。');
+ const limitedEvents=events.data?.filter(item=>!item.permanent)??[],permanentEvents=events.data?.filter(item=>item.permanent)??[];
+ const readFreeQuests=useCallback((value:unknown)=>readCommonTeamEventQuests(value,eventId,region),[eventId,region]);
+ const free=useCommonTeamsDirectory(selectedEvent?`/common-teams/event-quests?${new URLSearchParams({eventId,region})}`:null,readFreeQuests,'未能获取所选活动的 Free 本，请检查网络后点击“重试”。');
  const directory=grand.data;
  const classId=grandClassId||directory?.classes.find(item=>directory.quests.some(quest=>quest.classId===item.id))?.id||'';
  const grandQuests=directory?.quests.filter(item=>item.classId===classId)??[];
@@ -93,9 +102,9 @@ export function CommonTeamsDialog({catalog,onClose,onImport}:Props){
  const eventQuest=free.data?.find(item=>item.id===eventQuestId);
  const questId=(category==='grand'?grandQuest?.id:eventQuest?.id)??'';
  const questName=category==='grand'?grandQuest?.label:eventQuest&&eventQuestLabel(eventQuest);
- const queryEventId=selectedEvent?.id;
+ const queryEventId=selectedEvent?.id,queryRegion=queryEventId?region:undefined;
  const source=category==='grand'?grand:selectedEvent?free:events;
- const emptySelection=category==='grand'?'请选择副本':!events.data?.length?'Chaldea 暂无可查询的活动':!selectedEvent?'请选择活动名':!free.data?.length?'这个活动暂时没有 Free 本':'请选择 Free 本';
+ const emptySelection=category==='grand'?'请选择副本':!events.data?.length?(scope==='active'?`${REGION_LABELS[region]}当前没有可查询 Free 本的进行中活动，可切换到“全部”查看`:'Chaldea 暂无可查询的活动'):!selectedEvent?'请选择活动名':!free.data?.length?'这个活动暂时没有 Free 本':'请选择 Free 本';
 
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;generation.current++;request.current?.abort();};},[]);
 
@@ -104,7 +113,7 @@ export function CommonTeamsDialog({catalog,onClose,onImport}:Props){
   setTeams([]);setPage(null);setListError('');setImportError('');
   if(!questId){setLoading(false);return;}
   const controller=new AbortController();request.current=controller;pending.current=true;setLoading(true);
-  const query={questId,eventId:queryEventId,sort,offset:0};
+  const query={questId,eventId:queryEventId,region:queryRegion,sort,offset:0};
   void api(commonTeamQuery(query),'GET',undefined,controller.signal).then(value=>{
    if(!mounted.current||controller.signal.aborted||sequence!==generation.current)return;
    const result=readCommonTeamPage(value,query);setTeams(appendCommonTeams([],result.teams));setPage(result);
@@ -112,11 +121,11 @@ export function CommonTeamsDialog({catalog,onClose,onImport}:Props){
    if(mounted.current&&!controller.signal.aborted&&sequence===generation.current){pending.current=false;setLoading(false);}
   });
   return()=>controller.abort();
- },[questId,queryEventId,sort,attempt]);
+ },[questId,queryEventId,queryRegion,sort,attempt]);
 
  const loadMore=async()=>{
   if(pending.current||importPending.current||!page?.hasMore||page.nextOffset===null)return;
-  const query:CommonTeamRequest={questId,eventId:queryEventId,sort,offset:page.nextOffset},sequence=generation.current,controller=new AbortController();
+  const query:CommonTeamRequest={questId,eventId:queryEventId,region:queryRegion,sort,offset:page.nextOffset},sequence=generation.current,controller=new AbortController();
   request.current=controller;pending.current=true;setLoading(true);setListError('');
   try{
    const value=await api(commonTeamQuery(query),'GET',undefined,controller.signal);
@@ -133,6 +142,15 @@ export function CommonTeamsDialog({catalog,onClose,onImport}:Props){
  const selectClass=(id:string)=>{
   if(importPending.current||id===classId)return;
   changingFilter();setGrandClassId(id);setGrandQuestId('');
+ };
+ // 区服和范围都会换掉活动目录，原来选中的活动与 Free 本不再有效。
+ const selectRegion=(value:CommonTeamRegion)=>{
+  if(importPending.current||value===region)return;
+  changingFilter();setEventId('');setEventQuestId('');onRegionChange(value);
+ };
+ const selectScope=(value:CommonTeamEventScope)=>{
+  if(importPending.current||value===scope)return;
+  changingFilter();setEventId('');setEventQuestId('');setScope(value);
  };
  const selectEvent=(id:string)=>{
   if(importPending.current||id===eventId)return;
@@ -160,12 +178,19 @@ export function CommonTeamsDialog({catalog,onClose,onImport}:Props){
       <div className="common-teams-class-label"><span>冠位职介</span><small>GRAND CLASS</small></div>
       <div className="common-teams-classes" aria-label="冠位职介筛选">{directory.classes.map(item=><button type="button" className={classId===item.id?'selected':''} disabled={locked||!directory.quests.some(quest=>quest.classId===item.id)} key={item.id} aria-pressed={classId===item.id} onClick={()=>selectClass(item.id)}><Portrait kind="class" src={catalog.uiAssets?.classes?.[GRAND_CLASS_ICONS[item.id]??item.id]} label=""/><span>{item.label}</span></button>)}</div>
      </>}
+     {category==='event'&&<div className="common-teams-event-switches">
+      <div className="common-teams-segment" role="group" aria-label="区服">{(['CN','JP'] as const).map(value=><button type="button" key={value} aria-pressed={region===value} disabled={locked} title={value==='CN'?'国服含 B 服与各渠道服':undefined} onClick={()=>selectRegion(value)}>{REGION_LABELS[value]}</button>)}</div>
+      <div className="common-teams-segment" role="group" aria-label="活动范围">{(['active','all'] as const).map(value=><button type="button" key={value} aria-pressed={scope===value} disabled={locked} onClick={()=>selectScope(value)}>{SCOPE_LABELS[value]}</button>)}</div>
+     </div>}
      <div className={`common-teams-query-row ${category==='event'?'event':''}`}>
       {category==='grand'?
        <label className="field common-teams-quest"><span>冠位战副本</span><select value={questId} disabled={locked} onChange={event=>{changingFilter();setGrandQuestId(event.target.value);}}>{grandQuests.map(item=><option key={item.id} value={item.id}>{item.label}{item.difficulty&&!item.label.includes(item.difficulty)?` · ${item.difficulty}`:''}</option>)}</select></label>:<>
        <label className="field common-teams-event"><span>活动名</span><select value={eventId} title={selectedEvent?.name} disabled={locked||!events.data?.length} onChange={event=>selectEvent(event.target.value)}>
         <option value="" disabled>{events.loading?'正在读取活动…':'请选择活动'}</option>
-        {events.data?.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
+        {scope==='active'?<>
+         {limitedEvents.length>0&&<optgroup label="限时活动">{limitedEvents.map(item=><EventOption key={item.id} event={item} showEnd/>)}</optgroup>}
+         {permanentEvents.length>0&&<optgroup label="常驻活动">{permanentEvents.map(item=><EventOption key={item.id} event={item} showEnd={false}/>)}</optgroup>}
+        </>:events.data?.map(item=><EventOption key={item.id} event={item} showEnd={false}/>)}
        </select></label>
        <label className="field common-teams-quest"><span>Free 本</span><select value={eventQuestId} title={questName} disabled={locked||!free.data?.length} onChange={event=>{changingFilter();setEventQuestId(event.target.value);}}>
         <option value="" disabled>{!selectedEvent?'请先选择活动':free.loading?'正在读取 Free 本…':'请选择副本'}</option>

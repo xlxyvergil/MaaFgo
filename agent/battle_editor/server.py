@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import DEFAULT_PORT, PROTOCOL_VERSION, SERVICE_NAME, uncached_python_args
+from . import COMMON_TEAM_EVENTS_VERSION, DEFAULT_PORT, PROTOCOL_VERSION, SERVICE_NAME, uncached_python_args
 from .capture_inventory import MAX_CAPTURE_BYTES, parse_capture_inventory
 from .storage import BattleStorage, EditorError, MAX_JSON_BYTES, battle_name, decode_json, project_identity, utc_now, within
 from .validation import DEFAULTS, validate_battle
@@ -72,7 +72,8 @@ class EditorHTTPServer(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", port), EditorHandler)
 
     def health(self) -> dict:
-        return {"service": SERVICE_NAME, "protocolVersion": PROTOCOL_VERSION, "projectId": project_identity(self.root), "pid": os.getpid(), "projectRoot": str(self.root), "mode": self.mode, "ownerPid": self.owner_pid, "ownerCreated": self.owner_created, "startedAt": self.started_at, "idleTimeout": self.idle_timeout, "requiresProjectBinding": self.require_project_binding}
+        return {"service": SERVICE_NAME, "protocolVersion": PROTOCOL_VERSION,
+                "commonTeamEventsVersion": COMMON_TEAM_EVENTS_VERSION, "projectId": project_identity(self.root), "pid": os.getpid(), "projectRoot": str(self.root), "mode": self.mode, "ownerPid": self.owner_pid, "ownerCreated": self.owner_created, "startedAt": self.started_at, "idleTimeout": self.idle_timeout, "requiresProjectBinding": self.require_project_binding}
 
     def capabilities(self) -> dict:
         return {"projectRoot": str(self.root), "battleDirectory": str(self.storage.battle_dir), "mode": self.mode, "idleTimeout": self.idle_timeout, "features": {"formation": True, "skills": True, "masterSkills": True, "orderChange": True, "retirement": True, "mixedCards": True, "enemyTarget": True, "drafts": True, "hashConflicts": True, "backups": True, "conditionalActions": False, "customSkillSelections": True, "applyToCurrentTask": False}, "supportedSpecialSkillFields": ["tdTypeChanges", "skillActSelectSelections"], "defaults": DEFAULTS, "npCardPreview": {"enabled": True, "regions": ["JP", "CN"], "defaultRegion": "JP", "endpoint": "/api/np-card", "faceEndpoint": "/api/command-card"}}
@@ -166,27 +167,35 @@ class EditorHTTPServer(ThreadingHTTPServer):
         from .common_teams import common_team_catalog
         return common_team_catalog()
 
-    def common_team_event_catalog(self):
+    def common_team_event_catalog(self, query: str = ""):
         from .common_teams import common_team_event_catalog
-        return common_team_event_catalog()
+        try:
+            values = parse_qs(query, keep_blank_values=True, max_num_fields=2)
+        except ValueError:
+            values = None
+        if values is None or set(values) - {"region", "scope"} or any(len(items) != 1 for items in values.values()):
+            raise EditorError("common_teams_event_catalog_query", "活动筛选条件无法读取，未能获取活动列表。请重新打开“常用队伍”后重试。")
+        # 旧页面不带参数，保持原来的日服全部活动。
+        return common_team_event_catalog(values.get("region", ["JP"])[0], values.get("scope", ["all"])[0])
 
     def common_team_event_quests(self, query: str):
         from .common_teams import common_team_event_quests
         try:
-            values = parse_qs(query, keep_blank_values=True, max_num_fields=1)
+            values = parse_qs(query, keep_blank_values=True, max_num_fields=2)
         except ValueError:
             values = {}
-        if set(values) != {"eventId"}:
+        if "eventId" not in values or set(values) - {"eventId", "region"} or any(len(items) != 1 for items in values.values()):
             raise EditorError("common_teams_event_query", "无法读取所选活动，未能查询 Free 本。请在“活动名”中重新选择。")
-        return common_team_event_quests(values["eventId"][0])
+        return common_team_event_quests(values["eventId"][0], values.get("region", ["JP"])[0])
 
     def common_teams(self, query: str):
         from .common_teams import search_common_teams
         try:
-            values = parse_qs(query, keep_blank_values=True, max_num_fields=8)
+            values = parse_qs(query, keep_blank_values=True, max_num_fields=10)
         except ValueError as exc:
             raise EditorError("common_teams_query", "队伍筛选条件过多，无法查询对应副本。请重新选择副本后重试。") from exc
-        if set(values) - {"quest", "eventId", "sort", "offset"} or any(len(items) != 1 for items in values.values()):
+        if (set(values) - {"quest", "eventId", "region", "sort", "offset"} or any(len(items) != 1 for items in values.values())
+                or ("region" in values and "eventId" not in values)):
             raise EditorError("common_teams_query", "队伍筛选条件无法读取，无法查询对应副本。请重新选择副本和排序后重试。")
         quest = values.get("quest", [""])[0]
         sort = values.get("sort", ["upvotes"])[0]
@@ -194,7 +203,8 @@ class EditorHTTPServer(ThreadingHTTPServer):
         if not re.fullmatch(r"[0-9]{1,6}", offset):
             raise EditorError("common_teams_offset", "加载更多的位置无法读取，无法继续查询。请重新选择副本后重试。")
         if "eventId" in values:
-            return search_common_teams(quest, event_id=values["eventId"][0], sort=sort, offset=int(offset))
+            return search_common_teams(quest, event_id=values["eventId"][0], region=values.get("region", ["JP"])[0],
+                                       sort=sort, offset=int(offset))
         return search_common_teams(quest, sort=sort, offset=int(offset))
 
     def optimize_bond(self, data, options):
@@ -371,8 +381,10 @@ class EditorHandler(BaseHTTPRequestHandler):
             raise EditorError("invalid_origin", "拒绝跨站访问本地编辑服务", 403)
         if self.headers.get("Sec-Fetch-Site", "none") not in {"same-origin", "none"}:
             raise EditorError("invalid_origin", "拒绝跨站访问本地编辑服务", 403)
-        if token and not hmac.compare_digest(self.headers.get("X-Editor-Token", ""), self.server.token):
-            raise EditorError("invalid_token", "编辑器会话已失效。请关闭当前弹窗，点击“重新连接”后重试；当前编队和编辑内容会保留。", 403)
+        if token:
+            tokens = self.headers.get_all("X-Editor-Token", [])
+            if len(tokens) != 1 or not tokens[0].isascii() or not hmac.compare_digest(tokens[0], self.server.token):
+                raise EditorError("invalid_token", "编辑器会话已失效。请关闭当前弹窗，点击“重新连接”后重试；当前编队和编辑内容会保留。", 403)
 
     def _headers(self, status, content_type, length, *, cache=False, extra_headers=None):
         self.send_response(status)
@@ -593,7 +605,7 @@ class EditorHandler(BaseHTTPRequestHandler):
             elif method == "GET" and path == "/api/common-teams/catalog":
                 self._json(200, self.server.common_team_catalog())
             elif method == "GET" and path == "/api/common-teams/events":
-                self._json(200, self.server.common_team_event_catalog())
+                self._json(200, self.server.common_team_event_catalog(urlsplit(self.path).query))
             elif method == "GET" and path == "/api/common-teams/event-quests":
                 self._json(200, self.server.common_team_event_quests(urlsplit(self.path).query))
             elif method == "GET" and path == "/api/common-teams":
