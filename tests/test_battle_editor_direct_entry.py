@@ -15,12 +15,13 @@ from battle_editor.launcher import service_status, stop_editor
 
 
 class DirectLauncherEntryTests(unittest.TestCase):
-    def test_isolated_direct_file_launch_reuse_status_and_stop_from_other_cwd(self):
+    def test_isolated_direct_file_launch_reuse_restart_status_and_stop_from_other_cwd(self):
         with tempfile.TemporaryDirectory(prefix='MaaFGO CMD 中文 ') as temporary:
             root = Path(temporary) / '便携安装'
             shutil.copytree(ROOT / 'agent/battle_editor', root / 'agent/battle_editor',
                             ignore=shutil.ignore_patterns('__pycache__', 'data'))
             shutil.copy2(ROOT / 'agent/support_ce.py', root / 'agent/support_ce.py')
+            shutil.copy2(ROOT / 'agent/inventory_lock.py', root / 'agent/inventory_lock.py')
             (root / 'agent/chaldea').mkdir()
             shutil.copy2(ROOT / 'agent/chaldea/servant_aliases.py', root / 'agent/chaldea')
             (root / 'agent/battle/core').mkdir(parents=True)
@@ -51,12 +52,19 @@ class DirectLauncherEntryTests(unittest.TestCase):
                 status = run(command + ['--status'])['health']
                 self.assertEqual(status['pid'], launched['pid'])
                 self.assertTrue(status['requiresProjectBinding'])
-                self.assertEqual(run(command)['pid'], launched['pid'])
-                self.assertTrue(run(command)['reused'])
+                reused = run(command)
+                self.assertEqual(reused['pid'], launched['pid'])
+                self.assertTrue(reused['reused'])
+                restarted = run(command + ['--restart'])
+                self.assertFalse(restarted['reused'])
+                self.assertNotEqual(restarted['pid'], launched['pid'])
+                self.assertEqual(restarted['project_root'], str(root.resolve()))
+                self.assertEqual(restarted['url'], launched['url'])
+                self.assertEqual(run(command + ['--restart', '--status'])['health']['pid'], restarted['pid'])
                 module_status = run([sys.executable, '-X', 'utf8', '-m', 'agent.battle_editor.launcher',
                     '--project-root', str(root), '--port', str(port), '--status'], cwd=ROOT)
-                self.assertEqual(module_status['health']['pid'], launched['pid'])
-                self.assertTrue(run(command + ['--stop'])['stopped'])
+                self.assertEqual(module_status['health']['pid'], restarted['pid'])
+                self.assertTrue(run(command + ['--restart', '--stop'])['stopped'])
                 self.assertIsNone(service_status(root, port))
             finally:
                 if service_status(root, port):
@@ -72,6 +80,7 @@ class DirectLauncherEntryTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertIn('--project-root', result.stdout)
             self.assertIn('--no-takeover', result.stdout)
+            self.assertIn('--restart', result.stdout)
             self.assertNotIn('Traceback', result.stderr)
 
 

@@ -140,6 +140,7 @@ class StubPython {
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         record = next((json.loads(line) for line in completed.stdout.splitlines() if line.startswith("{")), None)
         self.assertIsNotNone(record, completed.stdout + completed.stderr)
+        self.assertEqual(record["args"].count("--restart"), 1)
         return record
 
     def failure(self, completed):
@@ -176,7 +177,7 @@ class StubPython {
         self.virtual_environment(".venv")
         record = self.selected(self.run_cmd("--port", "19499", "--no-browser"))
         self.assertEqual(Path(record["executable"]), interpreter)
-        self.assertEqual(record["args"], ["--port", "19499", "--no-browser"])
+        self.assertEqual(record["args"], ["--restart", "--port", "19499", "--no-browser"])
 
     def test_broken_release_runtime_reports_bundle_error_without_fallback(self):
         self.release_layout()
@@ -194,14 +195,14 @@ class StubPython {
         self.path(Path(sys.executable).parent)
         record = self.selected(self.run_cmd("--help"))
         self.assertEqual(Path(record["executable"]), interpreter)
-        self.assertEqual(record["args"], ["--help"])
+        self.assertEqual(record["args"], ["--restart", "--help"])
 
     def test_source_local_appdata_install_works_without_python_or_py_on_path(self):
         self.source_layout()
         interpreter = self.runtime_at(Path(self.env["LOCALAPPDATA"]) / "Programs/Python/Python312")
         record = self.selected(self.run_cmd("--no-browser"))
         self.assertEqual(Path(record["executable"]), interpreter)
-        self.assertEqual(record["args"], ["--no-browser"])
+        self.assertEqual(record["args"], ["--restart", "--no-browser"])
 
     def test_broken_appdata_install_falls_through_to_program_files(self):
         self.source_layout()
@@ -295,7 +296,7 @@ class StubPython {
         completed = self.run_cmd("--no-browser")
         record = self.selected(completed)
         self.assertEqual(Path(record["executable"]), Path(sys.executable))
-        self.assertEqual(record["args"], ["--no-browser"])
+        self.assertEqual(record["args"], ["--restart", "--no-browser"])
         probes = self.marker.read_text(encoding="utf-8-sig")
         self.assertIn("|-3.12|-c|", probes)
         self.assertIn("|-3|-c|", probes)

@@ -211,6 +211,54 @@ class BondEditorTests(unittest.TestCase):
                 self.assertEqual(result['data']['actions'], before['actions'])
                 self.assertEqual(data, before)
 
+    def test_default_bond_cap_filter_applies_to_both_strategies_and_retains_current_members(self):
+        self.assertEqual(self.planner().settings()['inventory']['servants']['bondKnown'], 0)
+        rows = [
+            {'id':101,'bond_level':15,'bond_limit':15},  # Alias of 100.
+            {'id':200,'bond_level':10,'bond_limit':10},
+            {'id':300,'bond_level':10,'bond_limit':11},
+            {'id':400,'bond_level':0,'bond_limit':None},
+            {'id':500,'bond_level':True,'bond_limit':1},
+        ]
+        self.write('config/Inventory/player_servants.json', {
+            'schema_version':1,'kind':'servants','scan_complete':True,'count':len(rows),
+            'source':'capture','region':'CN','captured_at':'2026-08-07T21:55:50+08:00','servants':rows,
+        })
+        data = self.data()
+        own = data['team']['onFieldSvts'][0]
+        own['svtId'] = 200
+        support = {'svtId':100,'supportType':'friend'}
+        data['team']['onFieldSvts'][1] = support
+        planner = self.planner()
+        settings = planner.settings()
+        self.assertIs(settings['defaults']['excludeMaxBondServants'], True)
+        status = settings['inventory']['servants']
+        self.assertEqual((status['source'], status['region'], status['bondKnown']), ('capture', 'CN', 3))
+        self.assertEqual(status['capturedAt'], '2026-08-07T21:55:50+08:00')
+        for prefer_full in (False, True):
+            for owned_only in (False, True):
+                with self.subTest(prefer_full=prefer_full, owned_only=owned_only):
+                    options = {'ownedServantsOnly':owned_only, 'preferFullEquips':prefer_full}
+                    result = planner.optimize(data, options)
+                    roster = self.members(result['data'])
+                    self.assertEqual(roster[:2], [own, support])
+                    self.assertEqual({row['svtId'] for row in roster[2:] if row}, {300, 400, 500})
+                    self.assertTrue(any('跳过了1名已达羁绊上限的补位候选' in text for text in result['warnings']))
+                    result = planner.optimize(data, {**options, 'excludeMaxBondServants':False})
+                    self.assertEqual({row['svtId'] for row in self.members(result['data'])[2:] if row}, {100, 300, 400, 500})
+
+    def test_bond_cap_filter_keeps_servants_with_conflicting_or_invalid_progress(self):
+        planner = self.planner()
+        planner.owned_servants[100].update(bond_level=10, bond_limit=10)
+        planner.owned_servants[101] = {'id':101,'bond_level':10,'bond_limit':11}
+        planner.owned_servants[200].update(bond_level=0, bond_limit=0)
+        planner.owned_servants[300].update(bond_level=12, bond_limit=10)
+        planner.owned_servants[500].update(bond_level='10', bond_limit=10)
+        data = self.data()
+        data['team']['onFieldSvts'][0] = None
+        result = planner.optimize(data, {})
+        self.assertEqual({row['svtId'] for row in self.members(result['data']) if row}, {100, 200, 300, 400, 500})
+
     def test_class_conflict_reports_existing_member_and_support_without_changing_team(self):
         data = self.data()
         data['team']['onFieldSvts'][0]['svtId'] = 101  # Alias of the Saber member.
@@ -429,9 +477,18 @@ class BondEditorTests(unittest.TestCase):
             result=self.planner().optimize(self.data(),{'ownedServantsOnly':False})
             self.assertTrue(any('全图鉴' in s for s in result['warnings']))
 
+    def test_incomplete_inventory_warnings_distinguish_capture_from_scan(self):
+        planner = self.planner()
+        planner.servant_status.update(source='capture', catalogComplete=False)
+        planner.equip_status.update(source='scan', catalogComplete=False)
+        warnings = planner.optimize(self.data(), {})['warnings']
+        self.assertTrue(any('抓包中的部分卡片未纳入库存' in warning for warning in warnings))
+        self.assertTrue(any('本地礼装库可能遗漏缺模板对象' in warning for warning in warnings))
+        self.assertFalse(any('本地从者库可能遗漏缺模板对象' in warning for warning in warnings))
+
     def test_options_and_team_shape_fail_without_mutating_input(self):
         for patch in ({'costLimit':True},{'costLimit':0},{'preferredRarity':6},{'bondBase':-1},{'ownedEquipsOnly':'true'},
-                      {'preferFullEquips':'true'},
+                      {'preferFullEquips':'true'},{'excludeMaxBondServants':'true'},
                       {'reservedSupportSlot':6},{'excludeServantIds':[True]},{'unknown':1},{'currentCost':0}):
             data=self.data();before=copy.deepcopy(data)
             with self.subTest(patch=patch), self.assertRaises(EditorError): self.planner().optimize(data,patch)

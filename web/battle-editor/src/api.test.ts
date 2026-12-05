@@ -150,6 +150,51 @@ test('support extension upload sends ZIP bytes to the bound authenticated instal
  });
 });
 
+test('capture import sends the raw file to the bound session and rejects redirects',async()=>{
+ await withAPI(`?project=${firstProject}`,async api=>{
+  const capture=new Blob(['{"test":true}']),controller=new AbortController(),paths:string[]=[];
+  const response={inventory:{servants:{available:true,count:2},equips:{available:true,count:3}},imported:{region:'JP',servants:2,equips:3,bondKnown:2}};
+  globalThis.fetch=async(path,options)=>{
+   paths.push(String(path));
+   if(path==='/health')return json(health());
+   if(path==='/api/session')return json({token:'inventory-token',projectId:firstProject});
+   assert.deepEqual(options?.headers,{'Content-Type':'application/json','X-Editor-Project':firstProject,'X-Editor-Token':'inventory-token'});
+   assert.equal(options?.method,'POST');assert.equal(options?.credentials,'same-origin');assert.equal(options?.signal,controller.signal);
+   if(path==='/api/heartbeat'){assert.equal(options?.body,'{}');return json({ok:true,bondInventoryImport:true});}
+   assert.equal(path,'/api/bond/import-inventory');assert.equal(options?.body,capture);assert.equal(options?.redirect,'error');
+   return json(response);
+  };
+  await api.session();
+  assert.deepEqual(await api.apiBondInventory(capture,controller.signal),response);
+  assert.deepEqual(paths,['/health','/api/session','/api/heartbeat','/api/bond/import-inventory']);
+ });
+});
+
+test('failed capture preflight never transfers the file, and invalid responses cannot claim success',async()=>{
+ await withAPI('',async api=>{
+  const capture=new Blob(['{}']);
+  const paths:string[]=[];
+  globalThis.fetch=async path=>{paths.push(String(path));return json({error:{code:'invalid_token',message:'old session'}},403);};
+  await assert.rejects(api.apiBondInventory(capture),/抓包尚未导入/);
+  assert.deepEqual(paths,['/api/heartbeat']);
+  const message='请选择完整的登录抓包 JSON 后重试。';
+  globalThis.fetch=async path=>path==='/api/heartbeat'?json({ok:true,bondInventoryImport:true}):json({error:{code:'invalid_capture',message}},422);
+  await assert.rejects(api.apiBondInventory(capture),error=>error instanceof api.ApiError&&error.message===message);
+  globalThis.fetch=async path=>path==='/api/heartbeat'?json({ok:true,bondInventoryImport:true}):json({ok:true});
+  await assert.rejects(api.apiBondInventory(capture),/无法确认抓包导入结果/);
+ });
+});
+
+test('capture import detects a still-running old service before uploading a large file',async()=>{
+ await withAPI('',async api=>{
+  const capture=new Blob([new Uint8Array(5*1024*1024)]);
+  const paths:string[]=[];
+  globalThis.fetch=async path=>{paths.push(String(path));return json({ok:true,mode:'standalone'});};
+  await assert.rejects(api.apiBondInventory(capture),/文件尚未上传.*打开编队编辑器\.cmd/);
+  assert.deepEqual(paths,['/api/heartbeat']);
+ });
+});
+
 test('support extension errors preserve the actionable backend message',async()=>{
  await withAPI('',async api=>{
   const message='压缩包中没有礼装清单，无法安装。请选择从 MaaFGO 下载的礼装扩展 ZIP 文件重试。';

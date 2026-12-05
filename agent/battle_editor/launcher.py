@@ -28,6 +28,8 @@ else:
 
 
 DEFAULT_PORT = 18765
+DEFAULT_LAUNCH_TIMEOUT = 20.0
+RESTART_TIMEOUT = 60.0
 PROTOCOL_VERSION = 1
 SERVICE_NAME = "maafgo-battle-editor"
 
@@ -266,8 +268,9 @@ def _open_editor_locked(
     owner_pid: int | None = None,
     owner_created: float | None = None,
     idle_timeout: int = 3600,
-    timeout: float = 20.0,
+    timeout: float = DEFAULT_LAUNCH_TIMEOUT,
     replace_existing: bool = True,
+    restart_existing: bool = False,
 ) -> LaunchResult:
     """Start or reuse the detached server, confirm readiness, then open its UI."""
     root = _root(project_root)
@@ -275,12 +278,14 @@ def _open_editor_locked(
     log_path = root / "config" / "BattleEditor" / "service.log"
     health = _service_health(port)
     replaced = None
-    if health is not None and not _same_root(health["projectRoot"], root):
-        if not replace_existing:
+    if health is not None:
+        same_installation = _same_root(health["projectRoot"], root)
+        if not same_installation and not replace_existing:
             raise EditorLaunchError(f"端口 {port} 正在服务另一份 MaaFGO：{health['projectRoot']}；自动接管已禁用。")
-        _check_install(root)
-        _retire_service(health, port, min(timeout, 10.0))
-        replaced, health = health, None
+        if restart_existing or not same_installation:
+            _check_install(root)
+            _retire_service(health, port, timeout if same_installation else min(timeout, 10.0))
+            replaced, health = health, None
     reused = health is not None
     if health is None:
         entry = _check_install(root)
@@ -356,12 +361,13 @@ def _open_editor_locked(
 def open_editor(project_root: str | Path | None = None, *, port: int = DEFAULT_PORT,
                 open_browser: bool = True, owner_pid: int | None = None,
                 owner_created: float | None = None, idle_timeout: int = 3600,
-                timeout: float = 20.0, replace_existing: bool = True) -> LaunchResult:
+                timeout: float = DEFAULT_LAUNCH_TIMEOUT, replace_existing: bool = True,
+                restart_existing: bool = False) -> LaunchResult:
     _url(port)
     with _launch_lock(port, timeout):
         return _open_editor_locked(project_root, port=port, open_browser=open_browser,
             owner_pid=owner_pid, owner_created=owner_created, idle_timeout=idle_timeout,
-            timeout=timeout, replace_existing=replace_existing)
+            timeout=timeout, replace_existing=replace_existing, restart_existing=restart_existing)
 
 
 def stop_editor(project_root: str | Path | None = None, *, port: int = DEFAULT_PORT) -> bool:
@@ -390,6 +396,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--stop", action="store_true")
     parser.add_argument("--status", action="store_true")
+    parser.add_argument("--restart", action="store_true", help="启动时等待同一安装目录的旧编辑服务退出，再启动新进程")
     parser.add_argument("--owner-pid", type=int)
     parser.add_argument("--owner-created", type=float)
     parser.add_argument("--idle-timeout", type=int, default=3600)
@@ -404,7 +411,8 @@ def main(argv: list[str] | None = None) -> int:
             value = asdict(open_editor(
                 args.project_root, port=args.port, open_browser=not args.no_browser,
                 owner_pid=args.owner_pid, owner_created=args.owner_created, idle_timeout=args.idle_timeout,
-                replace_existing=not args.no_takeover,
+                timeout=RESTART_TIMEOUT if args.restart else DEFAULT_LAUNCH_TIMEOUT,
+                replace_existing=not args.no_takeover, restart_existing=args.restart,
             ))
         if sys.stdout is not None:
             print(json.dumps(value, ensure_ascii=False))

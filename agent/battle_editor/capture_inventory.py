@@ -1,0 +1,155 @@
+"""Project an FGO login response onto the editor's local inventory format."""
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import datetime, timezone
+import json
+
+from .storage import EditorError
+
+MAX_CAPTURE_BYTES = 64 * 1024 * 1024
+MASH_ID = 800100
+_WITHDRAWN_FROM_EVENT = 4
+
+
+def _integer(value):
+    if type(value) is int:
+        return value
+    if isinstance(value, str) and 0 < len(value) <= 19 and value.isascii():
+        if value.removeprefix('-').isdecimal():
+            return int(value)
+    return None
+
+
+def _snapshot_table(replaced, name, key):
+    rows = replaced.get(name)
+    if not isinstance(rows, list):
+        raise EditorError(
+            'capture_inventory_incomplete',
+            '抓包缺少完整的手持卡片或羁绊资料，无法更新个人库存。请重新抓取登录成功后的 toplogin JSON，再导入。',
+        )
+    result = {}
+    for row in rows:
+        identity = _integer(row.get(key)) if isinstance(row, dict) else None
+        if identity is None or identity <= 0 or identity in result:
+            raise EditorError(
+                'capture_inventory_invalid',
+                '抓包中的卡片或羁绊记录不完整或重复，无法建立可靠的个人库存。请重新抓取并导入 toplogin JSON。',
+            )
+        result[identity] = row
+    return result
+
+
+def _region(replaced):
+    # Only project the region. The friend code and account metadata are not retained.
+    if 'globalUser' in replaced:
+        return None
+    player = replaced.get('userGame')
+    if not isinstance(player, list) or not player or not isinstance(player[0], dict):
+        return None
+    if _integer(player[0].get('rkchannel')) == 1000:
+        return None
+    code = player[0].get('friendCode')
+    if _integer(code) is None:
+        return None
+    return 'CN' if len(str(code)) >= 12 else 'JP'
+
+
+def _capture_time(cache):
+    seconds = _integer(cache.get('serverTime'))
+    if seconds is None or seconds <= 0:
+        return None
+    try:
+        return datetime.fromtimestamp(seconds, timezone.utc).isoformat(timespec='seconds')
+    except (OSError, OverflowError, ValueError):
+        return None
+
+
+def _item_fields(identity, record):
+    return {'id': identity, 'name': record.get('name', ''), 'collection_no': record.get('collectionNo'),
+            'rarity': record.get('rarity')}
+
+
+def _bond(identity, held_ids, collection):
+    level = None
+    # The album keys bond by servant identity, not by the instance ID of a held card.
+    # Some forms share a canonical catalog entry. Prefer that entry, then held aliases.
+    for source_id in (identity, *sorted(held_ids - {identity})):
+        entry = collection.get(source_id, {})
+        rank = _integer(entry.get('friendshipRank'))
+        if rank is None or rank < 0:
+            continue
+        if level is None:
+            level = rank
+        unlocks = _integer(entry.get('friendshipExceedCount'))
+        if unlocks is not None and unlocks >= 0:
+            # Chaldea's UserServantCollectionEntity.maxFriendshipRank starts Mash at 5.
+            limit = (5 if identity == MASH_ID else 10) + unlocks
+            if rank <= limit:
+                return rank, limit
+    return (0 if level is None else level), None
+
+
+def parse_capture_inventory(raw: bytes, catalog: dict) -> dict:
+    """Read full login JSON without persisting or returning account/session data."""
+    if len(raw) > MAX_CAPTURE_BYTES:
+        raise EditorError('capture_inventory_too_large', '抓包文件超过 64 MiB。请选择 FGOcap 单次登录生成的 toplogin JSON。', 413)
+    try:
+        document = json.loads(raw.decode('utf-8-sig'))
+    except (ValueError, RecursionError):
+        raise EditorError('capture_inventory_not_json', '无法读取抓包 JSON。请选择 FGOcap 生成的 toplogin JSON 文件后重试。') from None
+    responses = document.get('response') if isinstance(document, dict) else None
+    if not isinstance(responses, list) or not any(
+        isinstance(row, dict) and row.get('nid') == 'login' and _integer(row.get('resCode')) == 0
+        for row in responses
+    ):
+        raise EditorError('capture_inventory_not_login', '抓包没有成功登录的响应。请在游戏登录成功后重新抓取 toplogin JSON，再导入。')
+    cache = document.get('cache')
+    replaced = cache.get('replaced') if isinstance(cache, dict) else None
+    if not isinstance(replaced, dict):
+        replaced = {}
+    # The login response applies replacements after deletions and updates.
+    # A fully replaced table is authoritative, and deltas alone cannot build a library.
+    held = _snapshot_table(replaced, 'userSvt', 'id')
+    collection = _snapshot_table(replaced, 'userSvtCollection', 'svtId')
+
+    servants_by_id = {row['id']: row for row in catalog['servants']}
+    aliases = {alias: row['id'] for row in catalog['servants'] for alias in row.get('aliases', [])}
+    equips_by_id = {row['id']: row for row in catalog['equips']}
+    servants = defaultdict(list)
+    equips = defaultdict(list)
+    unmatched_count = 0
+    for card in held.values():
+        raw_id = _integer(card.get('svtId'))
+        if raw_id is None or raw_id <= 0:
+            raise EditorError('capture_inventory_invalid', '抓包中有手持卡片缺少编号，无法建立可靠的个人库存。请重新抓取并导入 toplogin JSON。')
+        servant_id = aliases.get(raw_id, raw_id)
+        if servant_id in servants_by_id:
+            if not ((_integer(card.get('status')) or 0) & _WITHDRAWN_FROM_EVENT):
+                servants[servant_id].append(raw_id)
+        elif raw_id in equips_by_id:
+            upgrades = _integer(card.get('limitCount'))
+            equips[raw_id].append(upgrades == 4 if upgrades in range(5) else None)
+        else:
+            # The mixed table also includes EXP cards, Fous and other materials.
+            unmatched_count += 1
+    if held and unmatched_count == len(held):
+        raise EditorError(
+            'capture_inventory_no_matches',
+            '抓包中的卡片均无法与当前图鉴匹配，未能建立个人库存。请确认文件来自当前国服或日服账号的完整登录抓包，更新 MaaFGO 后再试。',
+        )
+
+    servant_inventory = []
+    for identity, cards in sorted(servants.items()):
+        record = servants_by_id[identity]
+        level, limit = _bond(identity, set(cards), collection)
+        servant_inventory.append({**_item_fields(identity, record), 'class': record.get('classKey', ''),
+                                  'bond_level': level, 'bond_limit': limit, 'copies': len(cards)})
+
+    equip_inventory = []
+    for identity, cards in sorted(equips.items()):
+        mlb = True if True in cards else (None if None in cards else False)
+        equip_inventory.append({**_item_fields(identity, equips_by_id[identity]),
+                                 'copies': len(cards), 'limit_break': mlb, 'limit_break_known': mlb is not None})
+    return {'region': _region(replaced), 'captured_at': _capture_time(cache), 'servants': servant_inventory,
+            'equips': equip_inventory, 'unmatched_card_count': unmatched_count, 'catalog_complete': unmatched_count == 0}
