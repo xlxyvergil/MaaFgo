@@ -30,7 +30,7 @@ if _name not in sys.modules:
 matcher = sys.modules[_name]
 
 DEFAULT_OPTIONS = {'costLimit':117, 'bondBase':1200, 'preferredRarity':5,
-                   'preferFullEquips':False,
+                   'preferFullEquips':False, 'allowedClassKeys':[],
                    'ownedServantsOnly':True, 'ownedEquipsOnly':True,
                    'modifyEquips':False, 'confirmedMlbOnly':False,
                    'reservedSupportSlot':None, 'excludeServantIds':[], 'currentCost':None}
@@ -210,6 +210,13 @@ class BondPlanner:
         excluded = options['excludeServantIds']
         if not isinstance(excluded, list) or len(excluded) > 1000 or any(type(i) is not int or i <= 0 for i in excluded):
             raise EditorError('bond_option_invalid', '排除从者需要有效的ID列表')
+        allowed_classes = options['allowedClassKeys']
+        known_classes = {s.get('classKey') for s in self.public.values()} - {None, '', 'unknown'}
+        if not isinstance(allowed_classes, list) or any(
+            not isinstance(key, str) or key not in known_classes for key in allowed_classes
+        ):
+            raise EditorError('bond_option_invalid', '“允许出战的职阶”含有无法使用的选项，无法按职阶补齐队伍。请重新打开“自动羁绊最大化”并选择职阶后重试。')
+        allowed_classes = set(allowed_classes)
         if options['ownedServantsOnly'] and not self.servant_status['available']:
             raise EditorError('bond_inventory_unavailable', '本地从者库不可用，请先构建库存或明确选择全部图鉴')
         if options['ownedEquipsOnly'] and not self.equip_status['available']:
@@ -244,7 +251,26 @@ class BondPlanner:
         front_supports = int(bool(supports) and supports[0] < 3)
         warnings = ['按工程当前算法进行有界优化，羁绊结果为估算。活动加成和实时满羁绊状态未计入。']
         if not supports:
-            warnings.append(f'第{reserved+1}槽保持空位，供后续手动选择助战。')
+            support_hint = '请选择符合“允许出战的职阶”的助战。' if allowed_classes else ''
+            warnings.append(f'第{reserved+1}槽保持空位，供后续手动选择助战。{support_hint}')
+        if allowed_classes:
+            conflicts = []
+            for slot, member in enumerate(roster):
+                if member is None:
+                    continue
+                sid = _id(member.get('svtId'))
+                if sid is None:
+                    warnings.append(f'第{slot+1}槽的助战尚未指定从者，借用时请选择符合“允许出战的职阶”的助战。')
+                    continue
+                servant = self.public.get(self.canonical.get(sid, sid), {})
+                class_key = servant.get('classKey')
+                name = servant.get('name') or f'从者#{sid}'
+                if class_key not in known_classes:
+                    raise EditorError('bond_class_unknown', f'无法确认第{slot+1}槽{name}的职阶。请先在编队中重新选择该槽的从者或助战，再执行“自动羁绊最大化”。')
+                if class_key not in allowed_classes:
+                    conflicts.append(f'第{slot+1}槽{name}（{servant.get("className") or class_key}）')
+            if conflicts:
+                raise EditorError('bond_class_conflict', f'{"、".join(conflicts)}超出允许出战的职阶。请先在编队中调整对应槽位，或在“允许出战的职阶”中补选该职阶后重试。')
         if not options['ownedServantsOnly'] or not options['ownedEquipsOnly']:
             warnings.append('本次包含全图鉴候选，请核对实际持有。')
         for name,status in (('从者',self.servant_status), ('礼装',self.equip_status)):
@@ -368,6 +394,7 @@ class BondPlanner:
         if any(_requires_mlb(e) for e in equip_candidates):
             warnings.append('新增羁绊礼装按满破效果规划，并写入满破要求；库存未知满破状态时需在游戏中确认。')
         candidates = [s for sid,s in self.servants.items() if sid in self.public and s.get('bond')
+                      and (not allowed_classes or self.public[sid].get('classKey') in allowed_classes)
                       and self._templates(s,'servant')
                       and (not options['ownedServantsOnly'] or any(self.canonical.get(i,i) == sid for i in self.owned_servants))
                       and sid not in {identity(i) for i in excluded}]
@@ -452,7 +479,11 @@ class BondPlanner:
         final_roster = [*((result['team'].get('onFieldSvts') or [])+[None]*3)[:3],
                         *((result['team'].get('backupSvts') or [])+[None]*3)[:3]]
         remaining_slots = sum(not m or not m.get('svtId') for i,m in enumerate(final_roster) if i != reserved)
-        if remaining_slots: warnings.append(f'仍有{remaining_slots}个可补槽位，当前COST或候选范围内未找到合适从者。')
+        if remaining_slots:
+            if allowed_classes:
+                warnings.append(f'仍有{remaining_slots}个可补槽位。可检查“允许出战的职阶”、持有范围、排除设置和“队伍COST上限”后重试。')
+            else:
+                warnings.append(f'仍有{remaining_slots}个可补槽位，当前COST或候选范围内未找到合适从者。')
         if not changes: warnings.append('当前条件下没有需要应用的编队变更。')
         return {'data':result,'summary':{'beforeCost':baseline_cost,'afterCost':current_cost,'costLimit':options['costLimit'],
                 'beforeBond':baseline_score,'afterBond':score,'gain':score-baseline_score,'addedServants':added,

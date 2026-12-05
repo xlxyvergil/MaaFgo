@@ -8,8 +8,15 @@ const preferences=(extra:Partial<BondOptimizerPreferences>={}):BondOptimizerPref
 function storage(raw?:string){const entries=new Map<string,string>();if(raw!==undefined)entries.set(BOND_OPTIMIZER_STORAGE_KEY,raw);return {entries,getItem:(key:string)=>entries.get(key)??null,setItem:(key:string,value:string)=>{entries.set(key,value);}};}
 
 test('fresh optimizer preferences use explicit defaults and independent exclusion lists',()=>{
- assert.deepEqual(defaultBondOptimizerPreferences(),{version:1,bondBase:1200,preferredRarity:5,preferFullEquips:false,ownedServantsOnly:true,ownedEquipsOnly:true,modifyEquips:false,confirmedMlbOnly:false,reservedSupportSlot:null,excludeServantIds:[]});
+ assert.deepEqual(defaultBondOptimizerPreferences(),{version:1,bondBase:1200,preferredRarity:5,allowedClassKeys:[],preferFullEquips:false,ownedServantsOnly:true,ownedEquipsOnly:true,modifyEquips:false,confirmedMlbOnly:false,reservedSupportSlot:null,excludeServantIds:[]});
  const first=defaultBondOptimizerPreferences(),second=defaultBondOptimizerPreferences();first.excludeServantIds.push(100100);assert.deepEqual(second.excludeServantIds,[]);assert.deepEqual(loadBondOptimizerPreferences(storage()),second);
+});
+test('older preferences default to unrestricted classes and saved class keys stay unique',()=>{
+ const saved=loadBondOptimizerPreferences(storage('{"version":1,"bondBase":1600}'));
+ assert.equal(saved.bondBase,1600);
+ assert.deepEqual(saved.allowedClassKeys,[]);
+ const normalized=normalizeBondOptimizerPreferences({...saved,allowedClassKeys:['archer','moonCancer','archer',null,'',' saber',true,5]});
+ assert.deepEqual(normalized.allowedClassKeys,['archer','moonCancer']);
 });
 test('bond base accepts integer endpoints but rejects coercion fractions and out-of-range numbers',()=>{
  for(const bondBase of [1,1200,999999,1000000])assert.equal(normalizeBondOptimizerPreferences(preferences({bondBase})).bondBase,bondBase);
@@ -46,7 +53,7 @@ test('unsupported schemas shapes and broken JSON fall back without attempting co
 });
 test('all reusable options round-trip through a fresh load while other storage keys remain intact',()=>{
  const store=storage(),sharedCost=JSON.stringify({version:1,limit:117});store.entries.set(PARTY_COST_STORAGE_KEY,sharedCost);
- const selected=preferences({bondBase:1,preferredRarity:0,preferFullEquips:true,ownedServantsOnly:false,ownedEquipsOnly:false,modifyEquips:true,confirmedMlbOnly:true,reservedSupportSlot:0,excludeServantIds:[100100,200100]});
+ const selected=preferences({bondBase:1,preferredRarity:0,allowedClassKeys:['saber','archer'],preferFullEquips:true,ownedServantsOnly:false,ownedEquipsOnly:false,modifyEquips:true,confirmedMlbOnly:true,reservedSupportSlot:0,excludeServantIds:[100100,200100]});
  assert.equal(saveBondOptimizerPreferences(selected,store),true);assert.deepEqual(loadBondOptimizerPreferences(store),selected);assert.deepEqual(loadBondOptimizerPreferences(storage(store.entries.get(BOND_OPTIMIZER_STORAGE_KEY)!)),selected);assert.equal(store.entries.get(PARTY_COST_STORAGE_KEY),sharedCost);assert.equal(store.entries.size,2);
 });
 test('only known reusable fields are written and loading or changing an unsaved draft never writes',()=>{

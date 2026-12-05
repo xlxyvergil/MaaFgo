@@ -2,6 +2,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import {AlertTriangle,CheckCircle2,Heart,LoaderCircle,Play,Search,Shield,X} from 'lucide-react';
 import {api} from './api';
 import {Modal} from './EditorModal';
+import {ServantClassButtons} from './ServantClassButtons';
 import {filterCatalog,members,isSupportMember} from './model';
 import type {Catalog,Json,Servant} from './model';
 import {reservedBondSupport} from './bondOptimizerModel';
@@ -33,30 +34,34 @@ export function BondOptimizer({data,catalog,onApply,onClose,initialCostLimit,onC
  const [preferences]=useState(loadBondOptimizerPreferences);
  const [settings,setSettings]=useState<Json|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[result,setResult]=useState<Json|null>(null);
  const [costLimit,setCostLimit]=useState(String(initialCostLimit)),[bondBase,setBondBase]=useState(String(preferences.bondBase)),[rarity,setRarity]=useState(preferences.preferredRarity);
+ const [allowedClassKeys,setAllowedClassKeys]=useState(preferences.allowedClassKeys);
  const [preferFullEquips,setPreferFullEquips]=useState(preferences.preferFullEquips);
  const [ownedServants,setOwnedServants]=useState(preferences.ownedServantsOnly),[ownedEquips,setOwnedEquips]=useState(preferences.ownedEquipsOnly),[modifyEquips,setModifyEquips]=useState(preferences.modifyEquips),[confirmedMlb,setConfirmedMlb]=useState(preferences.confirmedMlbOnly);
  const [reserved,setReserved]=useState<number|null>(()=>reservedBondSupport(data,preferences.reservedSupportSlot??preferredSupportSlot));
  const [excluded,setExcluded]=useState<number[]>(preferences.excludeServantIds),[query,setQuery]=useState(''),[rememberFailed,setRememberFailed]=useState(false);
- const resultRef=useRef<HTMLDivElement>(null);
+ const resultRef=useRef<HTMLDivElement>(null),errorRef=useRef<HTMLDivElement>(null);
  useEffect(()=>{if(result)resultRef.current?.scrollIntoView({block:'nearest'});},[result]);
+ useEffect(()=>{if(error)errorRef.current?.scrollIntoView({block:'nearest'});},[error]);
  const roster=members(data),support=roster.findIndex(isSupportMember);
  const effectiveReserved=reservedBondSupport(data,reserved);
  const grand=roster.some((m,i)=>i!==support&&m?.grandSvt);
  const costSummary=useMemo(()=>partyCost(data,catalog),[data,catalog]);
  useEffect(()=>{let active=true;api('/bond/settings').then(value=>{if(active)setSettings(value);}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[]);
  const excludedChoices=useMemo(()=>filterCatalog('servant',catalog,{query}) as Servant[],[catalog,query]);
+ const activeFilters=[allowedClassKeys.length?`已选 ${allowedClassKeys.length} 个职阶`:'',excluded.length?`已排除 ${excluded.length} 名从者`:''].filter(Boolean).join(' · ');
  const inventory=settings?.inventory??{};
  const blocked=!!settings&&((ownedServants&&!inventory.servants?.available)||(ownedEquips&&!inventory.equips?.available));
  const validInteger=(value:string,min:number,max:number)=>/^\d+$/.test(value)&&Number(value)>=min&&Number(value)<=max;
  const invalidReason=!validInteger(costLimit,1,300)?'“队伍COST上限”需要填写1～300的整数。'
   :!validInteger(bondBase,1,1000000)?'“关卡基础羁绊”需要填写1～1000000的整数。'
+  :allowedClassKeys.some(key=>!catalog.servants.some(servant=>servant.classKey===key))?'上次选择的职阶在当前图鉴中不可用。请展开“从者筛选与满破设置”，点击“不限职阶”后重新选择。'
   :effectiveReserved===null?'没有可用的助战槽位，无法补齐队伍。请先在编队中清出一个空位或将一位成员设为助战。':'';
  const invalid=!!invalidReason;
  const disabledReason=!settings?(error?'羁绊资料读取失败，请关闭弹窗后重新打开。':'正在读取本地羁绊资料和库存…')
   :blocked?'勾选的本地库存不可用。请先在Maa构建个人从者礼装库，或取消对应的“仅使用本地已持有”选项。':invalidReason;
  const execute=async()=>{
   if(!settings||busy||blocked||invalid)return;
-  const options={bondBase:Number(bondBase),preferredRarity:rarity,preferFullEquips,
+  const options={bondBase:Number(bondBase),preferredRarity:rarity,allowedClassKeys,preferFullEquips,
    ownedServantsOnly:ownedServants,ownedEquipsOnly:ownedEquips,modifyEquips,confirmedMlbOnly:confirmedMlb,
    reservedSupportSlot:effectiveReserved,excludeServantIds:excluded};
   const remembered=saveBondOptimizerPreferences({version:1,...options});
@@ -71,7 +76,7 @@ export function BondOptimizer({data,catalog,onApply,onClose,initialCostLimit,onC
  return <Modal title="自动羁绊最大化" onClose={onClose} wide closeDisabled={busy}>
   <div className="bond-modal-body">
    <div className="bond-intro"><Heart size={21}/><div><strong>补齐空位，让剩余COST发挥作用</strong><p>保留已有从者及助战，使用工程现有羁绊算法搭配从者与常驻羁绊礼装。结果应用到当前草稿，可撤销。</p><p>点击执行后记住本次设置，下次打开编辑器时自动恢复；取消不覆盖已记住的设置。</p></div></div>
-   {error&&<div className="bond-message error" role="alert"><AlertTriangle size={17}/><span>{error}</span></div>}
+   {error&&<div ref={errorRef} className="bond-message error" role="alert"><AlertTriangle size={17}/><span>{error}</span></div>}
    {rememberFailed&&<div className="bond-message" role="status"><AlertTriangle size={17}/><span>当前浏览器无法保存全部设置，本次规划仍可执行；下次打开时可能无法恢复。</span></div>}
    {!settings&&!error&&<p className="muted" role="status">正在读取本地羁绊资料和库存…</p>}
    <fieldset disabled={busy} className="bond-options">
@@ -91,15 +96,27 @@ export function BondOptimizer({data,catalog,onApply,onClose,initialCostLimit,onC
     </div>
     <label className="check-field"><input type="checkbox" checked={modifyEquips} onChange={e=>setModifyEquips(e.target.checked)}/>允许更换已有普通礼装</label>
     <p className="bond-option-help">默认保留已选礼装，只填未要求礼装的位置。开启后会重新搭配普通礼装，请核对战斗所需礼装；冠位三礼装和助战始终保留。</p>
-    <details className="bond-advanced"><summary>排除从者与满破设置</summary>
+    <details className="bond-advanced">
+     <summary>从者筛选与满破设置{activeFilters&&<span className="bond-filter-count">{activeFilters}</span>}</summary>
+     <div className="bond-servant-filters">
+      <div className="bond-class-filter">
+       <h3>允许出战的职阶</h3>
+       <ServantClassButtons catalog={catalog} selectedKeys={allowedClassKeys} label="允许出战的职阶" descriptionId="bond-class-help" allLabel="不限职阶"
+        onToggle={key=>setAllowedClassKeys(keys=>keys.includes(key)?keys.filter(item=>item!==key):[...keys,key])} onClear={()=>setAllowedClassKeys([])}/>
+       <small id="bond-class-help">可多选。选定后只从这些职阶中补人，已有成员也须符合限制。</small>
+      </div>
+      <div className="bond-servant-exclusion">
+       <h3>排除补入从者</h3>
+       <label className="search-field"><Search size={16} aria-hidden="true"/><input aria-label="搜索排除从者" value={query} onChange={e=>setQuery(e.target.value)} placeholder="搜索名称、别名、ID或图鉴编号"/></label>
+       {excluded.length>0&&<div className="bond-excluded-chips">{excluded.map(id=>{const servant=catalog.servants.find(s=>s.id===id),label=servant?`${servant.name}${servant.className?` · ${servant.className}`:''}`:`#${id}`;return <button type="button" className="chip" key={id} title={`${label} · ID ${id}`} aria-label={`取消排除${label}，ID ${id}`} onClick={()=>setExcluded(ids=>ids.filter(i=>i!==id))}><span>{label}</span><X size={12}/></button>;})}</div>}
+       <div className="bond-exclusion-list" role="group" aria-label="排除补入从者">{excludedChoices.length?excludedChoices.map(s=><ExcludedServantChoice key={s.id} servant={s} catalog={catalog} checked={excluded.includes(s.id)} onChange={checked=>setExcluded(ids=>checked?[...ids,s.id]:ids.filter(id=>id!==s.id))}/>):<p className="bond-exclusion-empty" role="status">没有找到匹配的从者</p>}</div>
+      </div>
+     </div>
      <label className="check-field"><input type="checkbox" checked={confirmedMlb} onChange={e=>setConfirmedMlb(e.target.checked)}/>需满破的礼装只选库存已确认满破者</label>
      <p className="bond-option-help">新增礼装采用工程满破效果并写入满破要求。库存未记录满破时，勾选会排除这些候选；未勾选需自行确认实际满破情况。</p>
-     <label className="field"><span>排除补入从者（如羁绊已满）</span><div className="search-field"><Search size={16}/><input aria-label="搜索排除从者" value={query} onChange={e=>setQuery(e.target.value)} placeholder="搜索名称、别名、ID或图鉴编号"/></div></label>
-     {excluded.length>0&&<div className="bond-excluded-chips">{excluded.map(id=>{const servant=catalog.servants.find(s=>s.id===id),label=servant?`${servant.name}${servant.className?` · ${servant.className}`:''}`:`#${id}`;return <button type="button" className="chip" key={id} title={`${label} · ID ${id}`} aria-label={`取消排除${label}，ID ${id}`} onClick={()=>setExcluded(ids=>ids.filter(i=>i!==id))}><span>{label}</span><X size={12}/></button>;})}</div>}
-     <div className="bond-exclusion-list" role="group" aria-label="排除补入从者">{excludedChoices.length?excludedChoices.map(s=><ExcludedServantChoice key={s.id} servant={s} catalog={catalog} checked={excluded.includes(s.id)} onChange={checked=>setExcluded(ids=>checked?[...ids,s.id]:ids.filter(id=>id!==s.id))}/>):<p className="bond-exclusion-empty" role="status">没有找到匹配的从者</p>}</div>
     </details>
    </fieldset>
-   <p className="bond-footnote">预估总羁绊统计自有从者。助战礼装各槽按首选的已知羁绊效果估算，冠位助战的追加礼装也计入。库存不包含实时羁绊等级，满羁绊从者可在高级设置中排除。</p>
+   <p className="bond-footnote">预估总羁绊统计自有从者。助战礼装各槽按首选的已知羁绊效果估算，冠位助战的追加礼装也计入。库存不包含实时羁绊等级，可在“排除补入从者”中勾选满羁绊从者。</p>
    {busy&&<div className="bond-running" role="status"><LoaderCircle size={18}/>正在规划从者与礼装组合，请稍候…</div>}
    {result&&<div ref={resultRef} className="bond-result" role="status"><h3><CheckCircle2 size={19}/>已应用到当前草稿</h3><div className="bond-result-grid"><span>COST<strong>{result.summary.beforeCost} → {result.summary.afterCost}<small> / {result.summary.costLimit}</small></strong></span><span>预估总羁绊<strong>{result.summary.beforeBond.toLocaleString()} → {result.summary.afterBond.toLocaleString()}</strong></span><span>预计变化<strong>{result.summary.gain.toLocaleString(undefined,{signDisplay:'exceptZero'})}</strong></span></div><p>补入{result.summary.addedServants}名从者，调整{result.summary.changedSlots}个槽位。关闭弹窗后可用Ctrl+Z撤销本次结果。</p><ul>{result.warnings.map((text:string)=><li key={text}>{text}</li>)}</ul></div>}
   </div>

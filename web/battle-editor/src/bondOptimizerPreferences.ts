@@ -4,6 +4,7 @@ export interface BondOptimizerPreferences {
  version:1;
  bondBase:number;
  preferredRarity:number;
+ allowedClassKeys:string[];
  preferFullEquips:boolean;
  ownedServantsOnly:boolean;
  ownedEquipsOnly:boolean;
@@ -14,7 +15,7 @@ export interface BondOptimizerPreferences {
 }
 
 export function defaultBondOptimizerPreferences():BondOptimizerPreferences {
- return {version:1,bondBase:1200,preferredRarity:5,preferFullEquips:false,ownedServantsOnly:true,ownedEquipsOnly:true,modifyEquips:false,confirmedMlbOnly:false,reservedSupportSlot:null,excludeServantIds:[]};
+ return {version:1,bondBase:1200,preferredRarity:5,allowedClassKeys:[],preferFullEquips:false,ownedServantsOnly:true,ownedEquipsOnly:true,modifyEquips:false,confirmedMlbOnly:false,reservedSupportSlot:null,excludeServantIds:[]};
 }
 const integer=(value:unknown,min:number,max:number):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=min&&value<=max;
 
@@ -28,6 +29,7 @@ export function normalizeBondOptimizerPreferences(value:unknown):BondOptimizerPr
   version:1,
   bondBase:integer(candidate.bondBase,1,1_000_000)?candidate.bondBase:defaults.bondBase,
   preferredRarity:integer(candidate.preferredRarity,0,5)?candidate.preferredRarity:defaults.preferredRarity,
+  allowedClassKeys:Array.isArray(candidate.allowedClassKeys)?[...new Set(candidate.allowedClassKeys.filter((key):key is string=>typeof key==='string'&&key.length>0&&key===key.trim()))]:defaults.allowedClassKeys,
   preferFullEquips:typeof candidate.preferFullEquips==='boolean'?candidate.preferFullEquips:defaults.preferFullEquips,
   ownedServantsOnly:typeof candidate.ownedServantsOnly==='boolean'?candidate.ownedServantsOnly:defaults.ownedServantsOnly,
   ownedEquipsOnly:typeof candidate.ownedEquipsOnly==='boolean'?candidate.ownedEquipsOnly:defaults.ownedEquipsOnly,

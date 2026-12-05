@@ -41,6 +41,7 @@ import {BattleLibrary} from './BattleLibrary';
 import type {BattleLibraryItem} from './battleLibraryModel';
 import {ShareImageExport} from './ShareImageExport';
 import {BondOptimizer} from './BondOptimizer';
+import {ServantClassButtons} from './ServantClassButtons';
 import {PartyCostDisplay,PartyCostSettings} from './PartyCostPanel';
 import {partyCost,partyCostLimitWarning,loadPartyCostLimit,savePartyCostLimit} from './partyCost';
 import {bondResultTeam} from './bondOptimizerModel';
@@ -376,9 +377,6 @@ function Selector({type,catalog,identityOnly=false,servantTitle,supportRequireme
  useEffect(()=>{if(type!=='equip'||!catalog.equipFilters)return;if(equipKind&&!catalog.equipFilters.kinds.some(option=>option.id===equipKind))setEquipKind('');if(equipSource&&!catalog.equipFilters.sources.some(option=>option.id===equipSource))setEquipSource('');const normalized=normalizeEquipAdvancedFilters(equipAdvanced,catalog);if(JSON.stringify(normalized)!==JSON.stringify(equipAdvanced))setEquipAdvanced(normalized);},[type,catalog.equipFilters]);
  useEffect(()=>{if(type==='servant'&&catalog.servants.length&&classKey&&!catalog.servants.some(s=>s.classKey===classKey))setClassKey('');},[type,catalog.servants,classKey]);
  const pageSize=60,shown=filtered.slice(page*pageSize,(page+1)*pageSize);
- const order=['saber','archer','lancer','rider','caster','assassin','berserker','shielder','ruler','avenger','moonCancer','alterEgo','foreigner','pretender','beast','unBeast','grandCaster'];
- const classNames=[...new Set(catalog.servants.map(s=>s.classKey).filter(Boolean))] as string[];
- classNames.sort((a,b)=>{const ai=order.indexOf(a),bi=order.indexOf(b);return (ai<0?99:ai)-(bi<0?99:bi)||a.localeCompare(b);});
  const clearFilters=()=>{setQuery('');setClassKey('');setRarity('');setOwned(false);setAdvanced(newServantAdvancedFilters());if(type==='equip'){setCommon(false);setEquipKind('');setEquipSource('');setEquipAdvanced(newEquipAdvancedFilters());}};
  if(type==='servant'&&!identityOnly&&formServant)return <ServantFormPicker servant={formServant} member={currentMember?.svtId===formServant.id?currentMember:null} onSelect={form=>onSelect(formServant,form)} onBack={()=>setFormServant(null)} onClose={onClose}/>;
  if(type==='equip'&&equipDetail)return <EquipDetails equip={equipDetail} catalog={catalog} basis={equipAdvanced.basis} onClose={()=>setEquipDetail(null)} onSelect={()=>onSelect(equipDetail)}/>;
@@ -392,7 +390,7 @@ function Selector({type,catalog,identityOnly=false,servantTitle,supportRequireme
   {supportSelection&&!supportOnly&&<Hint>已关闭助战识别限制；缺少对应模板的礼装可能导致助战查找失败。此开关不修改已有方案，列表仍受“常用礼装”等其他条件限制。</Hint>}
   {supportSelection&&supportOnly&&catalog.equips.every(e=>e.supportRecognition===undefined)&&<Hint>当前本地服务尚未提供助战模板状态。请重新启动编辑器服务，或临时关闭“仅显示助战可识别礼装”查看完整列表。</Hint>}
   {type==='servant'&&<div className="catalog-direct-filters">
-   {type==='servant'&&<div className="class-filters" role="group" aria-label="职阶筛选"><button className={!classKey?'selected':''} onClick={()=>setClassKey('')} aria-pressed={!classKey}><span>全部<br/>职阶</span></button>{classNames.map(key=>{const item=catalog.servants.find(s=>s.classKey===key),icon=catalog.uiAssets?.classes?.[key]||item?.classIcon;return <button key={key} className={classKey===key?'selected':''} onClick={()=>setClassKey(classKey===key?'':key)} aria-pressed={classKey===key} aria-label={`职阶：${item?.className??key}`} title={item?.className??key}>{icon?<img src={icon} alt="" draggable={false}/>:<Shield size={25}/>}<span>{item?.className??key}</span></button>;})}</div>}
+   <ServantClassButtons catalog={catalog} selectedKeys={classKey?[classKey]:[]} onToggle={key=>setClassKey(classKey===key?'':key)} onClear={()=>setClassKey('')}/>
    <div className={type==='servant'?'servant-filter-row':undefined}>
     <div className="rarity-filters" role="group" aria-label="星级筛选"><span>星级</span><button className={!rarity?'selected':''} aria-pressed={!rarity} onClick={()=>setRarity('')}>全部</button>{[0,1,2,3,4,5].map(n=><button key={n} className={rarity===String(n)?'selected':''} aria-pressed={rarity===String(n)} onClick={()=>setRarity(rarity===String(n)?'':String(n))}>★{n}</button>)}</div>
     {type==='servant'&&<div className="servant-sort-controls" role="group" aria-label="从者排序">
