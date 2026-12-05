@@ -1328,6 +1328,7 @@ class AutoBattleRuntime:
     _SKILL_SKIP_BRANCHES = ("战斗_技能使用弹窗", "战斗_技能无法使用弹窗")
     # 命中此分支 = 技能直接释放（无任何覆盖层），无需额外处理
     _SKILL_NO_OVERLAY_BRANCH = "战斗_特殊技能_无覆盖层"
+    _SKILL_FINAL_ACCELERATION = "战斗_技能末步加速"
     # 命中这些分支 = 需要选目标，从 action 参数指定槽位（通过 pipeline_override 控制）
     _SKILL_TARGET_BRANCH = "战斗_技能目标子屏"
 
@@ -1438,11 +1439,13 @@ class AutoBattleRuntime:
             )
             for slot in (1, 2, 3)
         }
-        if Scene.ORDER_CHANGE in return_scenes:
+        waiting_for_swap = Scene.ORDER_CHANGE in return_scenes
+        if waiting_for_swap:
             # Opening the swap menu is an intermediate step, not a cast animation.
             # The normal no-overlay acceleration tap dismisses this menu in-game.
             override[self._SKILL_NO_OVERLAY_BRANCH] = {
                 "action": {"type": "DoNothing"},
+                "repeat": 1,
                 "post_delay": 600,
             }
         try:
@@ -1460,7 +1463,10 @@ class AutoBattleRuntime:
             mfaalog.info("[AutoBattle] skill cast directly (no overlay); waiting main battle")
         elif entry is not None:
             mfaalog.info(f"[AutoBattle] special skill branch '{entry}' executed")
-        return self._wait_until(return_scenes, return_timeout, tap_close=True)
+        accelerated = not waiting_for_swap and entry in (
+            self._SKILL_NO_OVERLAY_BRANCH, self._SKILL_FINAL_ACCELERATION,
+        )
+        return self._wait_until(return_scenes, return_timeout, tap_close=not accelerated)
 
     def _run_special_skill_pipeline(self, pipeline_override=None, *, skill=None):
         """运行特殊技能子流水线，返回命中分支节点名（entry）；异常/未命中返回 None。
