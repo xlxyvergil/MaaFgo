@@ -68,6 +68,20 @@ class LauncherTest(unittest.TestCase):
         self.assertTrue(result.reused)
         self.assertEqual(result.pid, 123)
 
+    def test_region_is_carried_only_in_the_page_url(self):
+        port = self._listener({
+            "service": "maafgo-battle-editor", "protocolVersion": 1,
+            "projectRoot": str(ROOT), "pid": 123, "mode": "standalone",
+        })
+        with patch("battle_editor.launcher.subprocess.Popen") as spawn:
+            plain = open_editor(ROOT, port=port, open_browser=False)
+            cn = open_editor(ROOT, port=port, open_browser=False, region="CN")
+            with self.assertRaisesRegex(EditorLaunchError, "未知的区服"):
+                open_editor(ROOT, port=port, open_browser=False, region="cn")
+        spawn.assert_not_called()
+        self.assertNotIn("region=", plain.url)
+        self.assertEqual(cn.url, plain.url + "&region=CN")
+
     def test_another_process_winning_startup_is_still_reported_as_reused(self):
         with tempfile.TemporaryDirectory(prefix="MaaFGO 启动竞争 ") as temporary:
             root = Path(temporary)

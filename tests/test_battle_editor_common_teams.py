@@ -121,6 +121,15 @@ class EventCatalogueTests(unittest.TestCase):
             ]}]},
             "8411": {"id": 8411, "eventId": 80626, "spots": []},
         }
+        self.cn_data = {
+            "basic_event.json": [
+                {"id": 80586, "name": "最终物资\n补给作战", "startedAt": 100, "endedAt": 900, "warIds": [8408]},
+            ],
+            "basic_war.json": [
+                {"id": 8408, "eventId": 80586, "longName": "最終物資補給作戦", "flags": ["isEvent"]},
+            ],
+            "8408": {"id": 8408, "eventId": 80586, "spots": [{"quests": [self.quest(94160001, "90+", phases=[3])]}]},
+        }
         patcher = patch.object(common, "_event_json", side_effect=self.fetch)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -134,22 +143,99 @@ class EventCatalogueTests(unittest.TestCase):
 
     def fetch(self, url, _expected_type, _subject):
         path = url.rsplit("/", 1)[-1]
+        if "/CN/" in url:
+            self.requests.append("CN:" + path)
+            return self.cn_data[path]
+        self.assertNotIn("/CN/", url)
         self.requests.append(path)
         return self.event_data[path]
 
+    @staticmethod
+    def names(result):
+        return [(event["id"], event["name"]) for event in result["events"]]
+
     def test_catalog_localizes_and_orders_activities_without_fetching_wars(self):
-        expected = {"events": [{"id": "80627", "name": "万圣节 活动"}, {"id": "80626", "name": "前回のイベント"}]}
-        self.assertEqual(common.common_team_event_catalog(), expected)
-        self.assertEqual(common.common_team_event_catalog(), expected)
+        expected = [("80627", "万圣节 活动"), ("80626", "前回のイベント")]
+        result = common.common_team_event_catalog()
+        self.assertEqual((result["region"], result["scope"]), ("JP", "all"))
+        self.assertEqual(self.names(result), expected)
+        self.assertEqual(self.names(common.common_team_event_catalog("JP", "all")), expected)
         self.assertCountEqual(self.requests, ["basic_event.json", "basic_war.json", "war_names.json"])
+
+    def test_active_scope_uses_tris_time_window_and_puts_permanent_events_last(self):
+        day = 86400
+        self.event_data["basic_event.json"] = [
+            {"id": 1, "startedAt": 1000, "endedAt": 2000, "warIds": [1001]},
+            {"id": 2, "startedAt": 900, "endedAt": 1500, "warIds": [1002]},
+            {"id": 3, "startedAt": 0, "endedAt": 181 * day, "warIds": [1003]},
+            {"id": 4, "startedAt": 100, "endedAt": 1000, "warIds": [1004]},
+            {"id": 5, "startedAt": 1001, "endedAt": 3000, "warIds": [1005]},
+            {"id": 6, "startedAt": 0, "endedAt": 180 * day, "warIds": [1006]},
+        ]
+        self.event_data["basic_war.json"] = [
+            {"id": war_id, "eventId": war_id - 1000, "longName": f"活动 {war_id - 1000}", "flags": ["isEvent"]}
+            for war_id in range(1001, 1007)
+        ]
+        with patch.object(common.time, "time", return_value=1000):
+            result = common.common_team_event_catalog("JP", "active")
+        self.assertEqual((result["region"], result["scope"]), ("JP", "active"))
+        # 结束时刻那一秒不算进行中；恰好 180 天仍按限时活动排序。
+        self.assertEqual([event["id"] for event in result["events"]], ["2", "1", "6", "3"])
+        self.assertEqual([event["permanent"] for event in result["events"]], [False, False, False, True])
+        self.assertEqual(result["events"][0], {"id": "2", "name": "活动 2", "startedAt": 900, "endedAt": 1500, "permanent": False})
+        self.assertEqual([event["id"] for event in common.common_team_event_catalog("JP", "all")["events"]],
+                         ["5", "1", "2", "4", "6", "3"])
+
+    def test_cn_region_reads_cn_data_without_translation(self):
+        # 国服用活动名（公告标题），不用尚未汉化的 war 名，也不查日服译名。
+        self.event_data["war_names.json"]["最終物資補給作戦"] = {"CN": "不应使用"}
+        with patch.object(common.time, "time", return_value=500):
+            result = common.common_team_event_catalog("CN", "active")
+        self.assertEqual(self.names(result), [("80586", "最终物资 补给作战")])
+        quests = common.common_team_event_quests("80586", "CN")
+        self.assertEqual((quests["eventId"], quests["region"]), ("80586", "CN"))
+        self.assertEqual([quest["id"] for quest in quests["quests"]], ["94160001"])
+        self.assertCountEqual(self.requests, ["CN:basic_event.json", "CN:basic_war.json", "CN:8408"])
+        with self.assertRaisesRegex(EditorError, "没有所选活动"):
+            common.common_team_event_quests("80627", "CN")
+        with self.assertRaisesRegex(EditorError, "没有所选活动"):
+            common.common_team_event_quests("80586", "JP")
+
+    def test_regions_are_cached_separately(self):
+        for _ in range(2):
+            common.common_team_event_catalog("JP", "all")
+            common.common_team_event_catalog("CN", "active")
+        self.assertCountEqual(self.requests, ["basic_event.json", "basic_war.json", "war_names.json",
+                                              "CN:basic_event.json", "CN:basic_war.json"])
+
+    def test_rejects_unknown_region_and_scope(self):
+        for call in (lambda: common.common_team_event_catalog("NA", "all"),
+                     lambda: common.common_team_event_catalog("JP", "upcoming"),
+                     lambda: common.common_team_event_quests("80627", "jp"),
+                     lambda: common.search_common_teams("94161108", event_id="80627", region="TW")):
+            with self.assertRaises(EditorError) as raised:
+                call()
+            self.assertEqual(raised.exception.status, 400)
+        self.assertEqual(self.requests, [])
+
+    def test_search_cache_and_result_are_per_region(self):
+        self.cn_data["basic_event.json"].append({"id": 80627, "startedAt": 1, "endedAt": 2, "warIds": [8412]})
+        self.cn_data["basic_war.json"].append({"id": 8412, "eventId": 80627, "longName": "万圣节", "flags": ["isEvent"]})
+        self.cn_data["8412"] = copy.deepcopy(self.event_data["8412"])
+        with patch.object(common, "_request_json", return_value={"total": 1, "data": [row(10, quest_id=94161108, phase=2)]}) as request:
+            jp = common.search_common_teams("94161108", event_id="80627")
+            cn = common.search_common_teams("94161108", event_id="80627", region="CN")
+            common.search_common_teams("94161108", event_id="80627", region="CN")
+        self.assertEqual((jp["region"], cn["region"]), ("JP", "CN"))
+        self.assertEqual(request.call_count, 2)
 
     def test_quests_exclude_non_free_content_and_sort_levels_descending(self):
         result = common.common_team_event_quests("80627")
-        self.assertEqual(result["eventId"], "80627")
+        self.assertEqual((result["eventId"], result["region"]), ("80627", "JP"))
         self.assertEqual([q["level"] for q in result["quests"]], ["100★", "90++", "90+", "90", "70", "—"])
         self.assertEqual([q["id"] for q in result["quests"]],
                          ["94161109", "94161108", "94161107", "94161106", "94161101", "94161111"])
-        self.assertEqual(common.common_team_event_quests("80626"), {"eventId": "80626", "quests": []})
+        self.assertEqual(common.common_team_event_quests("80626"), {"eventId": "80626", "region": "JP", "quests": []})
 
     def test_search_uses_only_the_selected_quest_and_its_last_phase(self):
         with patch.object(common, "_request_json", return_value={"total": 3, "data": [

@@ -46,8 +46,13 @@ CACHE_SECONDS = 60
 MAX_CACHE_ENTRIES = 128
 EVENT_CACHE_SECONDS = 15 * 60
 GRAND_BOARD_WAR = 8395
+# 国服（B服与各渠道服共用一份数据）与日服。
+REGIONS = ("CN", "JP")
+EVENT_SCOPES = ("active", "all")
+# 复刻为常驻的活动结束时间在数年之后，限时活动通常只开放数周。
+PERMANENT_SECONDS = 180 * 86400
 
-_cache: OrderedDict[tuple[str | None, str, str, int], tuple[float, dict]] = OrderedDict()
+_cache: OrderedDict[tuple[str | None, str | None, str, str, int], tuple[float, dict]] = OrderedDict()
 _latest_totals: OrderedDict[str, tuple[float, int]] = OrderedDict()
 _cache_lock = threading.Lock()
 _requests = threading.BoundedSemaphore(3)
@@ -191,6 +196,12 @@ def _event_json(url: str, expected_type: type, subject: str) -> Any:
         ) from exc
 
 
+def _region(value: Any) -> str:
+    if value not in REGIONS:
+        raise CommonTeamsError("common_teams_region", "不支持所选区服，无法查询活动。请在“区服”中选择“国服”或“日服”后重试。")
+    return value
+
+
 def _war_names() -> dict:
     try:
         return _event_json(WAR_NAMES_URL, dict, "活动译名")
@@ -198,15 +209,18 @@ def _war_names() -> dict:
         return {}
 
 
-@lru_cache(maxsize=1)
-def _event_catalogue(cache_window: int) -> dict:
+@lru_cache(maxsize=len(REGIONS))
+def _event_catalogue(region: str, cache_window: int) -> dict:
     # The compact exports come from Chaldea's Atlas mirror. Individual map data
     # is only needed when an activity is selected.
+    # basic_event 已带本区服的 startedAt/endedAt，无需再取超过 3 MiB 的 timer_data。
     with ThreadPoolExecutor(max_workers=3) as workers:
-        events = workers.submit(_event_json, f"{ATLAS_URL}/export/JP/basic_event.json", list, "活动列表")
-        wars = workers.submit(_event_json, f"{ATLAS_URL}/export/JP/basic_war.json", list, "活动列表")
-        names = workers.submit(_war_names)
-        event_data, war_data, translations = events.result(), wars.result(), names.result()
+        events = workers.submit(_event_json, f"{ATLAS_URL}/export/{region}/basic_event.json", list, "活动列表")
+        wars = workers.submit(_event_json, f"{ATLAS_URL}/export/{region}/basic_war.json", list, "活动列表")
+        # 国服 war 名本身就是中文，只有日服需要译名。
+        names = workers.submit(_war_names) if region == "JP" else None
+        event_data, war_data = events.result(), wars.result()
+        translations = names.result() if names is not None else {}
 
     war_rows = {war["id"]: war for war in war_data if isinstance(war, dict) and _positive_int(war.get("id"))}
     options = []
@@ -225,12 +239,18 @@ def _event_catalogue(cache_window: int) -> dict:
         war = maps[0]
         name = _text(war.get("name" if "subFolder" in war["flags"] else "longName"), 256)
         name = name or _text(war.get("name"), 256) or _text(event.get("name"), 256) or str(event["id"])
+        if region == "CN":
+            # 国服新活动的 war 名常常尚未汉化（日文、"-" 或空），活动名始终是国服公告标题。
+            name = _text(event.get("name"), 256) or name
         localized = translations.get(name)
         if isinstance(localized, dict):
             name = _text(localized.get("CN"), 256) or name
+        started_at = _positive_int(event.get("startedAt")) or 0
+        ended_at = _positive_int(event.get("endedAt")) or 0
         options.append({
             "id": str(event["id"]), "name": " ".join(name.split()),
-            "startedAt": _positive_int(event.get("startedAt")) or 0,
+            "startedAt": started_at, "endedAt": ended_at,
+            "permanent": ended_at - started_at > PERMANENT_SECONDS,
             "warIds": tuple(w["id"] for w in maps),
         })
     if not options and (event_data or war_data):
@@ -239,15 +259,28 @@ def _event_catalogue(cache_window: int) -> dict:
     return {event["id"]: event for event in options}
 
 
-def _event_index() -> tuple[int, dict]:
+def _event_index(region: str) -> tuple[int, dict]:
     with _event_catalogue_lock:
         cache_window = int(time.monotonic() // EVENT_CACHE_SECONDS)
-        return cache_window, _event_catalogue(cache_window)
+        return cache_window, _event_catalogue(region, cache_window)
 
 
-def common_team_event_catalog() -> dict:
-    _, events = _event_index()
-    return {"events": [{"id": event["id"], "name": event["name"]} for event in events.values()]}
+def common_team_event_catalog(region: str = "JP", scope: str = "all") -> dict:
+    region = _region(region)
+    if scope not in EVENT_SCOPES:
+        raise CommonTeamsError("common_teams_event_scope", "不支持所选活动范围，无法读取活动列表。请选择“进行中”或“全部”后重试。")
+    _, catalogue = _event_index(region)
+    events = list(catalogue.values())
+    if scope == "active":
+        # 每次请求按当前时间过滤，目录缓存的 15 分钟窗口不会让已结束的活动继续显示。
+        now = time.time()
+        events = [event for event in events if event["startedAt"] <= now < event["endedAt"]]
+        limited = sorted((event for event in events if not event["permanent"]),
+                         key=lambda event: (event["endedAt"], int(event["id"])))
+        events = limited + [event for event in events if event["permanent"]]
+    return {"region": region, "scope": scope, "events": [
+        {key: event[key] for key in ("id", "name", "startedAt", "endedAt", "permanent")} for event in events
+    ]}
 
 
 def _level_order(quest: dict) -> tuple[int, int, int]:
@@ -277,13 +310,13 @@ def _free_quest(quest: Any) -> dict | None:
 
 
 @lru_cache(maxsize=MAX_CACHE_ENTRIES)
-def _event_free_quests(event_id: str, war_ids: tuple[int, ...], cache_window: int) -> dict:
+def _event_free_quests(region: str, event_id: str, war_ids: tuple[int, ...], cache_window: int) -> dict:
     if not _event_quest_requests.acquire(blocking=False):
         raise CommonTeamsError("common_teams_event_quests_busy", "正在查询其他活动的 Free 本。请等待查询完成后点击“重试”。", 503)
     quests = {}
     try:
         for war_id in war_ids:
-            war = _event_json(f"{ATLAS_URL}/nice/JP/war/{war_id}", dict, "活动 Free 本列表")
+            war = _event_json(f"{ATLAS_URL}/nice/{region}/war/{war_id}", dict, "活动 Free 本列表")
             spots = war.get("spots")
             if (war.get("id") != war_id or str(war.get("eventId")) != event_id or not isinstance(spots, list)
                     or any(not isinstance(spot, dict) or not isinstance(spot.get("quests", []), list) for spot in spots)):
@@ -300,19 +333,20 @@ def _event_free_quests(event_id: str, war_ids: tuple[int, ...], cache_window: in
     return {quest["id"]: quest for quest in sorted(quests.values(), key=_level_order, reverse=True)}
 
 
-def _quests_for_event(event_id: str) -> dict:
+def _quests_for_event(event_id: str, region: str) -> dict:
+    region = _region(region)
     if not isinstance(event_id, str) or re.fullmatch(r"[1-9][0-9]{0,15}", event_id) is None:
         raise CommonTeamsError("common_teams_event", "尚未选择有效的活动，无法查询 Free 本。请在“活动名”中重新选择。")
-    cache_window, events = _event_index()
+    cache_window, events = _event_index(region)
     event = events.get(event_id)
     if event is None:
         raise CommonTeamsError("common_teams_event", "当前活动列表中没有所选活动，无法查询 Free 本。请在“活动名”中重新选择。")
-    return _event_free_quests(event_id, event["warIds"], cache_window)
+    return _event_free_quests(region, event_id, event["warIds"], cache_window)
 
 
-def common_team_event_quests(event_id: str) -> dict:
-    quests = _quests_for_event(event_id)
-    return {"eventId": event_id, "quests": [
+def common_team_event_quests(event_id: str, region: str = "JP") -> dict:
+    quests = _quests_for_event(event_id, region)
+    return {"eventId": event_id, "region": region, "quests": [
         {"id": quest["id"], "name": quest["name"], "level": quest["level"]} for quest in quests.values()
     ]}
 
@@ -462,7 +496,8 @@ def _search_page(quest: dict, sort: str, offset: int) -> tuple[list, int]:
     return list(reversed(rows)), total
 
 
-def search_common_teams(quest_key: str, *, sort: str = "upvotes", offset: int = 0, event_id: str | None = None) -> dict:
+def search_common_teams(quest_key: str, *, sort: str = "upvotes", offset: int = 0, event_id: str | None = None,
+                        region: str = "JP") -> dict:
     """Search a grand quest or an event's Free quest."""
     if sort not in ("upvotes", "created"):
         raise CommonTeamsError("common_teams_sort", "不支持所选队伍排序方式，无法查询。请将“队伍排序”改为“高赞优先”或“最新发布”后重试。")
@@ -477,10 +512,10 @@ def search_common_teams(quest_key: str, *, sort: str = "upvotes", offset: int = 
     else:
         if not isinstance(quest_key, str) or re.fullmatch(r"[1-9][0-9]{0,15}", quest_key) is None:
             raise CommonTeamsError("common_teams_event_quest", "尚未选择有效的活动副本，无法查询队伍。请在“Free 本”中重新选择。")
-        quest = _quests_for_event(event_id).get(quest_key)
+        quest = _quests_for_event(event_id, region).get(quest_key)
         if quest is None:
             raise CommonTeamsError("common_teams_event_quest", "所选 Free 本不在当前活动的副本列表中，无法查询队伍。请重新选择“活动名”和“Free 本”。")
-    key = (event_id, quest_key, sort, offset)
+    key = (region if event_id is not None else None, event_id, quest_key, sort, offset)
     with _cache_lock:
         cached = _cache.get(key)
         if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
@@ -513,6 +548,7 @@ def search_common_teams(quest_key: str, *, sort: str = "upvotes", offset: int = 
         }
         if event_id is not None:
             result["eventId"] = event_id
+            result["region"] = region
         with _cache_lock:
             _cache[key] = (time.monotonic(), copy.deepcopy(result))
             _cache.move_to_end(key)

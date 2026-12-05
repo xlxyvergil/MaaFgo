@@ -30,6 +30,7 @@ else:
 DEFAULT_PORT = 18765
 PROTOCOL_VERSION = 1
 SERVICE_NAME = "maafgo-battle-editor"
+EDITOR_REGIONS = ("CN", "JP")
 
 
 class EditorLaunchError(RuntimeError):
@@ -268,6 +269,7 @@ def _open_editor_locked(
     idle_timeout: int = 3600,
     timeout: float = 20.0,
     replace_existing: bool = True,
+    region: str | None = None,
 ) -> LaunchResult:
     """Start or reuse the detached server, confirm readiness, then open its UI."""
     root = _root(project_root)
@@ -344,6 +346,9 @@ def _open_editor_locked(
                     child.wait(timeout=3)
             raise EditorLaunchError(f"编辑器启动超时。{last_error or ''} 日志：{log_path}")
     url = base + "/?project=" + project_identity(root)
+    if region is not None:
+        # 区服只放在页面地址里：复用旧服务时也能带上本次 MXU 资源对应的默认区服。
+        url += "&region=" + region
     return LaunchResult(
         url=url, pid=int(health["pid"]), project_root=str(root),
         mode=str(health.get("mode", "standalone")), reused=reused,
@@ -356,12 +361,15 @@ def _open_editor_locked(
 def open_editor(project_root: str | Path | None = None, *, port: int = DEFAULT_PORT,
                 open_browser: bool = True, owner_pid: int | None = None,
                 owner_created: float | None = None, idle_timeout: int = 3600,
-                timeout: float = 20.0, replace_existing: bool = True) -> LaunchResult:
+                timeout: float = 20.0, replace_existing: bool = True,
+                region: str | None = None) -> LaunchResult:
     _url(port)
+    if region not in (None, *EDITOR_REGIONS):
+        raise EditorLaunchError(f"未知的区服：{region}")
     with _launch_lock(port, timeout):
         return _open_editor_locked(project_root, port=port, open_browser=open_browser,
             owner_pid=owner_pid, owner_created=owner_created, idle_timeout=idle_timeout,
-            timeout=timeout, replace_existing=replace_existing)
+            timeout=timeout, replace_existing=replace_existing, region=region)
 
 
 def stop_editor(project_root: str | Path | None = None, *, port: int = DEFAULT_PORT) -> bool:
@@ -394,6 +402,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--owner-created", type=float)
     parser.add_argument("--idle-timeout", type=int, default=3600)
     parser.add_argument("--no-takeover", action="store_true", help="不自动替换另一安装目录的编辑服务")
+    parser.add_argument("--region", choices=EDITOR_REGIONS, help="常用队伍活动页的默认区服：CN 国服，JP 日服")
     args = parser.parse_args(argv)
     try:
         if args.stop:
@@ -404,7 +413,7 @@ def main(argv: list[str] | None = None) -> int:
             value = asdict(open_editor(
                 args.project_root, port=args.port, open_browser=not args.no_browser,
                 owner_pid=args.owner_pid, owner_created=args.owner_created, idle_timeout=args.idle_timeout,
-                replace_existing=not args.no_takeover,
+                replace_existing=not args.no_takeover, region=args.region,
             ))
         if sys.stdout is not None:
             print(json.dumps(value, ensure_ascii=False))

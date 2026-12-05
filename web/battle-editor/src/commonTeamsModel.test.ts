@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {appendCommonTeams,commonTeamDate,commonTeamEquipId,commonTeamQuery,readCommonTeamCatalog,readCommonTeamEvents,readCommonTeamEventQuests,readCommonTeamPage} from './commonTeamsModel';
+import {appendCommonTeams,commonTeamDate,commonTeamEquipId,commonTeamEventEnd,commonTeamQuery,initialEventRegion,readCommonTeamCatalog,readCommonTeamEvents,readCommonTeamEventQuests,readCommonTeamPage} from './commonTeamsModel';
 
 const directory=()=>({classes:[{id:'saber',label:'剑'},{id:'ex1',label:'EX1'}],quests:[{id:'saber_7',classId:'saber',label:'冠位戴冠战 Ⅶ',difficulty:'100★★★',phase:1,questIds:[94150847,94150847]}]});
 const team=(id=1)=>({id,name:'队伍',author:'作者',createdAt:1762400000,upvotes:3,downvotes:0,turnCount:3,servants:[{svtId:100100,support:false,equipId:9400340,grandSvt:true},{svtId:0,support:true,equipId:9400400,grandSvt:false},null,null,null,null]});
@@ -65,19 +65,41 @@ test('query builder sends only the local selector, sort, and cursor',()=>{
 });
 
 test('activity choices keep the directory order and reject duplicate IDs',()=>{
- const events=[{id:'80486',name:'南瓜农场'},{id:'80475',name:'迦勒底学园祭'}];
- assert.deepEqual(readCommonTeamEvents({events}),events);
- assert.deepEqual(readCommonTeamEvents({events:[]}),[]);
- assert.throws(()=>readCommonTeamEvents({events:[...events,events[0]]}),/活动目录/);
+ const events=[{id:'80486',name:'南瓜农场',startedAt:200,endedAt:300,permanent:false},{id:'80475',name:'迦勒底学园祭',startedAt:100,endedAt:20000000,permanent:true}];
+ assert.deepEqual(readCommonTeamEvents({region:'CN',scope:'active',events},'CN','active'),events);
+ assert.deepEqual(readCommonTeamEvents({region:'JP',scope:'all',events:[]},'JP','all'),[]);
+ assert.throws(()=>readCommonTeamEvents({region:'CN',scope:'active',events:[...events,events[0]]},'CN','active'),/活动目录/);
+});
+
+test('activity directory must answer the requested region and scope with complete time fields',()=>{
+ const event={id:'80586',name:'最终物资补给作战',startedAt:100,endedAt:900,permanent:false};
+ assert.throws(()=>readCommonTeamEvents({region:'JP',scope:'active',events:[event]},'CN','active'),/活动目录/);
+ assert.throws(()=>readCommonTeamEvents({region:'CN',scope:'all',events:[event]},'CN','active'),/活动目录/);
+ assert.throws(()=>readCommonTeamEvents({events:[event]},'JP','all'),/活动目录/);
+ for(const broken of [{endedAt:undefined},{startedAt:-1},{permanent:'no'}])
+  assert.throws(()=>readCommonTeamEvents({region:'CN',scope:'active',events:[{...event,...broken}]},'CN','active'),/活动目录/);
+});
+
+test('default region follows the MXU URL first, then the saved choice, then CN',()=>{
+ assert.equal(initialEventRegion('?project=abc&region=JP','CN'),'JP');
+ assert.equal(initialEventRegion('?project=abc','JP'),'JP');
+ assert.equal(initialEventRegion('?region=jp','bad'),'CN');
+ assert.equal(initialEventRegion('',null),'CN');
+});
+
+test('event end label shows the local month and day',()=>{
+ const endedAt=new Date(2026,11,10,23,0).getTime()/1000;
+ assert.equal(commonTeamEventEnd(endedAt),'12-10');
 });
 
 test('Free quests preserve Chaldea labels and the backend difficulty ordering',()=>{
- const eventId='80486';
+ const eventId='80486',region='JP' as const;
  const quests=[{id:'94162910',name:'誓いのファーム',level:'90++'},{id:'94162909',name:'父と子のファーム',level:'90+'},{id:'94162908',name:'未明のファーム',level:'90'}];
- assert.deepEqual(readCommonTeamEventQuests({eventId,quests},eventId),quests);
- assert.deepEqual(readCommonTeamEventQuests({eventId,quests:[]},eventId),[]);
- assert.throws(()=>readCommonTeamEventQuests({eventId,quests},'80475'),/Free 本列表/);
- assert.throws(()=>readCommonTeamEventQuests({eventId,quests:[...quests,quests[0]]},eventId),/Free 本列表/);
+ assert.deepEqual(readCommonTeamEventQuests({eventId,region,quests},eventId,region),quests);
+ assert.deepEqual(readCommonTeamEventQuests({eventId,region,quests:[]},eventId,region),[]);
+ assert.throws(()=>readCommonTeamEventQuests({eventId,region,quests},'80475',region),/Free 本列表/);
+ assert.throws(()=>readCommonTeamEventQuests({eventId,region,quests},eventId,'CN'),/Free 本列表/);
+ assert.throws(()=>readCommonTeamEventQuests({eventId,region,quests:[...quests,quests[0]]},eventId,region),/Free 本列表/);
 });
 
 test('activity team pagination keeps the event identity with the selected Free quest',()=>{
@@ -87,6 +109,15 @@ test('activity team pagination keeps the event identity with the selected Free q
  assert.equal(readCommonTeamPage(response,selection).eventId,'80486');
  assert.throws(()=>readCommonTeamPage({...response,eventId:'80475'},selection));
  assert.throws(()=>readCommonTeamPage({...response,eventId:undefined},selection));
+});
+
+test('activity team pages carry the selected region in the query and the response',()=>{
+ const selection={...request,eventId:'80586',region:'CN' as const,questId:'94160001',offset:0};
+ const response={...page(),...selection,hasMore:false,nextOffset:null};
+ assert.equal(commonTeamQuery(selection),'/common-teams?quest=94160001&sort=upvotes&offset=0&eventId=80586&region=CN');
+ assert.equal(readCommonTeamPage(response,selection).region,'CN');
+ assert.throws(()=>readCommonTeamPage({...response,region:'JP'},selection));
+ assert.equal(commonTeamQuery({...request,region:'CN'}),'/common-teams?quest=saber_7&sort=upvotes&offset=0');
 });
 
 test('grand preview preserves three separate CE slots and NP50 metadata without rewriting source',()=>{

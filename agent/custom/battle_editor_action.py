@@ -14,6 +14,7 @@ if str(_AGENT_DIR) not in sys.path:
     sys.path.insert(0, str(_AGENT_DIR))
 
 from battle_editor.launcher import EditorLaunchError, open_editor, stop_editor
+from resource_package import resolve_resource_package
 
 
 def _mxu_owner():
@@ -31,6 +32,16 @@ def _mxu_owner():
     return None, None
 
 
+def _editor_region(context: Context) -> str | None:
+    """B服资源（cn）对应国服数据，日服资源（base）对应日服数据。"""
+    try:
+        package = resolve_resource_package(context, caller="编队编辑器")
+    except ValueError as exc:
+        mfaalog.warning(f"[编队编辑器] 无法确认资源包，常用队伍活动页不预设区服：{exc}")
+        return None
+    return "CN" if package == "cn" else "JP"
+
+
 @AgentServer.custom_action("open_battle_editor")
 class OpenBattleEditor(CustomAction):
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
@@ -43,7 +54,8 @@ class OpenBattleEditor(CustomAction):
                 mfaalog.info("[编队编辑器] 服务已停止" if stopped else "[编队编辑器] 服务尚未运行")
             elif operation == "open":
                 owner_pid, owner_created = _mxu_owner()
-                result = open_editor(root, owner_pid=owner_pid, owner_created=owner_created)
+                result = open_editor(root, owner_pid=owner_pid, owner_created=owner_created,
+                                     region=_editor_region(context))
                 if result.replaced_pid is not None:
                     mfaalog.info(f"[编队编辑器] 已正常退出旧服务 PID={result.replaced_pid}，原目录：{result.replaced_project_root}")
                     mfaalog.warning("[编队编辑器] 旧页面已断开；尚未同步的修改仍留在原页面，可下载JSON备份后使用本次新打开的页面。")

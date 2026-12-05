@@ -30,6 +30,17 @@ class EntryTest(unittest.TestCase):
              patch("battle_editor_action.open_editor", side_effect=EditorLaunchError("port occupied")):
             self.assertFalse(OpenBattleEditor().run(context, SimpleNamespace(node_name="editor")).success)
 
+    def test_open_passes_region_from_loaded_resource_package(self):
+        cases = ((("cn", "cn"), "CN"), (("base", "base"), "JP"), (("cn", None), "CN"), (("base", "jp"), None))
+        for (configured, loaded), region in cases:
+            with self.subTest(configured=configured, loaded=loaded):
+                nodes = {"资源包配置": {"attach": {"resource_package": configured, "loaded_resource_package": loaded}}}
+                context = SimpleNamespace(get_node_data=lambda name: nodes.get(name, {"attach": {"editor_operation": "open"}}))
+                result = SimpleNamespace(replaced_pid=None, reused=True, url="http://127.0.0.1", browser_opened=True)
+                with patch("battle_editor_action._mxu_owner", return_value=(1, 2.0)),                      patch("battle_editor_action.open_editor", return_value=result) as launch:
+                    self.assertTrue(OpenBattleEditor().run(context, SimpleNamespace(node_name="editor")).success)
+                launch.assert_called_once_with(ROOT, owner_pid=1, owner_created=2.0, region=region)
+
     def test_stop_uses_shared_launcher_and_never_opens_browser(self):
         context = SimpleNamespace(get_node_data=lambda _: {"attach": {"editor_operation": "stop"}})
         with patch("battle_editor_action.stop_editor", return_value=True) as stop, \

@@ -2,18 +2,21 @@ export type CommonTeamSort='upvotes'|'created';
 export type GrandTeamClass={id:string;label:string};
 export type GrandTeamQuest={id:string;classId:string;label:string;difficulty:string;phase:number;questIds:number[]};
 export type CommonTeamCatalog={classes:GrandTeamClass[];quests:GrandTeamQuest[]};
-export type CommonTeamEvent={id:string;name:string};
+export type CommonTeamRegion='CN'|'JP';
+export type CommonTeamEventScope='active'|'all';
+export type CommonTeamEvent={id:string;name:string;startedAt:number;endedAt:number;permanent:boolean};
 export type CommonTeamEventQuest={id:string;name:string;level:string};
 export type CommonTeamEquip={id:number;lv:number|null;limitBreak:boolean|null};
 export type CommonTeamMember={svtId:number;support:boolean;equipId:number;grandSvt:boolean;equips:[CommonTeamEquip|null,CommonTeamEquip|null,CommonTeamEquip|null];bondEffect:'np50'|'original'|'any'};
 export type CommonTeam={id:number;name:string;author:string;createdAt:number|null;upvotes:number;downvotes:number;turnCount:number|null;servants:(CommonTeamMember|null)[]};
 export type CommonTeamPage=CommonTeamRequest&{phase:number;pageSize:number;total:number;hasMore:boolean;nextOffset:number|null;teams:CommonTeam[]};
-export type CommonTeamRequest={questId:string;eventId?:string;sort:CommonTeamSort;offset:number};
+export type CommonTeamRequest={questId:string;eventId?:string;region?:CommonTeamRegion;sort:CommonTeamSort;offset:number};
 
 const object=(value:unknown):value is Record<string,unknown>=>value!=null&&typeof value==='object'&&!Array.isArray(value);
 const integer=(value:unknown,min=0):value is number=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=min;
 const text=(value:unknown,max=200)=>typeof value==='string'?value.trim().slice(0,max):'';
 const key=(value:unknown):value is string=>typeof value==='string'&&/^[a-zA-Z0-9_-]{1,100}$/.test(value);
+const isRegion=(value:unknown):value is CommonTeamRegion=>value==='CN'||value==='JP';
 const responseError=()=>new Error('常用队伍列表返回不完整，无法继续读取。请点击“重试”；若仍失败，请稍后再试。');
 
 export function readCommonTeamCatalog(value:unknown):CommonTeamCatalog {
@@ -32,20 +35,31 @@ export function readCommonTeamCatalog(value:unknown):CommonTeamCatalog {
  return {classes,quests};
 }
 
-export function readCommonTeamEvents(value:unknown):CommonTeamEvent[] {
+/** URL 中的区服来自 MXU 当前资源，优先于上次手动选择；都没有时按国服。 */
+export function initialEventRegion(search:string,stored:string|null):CommonTeamRegion {
+ const requested=new URLSearchParams(search).get('region');
+ return isRegion(requested)?requested:isRegion(stored)?stored:'CN';
+}
+
+export function commonTeamEventEnd(endedAt:number):string {
+ const date=new Date(endedAt*1000);
+ return `${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
+}
+
+export function readCommonTeamEvents(value:unknown,region:CommonTeamRegion,scope:CommonTeamEventScope):CommonTeamEvent[] {
  const invalid=()=>new Error('Chaldea 返回的活动目录不完整，无法选择活动。请点击“重试”。');
- if(!object(value)||!Array.isArray(value.events))throw invalid();
+ if(!object(value)||value.region!==region||value.scope!==scope||!Array.isArray(value.events))throw invalid();
  const ids=new Set<string>();
  return value.events.map(item=>{
-  if(!object(item)||!key(item.id)||!text(item.name)||ids.has(item.id))throw invalid();
+  if(!object(item)||!key(item.id)||!text(item.name)||ids.has(item.id)||!integer(item.startedAt)||!integer(item.endedAt)||typeof item.permanent!=='boolean')throw invalid();
   ids.add(item.id);
-  return {id:item.id,name:text(item.name)};
+  return {id:item.id,name:text(item.name),startedAt:item.startedAt,endedAt:item.endedAt,permanent:item.permanent};
  });
 }
 
-export function readCommonTeamEventQuests(value:unknown,eventId:string):CommonTeamEventQuest[] {
+export function readCommonTeamEventQuests(value:unknown,eventId:string,region:CommonTeamRegion):CommonTeamEventQuest[] {
  const invalid=()=>new Error('Chaldea 返回的 Free 本列表不完整，无法选择副本。请点击“重试”。');
- if(!object(value)||value.eventId!==eventId||!Array.isArray(value.quests))throw invalid();
+ if(!object(value)||value.eventId!==eventId||value.region!==region||!Array.isArray(value.quests))throw invalid();
  const ids=new Set<string>();
  return value.quests.map(item=>{
   if(!object(item)||!key(item.id)||!text(item.name)||!text(item.level)||ids.has(item.id))throw invalid();
@@ -84,7 +98,7 @@ export function commonTeamEquipId(member:CommonTeamMember,index:0|1|2,bondOwners
 
 /** Validate pagination identity before replacing or appending a visible list. */
 export function readCommonTeamPage(value:unknown,request:CommonTeamRequest):CommonTeamPage {
- if(!object(value)||value.questId!==request.questId||value.eventId!==request.eventId||value.sort!==request.sort||value.offset!==request.offset||!integer(value.phase,1)||!integer(value.pageSize,1)||value.pageSize>12||!integer(value.total)||typeof value.hasMore!=='boolean'||!Array.isArray(value.teams)||value.teams.length>value.pageSize)throw responseError();
+ if(!object(value)||value.questId!==request.questId||value.eventId!==request.eventId||value.region!==request.region||value.sort!==request.sort||value.offset!==request.offset||!integer(value.phase,1)||!integer(value.pageSize,1)||value.pageSize>12||!integer(value.total)||typeof value.hasMore!=='boolean'||!Array.isArray(value.teams)||value.teams.length>value.pageSize)throw responseError();
  const nextOffset=value.nextOffset;
  if(value.hasMore?(!integer(nextOffset,request.offset+1)||nextOffset!==request.offset+value.pageSize||nextOffset>=value.total):nextOffset!==null)throw responseError();
  return {...request,phase:value.phase,pageSize:value.pageSize,total:value.total,hasMore:value.hasMore,nextOffset:nextOffset as number|null,teams:value.teams.map(readTeam)};
@@ -99,7 +113,10 @@ export function appendCommonTeams(current:CommonTeam[],incoming:CommonTeam[]):Co
 
 export function commonTeamQuery(request:CommonTeamRequest):string {
  const params=new URLSearchParams({quest:request.questId,sort:request.sort,offset:String(request.offset)});
- if(request.eventId)params.set('eventId',request.eventId);
+ if(request.eventId){
+  params.set('eventId',request.eventId);
+  if(request.region)params.set('region',request.region);
+ }
  return `/common-teams?${params}`;
 }
 

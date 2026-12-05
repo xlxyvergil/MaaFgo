@@ -37,6 +37,8 @@ import {LocalBattleImport} from './LocalBattleImport';
 import {ImportDialog} from './ImportDialog';
 import {prepareImportedBattle} from './chaldeaImport';
 import {CommonTeamsDialog} from './CommonTeamsDialog';
+import {initialEventRegion} from './commonTeamsModel';
+import type {CommonTeamRegion} from './commonTeamsModel';
 import {BattleLibrary} from './BattleLibrary';
 import type {BattleLibraryItem} from './battleLibraryModel';
 import {ShareImageExport} from './ShareImageExport';
@@ -79,6 +81,8 @@ function CatalogClassIcon({servant,catalog}:{servant:Servant;catalog:Catalog}) {
  const [failed,setFailed]=useState(false);useEffect(()=>setFailed(false),[src]);
  return <span className="catalog-class-icon" title={servant.className??'职阶'} aria-hidden="true">{src&&!failed?<img src={src} alt="" loading="lazy" draggable={false} onError={()=>setFailed(true)}/>:<Shield size={22}/>}</span>;
 }
+const EVENT_REGION_KEY='maafgo-editor-event-region-v1';
+function readStoredEventRegion():string|null{try{return localStorage.getItem(EVENT_REGION_KEY);}catch{return null;}}
 function Hint({children}:{children:ReactNode}){return <div className="hint"><Info size={15}/><span>{children}</span></div>;}
 function NumberField({label,value,onChange,min=0,max=999,help,icon}:{label:string;value:any;onChange:(v:number|undefined)=>void;min?:number;max?:number;help?:string;icon?:ReactNode}){return <label className={`field ${icon?'skill-level-field':''}`}><span>{icon}{label}</span><input type="number" min={min} max={max} value={value??''} placeholder="未指定" onChange={e=>onChange(e.target.value===''?undefined:Number(e.target.value))}/>{help&&<small>{help}</small>}</label>;}
 function SupportStarMapFields({values,onChange}:{values:Json;onChange:(key:SupportStarMapField,value:number|undefined)=>void}){
@@ -172,6 +176,7 @@ export default function App(){
  const costSummary=useMemo(()=>partyCost(data,catalog),[data,catalog]);
  useEffect(()=>{savePartyCostLimit(costLimit);},[costLimit]);
  const [cardPreviewRegion,setCardPreviewRegion]=useState(()=>resolveCardPreviewRegion(localStorage.getItem('maafgo-editor-card-region-v1')));
+ const [eventRegion,setEventRegion]=useState(()=>initialEventRegion(window.location.search,readStoredEventRegion()));
  const [modal,setModal]=useState<'library'|'import'|'local-import'|'save'|'json'|'swap'|'drafts'|'bond'|'cost'|'share-export'|'common-teams'|'star-map-support'|null>(null),[selector,setSelector]=useState<{type:'servant'|'equip'|'mystic';slot?:number;equip?:string;candidate?:number;createSupport?:boolean;formFor?:number;purpose?:'preferred-attacker'|'opening-hand'}|null>(null),[battles,setBattles]=useState<BattleLibraryItem[]>([]),[drafts,setDrafts]=useState<Json[]>([]),[libraryQuery,setLibraryQuery]=useState(''),[fileName,setFileName]=useState(''),[validation,setValidation]=useState<Json|null>(null),[raw,setRaw]=useState(''),[rawOriginal,setRawOriginal]=useState<string|null>(null),[swapTarget,setSwapTarget]=useState(1);
  const costWarning=status==='loading'?null:partyCostLimitWarning(costSummary,costLimit);
  const reviewIssues:Json[]=[...(validation?.issues??[]),...(costWarning?[costWarning]:[])];
@@ -193,6 +198,7 @@ export default function App(){
  const redo=useCallback(()=>{if(!future.length)return;const prev=current.current;setHistory(h=>[...h,prev]);current.current=future[0];setData(future[0]);setFuture(f=>f.slice(1));setValidation(null);},[future]);
  useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem('maafgo-editor-theme-v2',theme);},[theme]);
  useEffect(()=>{localStorage.setItem('maafgo-editor-card-region-v1',cardPreviewRegion);},[cardPreviewRegion]);
+ const changeEventRegion=(region:CommonTeamRegion)=>{setEventRegion(region);try{localStorage.setItem(EVENT_REGION_KEY,region);}catch{/* 浏览器禁止存储时只影响下次打开的默认区服。 */}};
  const libraryRequest=useRef(0);
  const [libraryWarning,setLibraryWarning]=useState('');
  const loadLibrary=useCallback(async()=>{const request=++libraryRequest.current;const [b,d]=await Promise.all([api('/battles'),api('/drafts')]);if(request!==libraryRequest.current)return;setBattles(b.battles??[]);setDrafts(d.drafts??[]);setLibraryWarning(typeof b.libraryWarning==='string'?b.libraryWarning:'');},[]);
@@ -325,7 +331,7 @@ export default function App(){
   {notice&&<div className="toast" role="status"><CheckCircle2 size={18}/>{notice}<button className="icon" aria-label="关闭通知" onClick={()=>setNotice('')}><X size={14}/></button></div>}
 
   {selector&&<Selector type={selector.type} catalog={catalog} identityOnly={!!selector.purpose} servantTitle={selector.purpose==='preferred-attacker'?'选择主输出从者':selector.purpose==='opening-hand'?'选择开局等牌目标从者':undefined} initialFormServant={selector.formFor?servantFor(catalog,selector.formFor):undefined} currentMember={selector.purpose?undefined:members(data)[selector.slot??0]} supportRequirement={selector.type==='equip'?supportEquipRequirement(members(data)[selector.slot??0],selector.equip??'equip1',selector.candidate??0,!!selector.createSupport||defaultSupportSlot===(selector.slot??0)):null} excludedIds={selector.type==='equip'?equipCandidatesForDisplay(members(data)[selector.slot??0],selector.equip??'equip1').filter((_,index)=>index!==(selector.candidate??0)).map(ce=>ce.id):[]} onInstallSupportCE={installSupportExtension} extensionInstalling={extensionInstalling} extensionInstallDisabled={status!=='ready'} onRefreshCatalog={refreshCatalog} catalogRefreshing={catalogRefreshing} catalogRefreshError={catalogRefreshError} onSelect={selectCatalogItem} onClose={()=>setSelector(null)}/>}
-  {modal==='common-teams'&&<CommonTeamsDialog catalog={catalog} onClose={()=>setModal(null)} onImport={async teamId=>{const r=await api('/import','POST',{source:`https://link.chaldea.center/laplace/share?id=${teamId}`});if(r.teamId!==teamId)throw new Error('Chaldea 返回的队伍与所选队伍不一致，已保留当前方案。请刷新队伍列表后重新导入。');if(!await installImported(r.data,null,undefined,'chaldea',false,undefined,r.validation))return false;setTab('team');setNotice(`Chaldea 队伍 #${teamId} 已导入草稿，请在“检查与保存”核对后保存方案。`);return true;}}/>}
+  {modal==='common-teams'&&<CommonTeamsDialog catalog={catalog} region={eventRegion} onRegionChange={changeEventRegion} onClose={()=>setModal(null)} onImport={async teamId=>{const r=await api('/import','POST',{source:`https://link.chaldea.center/laplace/share?id=${teamId}`});if(r.teamId!==teamId)throw new Error('Chaldea 返回的队伍与所选队伍不一致，已保留当前方案。请刷新队伍列表后重新导入。');if(!await installImported(r.data,null,undefined,'chaldea',false,undefined,r.validation))return false;setTab('team');setNotice(`Chaldea 队伍 #${teamId} 已导入草稿，请在“检查与保存”核对后保存方案。`);return true;}}/>}
   {modal==='cost'&&<PartyCostSettings summary={costSummary} limit={costLimit} onClose={()=>setModal(null)} onSave={limit=>{setCostLimit(limit);setModal(null);}}/>}
   {modal==='bond'&&<BondOptimizer data={data} catalog={catalog} preferredSupportSlot={defaultSupportSlot} initialCostLimit={costLimit} onCostLimitChange={setCostLimit} onClose={()=>setModal(null)} onApply={(response,snapshot)=>{const nextTeam=bondResultTeam(current.current,snapshot,response);apply(d=>{d.team=nextTeam;});setNotice('羁绊规划已应用到草稿，可用Ctrl+Z撤销。');}}/>}
   {modal==='library'&&<BattleLibrary catalog={catalog} battles={battles} draftCount={drafts.length} battleDirectory={cap.battleDirectory} busy={busy} warning={libraryWarning} query={libraryQuery} onQuery={setLibraryQuery} onClose={()=>setModal(null)} onOpen={openBattle} onCopy={async name=>{const r=await api(`/battles/${encodeURIComponent(name)}`);if(!await install(r.data,null,undefined,'local',false,availableBattleFileName(r.name,battles.map(b=>b.name),()=>uid().slice(0,6))))return;setNotice('已创建方案副本草稿，保存时默认使用新的文件名。');}} onNew={()=>install(newBattle(),null,undefined,'local',true)} onImport={()=>setModal('import')} onDrafts={()=>setModal('drafts')} onRefresh={loadLibrary} onFavorite={favoriteBattle}/>}

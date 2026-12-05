@@ -27,7 +27,8 @@
  gap: 6px;
  padding: 2px 24px 10px;
 }
-.common-teams-category > button {
+.common-teams-category > button,
+.common-teams-segment > button {
  min-height: 34px;
  min-width: 86px;
  padding: 5px 14px;
@@ -38,22 +39,39 @@
  font-size: 12px;
  cursor: pointer;
 }
-.common-teams-category > button[aria-pressed="true"] {
+.common-teams-category > button[aria-pressed="true"],
+.common-teams-segment > button[aria-pressed="true"] {
  border-color: var(--party-blue);
  background: var(--party-blue-deep);
  color: #fff;
  box-shadow: inset 3px 0 var(--gold);
 }
-.common-teams-category > button:hover:not(:disabled) {
+.common-teams-category > button:hover:not(:disabled),
+.common-teams-segment > button:hover:not(:disabled) {
  border-color: var(--purple);
 }
-.common-teams-category > button:focus-visible {
+.common-teams-category > button:focus-visible,
+.common-teams-segment > button:focus-visible {
  outline: 2px solid var(--purple);
  outline-offset: 2px;
 }
-.common-teams-category > button:disabled {
+.common-teams-category > button:disabled,
+.common-teams-segment > button:disabled {
  opacity: .6;
  cursor: default;
+}
+.common-teams-event-switches {
+ display: flex;
+ flex-wrap: wrap;
+ gap: 8px 18px;
+ margin-bottom: 12px;
+}
+.common-teams-segment {
+ display: flex;
+ gap: 6px;
+}
+.common-teams-segment > button {
+ min-width: 64px;
 }
 .common-teams-query-row.event {
  display: grid;
