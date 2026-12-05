@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import DEFAULT_PORT, PROTOCOL_VERSION, SERVICE_NAME
+from .capture_inventory import MAX_CAPTURE_BYTES, parse_capture_inventory
 from .storage import BattleStorage, EditorError, MAX_JSON_BYTES, battle_name, decode_json, project_identity, utc_now, within
 from .validation import DEFAULTS, validate_battle
 from .screenshot_import import IMAGE_TYPES, MAX_IMAGE_BYTES, ScreenshotWorker
@@ -56,7 +57,7 @@ class EditorHTTPServer(ThreadingHTTPServer):
         self.started_at = utc_now()
         self.token = secrets.token_urlsafe(32)
         self._catalog = None
-        self._catalog_support_ce_signature = self._support_ce_signature()
+        self._catalog_data_signature = self._data_signature()
         self._catalog_lock = threading.Lock()
         self._bond_planning = threading.BoundedSemaphore(1)
         self._card_renderer = None
@@ -90,16 +91,18 @@ class EditorHTTPServer(ThreadingHTTPServer):
         finally:
             self._screenshot_worker.close()
 
-    def _support_ce_signature(self):
-        """Detect optional packs installed outside this HTTP process as well."""
-        directory = self.root / "config/SupportCE"
+    def _data_signature(self):
+        """Detect changes made by the Maa scanner or an external support pack install."""
+        config = self.root / "config"
+        paths = [config / "SupportCE" / name for name in ("manifest.json", "满破", "非满破", "list", "team")]
+        paths += [config / "Inventory" / f"player_{kind}.json" for kind in ("servants", "equips")]
         signature = []
         # A manual extraction can write its manifest before its PNG files.
         # Directory metadata catches referenced images added or removed later,
         # without scanning the image collection on every catalog request.
-        for relative in ("manifest.json", "满破", "非满破", "list", "team"):
+        for path in paths:
             try:
-                info = (directory / relative).stat()
+                info = path.stat()
                 signature.append((info.st_mtime_ns, info.st_ctime_ns, info.st_size, info.st_ino))
             except OSError:
                 signature.append(None)
@@ -107,11 +110,11 @@ class EditorHTTPServer(ThreadingHTTPServer):
 
     def catalog(self) -> dict:
         with self._catalog_lock:
-            signature = self._support_ce_signature()
-            if self._catalog is None or signature != self._catalog_support_ce_signature:
+            signature = self._data_signature()
+            if self._catalog is None or signature != self._catalog_data_signature:
                 from .catalog import build_catalog
                 self._catalog = build_catalog(self.root)
-                self._catalog_support_ce_signature = signature
+                self._catalog_data_signature = signature
             return self._catalog
 
     def install_support_ce(self, payload):
@@ -134,6 +137,30 @@ class EditorHTTPServer(ThreadingHTTPServer):
     def bond_settings(self):
         from .bond_optimizer import BondPlanner
         return BondPlanner(self.root, self.catalog()).settings()
+
+    def import_capture_inventory(self, raw):
+        from .inventory_storage import save_capture_inventory
+
+        if not self._bond_planning.acquire(blocking=False):
+            raise EditorError("bond_busy", "羁绊规划或抓包导入正在执行。请等当前操作结束后再导入。", 409)
+        try:
+            capture = parse_capture_inventory(raw, self.catalog())
+            inventories, backup_created = save_capture_inventory(self.root, capture)
+            with self._catalog_lock:
+                self._catalog = None
+            return {
+                "inventory": inventories,
+                "imported": {
+                    "region": capture.get("region"),
+                    "servants": len(capture["servants"]),
+                    "equips": len(capture["equips"]),
+                    "bondKnown": inventories["servants"]["bondKnown"],
+                    "unmatchedCardCount": capture.get("unmatched_card_count", 0),
+                    "backupCreated": backup_created,
+                },
+            }
+        finally:
+            self._bond_planning.release()
 
     def common_team_catalog(self):
         from .common_teams import common_team_catalog
@@ -405,6 +432,8 @@ class EditorHandler(BaseHTTPRequestHandler):
                 limit = MAX_PACK_BYTES
             elif path == "/api/import-image":
                 limit = MAX_IMAGE_BYTES
+            elif path == "/api/bond/import-inventory":
+                limit = MAX_CAPTURE_BYTES
         remaining = length - self._body_read
         if length > limit or remaining <= 0:
             return
@@ -436,18 +465,31 @@ class EditorHandler(BaseHTTPRequestHandler):
         length = self._content_length()
         if length > MAX_JSON_BYTES:
             raise EditorError("too_large", "请求正文超过 4 MiB 限制", 413)
-        chunks = []
-        while self._body_read < length:
-            chunk = self.rfile.read1(min(length - self._body_read, 65536))
-            if not chunk:
-                raise EditorError("invalid_body", "请求正文未完整接收")
-            self._body_read += len(chunk)
-            chunks.append(chunk)
-        raw = b"".join(chunks)
+        raw = self._read_body_bytes(length, "请求正文未完整接收")
         value = decode_json(raw)
         if not isinstance(value, dict):
             raise EditorError("invalid_body", "请求正文必须是 JSON 对象")
         return value
+
+    def _read_body_bytes(self, length, incomplete_message):
+        chunks = []
+        while self._body_read < length:
+            chunk = self.rfile.read1(min(length - self._body_read, 65536))
+            if not chunk:
+                raise EditorError("invalid_body", incomplete_message)
+            self._body_read += len(chunk)
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+    def _capture_inventory_body(self):
+        if self.headers.get_all("Transfer-Encoding", []):
+            raise EditorError("invalid_body", "抓包文件未完整接收。请刷新编辑器，再点击‘导入抓包文件’重试。")
+        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+            raise EditorError("capture_format", "抓包格式无法读取。请通过‘导入抓包文件’选择已解码的登录 JSON。", 415)
+        length = self._content_length()
+        if not 0 < length <= MAX_CAPTURE_BYTES:
+            raise EditorError("capture_size", "抓包文件为空或超过 64 MiB，无法导入。请选择大小不超过 64 MiB 的完整登录 JSON。", 413)
+        return self._read_body_bytes(length, "抓包文件未完整接收。请重新选择该登录 JSON 后重试。")
 
     def _image_body(self):
         if self.headers.get_all('Transfer-Encoding', []):
@@ -529,8 +571,10 @@ class EditorHandler(BaseHTTPRequestHandler):
                 raise EditorError("service_stopping", "编辑服务正在停止，请重新运行启动入口", 503)
             image_request = method == 'POST' and path == '/api/import-image'
             support_ce_request = method == 'POST' and path == '/api/support-ce/install'
+            capture_request = method == 'POST' and path == '/api/bond/import-inventory'
             body = (self._support_ce_body() if support_ce_request else self._image_body()
-                    if image_request else self._body() if method in ("POST", "PUT") else None)
+                    if image_request else self._capture_inventory_body() if capture_request
+                    else self._body() if method in ("POST", "PUT") else None)
             storage = self.server.storage
             if method == "GET" and path in ("/api/np-card", "/api/command-card"):
                 preview = self.server.card_preview(urlsplit(self.path).query, card_type="np" if path == "/api/np-card" else "face")
@@ -554,6 +598,8 @@ class EditorHandler(BaseHTTPRequestHandler):
                 self._json(200, self.server.common_teams(urlsplit(self.path).query))
             elif method == 'GET' and path == '/api/bond/settings':
                 self._json(200, self.server.bond_settings())
+            elif capture_request:
+                self._json(200, self.server.import_capture_inventory(body))
             elif method == 'POST' and path == '/api/bond/optimize':
                 self._json(200, self.server.optimize_bond(body.get('data'), body.get('options')))
             elif method == "GET" and path == "/api/battles":
@@ -611,7 +657,7 @@ class EditorHandler(BaseHTTPRequestHandler):
                     result = result | {"validation": self.server.validate(result["data"])}
                 self._json(200, result)
             elif method == "POST" and path == "/api/heartbeat":
-                self._json(200, {"ok": True, "mode": self.server.mode})
+                self._json(200, {"ok": True, "mode": self.server.mode, "bondInventoryImport": True})
             elif method == "POST" and path == "/api/shutdown":
                 self._json(200, {"ok": True})
                 self.server.stop()

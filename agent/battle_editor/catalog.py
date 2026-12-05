@@ -17,6 +17,10 @@ from urllib.parse import quote
 from .special_choices import special_skill_catalog
 from .equip_filters import catalog_filter_metadata, equip_filter_facts, read_equip_filters
 try:
+    from inventory_lock import inventory_lock
+except ModuleNotFoundError:
+    from ..inventory_lock import inventory_lock
+try:
     from support_ce import extension_snapshot, resolve_external_image, resolve_external_templates
 except ModuleNotFoundError:
     from ..support_ce import extension_snapshot, resolve_external_image, resolve_external_templates
@@ -515,8 +519,9 @@ def build_catalog(project_root: Path | str) -> dict:
         code["image"] = _image(root, "mystic", [item.get("image")], media_cache)
         code["skills"] = [_skill(root, skill, media_cache) for skill in item.get("skills", [])]
         mystics.append(code)
-    owned_servants, servant_status = _inventory(root, "servants", aliases)
-    owned_equips, equip_status = _inventory(root, "equips", {})
+    with inventory_lock(root / "config/Inventory"):
+        owned_servants, servant_status = _inventory(root, "servants", aliases)
+        owned_equips, equip_status = _inventory(root, "equips", {})
     return {
         "servants": servants, "equips": equips, "mysticCodes": mystics,
         "specialSkillChoices": special_skill_catalog(),

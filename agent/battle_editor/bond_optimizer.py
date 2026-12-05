@@ -6,12 +6,17 @@ here. The editor sends a snapshot and commits its returned tree as one edit.
 from __future__ import annotations
 
 import copy
+from contextlib import nullcontext
 import importlib.util
 import json
 from pathlib import Path
 import sys
 
 from .storage import EditorError, within
+try:
+    from ..inventory_lock import inventory_lock
+except ImportError:
+    from inventory_lock import inventory_lock
 try:
     from ..battle.data.chaldea_roster import is_empty_member
 except ImportError:
@@ -30,9 +35,10 @@ if _name not in sys.modules:
 matcher = sys.modules[_name]
 
 DEFAULT_OPTIONS = {'costLimit':117, 'bondBase':1200, 'preferredRarity':5,
-                   'preferFullEquips':False,
+                   'preferFullEquips':False, 'allowedClassKeys':[],
                    'ownedServantsOnly':True, 'ownedEquipsOnly':True,
                    'modifyEquips':False, 'confirmedMlbOnly':False,
+                   'excludeMaxBondServants':True,
                    'reservedSupportSlot':None, 'excludeServantIds':[], 'currentCost':None}
 
 
@@ -70,23 +76,58 @@ def _json(root, relative):
     return json.loads(path.read_text('utf-8-sig'))
 
 
+def _bond_progress(row):
+    level, limit = row.get('bond_level'), row.get('bond_limit')
+    if type(level) is int and type(limit) is int and limit > 0 and 0 <= level <= limit:
+        return level, limit
+    return None
+
+
+def inventory_document_status(document, kind):
+    """Validate one inventory snapshot and return UI status and rows by ID."""
+    if (not isinstance(document, dict) or document.get('schema_version') != 1
+            or document.get('kind') != kind or document.get('scan_complete') is not True):
+        raise ValueError('需要完成扫描的schema v1本地库')
+    rows = document.get(kind)
+    if not isinstance(rows, list) or len(rows) > 10000:
+        raise ValueError('对象数组无效')
+    ids = [_id(row.get('id')) if isinstance(row, dict) else None for row in rows]
+    if None in ids or len(set(ids)) != len(ids) or type(document.get('count')) is not int or document['count'] != len(ids):
+        raise ValueError('ID或count校验失败')
+    status = {'available':True, 'count':len(ids), 'generatedAt':document.get('generated_at'),
+              'catalogComplete':document.get('catalog_complete') is not False,
+              'mlbKnown':all(row.get('limit_break_known') is True for row in rows) if kind == 'equips' else None}
+    source = document.get('source')
+    if source in ('capture', 'scan'):
+        status['source'] = source
+    if source == 'capture':
+        if document.get('region') in ('CN', 'JP'):
+            status['region'] = document['region']
+        if isinstance(document.get('captured_at'), str):
+            status['capturedAt'] = document['captured_at']
+    if kind == 'servants':
+        status['bondKnown'] = sum(_bond_progress(row) is not None for row in rows)
+    return status, dict(zip(ids, rows))
+
+
 def _inventory(root, kind):
     try:
         document = _json(root, f'config/Inventory/player_{kind}.json')
-        if (not isinstance(document, dict) or document.get('schema_version') != 1
-                or document.get('kind') != kind or document.get('scan_complete') is not True):
-            raise ValueError('需要完成扫描的schema v1本地库')
-        rows = document.get(kind)
-        if not isinstance(rows, list) or len(rows) > 10000:
-            raise ValueError('对象数组无效')
-        ids = [_id(row.get('id')) if isinstance(row, dict) else None for row in rows]
-        if None in ids or len(set(ids)) != len(ids) or type(document.get('count')) is not int or document['count'] != len(ids):
-            raise ValueError('ID或count校验失败')
-        return {'available':True, 'count':len(ids), 'generatedAt':document.get('generated_at'),
-                'catalogComplete':document.get('catalog_complete') is not False,
-                'mlbKnown':all(row.get('limit_break_known') is True for row in rows) if kind == 'equips' else None}, {i:row for i,row in zip(ids,rows)}
+        return inventory_document_status(document, kind)
     except (OSError, ValueError, UnicodeError, EditorError) as error:
         return {'available':False, 'count':0, 'message':str(error)}, {}
+
+
+def read_inventory(root):
+    """Read both inventories under the same lock as capture replacement."""
+    root = Path(root).resolve()
+    directory = (root / 'config/Inventory').resolve()
+    lock = inventory_lock(directory) if directory.is_relative_to(root) else nullcontext()
+    try:
+        with lock:
+            return {kind:_inventory(root, kind) for kind in ('servants', 'equips')}
+    except TimeoutError as error:
+        raise EditorError('bond_inventory_busy', '个人库存正在更新，无法读取完整的从者库和礼装库。请等导入或构建库存完成后，重新打开“自动羁绊最大化”。', 409) from error
 
 
 def _requires_mlb(equip):
@@ -111,8 +152,9 @@ class BondPlanner:
             self.equips = self._database('equip', costs.get('equips') or {})
         except (OSError, ValueError, UnicodeError, EditorError) as error:
             raise EditorError('bond_data_missing', f'羁绊规划资料不可用：{error}', 503) from error
-        self.servant_status, self.owned_servants = _inventory(self.root, 'servants')
-        self.equip_status, self.owned_equips = _inventory(self.root, 'equips')
+        inventory = read_inventory(self.root)
+        self.servant_status, self.owned_servants = inventory['servants']
+        self.equip_status, self.owned_equips = inventory['equips']
         # The UI has additional atlas thumbnails which the recognition catalog
         # may not yet know. Keep their known COST without inventing bond effects.
         public_equips = {e['id']:e for e in catalog.get('equips',[])}
@@ -139,6 +181,18 @@ class BondPlanner:
         return {'defaults':copy.deepcopy(DEFAULT_OPTIONS),
                 'inventory':{'servants':self.servant_status, 'equips':self.equip_status},
                 'method':'按补位优先级选择从者与礼装，按普通羁绊公式估算'}
+
+    def _max_bond_servants(self):
+        at_limit, below_limit = set(), set()
+        for sid, row in self.owned_servants.items():
+            progress = _bond_progress(row)
+            if progress is None:
+                continue
+            level, limit = progress
+            ids = at_limit if level == limit else below_limit
+            ids.add(self.canonical.get(sid, sid))
+        # Conflicting records for one identity cannot establish that it is full.
+        return at_limit - below_limit
 
     def _templates(self, item, kind):
         images = [name for name in item.get('images') or [] if isinstance(name, str) and Path(name).name == name]
@@ -202,6 +256,9 @@ class BondPlanner:
         prefer_full_equips = options['preferFullEquips']
         if type(prefer_full_equips) is not bool:
             raise EditorError('bond_option_invalid', '无法读取“优先铺满礼装”的勾选状态，请重新打开“自动羁绊最大化”后重试。')
+        exclude_max_bond = options['excludeMaxBondServants']
+        if type(exclude_max_bond) is not bool:
+            raise EditorError('bond_option_invalid', '无法读取“排除已达羁绊上限的从者”的勾选状态，请重新打开“自动羁绊最大化”后重试。')
         reserved = options['reservedSupportSlot']
         if reserved is not None:
             _integer(reserved, '预留助战槽位', 0, 5)
@@ -210,6 +267,13 @@ class BondPlanner:
         excluded = options['excludeServantIds']
         if not isinstance(excluded, list) or len(excluded) > 1000 or any(type(i) is not int or i <= 0 for i in excluded):
             raise EditorError('bond_option_invalid', '排除从者需要有效的ID列表')
+        allowed_classes = options['allowedClassKeys']
+        known_classes = {s.get('classKey') for s in self.public.values()} - {None, '', 'unknown'}
+        if not isinstance(allowed_classes, list) or any(
+            not isinstance(key, str) or key not in known_classes for key in allowed_classes
+        ):
+            raise EditorError('bond_option_invalid', '“允许出战的职阶”含有无法使用的选项，无法按职阶补齐队伍。请重新打开“自动羁绊最大化”并选择职阶后重试。')
+        allowed_classes = set(allowed_classes)
         if options['ownedServantsOnly'] and not self.servant_status['available']:
             raise EditorError('bond_inventory_unavailable', '本地从者库不可用，请先构建库存或明确选择全部图鉴')
         if options['ownedEquipsOnly'] and not self.equip_status['available']:
@@ -242,14 +306,36 @@ class BondPlanner:
         if reserved is None or (not supports and roster[reserved] and roster[reserved].get('svtId')):
             raise EditorError('bond_support_required', '请先保留一个空位或指定助战；最多规划五名自有从者')
         front_supports = int(bool(supports) and supports[0] < 3)
-        warnings = ['按工程当前算法进行有界优化，羁绊结果为估算。活动加成和实时满羁绊状态未计入。']
+        warnings = ['按工程当前算法进行有界优化，羁绊结果为估算。活动加成未计入。']
         if not supports:
-            warnings.append(f'第{reserved+1}槽保持空位，供后续手动选择助战。')
+            support_hint = '请选择符合“允许出战的职阶”的助战。' if allowed_classes else ''
+            warnings.append(f'第{reserved+1}槽保持空位，供后续手动选择助战。{support_hint}')
+        if allowed_classes:
+            conflicts = []
+            for slot, member in enumerate(roster):
+                if member is None:
+                    continue
+                sid = _id(member.get('svtId'))
+                if sid is None:
+                    warnings.append(f'第{slot+1}槽的助战尚未指定从者，借用时请选择符合“允许出战的职阶”的助战。')
+                    continue
+                servant = self.public.get(self.canonical.get(sid, sid), {})
+                class_key = servant.get('classKey')
+                name = servant.get('name') or f'从者#{sid}'
+                if class_key not in known_classes:
+                    raise EditorError('bond_class_unknown', f'无法确认第{slot+1}槽{name}的职阶。请先在编队中重新选择该槽的从者或助战，再执行“自动羁绊最大化”。')
+                if class_key not in allowed_classes:
+                    conflicts.append(f'第{slot+1}槽{name}（{servant.get("className") or class_key}）')
+            if conflicts:
+                raise EditorError('bond_class_conflict', f'{"、".join(conflicts)}超出允许出战的职阶。请先在编队中调整对应槽位，或在“允许出战的职阶”中补选该职阶后重试。')
         if not options['ownedServantsOnly'] or not options['ownedEquipsOnly']:
             warnings.append('本次包含全图鉴候选，请核对实际持有。')
         for name,status in (('从者',self.servant_status), ('礼装',self.equip_status)):
             if status.get('available') and status.get('catalogComplete') is False:
-                warnings.append(f'本地{name}库可能遗漏缺模板对象，优化范围限于已记录持有。')
+                if status.get('source') == 'capture':
+                    warnings.append('抓包中的部分卡片未纳入库存，可能包括强化素材或当前图鉴未收录的卡片。请在游戏中核对需要使用的从者和礼装。')
+                else:
+                    warnings.append(f'本地{name}库可能遗漏缺模板对象，优化范围限于已记录持有。')
         has_grand = any(m and m.get('grandSvt') for i,m in enumerate(roster) if i != reserved)
         if has_grand:
             warnings.append('已保留冠位从者及三种礼装。COST 只计入自有从者与普通礼装。')
@@ -367,15 +453,27 @@ class BondPlanner:
             warnings.append('当前范围没有可用的常驻羁绊礼装候选；若库存已过时，请重新构建或明确取消仅持有限制；礼装仍限工程可识别范围。')
         if any(_requires_mlb(e) for e in equip_candidates):
             warnings.append('新增羁绊礼装按满破效果规划，并写入满破要求；库存未知满破状态时需在游戏中确认。')
-        candidates = [s for sid,s in self.servants.items() if sid in self.public and s.get('bond')
-                      and self._templates(s,'servant')
-                      and (not options['ownedServantsOnly'] or any(self.canonical.get(i,i) == sid for i in self.owned_servants))
-                      and sid not in {identity(i) for i in excluded}]
+        fill_slots = [i for i,m in enumerate(roster) if i != reserved and (not m or not m.get('svtId'))]
+        owned_ids = {identity(sid) for sid in self.owned_servants}
+        excluded_ids = {identity(sid) for sid in excluded}
+        candidates_by_id = {sid:s for sid,s in self.servants.items() if sid in self.public and s.get('bond')
+                            and (not allowed_classes or self.public[sid].get('classKey') in allowed_classes)
+                            and self._templates(s,'servant')
+                            and (not options['ownedServantsOnly'] or sid in owned_ids)
+                            and sid not in excluded_ids}
+        if exclude_max_bond:
+            max_bond_ids = self._max_bond_servants()
+            removed = candidates_by_id.keys() & max_bond_ids
+            if fill_slots and (filtered_count := len(removed - used_ids)):
+                warnings.append(f'按本地从者库记录跳过了{filtered_count}名已达羁绊上限的补位候选。需要使用这些从者时，可取消“排除已达羁绊上限的从者”后重试。')
+            if retained_count := len(max_bond_ids & used_ids):
+                warnings.append(f'当前编队中有{retained_count}名自有从者已达羁绊上限。已保留这些从者，预估总羁绊仍会统计其槽位。')
+            for sid in removed:
+                del candidates_by_id[sid]
         # A newly filled Mash uses one explicit, coherent first-part build, never
         # the recognition database's canonical three-star / latest-skill mixture.
         candidates = [{**row, 'cost':form['cost'], 'rarity':form['rarity'], '_editorForm':form}
-                      if (form := self._mash_form(int(row['id']), default=True)) else row for row in candidates]
-        fill_slots = [i for i,m in enumerate(roster) if i != reserved and (not m or not m.get('svtId'))]
+                      if (form := self._mash_form(int(row['id']), default=True)) else row for row in candidates_by_id.values()]
         candidates.sort(key=lambda row: str(row['id']))
         chosen_by_slot = {}
         if prefer_full_equips:
@@ -452,7 +550,11 @@ class BondPlanner:
         final_roster = [*((result['team'].get('onFieldSvts') or [])+[None]*3)[:3],
                         *((result['team'].get('backupSvts') or [])+[None]*3)[:3]]
         remaining_slots = sum(not m or not m.get('svtId') for i,m in enumerate(final_roster) if i != reserved)
-        if remaining_slots: warnings.append(f'仍有{remaining_slots}个可补槽位，当前COST或候选范围内未找到合适从者。')
+        if remaining_slots:
+            if allowed_classes:
+                warnings.append(f'仍有{remaining_slots}个可补槽位。可检查“允许出战的职阶”、持有范围、排除设置和“队伍COST上限”后重试。')
+            else:
+                warnings.append(f'仍有{remaining_slots}个可补槽位，当前COST或候选范围内未找到合适从者。')
         if not changes: warnings.append('当前条件下没有需要应用的编队变更。')
         return {'data':result,'summary':{'beforeCost':baseline_cost,'afterCost':current_cost,'costLimit':options['costLimit'],
                 'beforeBond':baseline_score,'afterBond':score,'gain':score-baseline_score,'addedServants':added,

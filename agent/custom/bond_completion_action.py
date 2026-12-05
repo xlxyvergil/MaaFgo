@@ -763,6 +763,13 @@ class CompleteBondFormation(AutoFormationFromChaldea):
             raise ValueError(f"count={declared_count} 与实际 {len(unique_ids)} 不一致")
         return unique_ids, document
 
+    def _warn_incomplete_local_inventory(self, document, name):
+        if document.get("catalog_complete") is False:
+            if document.get("source") == "capture":
+                self._focus_user(f"本地{name}库来自抓包，部分卡片未纳入库存。请在游戏中核对需要使用的卡片。", "orange")
+            else:
+                self._focus_user(f"本地{name}库缺少部分模板，优化范围可能不完整", "orange")
+
     def _configure_local_inventories(self):
         """分别启用本地从者/礼装白名单；无效类别独立回退实时扫描。"""
         if self.use_local_servant_inventory:
@@ -785,8 +792,7 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                     f"忽略目录外ID={len(unknown)}"
                 )
                 self._focus_user(f"已载入本地从者库：{len(self.local_servant_ids)}名")
-                if document.get("catalog_complete") is False:
-                    self._focus_user("本地从者库缺少部分模板，优化范围可能不完整", "orange")
+                self._warn_incomplete_local_inventory(document, "从者")
             except Exception as exc:
                 mfaalog.warning(
                     f"[羁绊补齐] 本地从者库不可用，回退实时扫描：{exc}"
@@ -809,8 +815,7 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                     f"忽略目录外ID={len(unknown)}；满破仍在选择时确认"
                 )
                 self._focus_user(f"已载入本地礼装库：{len(self.local_equip_ids)}种")
-                if document.get("catalog_complete") is False:
-                    self._focus_user("本地礼装库缺少部分模板，优化范围可能不完整", "orange")
+                self._warn_incomplete_local_inventory(document, "礼装")
             except Exception as exc:
                 mfaalog.warning(
                     f"[羁绊补齐] 本地礼装库不可用，回退实时扫描：{exc}"

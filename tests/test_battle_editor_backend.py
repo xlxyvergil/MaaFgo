@@ -547,6 +547,7 @@ class HTTPTests(unittest.TestCase):
         for headers in ({"Origin": "https://attacker.example"}, {"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"}, {"Host": "attacker.example"}, {"Origin": "null"}):
             self.assertEqual(self.request("GET", "/api/session", headers=headers)[0], 403)
         self.assertEqual(self.request("GET", "/api/battles", token=False)[0], 403)
+        self.assertIs(self.request("POST", "/api/heartbeat", {})[1]["bondInventoryImport"], True)
         self.assertEqual(self.request("GET", "/api/capabilities")[1]["battleDirectory"], str(self.root / "config" / "Battle"))
 
     def test_ui_media_route_serves_manifest_files_without_exposing_neighbors(self):

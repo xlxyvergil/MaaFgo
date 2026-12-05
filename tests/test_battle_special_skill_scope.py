@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 from battle.core.enums import Scene
 from battle.core.models import (
-    BattleState, Confidence, FormationSlot, InitialFormation,
+    BattleAction, BattleState, Confidence, FormationSlot, InitialFormation,
     MasterSkillAction, ServantSkillAction, ServantState,
 )
 from battle.core.policy import StrategyProfile
@@ -260,6 +260,36 @@ class SpecialSkillScopeTests(unittest.TestCase):
                 else:
                     self.assertIn(ASH, branches)
                     self.assertIn(LILITH, branches)
+
+    def test_after_acceleration_next_cast_waits_for_attack_without_extra_taps(self):
+        for branch in (COMMON[-1], "战斗_技能末步加速"):
+            with self.subTest(branch=branch):
+                r = runtime()
+                r.controller = NS(post_screencap=Mock(return_value=NS(wait=lambda: NS(get=object))))
+                r.ctx.run_task.return_value.nodes = [NS(name=branch)]
+                events = []
+                r.executor.cast_servant_skill = Mock(
+                    side_effect=lambda _slot, index: events.append(index),
+                )
+                r.executor.tap_top_right_close = Mock()
+                scenes = iter([Scene.UNKNOWN, Scene.MAIN_BATTLE] * 2)
+
+                def detect_scene(*_args, **_kwargs):
+                    scene = next(scenes)
+                    events.append(scene)
+                    return scene
+
+                action = BattleAction(target_enemy=None, picks=(), servant_skills=(
+                    ServantSkillAction(1, 1), ServantSkillAction(1, 2),
+                ))
+                with patch("battle.runtime.runtime.time.sleep"), patch(
+                    "battle.runtime.runtime.perception.detect_scene", side_effect=detect_scene,
+                ):
+                    self.assertTrue(r._execute_skills(action))
+
+                self.assertEqual(events, [1, Scene.UNKNOWN, Scene.MAIN_BATTLE,
+                                          2, Scene.UNKNOWN, Scene.MAIN_BATTLE])
+                r.executor.tap_top_right_close.assert_not_called()
 
     def test_master_skill_keeps_common_and_unregistered_branches_and_cast_override(self):
         nodes = copy.deepcopy(PIPELINE)
