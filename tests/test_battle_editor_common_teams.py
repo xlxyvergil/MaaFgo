@@ -90,11 +90,13 @@ class CatalogueTests(unittest.TestCase):
 
 class EventCatalogueTests(unittest.TestCase):
     def setUp(self):
-        for cache in (common._event_catalogue, common._event_free_quests):
+        for cache in (common._event_catalogue, common._wars_with_free_quest_candidates, common._event_free_quests):
             cache.cache_clear()
             self.addCleanup(cache.cache_clear)
         common._cache.clear()
+        common._latest_totals.clear()
         self.addCleanup(common._cache.clear)
+        self.addCleanup(common._latest_totals.clear)
         self.requests = []
         self.event_data = {
             "basic_event.json": [
@@ -118,6 +120,8 @@ class EventCatalogueTests(unittest.TestCase):
                 self.quest(1, "200", type="main"), self.quest(2, "200", afterClear="close"),
                 self.quest(3, "200", flags=["raid"]), self.quest(4, "200", flags=["dropFirstTimeOnly"]),
                 self.quest(5, "200", flags=["noBattle"]), self.quest(6, "200", phases=[]),
+                self.quest(7, "99", consumeType="ap", consume=999),
+                self.quest(8, "80", phases=[1, 2], phasesNoBattle=[2]),
             ]}]},
             "8411": {"id": 8411, "eventId": 80626, "spots": []},
         }
@@ -128,7 +132,7 @@ class EventCatalogueTests(unittest.TestCase):
             "basic_war.json": [
                 {"id": 8408, "eventId": 80586, "longName": "最終物資補給作戦", "flags": ["isEvent"]},
             ],
-            "8408": {"id": 8408, "eventId": 80586, "spots": [{"quests": [self.quest(94160001, "90+", phases=[3])]}]},
+            "8408": {"id": 8408, "eventId": 80586, "spots": [{"quests": [self.quest(94160001, "90+", phases=[3], phasesWithEnemies=[])]}]},
         }
         patcher = patch.object(common, "_event_json", side_effect=self.fetch)
         patcher.start()
@@ -142,13 +146,20 @@ class EventCatalogueTests(unittest.TestCase):
         return quest
 
     def fetch(self, url, _expected_type, _subject):
-        path = url.rsplit("/", 1)[-1]
-        if "/CN/" in url:
-            self.requests.append("CN:" + path)
-            return self.cn_data[path]
-        self.assertNotIn("/CN/", url)
-        self.requests.append(path)
-        return self.event_data[path]
+        target = urllib.parse.urlsplit(url)
+        path = target.path.rsplit("/", 1)[-1]
+        is_cn = "/CN/" in target.path
+        self.requests.append(("CN:" if is_cn else "") + path)
+        data = self.cn_data if is_cn else self.event_data
+        if path == "search":
+            params = urllib.parse.parse_qs(target.query)
+            self.assertEqual(params["type"], ["event", "free"])
+            return [{**quest, "warId": int(war_id), "phase": phase}
+                    for war_id in params["warId"]
+                    for spot in data[war_id]["spots"]
+                    for quest in spot.get("quests", [])
+                    for phase in quest["phases"]]
+        return data[path]
 
     @staticmethod
     def names(result):
@@ -162,7 +173,7 @@ class EventCatalogueTests(unittest.TestCase):
         self.assertEqual(self.names(common.common_team_event_catalog("JP", "all")), expected)
         self.assertCountEqual(self.requests, ["basic_event.json", "basic_war.json", "war_names.json"])
 
-    def test_active_scope_uses_tris_time_window_and_puts_permanent_events_last(self):
+    def test_active_scope_uses_time_window_and_only_includes_activities_with_free_quests(self):
         day = 86400
         self.event_data["basic_event.json"] = [
             {"id": 1, "startedAt": 1000, "endedAt": 2000, "warIds": [1001]},
@@ -171,20 +182,34 @@ class EventCatalogueTests(unittest.TestCase):
             {"id": 4, "startedAt": 100, "endedAt": 1000, "warIds": [1004]},
             {"id": 5, "startedAt": 1001, "endedAt": 3000, "warIds": [1005]},
             {"id": 6, "startedAt": 0, "endedAt": 180 * day, "warIds": [1006]},
+            {"id": 7, "startedAt": 0, "endedAt": 181 * day, "warIds": [1007]},
+            {"id": 8, "startedAt": 0, "endedAt": 181 * day, "warIds": [1008]},
         ]
         self.event_data["basic_war.json"] = [
             {"id": war_id, "eventId": war_id - 1000, "longName": f"活动 {war_id - 1000}", "flags": ["isEvent"]}
-            for war_id in range(1001, 1007)
+            for war_id in range(1001, 1009)
         ]
+        for event_id in (1, 2, 3, 6, 7, 8):
+            war_id = 1000 + event_id
+            quests = [self.quest(event_id * 100, "90")]
+            if event_id == 7:
+                quests = []
+            elif event_id == 8:
+                quests = [self.quest(94050999, "99", consumeType="ap", consume=999),
+                          self.quest(94050888, "99", phases=[1, 2], phasesNoBattle=[2])]
+            self.event_data[str(war_id)] = {"id": war_id, "eventId": event_id, "spots": [{"quests": quests}]}
         with patch.object(common.time, "time", return_value=1000):
             result = common.common_team_event_catalog("JP", "active")
+            self.assertEqual(common.common_team_event_catalog("JP", "active"), result)
+        self.assertCountEqual(self.requests, ["basic_event.json", "basic_war.json", "war_names.json",
+                                              "search", "1001", "1002", "1003", "1006", "1008"])
         self.assertEqual((result["region"], result["scope"]), ("JP", "active"))
         # 结束时刻那一秒不算进行中；恰好 180 天仍按限时活动排序。
         self.assertEqual([event["id"] for event in result["events"]], ["2", "1", "6", "3"])
         self.assertEqual([event["permanent"] for event in result["events"]], [False, False, False, True])
         self.assertEqual(result["events"][0], {"id": "2", "name": "活动 2", "startedAt": 900, "endedAt": 1500, "permanent": False})
         self.assertEqual([event["id"] for event in common.common_team_event_catalog("JP", "all")["events"]],
-                         ["5", "1", "2", "4", "6", "3"])
+                         ["5", "1", "2", "4", "8", "7", "6", "3"])
 
     def test_cn_region_reads_cn_data_without_translation(self):
         # 国服用活动名（公告标题），不用尚未汉化的 war 名，也不查日服译名。
@@ -195,18 +220,25 @@ class EventCatalogueTests(unittest.TestCase):
         quests = common.common_team_event_quests("80586", "CN")
         self.assertEqual((quests["eventId"], quests["region"]), ("80586", "CN"))
         self.assertEqual([quest["id"] for quest in quests["quests"]], ["94160001"])
-        self.assertCountEqual(self.requests, ["CN:basic_event.json", "CN:basic_war.json", "CN:8408"])
+        self.assertCountEqual(self.requests, ["CN:basic_event.json", "CN:basic_war.json", "CN:search", "CN:8408"])
         with self.assertRaisesRegex(EditorError, "没有所选活动"):
             common.common_team_event_quests("80627", "CN")
         with self.assertRaisesRegex(EditorError, "没有所选活动"):
             common.common_team_event_quests("80586", "JP")
 
     def test_regions_are_cached_separately(self):
-        for _ in range(2):
-            common.common_team_event_catalog("JP", "all")
-            common.common_team_event_catalog("CN", "active")
+        with patch.object(common.time, "time", return_value=500):
+            for _ in range(2):
+                common.common_team_event_catalog("JP", "all")
+                common.common_team_event_catalog("CN", "active")
         self.assertCountEqual(self.requests, ["basic_event.json", "basic_war.json", "war_names.json",
-                                              "CN:basic_event.json", "CN:basic_war.json"])
+                                              "CN:basic_event.json", "CN:basic_war.json", "CN:search", "CN:8408"])
+
+    def test_active_scope_limits_remote_war_fanout_before_detail_requests(self):
+        with patch.object(common.time, "time", return_value=500), patch.object(common, "MAX_EVENT_WAR_REQUESTS", 0):
+            with self.assertRaisesRegex(EditorError, "活动地图过多"):
+                common.common_team_event_catalog("CN", "active")
+        self.assertCountEqual(self.requests, ["CN:basic_event.json", "CN:basic_war.json"])
 
     def test_rejects_unknown_region_and_scope(self):
         for call in (lambda: common.common_team_event_catalog("NA", "all"),
@@ -236,6 +268,20 @@ class EventCatalogueTests(unittest.TestCase):
         self.assertEqual([q["id"] for q in result["quests"]],
                          ["94161109", "94161108", "94161107", "94161106", "94161101", "94161111"])
         self.assertEqual(common.common_team_event_quests("80626"), {"eventId": "80626", "region": "JP", "quests": []})
+
+    def test_latest_team_totals_use_the_remote_quest_and_phase(self):
+        jp_quest = {"id": "94161108", "questIds": [94161108], "phase": 2}
+        cn_quest = {**jp_quest, "phase": 3}
+
+        def teams(query):
+            phase = dict(query)["phase"]
+            return {"total": 30 if phase == 2 else 9, "data": []}
+
+        with patch.object(common, "_request_json", side_effect=teams) as request:
+            self.assertEqual(common._search_page(jp_quest, "created", 0)[1], 30)
+            self.assertEqual(common._search_page(cn_quest, "created", 0)[1], 9)
+            self.assertEqual(common._search_page(jp_quest, "created", 0)[1], 30)
+        self.assertEqual(request.call_count, 5)
 
     def test_search_uses_only_the_selected_quest_and_its_last_phase(self):
         with patch.object(common, "_request_json", return_value={"total": 3, "data": [
@@ -295,7 +341,8 @@ class CommonTeamSearchTests(unittest.TestCase):
         self.assertEqual(times, sorted(times, reverse=True))
 
     def test_latest_realigns_after_deletion_and_does_not_page_beyond_results(self):
-        common._latest_totals[QUEST] = (common.time.monotonic(), 30)
+        quest = next(quest for quest in common.common_team_catalog()["quests"] if quest["id"] == QUEST)
+        common._latest_totals[(tuple(quest["questIds"]), quest["phase"])] = (common.time.monotonic(), 30)
         responses = [{"total": 20, "data": [row(19), row(20)]},
                      {"total": 20, "data": [row(i) for i in range(9, 21)]}]
         with patch.object(common, "_request_json", side_effect=responses) as request:

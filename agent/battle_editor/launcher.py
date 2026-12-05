@@ -22,14 +22,19 @@ import webbrowser
 if __package__ in (None, ""):
     # The portable CMD executes this file directly, including with embedded Python.
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from battle_editor import COMMON_TEAM_EVENTS_VERSION, uncached_python_args
     from battle_editor.storage import project_identity
 else:
+    from . import COMMON_TEAM_EVENTS_VERSION, uncached_python_args
     from .storage import project_identity
 
 
 DEFAULT_PORT = 18765
+DEFAULT_LAUNCH_TIMEOUT = 20.0
+RESTART_TIMEOUT = 60.0
 PROTOCOL_VERSION = 1
 SERVICE_NAME = "maafgo-battle-editor"
+MAX_CONTROL_RESPONSE_BYTES = 64 * 1024
 EDITOR_REGIONS = ("CN", "JP")
 
 
@@ -60,6 +65,11 @@ def _url(port: int) -> str:
     return f"http://127.0.0.1:{port}"
 
 
+class _NoControlRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def _request(url: str, *, token: str | None = None, body: dict | None = None, project_id: str | None = None) -> dict:
     headers = {"Accept": "application/json"}
     if project_id is not None:
@@ -71,10 +81,16 @@ def _request(url: str, *, token: str | None = None, body: dict | None = None, pr
         headers["Content-Type"] = "application/json"
         payload = json.dumps(body).encode("utf-8")
     request = urllib.request.Request(url, data=payload, headers=headers)
-    # A desktop proxy setting must not send local control requests off the machine.
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    # Keep the project identity and session token on this loopback listener.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoControlRedirects())
     with opener.open(request, timeout=1.5) as response:
-        value = json.load(response)
+        raw = response.read(MAX_CONTROL_RESPONSE_BYTES + 1)
+    if len(raw) > MAX_CONTROL_RESPONSE_BYTES:
+        raise ValueError("编辑器控制响应过大")
+    try:
+        value = json.loads(raw)
+    except RecursionError as exc:
+        raise ValueError("编辑器控制响应结构过深") from exc
     if not isinstance(value, dict):
         raise ValueError("响应不是 JSON 对象")
     return value
@@ -179,9 +195,10 @@ def _verify_backend_process(health: dict, port: int):
                 or option("--project-root") is None or not _same_root(option("--project-root"), root)
                 or option("--port") != str(port)):
             raise EditorLaunchError("旧服务的启动参数不能确认为编队后端，拒绝自动停止")
+        connections = getattr(process, "net_connections", None) or process.connections  # psutil 5.x
         if not any(connection.status == psutil.CONN_LISTEN and connection.laddr
                    and connection.laddr.ip == "127.0.0.1" and connection.laddr.port == port
-                   for connection in process.net_connections(kind="tcp")):
+                   for connection in connections(kind="tcp")):
             raise EditorLaunchError("旧服务PID与端口监听身份不一致，拒绝自动停止")
         if not process.is_running() or process.create_time() != created:
             raise EditorLaunchError("旧服务进程身份已变化，请重试启动")
@@ -267,8 +284,9 @@ def _open_editor_locked(
     owner_pid: int | None = None,
     owner_created: float | None = None,
     idle_timeout: int = 3600,
-    timeout: float = 20.0,
+    timeout: float = DEFAULT_LAUNCH_TIMEOUT,
     replace_existing: bool = True,
+    restart_existing: bool = False,
     region: str | None = None,
 ) -> LaunchResult:
     """Start or reuse the detached server, confirm readiness, then open its UI."""
@@ -277,17 +295,24 @@ def _open_editor_locked(
     log_path = root / "config" / "BattleEditor" / "service.log"
     health = _service_health(port)
     replaced = None
-    if health is not None and not _same_root(health["projectRoot"], root):
-        if not replace_existing:
+    if health is not None:
+        same_installation = _same_root(health["projectRoot"], root)
+        if not same_installation and not replace_existing:
             raise EditorLaunchError(f"端口 {port} 正在服务另一份 MaaFGO：{health['projectRoot']}；自动接管已禁用。")
-        _check_install(root)
-        _retire_service(health, port, min(timeout, 10.0))
-        replaced, health = health, None
+        events_version = health.get("commonTeamEventsVersion")
+        needs_event_upgrade = region is not None and (
+            type(events_version) is not int or events_version < COMMON_TEAM_EVENTS_VERSION
+        )
+        if restart_existing or not same_installation or needs_event_upgrade:
+            _check_install(root)
+            _retire_service(health, port, timeout if same_installation else min(timeout, 10.0))
+            replaced, health = health, None
     reused = health is not None
     if health is None:
         entry = _check_install(root)
         log_path.parent.mkdir(parents=True, exist_ok=True)
-        args = [sys.executable, "-X", "utf8", str(entry), "--project-root", str(root), "--port", str(port),
+        args = [sys.executable, "-X", "utf8", *uncached_python_args(), str(entry),
+                "--project-root", str(root), "--port", str(port),
                 "--idle-timeout", str(idle_timeout), "--require-project-binding"]
         if owner_pid is not None:
             args += ["--owner-pid", str(owner_pid)]
@@ -347,7 +372,7 @@ def _open_editor_locked(
             raise EditorLaunchError(f"编辑器启动超时。{last_error or ''} 日志：{log_path}")
     url = base + "/?project=" + project_identity(root)
     if region is not None:
-        # 区服只放在页面地址里：复用旧服务时也能带上本次 MXU 资源对应的默认区服。
+        # 复用当前后端时，也按本次 MXU 加载的资源预设页面区服。
         url += "&region=" + region
     return LaunchResult(
         url=url, pid=int(health["pid"]), project_root=str(root),
@@ -361,15 +386,15 @@ def _open_editor_locked(
 def open_editor(project_root: str | Path | None = None, *, port: int = DEFAULT_PORT,
                 open_browser: bool = True, owner_pid: int | None = None,
                 owner_created: float | None = None, idle_timeout: int = 3600,
-                timeout: float = 20.0, replace_existing: bool = True,
-                region: str | None = None) -> LaunchResult:
+                timeout: float = DEFAULT_LAUNCH_TIMEOUT, replace_existing: bool = True,
+                restart_existing: bool = False, region: str | None = None) -> LaunchResult:
     _url(port)
     if region not in (None, *EDITOR_REGIONS):
         raise EditorLaunchError(f"未知的区服：{region}")
     with _launch_lock(port, timeout):
         return _open_editor_locked(project_root, port=port, open_browser=open_browser,
             owner_pid=owner_pid, owner_created=owner_created, idle_timeout=idle_timeout,
-            timeout=timeout, replace_existing=replace_existing, region=region)
+            timeout=timeout, replace_existing=replace_existing, restart_existing=restart_existing, region=region)
 
 
 def stop_editor(project_root: str | Path | None = None, *, port: int = DEFAULT_PORT) -> bool:
@@ -398,6 +423,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-browser", action="store_true")
     parser.add_argument("--stop", action="store_true")
     parser.add_argument("--status", action="store_true")
+    parser.add_argument("--restart", action="store_true", help="启动时等待同一安装目录的旧编辑服务退出，再启动新进程")
     parser.add_argument("--owner-pid", type=int)
     parser.add_argument("--owner-created", type=float)
     parser.add_argument("--idle-timeout", type=int, default=3600)
@@ -413,7 +439,8 @@ def main(argv: list[str] | None = None) -> int:
             value = asdict(open_editor(
                 args.project_root, port=args.port, open_browser=not args.no_browser,
                 owner_pid=args.owner_pid, owner_created=args.owner_created, idle_timeout=args.idle_timeout,
-                replace_existing=not args.no_takeover, region=args.region,
+                timeout=RESTART_TIMEOUT if args.restart else DEFAULT_LAUNCH_TIMEOUT,
+                replace_existing=not args.no_takeover, restart_existing=args.restart, region=args.region,
             ))
         if sys.stdout is not None:
             print(json.dumps(value, ensure_ascii=False))

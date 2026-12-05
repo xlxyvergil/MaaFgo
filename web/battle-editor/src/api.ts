@@ -14,12 +14,12 @@ function bindProjectFromUrl():void {
  projectId=values[0];projectFromUrlRead=true;
 }
 export async function api<T=any>(path:string,method='GET',data?:any,signal?:AbortSignal):Promise<T> {
- const res=await fetch(`/api${path}`,{method,headers:{...sessionHeaders(),...(data===undefined?{}:{'Content-Type':'application/json'})},body:data===undefined?undefined:JSON.stringify(data),signal,credentials:'same-origin'});
+ const res=await fetch(`/api${path}`,{method,headers:{...sessionHeaders(),...(data===undefined?{}:{'Content-Type':'application/json'})},body:data===undefined?undefined:JSON.stringify(data),signal,credentials:'same-origin',redirect:'error'});
  const body=await res.json();if(!res.ok)throw new ApiError(res.status,body);return body;
 }
 export async function session(){
  token='';bindProjectFromUrl();
- const res=await fetch('/health',{cache:'no-store',credentials:'same-origin'});
+ const res=await fetch('/health',{cache:'no-store',credentials:'same-origin',redirect:'error'});
  let health:any;try{health=await res.json();}catch{throw new ApiError(502,{error:{code:'invalid_health',message:'本地服务没有返回有效的编队编辑器身份。'}});}
  if(!res.ok)throw new ApiError(res.status,health);
  if(health?.service!=='maafgo-battle-editor'||health?.protocolVersion!==1||typeof health?.projectId!=='string'||!projectPattern.test(health.projectId))throw new ApiError(409,{error:{code:'invalid_health',message:'当前端口不是兼容的 MaaFGO 编队编辑器，请从启动工具重新打开。'}});
@@ -36,6 +36,51 @@ export async function session(){
 export async function apiImage(blob:Blob,mime:string,signal?:AbortSignal):Promise<any> {
  const res=await fetch('/api/import-image',{method:'POST',headers:{'Content-Type':mime,...sessionHeaders()},body:blob,signal,credentials:'same-origin'});
  const body=await res.json();if(!res.ok)throw new ApiError(res.status,body);return body;
+}
+
+type InventoryRegion='CN'|'JP'|null;
+export interface BondInventoryStatus {
+ available:boolean;
+ count:number;
+ catalogComplete?:boolean;
+ generatedAt?:string|null;
+ capturedAt?:string|null;
+ source?:'capture'|'scan';
+ region?:InventoryRegion;
+ bondKnown?:number;
+}
+export interface BondInventorySettings {
+ inventory:{servants:BondInventoryStatus;equips:BondInventoryStatus};
+}
+export type BondInventoryImportResult=BondInventorySettings&{
+ imported:{region:InventoryRegion;servants:number;equips:number;bondKnown:number;unmatchedCardCount?:number;backupCreated?:boolean};
+};
+
+/** Send the decoded capture only to the editor session already bound to this installation. */
+export async function apiBondInventory(file:Blob,signal?:AbortSignal):Promise<BondInventoryImportResult> {
+ if(!file.size||file.size>64*1024*1024)throw new Error('抓包文件为空或超过 64 MiB，无法导入。请选择完整的登录抓包 JSON 后重试。');
+ let heartbeat:{bondInventoryImport?:boolean}|null;
+ try{heartbeat=await api('/heartbeat','POST',{},signal);}
+ catch(cause){
+  if(cause instanceof ApiError&&cause.code==='project_mismatch')throw cause;
+  if(cause instanceof Error&&cause.name==='AbortError')throw cause;
+  throw new Error('无法连接当前编队编辑器，抓包尚未导入。请关闭弹窗并点击“重新连接”，再选择文件。');
+ }
+ if(heartbeat?.bondInventoryImport!==true)throw new Error('当前运行的编队编辑器服务不支持抓包导入，文件尚未上传。请关闭弹窗并保存草稿，重新运行“打开编队编辑器.cmd”后再导入。');
+ const unconfirmed='暂时无法确认抓包导入结果。请重新打开“自动羁绊最大化”核对库存，再决定是否重新导入。';
+ let res:Response,body:unknown;
+ try{
+  res=await fetch('/api/bond/import-inventory',{method:'POST',headers:{'Content-Type':'application/json',...sessionHeaders()},body:file,signal,credentials:'same-origin',redirect:'error'});
+  body=await res.json();
+ }catch(cause){
+  if(cause instanceof Error&&cause.name==='AbortError')throw cause;
+  throw new Error(unconfirmed);
+ }
+ if(!res.ok)throw new ApiError(res.status,body);
+ const result=body as BondInventoryImportResult|null;
+ if(!result?.inventory?.servants?.available||!result.inventory.equips?.available||!result.imported||
+  ![result.imported.servants,result.imported.equips,result.imported.bondKnown].every(count=>Number.isSafeInteger(count)&&count>=0))throw new Error(unconfirmed);
+ return result;
 }
 
 export type SupportCEInstallResult={installed:number;name:string;version:string};

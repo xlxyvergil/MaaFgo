@@ -48,6 +48,8 @@ export function commonTeamEventEnd(endedAt:number):string {
 
 export function readCommonTeamEvents(value:unknown,region:CommonTeamRegion,scope:CommonTeamEventScope):CommonTeamEvent[] {
  const invalid=()=>new Error('Chaldea 返回的活动目录不完整，无法选择活动。请点击“重试”。');
+ if(object(value)&&Array.isArray(value.events)&&value.region===undefined&&value.scope===undefined)
+  throw new Error('当前运行的编队编辑器服务版本较旧，无法按区服筛选活动。请保存草稿，再双击“打开编队编辑器.cmd”重启服务。');
  if(!object(value)||value.region!==region||value.scope!==scope||!Array.isArray(value.events))throw invalid();
  const ids=new Set<string>();
  return value.events.map(item=>{
@@ -96,12 +98,14 @@ export function commonTeamEquipId(member:CommonTeamMember,index:0|1|2,bondOwners
  return configured||(index===1&&member.grandSvt?bondOwners.get(canonicalServantId)??0:0);
 }
 
+const requestedRegion=(request:CommonTeamRequest)=>request.eventId?(request.region??'JP'):undefined;
+
 /** Validate pagination identity before replacing or appending a visible list. */
 export function readCommonTeamPage(value:unknown,request:CommonTeamRequest):CommonTeamPage {
- if(!object(value)||value.questId!==request.questId||value.eventId!==request.eventId||value.region!==request.region||value.sort!==request.sort||value.offset!==request.offset||!integer(value.phase,1)||!integer(value.pageSize,1)||value.pageSize>12||!integer(value.total)||typeof value.hasMore!=='boolean'||!Array.isArray(value.teams)||value.teams.length>value.pageSize)throw responseError();
+ if(!object(value)||value.questId!==request.questId||value.eventId!==request.eventId||value.region!==requestedRegion(request)||value.sort!==request.sort||value.offset!==request.offset||!integer(value.phase,1)||!integer(value.pageSize,1)||value.pageSize>12||!integer(value.total)||typeof value.hasMore!=='boolean'||!Array.isArray(value.teams)||value.teams.length>value.pageSize)throw responseError();
  const nextOffset=value.nextOffset;
  if(value.hasMore?(!integer(nextOffset,request.offset+1)||nextOffset!==request.offset+value.pageSize||nextOffset>=value.total):nextOffset!==null)throw responseError();
- return {...request,phase:value.phase,pageSize:value.pageSize,total:value.total,hasMore:value.hasMore,nextOffset:nextOffset as number|null,teams:value.teams.map(readTeam)};
+ return {...request,region:requestedRegion(request),phase:value.phase,pageSize:value.pageSize,total:value.total,hasMore:value.hasMore,nextOffset:nextOffset as number|null,teams:value.teams.map(readTeam)};
 }
 
 /** Keep server ranking and suppress repeated rows across live-changing pages. */
@@ -113,9 +117,10 @@ export function appendCommonTeams(current:CommonTeam[],incoming:CommonTeam[]):Co
 
 export function commonTeamQuery(request:CommonTeamRequest):string {
  const params=new URLSearchParams({quest:request.questId,sort:request.sort,offset:String(request.offset)});
- if(request.eventId){
+ const region=requestedRegion(request);
+ if(request.eventId&&region){
   params.set('eventId',request.eventId);
-  if(request.region)params.set('region',request.region);
+  params.set('region',region);
  }
  return `/common-teams?${params}`;
 }

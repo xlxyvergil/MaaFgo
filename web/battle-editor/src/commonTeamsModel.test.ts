@@ -75,7 +75,7 @@ test('activity directory must answer the requested region and scope with complet
  const event={id:'80586',name:'最终物资补给作战',startedAt:100,endedAt:900,permanent:false};
  assert.throws(()=>readCommonTeamEvents({region:'JP',scope:'active',events:[event]},'CN','active'),/活动目录/);
  assert.throws(()=>readCommonTeamEvents({region:'CN',scope:'all',events:[event]},'CN','active'),/活动目录/);
- assert.throws(()=>readCommonTeamEvents({events:[event]},'JP','all'),/活动目录/);
+ assert.throws(()=>readCommonTeamEvents({events:[event]},'JP','all'),/打开编队编辑器.cmd/);
  for(const broken of [{endedAt:undefined},{startedAt:-1},{permanent:'no'}])
   assert.throws(()=>readCommonTeamEvents({region:'CN',scope:'active',events:[{...event,...broken}]},'CN','active'),/活动目录/);
 });
@@ -104,9 +104,11 @@ test('Free quests preserve Chaldea labels and the backend difficulty ordering',(
 
 test('activity team pagination keeps the event identity with the selected Free quest',()=>{
  const selection={...request,eventId:'80486',questId:'94162910',offset:12};
- const response={...page(),...selection,hasMore:false,nextOffset:null};
- assert.equal(commonTeamQuery(selection),'/common-teams?quest=94162910&sort=upvotes&offset=12&eventId=80486');
+ const response={...page(),...selection,region:'JP',hasMore:false,nextOffset:null};
+ assert.equal(commonTeamQuery(selection),'/common-teams?quest=94162910&sort=upvotes&offset=12&eventId=80486&region=JP');
  assert.equal(readCommonTeamPage(response,selection).eventId,'80486');
+ assert.equal(readCommonTeamPage(response,selection).region,'JP');
+ assert.throws(()=>readCommonTeamPage({...response,region:undefined},selection));
  assert.throws(()=>readCommonTeamPage({...response,eventId:'80475'},selection));
  assert.throws(()=>readCommonTeamPage({...response,eventId:undefined},selection));
 });

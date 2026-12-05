@@ -30,7 +30,7 @@ class CommonTeamsHTTPTests(unittest.TestCase):
         self.thread.join(5)
         self.server.server_close()
 
-    def request(self, path, *, token=True, origin=None, project=None, method="GET", body=None):
+    def request(self, path, *, token=True, origin=None, project=None, method="GET", body=None, extra_headers=None):
         conn = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=5)
         headers = {"Content-Type": "application/json"}
         if token:
@@ -39,6 +39,7 @@ class CommonTeamsHTTPTests(unittest.TestCase):
             headers["Origin"] = origin
         if project:
             headers["X-Editor-Project"] = project
+        headers.update(extra_headers or {})
         conn.request(method, path, None if body is None else json.dumps(body), headers)
         response = conn.getresponse()
         result = response.status, json.loads(response.read())
@@ -77,7 +78,13 @@ class CommonTeamsHTTPTests(unittest.TestCase):
              patch("agent.battle_editor.common_teams.common_team_event_quests", return_value=quests) as fetch_quests, \
              patch("agent.battle_editor.common_teams.search_common_teams", return_value=page) as fetch_teams:
             for path in (catalog_path, quests_path, teams_path):
-                self.assertEqual(self.request(path, token=False)[0], 403)
+                with self.subTest(path=path):
+                    self.assertEqual(self.request(path, token=False)[0], 403)
+                    self.assertEqual(self.request(path, origin="https://untrusted.invalid")[0], 403)
+                    self.assertEqual(self.request(path, project="f" * 64)[0], 409)
+                    self.assertEqual(self.request(path, extra_headers={"Host": "untrusted.invalid"})[0], 403)
+                    self.assertEqual(self.request(path, extra_headers={"Sec-Fetch-Site": "cross-site"})[0], 403)
+                    self.assertEqual(self.request(path, extra_headers={"X-Editor-Token": "é"})[0], 403)
             self.assertEqual(self.request(quests_path + "&eventId=100")[0], 400)
             self.assertEqual(self.request(quests_path + "&url=https://untrusted.invalid")[0], 400)
             fetch_events.assert_not_called()

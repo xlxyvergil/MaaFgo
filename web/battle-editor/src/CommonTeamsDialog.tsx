@@ -104,7 +104,7 @@ export function CommonTeamsDialog({catalog,region,onRegionChange,onClose,onImpor
  const questName=category==='grand'?grandQuest?.label:eventQuest&&eventQuestLabel(eventQuest);
  const queryEventId=selectedEvent?.id,queryRegion=queryEventId?region:undefined;
  const source=category==='grand'?grand:selectedEvent?free:events;
- const emptySelection=category==='grand'?'请选择副本':!events.data?.length?(scope==='active'?`${REGION_LABELS[region]}当前没有进行中的活动，可切换到“全部”查看`:'Chaldea 暂无可查询的活动'):!selectedEvent?'请选择活动名':!free.data?.length?'这个活动暂时没有 Free 本':'请选择 Free 本';
+ const emptySelection=category==='grand'?'请选择副本':!events.data?.length?(scope==='active'?`${REGION_LABELS[region]}当前没有可查询 Free 本的进行中活动，可切换到“全部”查看`:'Chaldea 暂无可查询的活动'):!selectedEvent?'请选择活动名':!free.data?.length?'这个活动暂时没有 Free 本':'请选择 Free 本';
 
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;generation.current++;request.current?.abort();};},[]);
 
