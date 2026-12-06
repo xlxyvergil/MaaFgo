@@ -9,7 +9,7 @@ from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 
 import mfaalog
-from battle.runtime.formation_session import session_override, sessions
+from battle.runtime.formation_session import restriction_entry_override, session_override, sessions
 from battle.runtime.bond_stop_state import bond_stops
 from bond_stop_action import BondStopReached
 from interlude_action import InterludeRunner
@@ -354,7 +354,9 @@ class FreeQuestRunner:
             if self.mode == "bbc":
                 self.task("bbc战斗", {"执行BBC任务": {"attach": {"run_count": 1, "battle_type": 0}}})
                 return
-            if not self.ctx.override_pipeline(session_override(token)):
+            override = session_override(token)
+            override.update(restriction_entry_override(self.ctx))
+            if not self.ctx.override_pipeline(override):
                 raise StoryStopped("无法初始化单场编队会话")
             self.reach_formation()
             for name in _BATTLE_RESET:

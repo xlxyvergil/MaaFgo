@@ -7,7 +7,8 @@ from maa.custom_action import CustomAction
 
 import mfaalog
 from battle.runtime import BATTLE_ENTRY_TIMEOUT_S
-from battle.runtime.formation_session import context_session, session_override, sessions
+from battle.runtime.formation_session import (context_session, restriction_entry_override,
+                                               session_override, sessions)
 from battle.runtime.bond_stop_state import bond_stops
 from bond_stop_action import (BondStopReached, check_settlement_bond_stop,
                               skip_bond_check_for_restricted_formation)
@@ -818,6 +819,7 @@ class StoryRunner:
         token = sessions.begin(root)
         try:
             override = session_override(token)
+            override.update(restriction_entry_override(self.ctx, enabled=self.auto_handle_restrictions))
             override["进本-编队限制配置"] = {
                 "attach": {"auto_handle_restrictions": self.auto_handle_restrictions},
             }
