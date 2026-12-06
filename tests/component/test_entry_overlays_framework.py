@@ -130,10 +130,12 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
                         before = log.stat().st_size if log.exists() else 0
                         try:
                             job = tasker.post_task(entry, overrides)
-                            deadline = time.monotonic() + 15
+                            # The full replay retains native OCR and production delays on CI runners.
+                            deadline = time.monotonic() + 45
                             while not job.status.done and time.monotonic() < deadline:
                                 time.sleep(0.01)
-                            self.assertTrue(job.status.succeeded, actions)
+                            self.assertTrue(job.status.done, f"Entry replay timed out: {actions}")
+                            self.assertTrue(job.status.succeeded, (actions, controller.clicks))
                         finally:
                             tasker.post_stop().wait()
                         self.assertEqual(actions, expected_actions)

@@ -36,6 +36,9 @@ class ServantUpNavigationTests(unittest.TestCase):
         self.action._return_to_main.assert_not_called()
         self.action._levelup_servant.assert_not_called()
         self.action._select_servant.assert_called_once_with(self.servant, verify_selection=True)
+        self.assertEqual(self.action._run_selection_step.call_args_list[-1].args[:2], (
+            "搓丸子-清除测试从者素材", "搓丸子-测试从者素材已清空",
+        ))
         self.action._levelup_loop.assert_called_once_with(90)
 
     def test_unknown_entry_uses_main_navigation(self):
@@ -48,11 +51,12 @@ class ServantUpNavigationTests(unittest.TestCase):
     def test_failed_direct_navigation_or_uncleared_materials_never_feed(self):
         for at_list, chosen in ((False, False), (True, False), (True, True)):
             with self.subTest(at_list=at_list, chosen=chosen):
-                self.action._context.run_recognition.side_effect = [NS(hit=True), NS(hit=False)]
-                self.action._run_selection_step = Mock(return_value=at_list)
+                self.action._context.run_recognition.return_value = NS(hit=True)
+                self.action._run_selection_step = Mock(side_effect=[at_list, False])
                 self.action._select_servant = Mock(return_value=chosen)
 
                 self.assertEqual(self.action._levelup_specified_servant(self.servant, 90), "failed")
+                self.assertEqual(self.action._run_selection_step.call_count, 2 if chosen else 1)
                 self.action._return_to_main.assert_not_called()
                 self.action._levelup_loop.assert_not_called()
 
