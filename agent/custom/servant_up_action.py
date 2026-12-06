@@ -47,6 +47,14 @@ TPL_NO_MATERIAL = ["从者技能强化/无法强化.png", "从者技能强化/�
 # pipeline 在狗粮耗尽后会先退出强化界面；必须读取此终止节点的命中结果，
 # 不能等回到主界面后再依赖空槽模板判断。
 DOGFOOD_DEPLETED_END_NODE = "强化从者-狗粮消耗完毕结束"
+LEVELUP_ROUND_HIT_COUNTS = (
+    DOGFOOD_DEPLETED_END_NODE,
+    "强化从者-断网重连",
+    "强化从者-返还经验",
+    "强化从者-结果返回",
+    "强化从者-突破已完成",
+    "强化从者-跳过强化动画",
+)
 
 # 从者头像目录（f_{servantId}{stage}.png，stage 0-3）
 SERVANT_FACE_DIR = "servant_face"
@@ -759,12 +767,12 @@ class ExecuteServantUp(CustomAction):
             if level >= target_level:
                 mfaalog.info(f"[强化从者] 已达到目标等级 {target_level}")
                 return "target_reached"
-            # 走 pipeline 强化一次
-            # 命中计数在整个 task 内共享；每次强化前清零，确保只读取本次的终止原因。
-            self._context.clear_hit_count(DOGFOOD_DEPLETED_END_NODE)
             completed = False
             try:
-                completed = self._run_selection_step("强化从者-强化一次", "强化从者-强化一次完成")
+                # 命中计数在任务内共享，重置后每轮独立限制结算点击并记录狗粮是否耗尽。
+                completed = self._run_selection_step(
+                    "强化从者-强化一次", "强化从者-强化一次完成", LEVELUP_ROUND_HIT_COUNTS
+                )
             except Exception as e:
                 mfaalog.warning(f"[强化从者] 强化一次 pipeline 异常: {e}")
             self._check_network_if_configured()
