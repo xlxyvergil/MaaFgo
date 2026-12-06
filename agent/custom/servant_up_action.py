@@ -242,15 +242,16 @@ class ExecuteServantUp(CustomAction):
             if self._context.tasker.stopping:
                 return "stopped"
             return "failed"
-        image = self._shot()
-        if self._context.tasker.stopping:
-            return "stopped"
-        empty_slots = (self._context.run_recognition("搓丸子-测试从者素材已清空", image)
-                       if image is not None else None)
-        if not empty_slots or not empty_slots.hit:
-            mfaalog.error("[强化从者] 未能确认素材槽全部为空。为避免消耗当前选中的卡牌，"
-                         "请在游戏中点「清除」，确认素材槽已清空后重试。")
+        if not self._run_selection_step(
+            "搓丸子-清除测试从者素材", "搓丸子-测试从者素材已清空",
+            ("搓丸子-执行清除测试从者素材", "搓丸子网络-重试"),
+        ):
+            if self._context.tasker.stopping:
+                return "stopped"
+            mfaalog.error(f"[强化从者] 未能确认{servant['name']}的素材槽已清空，已停止强化。"
+                         "请在游戏中点「清除」，确认素材槽全部为空后重试。")
             return "failed"
+        mfaalog.info("[强化从者] 已确认素材槽全部为空，继续强化")
         return self._levelup_loop(target_level)
 
     def _tidy_and_levelup_loop(self, servant, target_level):

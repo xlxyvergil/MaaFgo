@@ -2062,6 +2062,37 @@ class ExpballRuntimeTests(unittest.TestCase):
         action._controller.post_swipe.assert_not_called()
         self.assertEqual(c.run_recognition.call_count, 1)
 
+    def test_servant_enhancement_requires_verified_name_and_empty_material_slots(self):
+        import servant_up_action as servant_runtime
+
+        servant = {"name": "玛尔达"}
+        clear_entry = "搓丸子-清除测试从者素材"
+        cases = (
+            (False, [], "failed"),
+            (True, ["搓丸子网络-重试耗尽"], "failed"),
+            (True, ["搓丸子-测试从者素材已清空"], "target_reached"),
+        )
+        for name_verified, clear_terminals, result in cases:
+            with self.subTest(name_verified=name_verified, clear_terminals=clear_terminals):
+                context = FakeContext()
+                context.terminals_by_entry = {
+                    "搓丸子-进入从者选择": ["搓丸子-从者选择列表已到"],
+                    clear_entry: clear_terminals,
+                }
+                action = servant_runtime.ExecuteServantUp()
+                action._context = context
+                action._select_servant = Mock(return_value=name_verified)
+                action._levelup_loop = Mock(return_value="target_reached")
+
+                self.assertEqual(action._levelup_from_enhancement(servant, 74), result)
+                action._select_servant.assert_called_once_with(servant, verify_selection=True)
+                tasks = [name for name, _ in context.tasks]
+                self.assertEqual(tasks, ["搓丸子-进入从者选择"] + ([clear_entry] if name_verified else []))
+                if result == "target_reached":
+                    action._levelup_loop.assert_called_once_with(74)
+                else:
+                    action._levelup_loop.assert_not_called()
+
     def test_selected_servant_name_requires_exact_chinese_or_japanese_match(self):
         servant = {"id": "704000", "name": "摩根", "name_jp": "モルガン"}
         for observed in ("摩根", "モルガン", "阿尔托莉雅", "摩根〔冬之女王〕", "前缀モルガン", ""):
