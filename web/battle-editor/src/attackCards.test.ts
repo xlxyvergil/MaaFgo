@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type {Json} from './model';
-import {isAutoAttackCard,removeAttackCard,setAttackCard,swapAttackCardPositions} from './attackCards';
+import {isAnyServantAttackCard,isAutoAttackCard,removeAttackCard,setAttackCard,swapAttackCardPositions} from './attackCards';
 
 test('swaps whole records and preserves targets, recolor indexes, unknown fields and imported tail',()=>{
  const np={svt:0,isTD:true,card:-1,future:{x:1}},face={svt:1,isTD:false,card:4,cardType:2,future:['keep']},third={svt:2,card:0},tail={future:'fourth'};
@@ -101,6 +101,19 @@ test('updating a card merges unknown fields, removes auto and drops face color w
  assert.deepEqual(attack.attacks,[{svt:0,isTD:true,card:-1,future:{keep:1}}]);
  setAttackCard(attack,{svt:2,isTD:false,card:3,cardType:1},0);
  assert.deepEqual(attack.attacks,[{svt:2,isTD:false,card:3,cardType:1,future:{keep:1}}]);
+});
+
+test('editing between a fixed card and an any-servant card clears the old targeting fields',()=>{
+ const attack:Json={type:'attack',attacks:[{svt:1,isTD:false,card:4,cardType:2,actor:{initialSlot:1,svtId:9},critical:true,future:7}]};
+ setAttackCard(attack,{anyServant:true,isTD:false,cardType:3},0);
+ assert.deepEqual(attack.attacks,[{anyServant:true,isTD:false,cardType:3,future:7}]);
+ assert.equal(isAnyServantAttackCard(attack.attacks[0]),true);
+ swapAttackCardPositions(attack,0,2);
+ assert.deepEqual(attack.attacks.slice(0,2),[{isAuto:true},{isAuto:true}]);
+ setAttackCard(attack,{anyServant:true,isTD:true},2);
+ assert.deepEqual(attack.attacks[2],{anyServant:true,isTD:true,future:7});
+ setAttackCard(attack,{svt:2,isTD:true,card:-1},2);
+ assert.deepEqual(attack.attacks[2],{svt:2,isTD:true,card:-1,future:7});
 });
 
 test('adding cannot create a fourth card while imported extra records survive filling a prior hole',()=>{

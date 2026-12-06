@@ -12,7 +12,7 @@ from battle.core.advanced_strategy import advanced_strategy_to_param
 from battle.core.decider import RuleDecider, _best_face_order, _native_card_score
 from battle.core.enums import CardColor as Color, PrimitiveKind as Kind, Scene
 from battle.core.models import (BattlePlan, BattleState, CardPick, CommandCard, Confidence,
-                                NpCard, ServantState, SkillState, TurnPlan)
+                                NpCard, PlannedCard, ServantState, SkillState, TurnPlan)
 from battle.core.plan_parser import _parse_battle_policy
 from battle.core.policy import CardPolicy, NativeCardStrategy
 from battle.data.chaldea_converter import convert_chaldea_actions_to_battle_plan
@@ -119,6 +119,52 @@ class NativeStrategyParsingTests(unittest.TestCase):
 
 
 class NativeStrategyDecisionTests(unittest.TestCase):
+    def test_any_face_honors_servant_or_chain_priority(self):
+        plan = BattlePlan((TurnPlan(card_sequence=(
+            PlannedCard(Kind.SELECT_CARD, 0, Color.QUICK),
+            PlannedCard(Kind.SELECT_CARD, 1, Color.ARTS),
+            PlannedCard(Kind.SELECT_CARD, 1, Color.BUSTER),
+        )),))
+        snapshot = state([face(1, Color.QUICK, 1), face(2, Color.QUICK, 2),
+                          face(3, Color.ARTS, 1), face(4, Color.BUSTER, 1), face(5, Color.ARTS, 3)])
+        for mode, first in (("chain", 1), ("servant", 2)):
+            with self.subTest(mode=mode):
+                config = policy(preferred_slots=(2,), fill_priority=mode)
+                self.assertEqual(pairs(RuleDecider(config, plan).decide(snapshot).picks),
+                                 [(Kind.SELECT_CARD, first), (Kind.SELECT_CARD, 3), (Kind.SELECT_CARD, 4)])
+
+    def test_any_face_reserves_later_specific_card_and_only_matches_usable_color(self):
+        plan = BattlePlan((TurnPlan(card_sequence=(
+            PlannedCard(Kind.SELECT_CARD, 0, Color.BUSTER),
+            PlannedCard(Kind.SELECT_CARD, 1, Color.BUSTER),
+            PlannedCard(Kind.SELECT_CARD, 0, Color.BUSTER),
+        )),))
+        snapshot = state([face(1, owner=1), face(2, owner=2, blocked=True), face(3),
+                          face(4, Color.ARTS, 3), face(5, Color.QUICK, 3)])
+        picks = RuleDecider(policy(preferred_slots=(1,), fill_priority="servant"), plan).decide(snapshot).picks
+        self.assertEqual(pairs(picks[:2]), [(Kind.SELECT_CARD, 3), (Kind.SELECT_CARD, 1)])
+        self.assertIn(picks[2].slot, (4, 5))
+
+    def test_any_np_reserves_later_specific_np_and_leaves_missing_position_for_faces(self):
+        plan = BattlePlan((TurnPlan(card_sequence=(PlannedCard(Kind.SELECT_NP, 0),
+                                                   PlannedCard(Kind.SELECT_NP, 1),
+                                                   PlannedCard(Kind.SELECT_NP, 0))),))
+        snapshot = state([face(slot) for slot in range(1, 6)],
+                         [NpCard(1, Confidence(1)), NpCard(2, Confidence(1)), NpCard(3, Confidence(1), available=False)])
+        picks = RuleDecider(policy(preferred_slots=(1,), fill_priority="servant"), plan).decide(snapshot).picks
+        self.assertEqual(pairs(picks[:2]), [(Kind.SELECT_NP, 2), (Kind.SELECT_NP, 1)])
+        self.assertIs(picks[2].kind, Kind.SELECT_CARD)
+
+    def test_any_np_uses_preferred_servant_identity_when_multiple_are_available(self):
+        plan = BattlePlan((TurnPlan(card_sequence=(PlannedCard(Kind.SELECT_NP, 0),)),))
+        snapshot = state([face(slot) for slot in range(1, 6)],
+                         [NpCard(1, Confidence(1), owner_servant_id="100100"),
+                          NpCard(3, Confidence(1), owner_servant_id="300100")])
+        config = CardPolicy(native_strategy=NativeCardStrategy(preferred_servant_ids=("300100",)))
+        picks = RuleDecider(config, plan).decide(snapshot).picks
+        self.assertEqual(picks[0], CardPick(Kind.SELECT_NP, 3))
+        self.assertEqual(len(picks), 3)
+
     def test_crit_tiebreak_keeps_planned_servants_colors_and_np_position(self):
         cards = [face(1, owner=1, sid="100100", crit_percent=0),
                  face(2, owner=1, sid="100100", crit_percent=80),

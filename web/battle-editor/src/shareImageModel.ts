@@ -3,7 +3,8 @@ import {actionRosterAt,battleSlotNumber,isRetire,resolveActionActor,resolveAllyT
 import type {Catalog,Json} from './model';
 import {equipCandidatesForDisplay} from './equipRequirements';
 import {grandBondEffectLabel} from './grandBondEffect';
-import {isAutoAttackCard} from './attackCards';
+import {isAnyServantAttackCard,isAutoAttackCard} from './attackCards';
+import {ANY_SERVANT_LABEL,anyServantArtworkUrl} from './anyServantArtwork';
 import {npAtAction} from './battlePreview';
 import {artworkColor,cardArtworkRequest,cardPreviewRegion} from './npCardRequest';
 import type {CardPreviewConfig} from './npCardRequest';
@@ -18,7 +19,7 @@ export const SHARE_IMAGE_MAX_TEXT=50_000;
 export interface SharePerson {name:string;position:string;image?:string|null;classIcon?:string|null;support:string;slot:number|null;identified:boolean}
 export interface ShareEquip {name:string;image?:string|null;label:string;details:string;candidateIndex?:number;candidateCount?:number;kind?:'bond-effect'}
 export interface ShareMember extends SharePerson {className:string;rarity:string;details:string;skills:{name:string;icon?:string;level:string}[];append:string;grand:boolean;equips:ShareEquip[]}
-export interface ShareCard {person?:SharePerson;label:string;name:string;color:string|null;image:string|null;automatic:boolean;deckLabel:string}
+export interface ShareCard {person?:SharePerson;label:string;name:string;color:string|null;image:string|null;automatic:boolean;anyServant?:boolean;deckLabel:string}
 export interface ShareSkill {kind:'skill'|'swap'|'retire'|'unknown';actor:SharePerson;name:string;icon?:string;number:string;level:string;target?:SharePerson;swap?:[SharePerson,SharePerson];enemy:string;detail:string;choice?:string}
 export interface ShareAttack {kind:'attack';cards:ShareCard[];enemy:string}
 export type ShareAction=ShareSkill|ShareAttack;
@@ -28,6 +29,7 @@ export interface ShareImageModel {title:string;members:ShareMember[];mystic:{nam
 const front=(value:unknown):value is number=>typeof value==='number'&&Number.isInteger(value)&&value>=0&&value<3;
 const validSlot=(value:unknown):value is number=>typeof value==='number'&&Number.isInteger(value)&&value>=0&&value<6;
 const level=(value:unknown):string=>typeof value==='number'&&Number.isInteger(value)&&value>0?String(value):'—';
+const cardLabel=(isNP:boolean,color:ReturnType<typeof artworkColor>):string=>isNP?'宝具 NP':color==='buster'?'Buster · 红卡':color==='arts'?'Arts · 蓝卡':color==='quick'?'Quick · 绿卡':'未知普通卡';
 function person(member:Json|null,slot:number|null,catalog:Catalog):SharePerson {
  const servant=hasServantIdentity(member)?servantFor(catalog,member.svtId,member):undefined;
  const support=member?.supportType==='friend'?'好友助战':member?.supportType==='npc'?'NPC 助战':member?.supportType==='fixed'?'固定助战':'';
@@ -76,12 +78,17 @@ export function shareImageModel(data:Json,catalog:Catalog,options:{region?:strin
    const cards:ShareCard[]=Array.from({length:Math.max(3,recorded.length)},(_,cardIndex)=>{
     const card=recorded[cardIndex];
     if(card==null||isAutoAttackCard(card))return {label:'默认普通卡',name:'按当前策略补齐',color:null,image:null,automatic:true,deckLabel:''};
+    if(isAnyServantAttackCard(card)){
+     const color=card.isTD?null:artworkColor(card.cardType);
+     const image=anyServantArtworkUrl(card.isTD?'np':'face',selectedRegion,color);
+     return {label:cardLabel(card.isTD,color),name:ANY_SERVANT_LABEL,color,image,automatic:false,anyServant:true,deckLabel:''};
+    }
     const member=front(card.svt)?actionMemberAt(data,entry.index,card):undefined;
     const np=card.isTD?npAtAction(data,catalog,entry.index,card.svt,card):undefined,color=card.isTD?np?.cardType:card.cardType;
     const normalized=artworkColor(color),request=cardArtworkRequest({member,np,color,kind:card.isTD?'np':'face',region:selectedRegion,config:options.cardPreviewConfig});
     if(!hasServantIdentity(member))notices.add('存在未指定从者的技能或出卡，请先检查执行条件。');
     const issue=resolveActionActor(roster,card).issue;if(issue)notices.add(issue.message);
-    return {person:actionPerson(member??null,front(card.svt)?card.svt:null),label:card.isTD?'宝具 NP':normalized?`${normalized==='buster'?'Buster · 红卡':normalized==='arts'?'Arts · 蓝卡':'Quick · 绿卡'}`:'未知普通卡',name:card.isTD?np?.name??'宝具资料未知':memberLabel(member,catalog),color:normalized,image:request.url,automatic:false,deckLabel:!card.isTD&&Number.isInteger(card.card)&&card.card>=0&&card.card<5?`牌组第 ${card.card+1} 张`:''};
+    return {person:actionPerson(member??null,front(card.svt)?card.svt:null),label:cardLabel(card.isTD,normalized),name:card.isTD?np?.name??'宝具资料未知':memberLabel(member,catalog),color:normalized,image:request.url,automatic:false,deckLabel:!card.isTD&&Number.isInteger(card.card)&&card.card>=0&&card.card<5?`牌组第 ${card.card+1} 张`:''};
    });
    return {kind:'attack',cards,enemy:enemyLabel(action.options?.enemyTarget)};
   }

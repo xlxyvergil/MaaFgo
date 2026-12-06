@@ -41,6 +41,32 @@ class ChaldeaCardTypeTests(unittest.TestCase):
                 self.assertEqual(len(turn.card_sequence), 1)
                 self.assertEqual(turn.card_sequence[0].kind, PrimitiveKind.SELECT_NP)
 
+    def test_any_servant_cards_keep_their_position_without_binding_a_frontline_slot(self):
+        turn = self.convert([{"anyServant": True, "isTD": True},
+                             {"anyServant": True, "isTD": False, "cardType": 3},
+                             {"svt": 2, "isTD": True, "card": -1}])
+        self.assertEqual([(card.kind, card.servant_slot, card.color, card.actor) for card in turn.card_sequence],
+                         [(PrimitiveKind.SELECT_NP, 0, None, None),
+                          (PrimitiveKind.SELECT_CARD, 0, CardColor.QUICK, None),
+                          (PrimitiveKind.SELECT_NP, 3, None, None)])
+        self.assertEqual(turn.np_order, (3,))
+
+    def test_invalid_any_servant_records_never_become_specific_cards_or_default_slots(self):
+        invalid = [
+            {"anyServant": True, "isAuto": True},
+            {"anyServant": True, "isTD": True, "cardType": 1},
+            {"anyServant": True, "isTD": False, "cardType": True},
+            {"anyServant": True, "cardType": 1},
+            {"anyServant": "false", "svt": 0, "isTD": True},
+        ]
+        invalid.extend({"anyServant": True, "isTD": True, field: None}
+                       for field in ("svt", "actor", "card", "critical"))
+        for card in invalid:
+            with self.subTest(card=card):
+                turn = self.convert([card, {"anyServant": False, "svt": 2, "isTD": True}])
+                self.assertEqual(len(turn.card_sequence), 1)
+                self.assertEqual(turn.np_order, (3,))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,9 +5,24 @@ import {artworkColor,cardArtworkRequest} from './npCardRequest';
 import type {CardArtworkInput,CardPreviewConfig} from './npCardRequest';
 import type {Json} from './model';
 import {hasServantIdentity} from './model';
+import {ANY_SERVANT_LABEL,CARD_ART_HEIGHT,CARD_ART_WIDTH,anyServantArtworkUrl} from './anyServantArtwork';
 
 interface ArtworkState {key:string;phase:'loading'|'decoding'|'ready'|'error';url?:string;reason?:string;portraitSource?:string|null}
-export function CardArtwork(props:CardArtworkInput&{className?:string}) {
+type CardArtworkProps=CardArtworkInput&{className?:string;anyServant?:boolean};
+function AnyServantArtwork({kind,color,region,className}:Pick<CardArtworkProps,'kind'|'color'|'region'|'className'>) {
+ const faceColor=artworkColor(color),url=anyServantArtworkUrl(kind,region,faceColor);
+ const cardLabel=kind==='np'?'宝具':faceColor==='buster'?'红卡':faceColor==='arts'?'蓝卡':faceColor==='quick'?'绿卡':'普通卡';
+ const label=`${ANY_SERVANT_LABEL} · ${cardLabel}`;
+ return <span className={`card-artwork ${url?'ready':'fallback'} ${className??''}`} role="img" aria-label={label} title={label}>
+  {url?<img src={url} width={CARD_ART_WIDTH} height={CARD_ART_HEIGHT} alt="" draggable={false}/>:<span className="card-artwork-message"><Swords size={18} aria-hidden="true"/><strong>{label}</strong></span>}
+ </span>;
+}
+
+export function CardArtwork(props:CardArtworkProps) {
+ return props.anyServant?<AnyServantArtwork kind={props.kind} color={props.color} region={props.region} className={props.className}/>:<ServantCardArtwork {...props}/>;
+}
+
+function ServantCardArtwork(props:CardArtworkProps) {
  const request=cardArtworkRequest(props),[state,setState]=useState<ArtworkState>({key:'',phase:'loading'}),ownedURLs=useRef(new Set<string>());
  const release=(url:string)=>{if(ownedURLs.current.delete(url))URL.revokeObjectURL(url);};
  useEffect(()=>{

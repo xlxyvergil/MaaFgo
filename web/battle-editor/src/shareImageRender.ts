@@ -1,4 +1,5 @@
 import {apiPNG} from './api';
+import {isAnyServantArtworkUrl} from './anyServantArtwork';
 import type {Catalog,Json} from './model';
 import type {CardPreviewConfig} from './npCardRequest';
 import {SHARE_IMAGE_MAX_HEIGHT,SHARE_IMAGE_MAX_PIXELS,SHARE_IMAGE_WIDTH,shareImageModel} from './shareImageModel';
@@ -98,7 +99,7 @@ function attackCardHeight(ctx:CanvasRenderingContext2D,card:ShareAttack['cards']
  const textWidth=width-142;
  let h=linesHeight(ctx,card.label,textWidth,18,25,true)+6;
  if(card.person)h+=linesHeight(ctx,card.person.position,textWidth,12,18)+3+linesHeight(ctx,card.person.name,textWidth,18,24,true)+4;
- if(card.label==='宝具 NP')h+=linesHeight(ctx,card.name,textWidth,15,21);
+ if(card.anyServant||card.label==='宝具 NP')h+=linesHeight(ctx,card.name,textWidth,15,21);
  if(card.deckLabel)h+=linesHeight(ctx,card.deckLabel,textWidth,12,18)+4;
  return Math.max(166,18+h+12);
 }
@@ -197,11 +198,12 @@ function drawAttack(ctx:CanvasRenderingContext2D,assets:Map<string,Asset>,action
    box(ctx,left+8,top+8,24,24,card.automatic?COLOR.muted:tone,'',4);text(ctx,String(start+index+1),left+15,top+11,16,14,'#ffffff',20,true);
    if(card.automatic){text(ctx,'普通卡补齐',left+45,top+44,col-62,23,COLOR.muted,32,true);text(ctx,'按当前策略选择',left+45,top+91,col-62,16,COLOR.muted,23);}
    else{
-    image(ctx,assets,card.image??card.person?.image,left+12,top+36,104,118,card.label==='宝具 NP'?'NP':'卡','contain');
+    const isNP=card.label==='宝具 NP';
+    image(ctx,assets,card.image??card.person?.image,left+12,top+36,104,118,isNP?'NP':'卡','contain');
     const tx=left+130,tw=col-142;let ty=top+18;
     ty+=text(ctx,card.label,tx,ty,tw,18,tone,25,true)+6;
     if(card.person){ty+=text(ctx,card.person.position,tx,ty,tw,12,COLOR.muted,18)+3;ty+=text(ctx,card.person.name,tx,ty,tw,18,COLOR.ink,24,true)+4;}
-    if(card.label==='宝具 NP')ty+=text(ctx,card.name,tx,ty,tw,15,COLOR.muted,21);
+    if(card.anyServant||isNP)ty+=text(ctx,card.name,tx,ty,tw,15,COLOR.muted,21);
     if(card.deckLabel)text(ctx,card.deckLabel,tx,ty+4,tw,12,COLOR.muted,18);
    }
   });
@@ -218,7 +220,7 @@ async function loadAssets(urls:string[],signal?:AbortSignal):Promise<{assets:Map
  async function worker(){while(pointer<urls.length){abort(signal);const source=urls[pointer++];const controller=new AbortController(),cancel=()=>controller.abort();signal?.addEventListener('abort',cancel,{once:true});const timer=setTimeout(cancel,15000);
   try{
    const url=new URL(source,window.location.href);
-   if(url.origin!==window.location.origin||url.username||url.password||(!/^\/(?:media\/|api\/(?:np-card|command-card)\?)/.test(url.pathname+url.search)&&url.href!==BRAND_ICON))throw new Error('非本地图标');
+   if(url.origin!==window.location.origin||url.username||url.password||(!/^\/(?:media\/|api\/(?:np-card|command-card)\?)/.test(url.pathname+url.search)&&url.href!==BRAND_ICON&&!isAnyServantArtworkUrl(url.href)))throw new Error('非本地图标');
    let blob:Blob;
    if(url.pathname.startsWith('/api/'))blob=(await apiPNG(url.pathname+url.search,controller.signal)).blob;
    else{const response=await fetch(url.pathname+url.search,{credentials:'same-origin',signal:controller.signal});if(!response.ok)throw new Error('图标加载失败');blob=await response.blob();}

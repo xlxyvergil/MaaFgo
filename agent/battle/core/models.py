@@ -198,13 +198,22 @@ class ActorBinding:
 class PlannedCard:
     """攻略中的出卡意图；面卡位置由当前截图的从者归属与卡色解析。
 
-    Maa 默认普通卡占位使用 SELECT_CARD、servant_slot=0、color=None，
-    保留此出卡位置，交由现有面卡策略补齐。
+    servant_slot=0 表示不指定从者。SELECT_NP 匹配任意可用宝具，
+    SELECT_CARD 按 color 匹配任意从者的面卡，color=None 则按默认策略补位。
     """
     kind: PrimitiveKind
     servant_slot: int
     color: CardColor | None = None
     actor: ActorBinding | None = None
+
+    @property
+    def any_servant(self) -> bool:
+        return is_slot(self.servant_slot, 0, 0) and (
+            self.kind is PrimitiveKind.SELECT_NP or (
+                self.kind is PrimitiveKind.SELECT_CARD
+                and self.color in (CardColor.BUSTER, CardColor.ARTS, CardColor.QUICK)
+            )
+        )
 
 
 @dataclass(frozen=True)

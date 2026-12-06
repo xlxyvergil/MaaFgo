@@ -84,6 +84,23 @@ test('share attack sequence retains an automatic hole before NP and precise colo
  assert.equal(data.actions[0].attacks.length,3);
 });
 
+test('share attack sequence displays any-servant color and NP without requiring an actor',()=>{
+ const data=team();data.actions=[{type:'attack',attacks:[{anyServant:true,isTD:false,cardType:3},{isAuto:true},{anyServant:true,isTD:true}]}];
+ const before=structuredClone(data),view=shareImageModel(data,catalog,{cardPreviewConfig:config}),row=view.turns[0].actions[0];
+ if(row.kind!=='attack')throw new Error('expected attack');
+ assert.deepEqual(row.cards.map(card=>[card.automatic,card.anyServant,card.label,card.color]),[[false,true,'Quick · 绿卡','quick'],[true,undefined,'默认普通卡',null],[false,true,'宝具 NP',null]]);
+ for(const card of [row.cards[0],row.cards[2]]){
+  assert.equal(card.name,'任意从者');assert.equal(card.person,undefined);assert.equal(card.deckLabel,'');
+ }
+ assert.match(row.cards[0].image!,/any-servant\/jp-quick\.png$/);
+ assert.match(row.cards[2].image!,/any-servant\/np\.png$/);
+ const cn=shareImageModel(data,catalog,{region:'CN',cardPreviewConfig:config}).turns[0].actions[0];
+ if(cn.kind!=='attack')throw new Error('expected attack');
+ assert.match(cn.cards[0].image!,/any-servant\/cn-quick\.png$/);
+ assert.equal(cn.cards[2].image,row.cards[2].image);
+ assert.deepEqual(view.notices,[]);assert.deepEqual(data,before);
+});
+
 test('unspecified support and legacy CE restrictions are readable without inventing servant attributes',()=>{
  const data=team();data.team.onFieldSvts=[{supportType:'friend',grandSvt:true,ceId:1,ceLimitBreak:false,equip2:{id:2},equip3:{id:3,limitBreak:true}},null,null];
  const view=shareImageModel(data,catalog),member=view.members[0];

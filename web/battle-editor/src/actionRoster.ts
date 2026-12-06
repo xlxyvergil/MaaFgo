@@ -1,4 +1,5 @@
 import type {Entry,Json} from './model';
+import {isAnyServantAttackCard,isAutoAttackCard} from './attackCards';
 import {hasServantIdentity,isUnspecifiedSupport,partyMembers} from './partyMembers';
 
 export interface ActionActor {initialSlot:number;svtId:number}
@@ -79,13 +80,13 @@ export function actionEntries(data:Json):Entry[]{
  });
 }
 export function actionRosterAt(data:Json,index:number):RosterActor[]{const roster=initialActionRoster(data);for(const entry of actionEntries(data)){if(entry.index>=index)break;advanceActionRoster(data,roster,entry);}return roster;}
-const explicitCard=(card:any)=>card&&typeof card==='object'&&card.isAuto!==true&&slot(card.svt,3);
+const explicitCard=(card:any)=>card&&typeof card==='object'&&!isAnyServantAttackCard(card)&&!isAutoAttackCard(card)&&slot(card.svt,3);
 /** Bind the old action sequence without writing editor state into original JSON. */
 export function bindActionActors(data:Json,entries:Entry[]):void {
  const roster=initialActionRoster(data);
  for(const entry of entries){
   if((entry.raw?.type==='skill'&&entry.raw.svt!=null)||isRetire(entry.raw))entry.actorBinding=validActorBinding(entry.raw.actor)?copy(entry.raw.actor):actorBinding(roster[entry.raw.svt]);
-  if(entry.raw?.type==='attack')entry.cardActorBindings=(Array.isArray(entry.raw.attacks)?entry.raw.attacks:[]).flatMap((card:any)=>{const actor=validActorBinding(card?.actor)?copy(card.actor):explicitCard(card)?actorBinding(roster[card.svt]):undefined;return actor?[{card:copy(card),actor}]:[];});
+  if(entry.raw?.type==='attack')entry.cardActorBindings=(Array.isArray(entry.raw.attacks)?entry.raw.attacks:[]).flatMap((card:any)=>{const actor=isAnyServantAttackCard(card)?undefined:validActorBinding(card?.actor)?copy(card.actor):explicitCard(card)?actorBinding(roster[card.svt]):undefined;return actor?[{card:copy(card),actor}]:[];});
   advanceActionRoster(data,roster,entry);
  }
 }

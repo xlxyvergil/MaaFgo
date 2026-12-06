@@ -678,6 +678,31 @@ class HTTPTests(unittest.TestCase):
                             for item in rejected["error"]["details"]["issues"]))
         self.assertEqual(self.request("GET", "/api/battles/local_auto_cards.json")[1]["data"], before)
 
+    def test_any_servant_cards_save_with_unidentified_support_and_repeatable_np_slots(self):
+        data = battle()
+        data["team"]["onFieldSvts"] = [{"supportType": "friend", "starMapLevel": 1}, None, None]
+        data["actions"][0]["attacks"] = [{"anyServant": True, "isTD": False, "cardType": 2},
+                                          {"anyServant": True, "isTD": True},
+                                          {"anyServant": True, "isTD": True}]
+        before = copy.deepcopy(data)
+        name = "local_any_servant_cards.json"
+        status, saved = self.request("POST", "/api/battles", {"name": name, "data": data})
+        self.assertEqual(status, 201, saved)
+        report = saved["validation"]
+        self.assertTrue(report["valid"], report)
+        self.assertEqual((report["summary"]["cards"], report["summary"]["noblePhantasms"]), (1, 2))
+        self.assertFalse(any(item["code"] in {"preserved_field", "legacy_np_card", "unknown_deck"}
+                             for item in report["issues"]))
+        self.assertEqual(self.request("GET", f"/api/battles/{name}")[1]["data"], before)
+
+        data["actions"][0]["attacks"][0]["svt"] = 0
+        status, rejected = self.request("PUT", f"/api/battles/{name}", {
+            "data": data, "expectedHash": saved["hash"]})
+        self.assertEqual(status, 422, rejected)
+        self.assertTrue(any(item["code"] == "conflicting_any_servant_card"
+                            for item in rejected["error"]["details"]["issues"]))
+        self.assertEqual(self.request("GET", f"/api/battles/{name}")[1]["data"], before)
+
     def test_same_servant_owned_and_support_can_be_formally_saved_with_alias_identity(self):
         self.server._catalog = {"servants": [{"id": 1002000, "aliases": [1002100], "name": "芙萝拉"}]}
         for support_type in ("friend", "npc", "fixed"):
