@@ -3835,13 +3835,13 @@
         0
       ],
       "quantization_profile": "libimagequant-256-alpha-classes-v1",
-      "sha256": "fc7fc029b83b6af270d4344739d52c58d91ea1faed9662cde74d739e83395e6b",
+      "sha256": "bc5ac79d9d67b5d7f104cc77cfdd877dd26d621043bf769024938aef305aa24a",
       "size": [
         256,
         256
       ],
       "source": "https://static.atlasacademy.io/CN/Servants/Commands/2801200/card_servant_np.png",
-      "source_sha256": "4f9b9b3ec4f944a94a93ab7832f313158738ae30e6e86d594393786d45d52746"
+      "source_sha256": "b9cb20fb154a9ab528e5ec632536b6922f1a75dc180ac3d42a18fde5dd45d862"
     },
     "300100": {
       "alpha_mask_changed_pixels": 0,

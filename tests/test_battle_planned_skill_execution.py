@@ -1,4 +1,5 @@
 """Fixed-turn casts accelerate only when safe and keep modal checks at the Attack gate."""
+import json
 from pathlib import Path
 import sys
 from types import SimpleNamespace as NS
@@ -17,6 +18,7 @@ from battle.core.models import (
 )
 from battle.core.policy import StrategyProfile
 from battle.runtime.runtime import AutoBattleRuntime
+from battle.runtime.special_skills import NP_IDENTITY_GUARD, UNKNOWN_MENU
 
 
 ACCELERATION = "战斗_技能末步加速"
@@ -60,6 +62,26 @@ def execute(runtime, skill, cast, *, scenes=(Scene.MAIN_BATTLE,)):
 
 
 class PlannedSkillExecutionTests(unittest.TestCase):
+    def test_skill_return_detects_both_option_titles_with_one_ocr(self):
+        pipeline_path = ROOT / "assets/resource/base/pipeline/自动战斗_特殊技能.json"
+        pipeline = json.loads(pipeline_path.read_text(encoding="utf-8"))
+        overlay = pipeline[AutoBattleRuntime._SKILL_RETURN_OVERLAY]["recognition"]
+        *common, option_titles = overlay["param"]["any_of"]
+        self.assertEqual(overlay["type"], "Or")
+        self.assertEqual(common, [*SKILL_DIALOGS, "战斗_技能目标子屏"])
+
+        combined = option_titles["recognition"]
+        self.assertEqual(combined["type"], "OCR")
+        expected = []
+        for name in (NP_IDENTITY_GUARD, UNKNOWN_MENU):
+            original = pipeline[name]["recognition"]
+            self.assertEqual(original["type"], "OCR")
+            params = dict(original["param"])
+            expected.extend(params.pop("expected"))
+            self.assertEqual({key: value for key, value in combined["param"].items()
+                              if key != "expected"}, params)
+        self.assertCountEqual(combined["param"]["expected"], expected)
+
     def test_fast_cast_runs_acceleration_before_wait_without_overlay_pipeline(self):
         runtime, skill = make_runtime()
         events = Mock()

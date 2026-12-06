@@ -1,4 +1,4 @@
-"""Native servant profile/clear routing with in-memory states and no device."""
+"""Native servant selection and enhancement routing with in-memory states."""
 from copy import deepcopy
 import json
 import os
@@ -47,6 +47,81 @@ class ExpballServantPipelineTests(unittest.TestCase):
         cls.production = {}
         for file in ("强化从者.json", "搓丸子从者.json", "搓丸子网络.json"):
             cls.production.update(json.loads((folder / file).read_text("utf-8")))
+
+    def test_enhancement_settlement_checks_again_after_each_click(self):
+        prefix = "强化从者-"
+        confirm = prefix + "强化二次确认"
+        skip = prefix + "跳过强化动画"
+        prompt = prefix + "结果返回"
+        ascension = prefix + "突破已完成"
+        terminal = prefix + "强化一次完成"
+        selected = P + "从者强化已选页面"
+        cases = (
+            (["ready"], [confirm, skip], True),
+            (["prompt", "prompt", "ascension", "ready"], [confirm, skip, prompt, prompt, ascension], True),
+            (["transition", "transition", "unknown"], [confirm, skip, skip, skip], False),
+        )
+
+        for after_skip, expected_clicks, expected_success in cases:
+            with self.subTest(after_skip=after_skip):
+                nodes = deepcopy(self.production)
+                scenes = iter(after_skip)
+                scene = "confirm"
+                old_frames = 0
+                clicks = []
+                hits = {confirm: "confirm", prompt: "prompt", ascension: "ascension", selected: "ready"}
+
+                class Screen(CustomRecognition):
+                    def analyze(self, context, argv):
+                        nonlocal scene, old_frames
+                        node = argv.node_name
+                        if node == selected and scene == "old":
+                            old_frames += 1
+                            if old_frames == 2:
+                                scene = "transition"
+                            return (0, 0, 1, 1)
+                        if node in hits and scene == hits[node]:
+                            return (0, 0, 1, 1)
+                        return None
+
+                class RecordClick(CustomAction):
+                    def run(self, context, argv):
+                        nonlocal scene
+                        node = argv.node_name
+                        clicks.append(node)
+                        scene = "old" if node == confirm else next(scenes, "unknown")
+                        return True
+
+                for node in (*hits, prefix + "断网重连", prefix + "返还经验"):
+                    nodes[node]["recognition"] = {"type": "Custom", "param": {"custom_recognition": "screen"}}
+                for node in (confirm, skip, prompt, ascension):
+                    nodes[node]["action"] = {"type": "Custom", "param": {"custom_action": "record_click"}}
+                nodes[skip]["max_hit"] = 3
+                for node in nodes.values():
+                    node.update(pre_delay=0, post_delay=0, timeout=150, rate_limit=1)
+
+                with tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    (root / "pipeline").mkdir()
+                    (root / "pipeline/test.json").write_text(json.dumps(nodes, ensure_ascii=False), "utf-8")
+                    resource = Resource()
+                    self.assertTrue(resource.post_bundle(root).wait().succeeded)
+                    resource.register_custom_recognition("screen", Screen())
+                    resource.register_custom_action("record_click", RecordClick())
+                    controller = MemoryController()
+                    self.assertTrue(controller.post_connection().wait().succeeded)
+                    tasker = Tasker()
+                    self.assertTrue(tasker.bind(resource, controller))
+                    try:
+                        job = tasker.post_task(confirm).wait()
+                        self.assertEqual(job.succeeded, expected_success)
+                        detail = tasker.get_task_detail(job.job_id)
+                        completed = any(node.name == terminal and node.completed for node in detail.nodes)
+                        self.assertEqual(completed, expected_success)
+                    finally:
+                        tasker.post_stop().wait()
+                self.assertEqual(old_frames, 2)
+                self.assertEqual(clicks, expected_clicks)
 
     def scenario(self, *, clear=False, scene="selected", name="大卫", missing_tabs=(),
                  empty=False, empty_slots=None, cost="0", popup_after=None, retries=2,
