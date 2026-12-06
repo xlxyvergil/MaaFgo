@@ -208,13 +208,8 @@ class ExecuteServantUp(CustomAction):
             mfaalog.error("[强化从者] 未识别到已选从者的强化页面，无法确定要强化的对象。"
                          "请在游戏中打开「从者强化」，选中要升级的从者后重试。")
             return "failed"
-        empty_slots = self._context.run_recognition("搓丸子-测试从者素材已清空", image)
-        if empty_slots is None or not empty_slots.hit:
-            mfaalog.error("[强化从者] 未能确认素材槽全部为空。为避免消耗当前选中的卡牌，"
-                         "请在游戏中点「清除」，确认素材槽已清空后重试。")
-            return "failed"
         mfaalog.info(f"[强化从者] 从当前已选从者的强化页面开始，目标等级 {target_level}")
-        return self._levelup_loop(target_level)
+        return self._levelup_after_clearing_materials(target_level)
 
     def _levelup_specified_servant(self, servant, target_level):
         image = self._shot()
@@ -242,13 +237,16 @@ class ExecuteServantUp(CustomAction):
             if self._context.tasker.stopping:
                 return "stopped"
             return "failed"
+        return self._levelup_after_clearing_materials(target_level)
+
+    def _levelup_after_clearing_materials(self, target_level):
         if not self._run_selection_step(
             "搓丸子-清除测试从者素材", "搓丸子-测试从者素材已清空",
             ("搓丸子-执行清除测试从者素材", "搓丸子网络-重试"),
         ):
             if self._context.tasker.stopping:
                 return "stopped"
-            mfaalog.error(f"[强化从者] 未能确认{servant['name']}的素材槽已清空，已停止强化。"
+            mfaalog.error("[强化从者] 未能确认素材槽全部为空，已停止强化。"
                          "请在游戏中点「清除」，确认素材槽全部为空后重试。")
             return "failed"
         mfaalog.info("[强化从者] 已确认素材槽全部为空，继续强化")
@@ -602,11 +600,15 @@ class ExecuteServantUp(CustomAction):
             return True
         if not self._context.tasker.stopping:
             mfaalog.error(f"[强化从者] 未能确认当前选中的是{servant['name']}，已停止强化。"
-                         "请在游戏中选中目标并清空素材槽，再将「从者选择方式」改为「当前界面已选从者」重试。")
+                         "请在游戏中选中目标，再将「从者选择方式」改为「当前界面已选从者」重试。")
         return False
 
     def _verify_servant_name(self, servant):
-        expected = [f"^{re.escape(name)}$" for name in (servant.get("name"), servant.get("name_jp")) if name]
+        # 资料页 OCR 可能把称号的六角括号读成方括号，仍要求姓名和称号完整匹配。
+        expected = [
+            "^" + re.escape(name).replace("〔", r"[〔\[]").replace("〕", r"[〕\]]") + "$"
+            for name in (servant.get("name"), servant.get("name_jp")) if name
+        ]
         if not expected:
             return False
 
@@ -673,7 +675,7 @@ class ExecuteServantUp(CustomAction):
         exp_templates = self._exp_portrait_templates(faces) if exp_bonus else []
         if exp_bonus and not exp_templates:
             mfaalog.error("[强化从者] 经验加成识别图片缺失或无法读取。请更新 MaaFGO 后重试，"
-                         "也可在游戏中选好目标和清空素材槽后使用「当前界面已选从者」。")
+                         "也可在游戏中选好目标后使用「当前界面已选从者」。")
             return False
         if exp_bonus:
             for name in ("搓丸子网络-重试", "搓丸子网络-重试耗尽"):
@@ -740,7 +742,7 @@ class ExecuteServantUp(CustomAction):
             time.sleep(0.8)
         if exp_bonus:
             mfaalog.error(f"[强化从者] 未能在列表中确认{servant['name']}的头像。请核对该从者是否在列表中，"
-                         "以及头像上是否显示「获得EXP」加成。也可选好目标并清空素材槽，使用「当前界面已选从者」。")
+                         "以及头像上是否显示「获得EXP」加成。也可选好目标后使用「当前界面已选从者」。")
         else:
             mfaalog.warning("[强化从者] 头像定位达到最大轮数，未找到从者")
         return False

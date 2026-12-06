@@ -1,5 +1,6 @@
-"""Regression coverage for starting a specified-servant task from the active page."""
+"""Regression coverage for starting servant enhancement from the active page."""
 from pathlib import Path
+import re
 import sys
 from types import SimpleNamespace as NS
 import unittest
@@ -71,3 +72,43 @@ class ServantUpNavigationTests(unittest.TestCase):
             call("搓丸子-关闭从者选择", "搓丸子-关闭从者选择执行", ("搓丸子-关闭从者选择执行",)),
         ])
         self.action._verify_servant_name.assert_called_once_with(self.servant)
+
+    def test_current_servant_requires_selected_page_and_cleared_materials(self):
+        for selected, cleared, result in ((False, False, "failed"), (True, False, "failed"),
+                                          (True, True, "target_reached")):
+            with self.subTest(selected=selected, cleared=cleared):
+                self.action._context.run_recognition.return_value = NS(hit=selected)
+                self.action._run_selection_step = Mock(return_value=cleared)
+                self.action._levelup_loop.reset_mock()
+
+                self.assertEqual(self.action._levelup_current_servant(80), result)
+                if selected:
+                    self.action._run_selection_step.assert_called_once_with(
+                        "搓丸子-清除测试从者素材", "搓丸子-测试从者素材已清空",
+                        ("搓丸子-执行清除测试从者素材", "搓丸子网络-重试"),
+                    )
+                else:
+                    self.action._run_selection_step.assert_not_called()
+                if cleared:
+                    self.action._levelup_loop.assert_called_once_with(80)
+                else:
+                    self.action._levelup_loop.assert_not_called()
+
+    def test_profile_name_tolerates_ocr_square_brackets_but_requires_full_name(self):
+        servant = {"name": "爱丽丝菲尔〔天之衣〕", "name_jp": "アイリスフィール〔天の衣〕"}
+        for observed, matches in (("爱丽丝菲尔〔天之衣]", True), ("アイリスフィール[天の衣]", True),
+                                  ("天之衣", False), ("爱丽丝菲尔〔其他称号]", False),
+                                  ("爱丽丝菲尔〔天之衣]·其他", False)):
+            with self.subTest(observed=observed):
+                def recognize(node, image, pipeline_override=None):
+                    if node == "搓丸子-从者强化已选页面":
+                        return NS(hit=True)
+                    text = observed if node == "搓丸子-资料从者名称" else "天之衣"
+                    expected = pipeline_override[node]["recognition"]["param"]["expected"]
+                    return NS(hit=any(re.fullmatch(pattern, text) for pattern in expected))
+
+                self.action._context.run_recognition.side_effect = recognize
+                self.action._run_selection_step = Mock(return_value=True)
+                self.assertEqual(self.action._verify_servant_name(servant), matches)
+                steps = [step.args[0] for step in self.action._run_selection_step.call_args_list]
+                self.assertEqual(steps, ["搓丸子-打开当前从者资料"] + (["搓丸子-关闭当前从者资料"] if matches else []))
