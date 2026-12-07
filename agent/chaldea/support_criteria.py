@@ -87,7 +87,7 @@ def _equip(item, source_slot, resolve_name, target_slot=None):
         "source_slot": source_slot,
         "id": equip_id,
         "name": f"{normalized_name}.png",
-        "status": "满破" if limit_break is True else "非满破" if limit_break is False else "任意",
+        "status": "满破" if limit_break is True else "任意",
     }
 
 
