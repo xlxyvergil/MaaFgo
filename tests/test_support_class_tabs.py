@@ -47,10 +47,11 @@ class SupportClassTabActionTests(unittest.TestCase):
                             "test": {"images": ["test.png"]}}
         for name, value in {
             "_get_servant_map": self.servant_map,
-            "_get_detector": NS(detect=Mock(return_value=[(0, 0, 100, 100, .99)])),
+            "_get_detector": NS(detect=Mock(return_value=[(0, 180, 100, 280, .99)])),
             "_init_scale": None, "_tap": None, "_swipe": None,
             "_shot_base": object(), "_ref_shift": (0, 0), "_match_servant": True,
             "_match_ce": True, "_check_active_view": True, "_match_passive": True,
+            "_ensure_skill_view": object(), "_restore_active_skill_view": True,
             "_match_bond": True, "_is_connecting": False, "_record_selected_support": None,
         }.items():
             setattr(self.action, name, Mock(return_value=value))
@@ -79,7 +80,7 @@ class SupportClassTabActionTests(unittest.TestCase):
         self.assertTrue(self.run_search().success)
         controller = self.context.tasker.controller
         self.assertEqual(self.action._tap.call_args_list,
-                         [call(controller, 698, 130)] * 3 + [call(controller, 50, 50)])
+                         [call(controller, 698, 130)] * 3 + [call(controller, 50, 230)])
         self.action._match_servant.assert_called_once()
         self.action._check_active_view.assert_called_once()
 
@@ -90,10 +91,13 @@ class SupportClassTabActionTests(unittest.TestCase):
             self.assertTrue(self.run_search(chaldea=True).success)
         self.assertEqual(self.action._tap.call_args_list[:3],
                          [call(self.context.tasker.controller, 698, 130)] * 3)
-        self.assertEqual(self.action._match_servant.call_count, 2)
+        self.action._match_servant.assert_called_once()
         self.assertEqual(self.action._check_active_view.call_args.args[-4], [10] * 3)
         self.assertEqual(self.action._check_active_view.call_args.args[-2:], (5, 100))
         self.assertEqual(self.action._match_passive.call_args.args[-1], [0, 10, 0, 0, 10])
+        self.assertEqual([item.args[-2] for item in self.action._ensure_skill_view.call_args_list],
+                         ["active", "passive"])
+        self.action._restore_active_skill_view.assert_called_once_with(self.context)
         self.assertEqual(self.action._match_bond.call_args.args[-1], "50np")
         self.assertEqual(self.action._match_ce.call_count, 2)
         self.assertEqual([item.args[-2] for item in self.action._match_ce.call_args_list], support.CE_ANCHOR_GRAND)
@@ -111,17 +115,18 @@ class SupportClassTabActionTests(unittest.TestCase):
         with patch.object(support, "fetch_share_data", return_value=(self.share(any_servant=True), None, None)), \
                 patch.object(support.os.path, "isfile", return_value=True):
             self.assertTrue(self.run_search(chaldea=True).success)
-        self.assertEqual(self.action._tap.call_args_list, [call(self.context.tasker.controller, 50, 50)])
+        self.assertEqual(self.action._tap.call_args_list, [call(self.context.tasker.controller, 50, 230)])
         self.action._match_servant.assert_not_called()
         self.action._check_active_view.assert_not_called()
         self.action._match_passive.assert_not_called()
+        self.action._ensure_skill_view.assert_not_called()
         self.assertEqual(self.action._match_ce.call_count, 2)
         self.assertEqual(self.action._match_bond.call_args.args[-1], "50np")
 
     def test_custom_any_keeps_current_tab_with_flag(self):
         self.context.attach.update({FLAG: True, "class_name": "any", "class_all": "all"})
         self.assertTrue(self.run_search().success)
-        self.assertEqual(self.action._tap.call_args_list, [call(self.context.tasker.controller, 50, 50)])
+        self.assertEqual(self.action._tap.call_args_list, [call(self.context.tasker.controller, 50, 230)])
         self.action._match_servant.assert_not_called()
 
     def test_mix_does_not_accept_wrong_servant_before_matching_entry(self):
@@ -132,6 +137,43 @@ class SupportClassTabActionTests(unittest.TestCase):
         self.assertEqual(self.action._tap.call_args_list[-1], call(self.context.tasker.controller, 50, 250))
         self.action._check_active_view.assert_called_once()
 
+    def test_passive_candidates_share_one_frame_and_keep_list_order(self):
+        self.context.attach.update(chaldea_enabled=True, chaldea_import_source="fixture")
+        self.action._get_detector.return_value.detect.return_value.append((0, 380, 100, 480, .99))
+        active, passive = object(), object()
+        self.action._shot_base.side_effect = [active]
+        self.action._ensure_skill_view.side_effect = [active, passive]
+        self.action._match_passive.side_effect = [False, True]
+        with patch.object(support, "fetch_share_data", return_value=(self.share(), None, None)), \
+                patch.object(support.os.path, "isfile", return_value=True):
+            self.assertTrue(self.run_search(chaldea=True).success)
+        self.assertEqual([item.args[:3] for item in self.action._check_active_view.call_args_list],
+                         [(active, 0, 180), (active, 0, 380)])
+        self.assertEqual([item.args[:3] for item in self.action._match_passive.call_args_list],
+                         [(passive, 0, 180), (passive, 0, 380)])
+        self.action._restore_active_skill_view.assert_called_once_with(self.context)
+        self.action._shot_base.assert_called_once()
+        self.assertEqual(self.action._match_servant.call_count, 2)
+        self.assertEqual(self.action._tap.call_args.args[-2:], (50, 430))
+
+    def test_passive_selection_keeps_winning_rows_original_face_evidence(self):
+        self.context.attach.update(chaldea_enabled=True, chaldea_import_source="fixture")
+        self.action._get_detector.return_value.detect.return_value.append((0, 380, 100, 480, .99))
+        checked_faces = [(0.96, "first.png"), (0.91, "second.png")]
+
+        def match(*_):
+            self.action._matched_face_evidence = checked_faces.pop(0)
+            return True
+
+        self.action._match_servant.side_effect = match
+        with patch.object(support, "fetch_share_data", return_value=(self.share(), None, None)), \
+                patch.object(support.os.path, "isfile", return_value=True):
+            self.assertTrue(self.run_search(chaldea=True).success)
+        self.assertFalse(checked_faces)
+        self.action._match_passive.assert_called_once()
+        self.assertEqual(self.action._matched_face_evidence, (0.96, "first.png"))
+        self.assertEqual(self.action._tap.call_args.args[-2:], (50, 230))
+
     def test_search_refreshes_in_mix_without_returning_to_class_or_all(self):
         self.context.attach.update({FLAG: True, "max_swipes_before_refresh": 1})
         self.action._match_servant.side_effect = lambda *args: self.context.refreshes == 1
@@ -139,7 +181,7 @@ class SupportClassTabActionTests(unittest.TestCase):
         self.assertEqual(self.context.refreshes, 1)
         self.assertEqual(self.action._tap.call_args_list,
                          [call(self.context.tasker.controller, 698, 130)] * 3
-                         + [call(self.context.tasker.controller, 50, 50)])
+                         + [call(self.context.tasker.controller, 50, 230)])
 
 
 class SupportMixResourceContractTests(unittest.TestCase):

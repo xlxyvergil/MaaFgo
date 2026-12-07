@@ -102,12 +102,13 @@ class FallbackFrameworkTests(unittest.TestCase):
                     action = SupportAction()
                     for name, value in {
                         "_get_servant_map": servant_map if support_name == "Chaldea助战action" else {"test": {"images": ["test.png"]}},
-                        "_get_detector": Mock(detect=Mock(return_value=[(0, 0, 100, 100, .99)])),
+                        "_get_detector": Mock(detect=Mock(return_value=[(0, 180, 100, 280, .99)])),
                         "_init_scale": None, "_tap": None, "_swipe": None,
                         "_shot_base": object(), "_ref_shift": (0, 0),
                         "_match_servant": not active, "_match_ce": True,
                         "_check_active_view": True, "_is_connecting": False,
                         "_match_passive": True, "_match_bond": True,
+                        "_ensure_skill_view": object(), "_restore_active_skill_view": True,
                     }.items():
                         setattr(action, name, Mock(return_value=value))
                     with tempfile.TemporaryDirectory() as temp:
