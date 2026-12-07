@@ -43,7 +43,7 @@ class CandidateContractTests(unittest.TestCase):
         self.assertEqual(result['ce_specs'], [{'slot': 1, 'source_slot': 1, 'id': 101,
                                              'name': '礼装101.png', 'status': '满破'}])
         self.assertEqual([(row['id'], row['status']) for row in result['ce_groups'][0]['candidates']],
-                         [(101, '满破'), (202, '非满破'), (303, '任意')])
+                         [(101, '满破'), (202, '任意'), (303, '任意')])
         self.assertEqual(data, before)
         report = validate_battle(data)
         self.assertTrue(report['valid'], report)
@@ -53,12 +53,13 @@ class CandidateContractTests(unittest.TestCase):
     def test_grand_cells_remain_separate_and_bond_filter_keeps_its_meaning(self):
         item = member()
         item.update(grandSvt=True, equip2={'id': 999},
-                    equip3={'id': 404, 'candidates': [{'id': 505, 'limitBreak': True}]},
+                    equip3={'id': 404, 'limitBreak': False, 'candidates': [{'id': 505, 'limitBreak': True}]},
                     classBoardData={'grandBondEquipSkillChange': False})
         result = criteria(share(item))
         self.assertEqual([(group['slot'], group['source_slot']) for group in result['ce_groups']],
                          [(1, 1), (2, 3)])
         self.assertEqual([len(group['candidates']) for group in result['ce_groups']], [3, 2])
+        self.assertEqual([spec['status'] for spec in result['ce_groups'][1]['candidates']], ['任意', '满破'])
         self.assertEqual(result['ce_bond'], 'original')
         self.assertTrue(validate_battle(share(item))['valid'])
 
@@ -69,7 +70,7 @@ class CandidateContractTests(unittest.TestCase):
         before = copy.deepcopy(data)
         result = criteria(data)
         self.assertEqual([(row['id'], row['status']) for row in result['ce_groups'][0]['candidates']],
-                         [(101, '非满破'), (202, '任意')])
+                         [(101, '任意'), (202, '任意')])
         self.assertTrue(validate_battle(data)['valid'])
         self.assertEqual(data, before)
 
@@ -77,10 +78,10 @@ class CandidateContractTests(unittest.TestCase):
         cases = [
             # An explicit modern ID does not hide a legacy state if its own
             # limitBreak field is absent.
-            ({'id': 101}, False, '非满破'),
+            ({'id': 101}, False, '任意'),
             ({'id': 101}, True, '满破'),
             # A legacy ID may be paired with an explicit current state.
-            ({'id': None, 'limitBreak': False}, True, '非满破'),
+            ({'id': None, 'limitBreak': False}, True, '任意'),
             ({'id': None, 'limitBreak': True}, False, '满破'),
             # Null is an explicit unrestricted state, not a missing property.
             ({'id': 101, 'limitBreak': None}, True, '任意'),
@@ -99,7 +100,7 @@ class CandidateContractTests(unittest.TestCase):
                     self.assertEqual(result['ce_specs'][0]['status'], expected)
                     self.assertEqual(result['ce_groups'][0]['candidates'][0]['status'], expected)
                     if multiple:
-                        self.assertEqual(result['ce_groups'][0]['candidates'][1]['status'], '非满破')
+                        self.assertEqual(result['ce_groups'][0]['candidates'][1]['status'], '任意')
                     self.assertTrue(validate_battle(data)['valid'])
                     self.assertEqual(data, before)
 
@@ -250,7 +251,7 @@ class ChaldeaCandidateExecutionTests(unittest.TestCase):
         self.assertTrue(self.run_search().success)
         self.assertEqual([call.args[-3:] for call in self.action._match_ce.call_args_list], [
             ('礼装101.png', support.CE_ANCHOR_NORMAL, '满破'),
-            ('礼装202.png', support.CE_ANCHOR_NORMAL, '非满破')])
+            ('礼装202.png', support.CE_ANCHOR_NORMAL, '任意')])
         self.assertEqual(self.action._tap.call_args.args[-2:], (50, 50))
 
     def test_all_alternatives_miss_does_not_select_entry(self):
@@ -265,7 +266,7 @@ class ChaldeaCandidateExecutionTests(unittest.TestCase):
         self.assertTrue(self.run_search().success)
         self.assertEqual([call.args[-3:] for call in self.action._match_ce.call_args_list], [
             ('礼装101.png', support.CE_ANCHOR_GRAND[0], '满破'),
-            ('礼装202.png', support.CE_ANCHOR_GRAND[0], '非满破'),
+            ('礼装202.png', support.CE_ANCHOR_GRAND[0], '任意'),
             ('礼装404.png', support.CE_ANCHOR_GRAND[1], '任意'),
             ('礼装505.png', support.CE_ANCHOR_GRAND[1], '满破')])
         self.action._match_bond.assert_called_once()

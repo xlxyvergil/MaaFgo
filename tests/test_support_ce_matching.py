@@ -77,13 +77,14 @@ class SupportCEMatchingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             self.assertFalse(self.matches(self.make_frame("满破"), "任意", directory))
 
-    def run_chaldea_search(self, directory, status, actual="满破"):
-        criteria = {
-            "support_type": "normal", "class_name": "any", "servant_id": "",
-            "ce_bond": "any", "active": [0, 0, 0], "passive": [0] * 5,
-            "np_level": 0, "level": 0,
-            "ce_specs": [{"name": self.ce_name, "slot": 1, "status": status}],
-        }
+    def run_chaldea_search(self, directory, limit_break, actual="满破"):
+        equip = {"id": 9403520}  # 迦勒底午茶时光
+        if limit_break is not None:
+            equip["limitBreak"] = limit_break
+        document = {"team": {
+            "onFieldSvts": [{"svtId": 0, "supportType": "friend", "equip1": equip}, None, None],
+            "backupSvts": [None] * 3,
+        }}
         context = NS(tasker=NS(stopping=False, controller=object()),
                      get_node_data=Mock(return_value={"attach": {
                          "chaldea_enabled": True, "chaldea_import_source": "test-share",
@@ -92,32 +93,40 @@ class SupportCEMatchingTests(unittest.TestCase):
         detector = NS(detect=Mock(return_value=[(*self.origin, 1218, 271, .99)]))
         for name, value in {
             "_get_servant_map": {}, "_get_detector": detector, "_init_scale": None,
-            "_shot_base": self.make_frame(actual), "_ref_shift": (0, 0), "_tap": None,
+            "_shot_base": self.make_frame(actual), "_ref_shift": (0, 0), "_tap": None, "_swipe": False,
         }.items():
             setattr(action, name, Mock(return_value=value))
-        with patch.object(support, "fetch_share_data", return_value=({}, None, None)), \
-             patch.object(support, "build_support_criteria", return_value=criteria), \
+        with patch.object(support, "fetch_share_data", return_value=(document, None, None)), \
              patch.object(support, "_image_dir", return_value=str(directory)):
             result = action.run(context, NS(
                 node_name="Chaldea助战action", custom_action_param='{"source_mode":"chaldea"}'))
         return result, action
 
-    def test_chaldea_preflight_accepts_either_existing_state_for_any(self):
+    def test_chaldea_accepts_either_state_with_one_template_when_mlb_is_optional(self):
         for available in ("满破", "非满破"):
             with self.subTest(available=available), tempfile.TemporaryDirectory() as directory:
                 self.copy_template(directory, available)
-                result, action = self.run_chaldea_search(directory, "任意")
-                self.assertTrue(result.success)
-                action._get_detector.assert_called_once()
-                self.assertEqual(action._tap.call_count, 1)  # 仅点击匹配的助战条目。
+                for limit_break in (False, None):
+                    for actual in ("满破", "非满破"):
+                        with self.subTest(limit_break=limit_break, actual=actual):
+                            result, action = self.run_chaldea_search(directory, limit_break, actual)
+                            self.assertTrue(result.success)
+                            action._get_detector.assert_called_once()
+                            self.assertEqual(action._tap.call_count, 1)
+
+    def test_chaldea_mlb_requirement_rejects_non_mlb(self):
+        result, action = self.run_chaldea_search(self.ce_dir, True, actual="非满破")
+        self.assertFalse(result.success)
+        action._get_detector.assert_called_once()
+        action._tap.assert_not_called()
 
     def test_chaldea_preflight_rejects_missing_any_and_missing_explicit_state(self):
         with tempfile.TemporaryDirectory() as directory:
-            result, action = self.run_chaldea_search(directory, "任意")
+            result, action = self.run_chaldea_search(directory, False)
             self.assertFalse(result.success)
             action._get_detector.assert_not_called()
             self.copy_template(directory, "非满破")
-            result, action = self.run_chaldea_search(directory, "满破")
+            result, action = self.run_chaldea_search(directory, True)
             self.assertFalse(result.success)
             action._get_detector.assert_not_called()
 

@@ -38,7 +38,7 @@ export function EquipCandidateEditor({member,catalog,onChoose,onRemove,onClear,o
       </article>;
      })}
     </div>
-    <p className="equip-candidate-help">{allowed?'同一礼装槽命中任一候选即可，每个候选独立设置要求。':'此槽使用首选礼装；额外候选用于普通助战礼装和冠位助战的普通、追加礼装槽。'}等级用于记录与方案检查。</p>
+    <p className="equip-candidate-help">{allowed?'同一礼装槽命中任一候选即可。选择“非满破”时也接受同款满破礼装。':'此槽使用首选礼装；额外候选用于普通助战礼装和冠位助战的普通、追加礼装槽。'}等级用于记录与方案检查。</p>
     {rawCount>2&&<p className="import-error">原方案此槽有 {rawCount+1} 个候选，超过当前3项上限；数据已保留，请在原始 JSON 中调整。</p>}
    </div>;
   })}
