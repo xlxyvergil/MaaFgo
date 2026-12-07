@@ -1,3 +1,4 @@
+import base64
 import http.client
 import json
 import os
@@ -6,6 +7,7 @@ from tempfile import TemporaryDirectory
 import threading
 import unittest
 from unittest.mock import patch
+from urllib.parse import quote_from_bytes
 
 from agent.battle_editor.inventory_storage import save_capture_inventory
 from agent.battle_editor.server import create_server
@@ -113,12 +115,31 @@ class CaptureInventoryHTTPTests(unittest.TestCase):
         servants = json.loads((inventory / SERVANTS).read_bytes())['servants']
         self.assertEqual((servants[0]['bond_level'], servants[0]['bond_limit']), (9, 10))
 
+    def test_import_accepts_percent_encoded_base64_capture(self):
+        # The final whitespace is part of the JSON and ensures Base64 padding.
+        capture = self.capture(rank=8)
+        capture += b' ' * ((1 - len(capture)) % 3)
+        encoded = quote_from_bytes(base64.b64encode(capture), safe='').encode('ascii')
+        self.assertIn(b'%3D', encoded)
+
+        status, result = self.post(encoded)
+
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result['imported']['servants'], 1)
+        self.assertEqual(result['imported']['equips'], 1)
+        inventory = self.root / 'config/Inventory'
+        servant, = json.loads((inventory / SERVANTS).read_bytes())['servants']
+        self.assertEqual((servant['bond_level'], servant['bond_limit']), (8, 10))
+
     def test_invalid_unauthorized_and_busy_imports_leave_existing_inventory_untouched(self):
         self.assertEqual(self.post(self.capture())[0], 200)
         inventory = self.root / 'config/Inventory'
         paths = [inventory / name for name in (SERVANTS, EQUIPS)]
         original = [path.read_bytes() for path in paths]
         self.assertEqual(self.post(b'{')[0], 400)
+        status, response = self.post(b'eyJ9%3D%ZZ')
+        self.assertEqual(status, 400)
+        self.assertEqual(response['error']['code'], 'capture_inventory_not_json')
         self.assertEqual(self.post(self.capture(), token=False)[0], 403)
         self.assertEqual(self.post(self.capture(), Origin='https://outside.example')[0], 403)
         self.assertEqual(self.post(self.capture(), **{'Content-Type': 'text/plain'})[0], 415)

@@ -1,9 +1,11 @@
 """Project an FGO login response onto the editor's local inventory format."""
 from __future__ import annotations
 
+import base64
 from collections import defaultdict
 from datetime import datetime, timezone
 import json
+from urllib.parse import unquote_to_bytes
 
 from .storage import EditorError
 
@@ -90,12 +92,23 @@ def _bond(identity, held_ids, collection):
     return (0 if level is None else level), None
 
 
+def _load_capture_json(raw: bytes):
+    text = raw.decode('utf-8-sig')
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        # Some toplogin exports wrap the JSON in percent-escaped standard Base64.
+        encoded = unquote_to_bytes(text.strip(' \t\r\n'))
+        decoded = base64.b64decode(encoded, validate=True)
+        return json.loads(decoded.decode('utf-8-sig'))
+
+
 def parse_capture_inventory(raw: bytes, catalog: dict) -> dict:
     """Read full login JSON without persisting or returning account/session data."""
     if len(raw) > MAX_CAPTURE_BYTES:
         raise EditorError('capture_inventory_too_large', '抓包文件超过 64 MiB。请选择 FGOcap 单次登录生成的 toplogin JSON。', 413)
     try:
-        document = json.loads(raw.decode('utf-8-sig'))
+        document = _load_capture_json(raw)
     except (ValueError, RecursionError):
         raise EditorError('capture_inventory_not_json', '无法读取抓包 JSON。请选择 FGOcap 生成的 toplogin JSON 文件后重试。') from None
     responses = document.get('response') if isinstance(document, dict) else None
