@@ -1,6 +1,6 @@
 import {projectServantForm} from './servantForms';
 import type {ServantForm} from './servantForms';
-import {isAutoAttackCard,setAttackCard} from './attackCards';
+import {isAnyServantAttackCard,isAutoAttackCard,setAttackCard} from './attackCards';
 import {defaultAdvancedStrategy} from './advancedStrategy';
 import {setEquipCandidate} from './equipRequirements';
 import {bindSpecialSkillChoices,rebuildSpecialSkillChoices,markSpecialSkillChoicesRebuilt} from './specialSkillChoices';
@@ -232,6 +232,7 @@ export function rosterAt(data:Json,index:number):any[] {
  return actionRosterAt(data,index).map(actor=>actor.member);
 }
 export function actionMemberAt(data:Json,index:number,raw:any=data.actions?.[index]):Json|null {
+ if(isAnyServantAttackCard(raw))return null;
  if(validActorBinding(raw?.actor)){const member=initialActionRoster(data)[raw.actor.initialSlot]?.member??null;return member?.svtId!==raw.actor.svtId?{svtId:raw.actor.svtId}:member;}
  return actionRosterAt(data,index)[raw?.svt]?.member??null;
 }
@@ -245,7 +246,7 @@ export function bindEntryActor(entry:Entry,data:Json,svt:number|null):void {
  if(Object.hasOwn(entry.raw,'actor')||usesActorGuards(data))entry.raw.actor=clone(binding);
 }
 export function bindCardActor(card:Json,data:Json,index:number):void {
- if(isAutoAttackCard(card))return;
+ if(isAutoAttackCard(card)||isAnyServantAttackCard(card))return;
  const binding=actorBinding(actionRosterAt(data,index)[card.svt]);
  if(!binding)throw new Error('当前前排没有可绑定的出卡从者。');
  if(Object.hasOwn(card,'actor')||usesActorGuards(data))card.actor=clone(binding);
@@ -282,7 +283,12 @@ export function appendSkillAt(servant:Servant|undefined,index:number):Json|undef
  const list=servant?.appendSkills;
  return list?.find(s=>s.num===index+1)??list?.find((s,i)=>s.num==null&&i===index);
 }
-export function makeCard(svt:number,type:number|'np',roster:any[],catalog:Catalog,used:Json[]=[],explicitIndex?:number):Json {
+export function makeCard(svt:number|'any',type:number|'np',roster:any[],catalog:Catalog,used:Json[]=[],explicitIndex?:number):Json {
+ if(svt==='any'){
+  if(type==='np')return {anyServant:true,isTD:true};
+  if(![1,2,3].includes(type))throw new Error('请选择红卡、蓝卡、绿卡或宝具。');
+  return {anyServant:true,isTD:false,cardType:type};
+ }
  if(!Number.isInteger(svt)||svt<0||svt>=3||!hasServantIdentity(roster[svt]))throw new Error('请先为这个前排位置选择从者。');
  if(type==='np'){if(used.some(c=>c?.svt===svt&&c?.isTD))throw new Error('同一回合不能重复指定同一位从者的宝具。');return {svt,isTD:true,card:-1};}
  const cards=servantFor(catalog,roster[svt]?.svtId,roster[svt])?.cards;
@@ -321,7 +327,7 @@ export function remapSlots(data:Json,first:number,second:number) { // Only safe 
    const target=a.options?.playerTarget;
    if(target!=null)a.options.playerTarget=map(laplaceFrontCount!==null&&Number.isInteger(target)&&target>=laplaceFrontCount&&target<=5?0:target);
   }else if(a.type==='attack'){
-   for(const card of a.attacks??[])if(!isAutoAttackCard(card)){card.svt=map(card.svt);remapActor(card);}
+   for(const card of a.attacks??[])if(!isAutoAttackCard(card)&&!isAnyServantAttackCard(card)){card.svt=map(card.svt);remapActor(card);}
   }
  }
 }

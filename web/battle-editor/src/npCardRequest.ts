@@ -14,7 +14,7 @@ function integer(value:unknown,minimum:number):string|null {
  if(typeof value==='string'&&!/^\d+$/.test(value))return null;
  const number=Number(value);return Number.isSafeInteger(number)&&number>=minimum?String(number):null;
 }
-export function artworkColor(value:unknown):string|null {
+export function artworkColor(value:unknown):'arts'|'buster'|'quick'|null {
  const normalized=typeof value==='string'?value.toLowerCase():value;
  return normalized===1||normalized==='1'||normalized==='arts'?'arts':normalized===2||normalized==='2'||normalized==='buster'?'buster':normalized===3||normalized==='3'||normalized==='quick'?'quick':null;
 }

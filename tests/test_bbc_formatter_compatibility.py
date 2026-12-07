@@ -91,6 +91,13 @@ class BbcFormatterCompatibilityTests(unittest.TestCase):
                 convert_actions_to_bbc_rounds(actions)
             self.assertEqual(actions, before)
 
+    def test_any_servant_cards_cannot_silently_become_frontline_slot_one_np(self):
+        for card in ({"anyServant": True, "isTD": True},
+                     {"anyServant": True, "isTD": False, "cardType": 1}):
+            actions = [{"type": "attack", "attacks": [card]}]
+            with self.subTest(card=card), self.assertRaisesRegex(ValueError, "任意从者.*原生自动战斗"):
+                convert_actions_to_bbc_rounds(actions)
+
     def test_nonempty_advanced_strategy_is_rejected_while_empty_or_absent_remains_compatible(self):
         base = {"team": {"onFieldSvts": [], "backupSvts": [], "mysticCode": {}},
                 "actions": [self.actions()[1]]}

@@ -64,6 +64,7 @@ TPL_QP_FULL = "QP已满提示.png"            # QP 已满弹窗
 # 避免上一轮已达到 max_hit 而跳过本轮导航或筛选。
 _CYCLE_RESET_HIT_NODES = [
     "整理礼物盒-执行回主界面",
+    "整理礼物盒-点从者强化返回",
     "整理礼物盒-筛卖下滑找经验值",
     "初始化界面",
     "判断是否要初始化",
@@ -428,7 +429,8 @@ class ExecuteBoxTask(CustomAction):
         if self._context.tasker.stopping:
             return False, False
         if not self._in_giftbox():
-            mfaalog.error("[整理礼物盒] 导航失败，未到达礼物盒界面")
+            mfaalog.error("[整理礼物盒] 未能确认已打开礼物盒，无法领取经验卡。"
+                         "请点游戏内的返回按钮回到主界面，确认礼物盒可以打开后重试。")
             return False, False
 
         # 一键领取：筛选勾选的星级 -> pipeline 循环领空

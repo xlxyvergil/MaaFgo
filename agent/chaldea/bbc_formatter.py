@@ -277,6 +277,8 @@ def _reject_native_card_order(actions) -> None:
         if not isinstance(cards, list):
             raise ValueError(f"actions[{index}].attacks：出卡必须是数组，不能忽略后导出 BBC")
         for card in cards:
+            if isinstance(card, dict) and card.get("anyServant", False) is not False:
+                raise ValueError(f"第 {index + 1} 个动作包含「任意从者」的出卡意图，BBC 无法按实战候选选卡。请在 MaaFGO 中使用原生自动战斗载入此方案。")
             if (not isinstance(card, dict) or card.get("isAuto") is True
                     or card.get("isTD") is not True
                     or "isAuto" in card and type(card["isAuto"]) is not bool):

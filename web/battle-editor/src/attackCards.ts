@@ -8,6 +8,10 @@ export function isAutoAttackCard(card:unknown):boolean {
  return isRecord(card)&&card.isAuto===true;
 }
 
+export function isAnyServantAttackCard(card:unknown):boolean {
+ return isRecord(card)&&card.anyServant===true;
+}
+
 function attackCards(attack:Json):Json[] {
  if(attack?.type!=='attack'||!Array.isArray(attack.attacks))throw new Error('这个动作没有可编辑的出卡。');
  return attack.attacks;
@@ -60,8 +64,18 @@ export function setAttackCard(attack:Json,card:Json,index?:number):void {
   throw new Error('请选择前三个已有的出卡位。');
  }
  if(target<cards.length&&!isEditableCard(cards[target]))throw new Error('目标出卡记录无法编辑，请先检查原始 JSON。');
- const next={...(cards[target]??{}),...card};
+ cards[target]=mergeAttackCard(cards[target],card);
+}
+
+export function mergeAttackCard(previous:Json|undefined,card:Json):Json {
+ const next={...previous,...card};
  delete next.isAuto;
  if(next.isTD)delete next.cardType;
- cards[target]=next;
+ if(isAnyServantAttackCard(card)){
+  delete next.svt;
+  delete next.card;
+  delete next.actor;
+  delete next.critical;
+ }else delete next.anyServant;
+ return next;
 }

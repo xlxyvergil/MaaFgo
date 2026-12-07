@@ -2,7 +2,7 @@ import {projectServantForm} from './servantForms';
 import {servantFor,skillAt,turnsOf,isSwap,hasServantIdentity,isUnspecifiedSupport} from './model';
 import type {Catalog,Entry,Json,Mystic,Servant} from './model';
 import {advanceActionRoster,initialActionRoster,isRetire,resolveActionActor} from './actionRoster';
-import {isAutoAttackCard} from './attackCards';
+import {isAnyServantAttackCard,isAutoAttackCard} from './attackCards';
 import {specialSkillChoiceFor,specialSkillChoiceNP} from './specialSkillChoices';
 import {hasSupportStarMapRequirement} from './supportStarMap';
 
@@ -79,7 +79,7 @@ export function npAt(member:Json|undefined|null,servant:Servant|undefined):Json|
 
 /** Planned NP state immediately before this attack; never changes the saved tdId. */
 export function npAtAction(data:Json,catalog:Catalog,actionIndex:number,slot:number,card?:Json):Json|undefined {
-  if(!Number.isInteger(slot)||slot<0||slot>2||data.actions?.[actionIndex]?.type!=='attack')return undefined;
+  if(isAnyServantAttackCard(card)||!Number.isInteger(slot)||slot<0||slot>2||data.actions?.[actionIndex]?.type!=='attack')return undefined;
   const turnIndex=turnsOf(data).findIndex(turn=>turn.entries.some(entry=>entry.index===actionIndex));
   if(turnIndex<0)return undefined;
   const preview=previewTurn(data,catalog,turnIndex);
@@ -125,7 +125,7 @@ function applySkillNPChange(actor:PreviewMember,entry:Entry,catalog:Catalog) {
 function advanceNPState(roster:PreviewMember[],attack:Json) {
   const used=new Set<string>();
   for(const card of (Array.isArray(attack.attacks)?attack.attacks:[]).slice(0,3)){
-    if(isAutoAttackCard(card)||card?.isTD!==true)continue;
+    if(isAutoAttackCard(card)||isAnyServantAttackCard(card)||card?.isTD!==true)continue;
     const resolved=resolveActionActor(roster,card),actor=resolved.actor as PreviewMember|undefined;
     if(resolved.issue||!actor||actor.retired||used.has(actor.key))continue;
     used.add(actor.key);

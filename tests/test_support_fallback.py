@@ -81,7 +81,10 @@ class SupportFallbackTests(unittest.TestCase):
     def search(self, context, match=None, *, chaldea=False, page_fingerprints=None,
                active_tabs=None, swipe_results=None):
         action = SupportAction()
-        detector = NS(detect=lambda img: [(0, 0, 100, 100, .99)])
+        attach = context.get_node_data("助战action")["attach"]
+        reads_skills = chaldea or any(attach.get(f"skill_passive_{i}", 0) for i in range(1, 6))
+        top = 180 if reads_skills else 0
+        detector = NS(detect=lambda img: [(0, top, 100, top + 100, .99)])
         mocks = {
             "_get_servant_map": (SupportAction._get_servant_map() if chaldea else
                                  {"test": {"images": ["test.png"]}}),
@@ -89,6 +92,7 @@ class SupportFallbackTests(unittest.TestCase):
             "_swipe": None, "_shot_base": object(), "_ref_shift": (0, 0),
             "_match_ce": True, "_check_active_view": True, "_is_connecting": False,
             "_match_bond": True, "_match_passive": True,
+            "_ensure_skill_view": object(), "_restore_active_skill_view": True,
         }
         for name, result in mocks.items():
             setattr(action, name, Mock(return_value=result))
@@ -353,7 +357,7 @@ class SupportFallbackTests(unittest.TestCase):
                     sessions.begin_update(ctx.root, ctx.token), slots)
                 result, action = self.search(ctx, lambda *args: True)
                 self.assertTrue(result.success)
-                self.assertEqual(action._tap.call_args.args[-2:], (50, 50))
+                self.assertEqual(action._tap.call_args.args[-2:], (50, 230 if passive else 50))
                 self.assertEqual(action._match_passive.call_count, int(passive))
                 self.assertIsNone(sessions.verified_snapshot(ctx.root, ctx.token))
                 self.assertIsNone(sessions.read(ctx.root, ctx.token)[0])
@@ -370,7 +374,7 @@ class SupportFallbackTests(unittest.TestCase):
              patch("support_action.os.path.isfile", return_value=True):
             result, action = self.search(ctx, lambda *args: True, chaldea=True)
         self.assertTrue(result.success)
-        self.assertEqual(action._tap.call_args.args[-2:], (50, 50))
+        self.assertEqual(action._tap.call_args.args[-2:], (50, 230))
         self.assertIsNone(sessions.verified_snapshot(ctx.root, ctx.token))
         self.assertIsNone(sessions.read(ctx.root, ctx.token)[0])
 

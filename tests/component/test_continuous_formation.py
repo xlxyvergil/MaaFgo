@@ -252,10 +252,10 @@ class ContinuationActionTests(unittest.TestCase):
                 action = SupportAction()
                 for name, value in {
                     "_get_servant_map": {"405900": {"images": ["selected.png"]}},
-                    "_get_detector": NS(detect=lambda image: [(0, 0, 100, 100, .99)]),
+                    "_get_detector": NS(detect=lambda image: [(0, 180, 100, 280, .99)]),
                     "_init_scale": None, "_tap": None, "_shot_base": object(),
                     "_ref_shift": (0, 0), "_match_ce": True, "_check_active_view": True,
-                    "_match_passive": True,
+                    "_match_passive": True, "_ensure_skill_view": object(), "_restore_active_skill_view": True,
                 }.items():
                     setattr(action, name, Mock(return_value=value))
                 def matched(*args):
@@ -263,7 +263,7 @@ class ContinuationActionTests(unittest.TestCase):
                     return True
                 action._match_servant = Mock(side_effect=matched)
                 if failed_click:
-                    action._tap.side_effect = lambda controller, x, y: False if (x, y) == (50, 50) else None
+                    action._tap.side_effect = lambda controller, x, y: False if (x, y) == (50, 230) else None
                 result = action.run(ctx, NS(node_name="助战action", custom_action_param="{}"))
                 self.assertEqual(result.success, not failed_click)
                 if failed_click:

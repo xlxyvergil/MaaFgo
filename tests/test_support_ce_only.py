@@ -36,6 +36,7 @@ class CeOnlySupportTests(unittest.TestCase):
             "_shot_base": object(), "_ref_shift": (0, 0),
             "_match_servant": False, "_match_ce": True,
             "_check_active_view": False, "_match_passive": False,
+            "_ensure_skill_view": object(),
             "_match_bond": True, "_is_connecting": False,
         }.items():
             setattr(self.action, name, Mock(return_value=value))
@@ -45,6 +46,8 @@ class CeOnlySupportTests(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def run_search(self, support_type="normal"):
+        if self.context.attach["class_name"] != "any":
+            self.action._get_detector.return_value.detect.return_value = [(0, 180, 100, 280, .99)]
         return self.action.run(self.context, NS(
             node_name="助战action", custom_action_param=json.dumps({"support_type": support_type})))
 
@@ -149,7 +152,7 @@ class CeOnlySupportTests(unittest.TestCase):
         self.assertTrue(self.run_search().success)
         controller = self.context.tasker.controller
         self.assertEqual(self.action._tap.call_args_list,
-                         [call(controller, *support.CLASS_TABS["ALL"])] * 3 + [call(controller, 50, 50)])
+                         [call(controller, *support.CLASS_TABS["ALL"])] * 3 + [call(controller, 50, 230)])
 
 
 if __name__ == "__main__":

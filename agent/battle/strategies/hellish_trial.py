@@ -23,10 +23,10 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from enum import Enum
 from itertools import permutations
-from typing import Sequence
+from typing import Mapping, Sequence
 
 from ..core.enums import CardColor, PrimitiveKind, Scene
-from ..core.models import BattleState, CardPick
+from ..core.models import BattleState, CardPick, PlannedCard
 
 
 class NpRole(str, Enum):
@@ -154,6 +154,7 @@ def propose_cards(
     *,
     fixed_prefix: Sequence[CardPick] = (),
     fixed_positions: Sequence[CardPick | None] = (),
+    wildcard_positions: Mapping[int, PlannedCard] | None = None,
     allow_attack_np: bool = True,
     require_cleanse_before_finish: bool = False,
     np_info: Sequence[NpInfo] = DEFAULT_NP_INFO,
@@ -168,6 +169,9 @@ def propose_cards(
     fixes absolute positions and uses None for ordinary-card fill holes. Only
     one of these may be supplied. ``allow_attack_np=False`` prevents unplanned
     attack NPs, while explicitly fixed NPs remain subject to phase safety.
+    Any-servant intents prefer matching candidates after all phase checks.
+    An any-servant NP position can also draw from the phase's permitted
+    finisher and support cleanse NPs.
     In phase 3 an explicitly requested
     Lancer NP is permitted only after an Alter Ego NP in that same prefix.
     Phase 4 with ``require_cleanse_before_finish=True`` requires a visible,
@@ -267,7 +271,12 @@ def propose_cards(
         return TrialCardSuggestion(waiting=True, reason="fixed_finisher_face_forbidden")
     # Other attack/support NPs are never inserted automatically. A caller may
     # explicitly reserve Castoria's NP for final cleansing by omitting its prefix.
-    pool = tuple(dict.fromkeys((*faces, *(mains if allow_attack_np else ()))))
+    wildcards = wildcard_positions or {}
+    wildcard_np_positions = {index for index, request in wildcards.items() if request.kind is PrimitiveKind.SELECT_NP}
+    wildcard_nps = tuple(pick for pick, info in nps.items()
+                         if wildcard_np_positions and info.role in (main_role, NpRole.CLEANSE))
+    automatic_nps = mains if allow_attack_np else ()
+    pool = tuple(dict.fromkeys((*faces, *automatic_nps, *wildcard_nps)))
     available = tuple(pick for pick in pool if pick not in fixed)
     holes = tuple(index for index, pick in enumerate(fixed) if pick is None)
     missing = len(holes)
@@ -277,6 +286,9 @@ def propose_cards(
     mighty_blocked = False
     finisher_face_blocked = False
     for tail in permutations(available, missing):
+        if any(pick in nps and pick not in automatic_nps and index not in wildcard_np_positions
+               for index, pick in zip(holes, tail)):
+            continue
         picks = list(fixed)
         for index, pick in zip(holes, tail):
             picks[index] = pick
@@ -305,6 +317,9 @@ def propose_cards(
 
     def score(candidate):
         picks, count = candidate
+        wildcard_matches = tuple(picks[index].kind is request.kind and (
+            request.kind is PrimitiveKind.SELECT_NP or faces[picks[index]].color is request.color
+        ) for index, request in wildcards.items())
         main_positions = tuple(index for index, pick in enumerate(picks) if pick in mains)
         # A permitted finisher NP goes first when the colour objective fits,
         # preserving the required breaker class before Overgauge follow-ups.
@@ -342,7 +357,8 @@ def propose_cards(
         charge_order = sum((index + 1) * charge_weights.get(faces[pick].owner_servant_id, 0)
                            for index, pick in enumerate(picks)
                            if pick in faces and faces[pick].color is CardColor.ARTS)
-        return (min(count, progress.remaining_color_attacks), bool(main_positions), first_main,
+        return (sum(wildcard_matches), wildcard_matches,
+                min(count, progress.remaining_color_attacks), bool(main_positions), first_main,
                 charge_arts, charge_order, owner_score, finisher_order, colour_order, arts, deterministic)
 
     picks, count = max(candidates, key=score)

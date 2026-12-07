@@ -64,12 +64,14 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
+                "roi": [1070, 590, 210, 130],
                 "template": [
                     "菜单2.png",
                     "菜单.png"
                 ],
                 "green_mask": false,
-                "threshold": 0.65
+                "threshold": 0.65,
+                "order_by": "Score"
             }
         },
         "post_delay": 800,
