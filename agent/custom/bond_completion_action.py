@@ -40,6 +40,7 @@ from bond_completion_memory import (
     formation_signature,
 )
 from formation_action import (
+    CLASS_TEMPLATE,
     EQUIP_SLOT_CLICK_Y,
     EQUIP_TEAM_MATCH_ROIS,
     EQUIP_TEAM_ROIS,
@@ -1571,18 +1572,50 @@ class CompleteBondFormation(AutoFormationFromChaldea):
         return self._wait_for(self._in_formation_edit, 5.0)
 
     def _filter_servant_rarity(self, rarity):
+        confirm_node = "羁绊补齐-从者筛点决定"
+        star_node = "羁绊补齐-从者筛选星级"
         if 1 <= rarity <= 5:
             recognition = {
+                "type": "TemplateMatch",
                 "param": {"template": f"整理礼物盒/{rarity}星未选中.png", "threshold": LIST_MATCH_THRESHOLD}
             }
+            action = "Click"
         else:
             recognition = "DirectHit"
-        self.context.override_pipeline({
-            "羁绊补齐-从者筛选星级": {
+            action = "DoNothing"
+        override = {
+            star_node: {
                 "recognition": recognition,
-                "next": ["羁绊补齐-从者筛点决定"],
+                "action": action,
+                "next": [confirm_node],
             }
-        })
+        }
+        if getattr(self, "quest_type", "") == "grand":
+            classes = sorted(GRAND_EXTRA_CLASSES.get(self.grand_class, (self.grand_class,)))
+            class_labels = [CLASS_TEMPLATE[cls] for cls in classes]
+            class_nodes = [f"羁绊补齐-从者筛选职介-{label}" for label in class_labels]
+            for label, node, next_node in zip(class_labels, class_nodes, class_nodes[1:] + [confirm_node]):
+                override[node] = {
+                    "recognition": {
+                        "type": "TemplateMatch",
+                        "param": {
+                            "template": f"强化从者/职介-{label}.png",
+                            "threshold": 0.88,
+                        },
+                    },
+                    "action": "Click",
+                    "post_delay": 500,
+                    "next": [next_node],
+                }
+            # EX 组的按钮都可识别后才开始勾选，以免只勾了部分职介就确认。
+            check_node = "羁绊补齐-从者确认职介筛选项"
+            override[check_node] = {
+                "recognition": {"type": "And", "param": {"all_of": class_nodes}},
+                "next": [class_nodes[0]],
+            }
+            override[star_node]["next"].insert(0, check_node)
+        if not self.context.override_pipeline(override):
+            return False
         if not self._run_pipeline("羁绊补齐-从者筛选准备"):
             return False
         if not getattr(self, "servant_list_prepared", False):
