@@ -15,7 +15,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 from formation_test_support import formation
 
 with patch.object(AgentServer, "custom_action", lambda *args: lambda cls: cls):
-    from servant_up_action import ExecuteServantUp
+    from servant_up_action import DOGFOOD_DEPLETED_END_NODE, DOGFOOD_DEPLETED_NODE, ExecuteServantUp
 
 
 class ServantUpNavigationTests(unittest.TestCase):
@@ -48,6 +48,33 @@ class ServantUpNavigationTests(unittest.TestCase):
         self.assertEqual(self.action._levelup_specified_servant(self.servant, 90), "target_reached")
         self.action._return_to_main.assert_called_once_with()
         self.action._levelup_servant.assert_called_once_with(self.servant, 90)
+
+    def test_exhausted_materials_start_another_giftbox_round(self):
+        self.action._context.get_node_data = Mock(return_value={"attach": {"one_key5": True}})
+        self.action._controller = Mock()
+        self.action._levelup_servant.return_value = "dogfood_empty"
+        with patch("servant_up_action.ExecuteBoxTask") as box:
+            box.return_value.run_tidy_once.side_effect = [(True, False, True), (True, True, False)]
+
+            self.assertTrue(self.action._tidy_and_levelup_loop(self.servant, 90))
+
+        self.action._levelup_servant.assert_called_once_with(self.servant, 90, refill_from_giftbox=True)
+        self.assertEqual(box.return_value.run_tidy_once.call_count, 2)
+
+    def test_exhaustion_leaves_the_page_for_giftbox_navigation(self):
+        action = ExecuteServantUp()
+        action._context = NS(tasker=NS(stopping=False), get_hit_count=Mock(return_value=1))
+        action._check_network_if_configured = Mock()
+        action._read_level = Mock(return_value=80)
+        action._run_selection_step = Mock()
+
+        self.assertEqual(action._levelup_loop(90, refill_from_giftbox=True), "dogfood_empty")
+        self.assertEqual(action._run_selection_step.call_args.kwargs["override"], {
+            DOGFOOD_DEPLETED_NODE: {"next": [DOGFOOD_DEPLETED_END_NODE]},
+        })
+
+        self.assertEqual(action._levelup_loop(90), "dogfood_empty")
+        self.assertIsNone(action._run_selection_step.call_args.kwargs["override"])
 
     def test_failed_direct_navigation_or_uncleared_materials_never_feed(self):
         for at_list, chosen in ((False, False), (True, False), (True, True)):

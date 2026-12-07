@@ -44,8 +44,8 @@ LEVELUP_ROI = (375, 652, 144, 63)              # 强化完成界面标志（详�
 
 # 结束条件判断图（道具不足 / 狗粮用完）
 TPL_NO_MATERIAL = ["从者技能强化/无法强化.png", "从者技能强化/道具不足.png"]
-# pipeline 在狗粮耗尽后会先退出强化界面；必须读取此终止节点的命中结果，
-# 不能等回到主界面后再依赖空槽模板判断。
+# 空槽可能出现在强化结果页，使用强化流程对狗粮耗尽的确认节点区分两者。
+DOGFOOD_DEPLETED_NODE = "强化从者-狗粮消耗完毕"
 DOGFOOD_DEPLETED_END_NODE = "强化从者-狗粮消耗完毕结束"
 LEVELUP_ROUND_HIT_COUNTS = (
     DOGFOOD_DEPLETED_END_NODE,
@@ -281,7 +281,7 @@ class ExecuteServantUp(CustomAction):
                     "[强化从者] 本次进入礼物盒未实际领取任何东西，任务完成"
                 )
                 return True
-            result = self._levelup_servant(servant, target_level)
+            result = self._levelup_servant(servant, target_level, refill_from_giftbox=True)
             if result == "target_reached":
                 mfaalog.info(f"[强化从者] 已达到目标等级 {target_level}，任务完成")
                 return True
@@ -295,7 +295,7 @@ class ExecuteServantUp(CustomAction):
                 mfaalog.error(f"[强化从者] 强化阶段异常结束：{result}")
                 return False
 
-    def _levelup_servant(self, servant, target_level):
+    def _levelup_servant(self, servant, target_level, *, refill_from_giftbox=False):
         """完成一次从导航、选从者到喂狗粮的强化过程，返回结束原因。"""
         # 导航到强化界面 + 进入从者选择
         try:
@@ -317,7 +317,7 @@ class ExecuteServantUp(CustomAction):
                 mfaalog.error("[强化从者] 定位从者失败")
             return "failed"
 
-        return self._levelup_loop(target_level)
+        return self._levelup_loop(target_level, refill_from_giftbox=refill_from_giftbox)
 
     def _return_to_main(self):
         """从其他页面回主界面，再使用通用强化导航。"""
@@ -749,7 +749,9 @@ class ExecuteServantUp(CustomAction):
 
     # ---------- 强化循环 ----------
 
-    def _levelup_loop(self, target_level):
+    def _levelup_loop(self, target_level, *, refill_from_giftbox=False):
+        # 补领时把页面留给礼物盒入口，首次进入与补领复用相同的退页和主界面确认。
+        override = {DOGFOOD_DEPLETED_NODE: {"next": [DOGFOOD_DEPLETED_END_NODE]}} if refill_from_giftbox else None
         level_read_misses = 0
         for _round in range(MAX_LEVELUP_ROUND):
             self._check_network_if_configured()
@@ -774,7 +776,7 @@ class ExecuteServantUp(CustomAction):
             try:
                 # 命中计数在任务内共享，重置后每轮独立限制结算点击并记录狗粮是否耗尽。
                 completed = self._run_selection_step(
-                    "强化从者-强化一次", "强化从者-强化一次完成", LEVELUP_ROUND_HIT_COUNTS
+                    "强化从者-强化一次", "强化从者-强化一次完成", LEVELUP_ROUND_HIT_COUNTS, override=override
                 )
             except Exception as e:
                 mfaalog.warning(f"[强化从者] 强化一次 pipeline 异常: {e}")

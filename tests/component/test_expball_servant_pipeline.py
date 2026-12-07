@@ -48,6 +48,84 @@ class ExpballServantPipelineTests(unittest.TestCase):
         for file in ("强化从者.json", "搓丸子从者.json", "搓丸子网络.json"):
             cls.production.update(json.loads((folder / file).read_text("utf-8")))
 
+    def test_giftbox_navigation_exits_enhancement_before_using_android_back(self):
+        folder = ROOT / "assets/resource/base/pipeline"
+        nodes = deepcopy(self.production)
+        for file in ("整理礼物盒.json", "回主界面.json"):
+            nodes.update(json.loads((folder / file).read_text("utf-8")))
+
+        observations = {
+            "强化从者-当前入口": ({"selected", "list"}, (680, 0, 100, 50)),
+            "强化从者-消耗完毕后退": ({"selected", "list"}, (25, 15, 120, 50)),
+            "强化从者-回到有菜单的界面": ({"menu", "home"}, (1120, 620, 120, 50)),
+            "主界面判断-main-ui": ({"home"}, (5, 2, 180, 80)),
+            "无弹窗": ({"home"}, (200, 550, 60, 60)),
+            "判断是否要初始化": ({"home"}, (1230, 80, 40, 50)),
+            "整理礼物盒-已在礼物盒": ({"giftbox"}, (190, 5, 100, 50)),
+            "回主界面的指引": (set(), None),
+        }
+        for node in nodes.values():
+            node.update(pre_delay=0, post_delay=0, post_wait_freezes=0, timeout=400, rate_limit=1)
+        for name in observations:
+            nodes[name]["recognition"] = {"type": "Custom", "param": {"custom_recognition": "screen"}}
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "pipeline").mkdir()
+            (root / "pipeline/test.json").write_text(json.dumps(nodes, ensure_ascii=False), "utf-8")
+
+            for opening, stalled, expected in (
+                ("selected", False, ["selected", "list", "android_back", "gift_icon"]),
+                ("list", False, ["list", "android_back", "gift_icon"]),
+                ("selected", True, ["selected"] * 4),
+                ("home", False, ["gift_icon"]),
+                ("giftbox", False, []),
+            ):
+                with self.subTest(opening=opening, stalled=stalled):
+                    class Screen(MemoryController):
+                        scene = opening
+
+                        def click(self, x, y):
+                            if self.scene in ("selected", "list") and 25 <= x < 145 and 15 <= y < 65:
+                                self.inputs.append(self.scene)
+                                if not stalled:
+                                    self.scene = "list" if self.scene == "selected" else "menu"
+                                return True
+                            if self.scene == "home" and (x, y) == (429, 671):
+                                self.inputs.append("gift_icon")
+                                self.scene = "giftbox"
+                                return True
+                            return self.reject("unexpected click", self.scene, x, y)
+
+                        def click_key(self, key):
+                            self.inputs.append("android_back")
+                            if self.scene != "menu" or key != 111:
+                                return False
+                            self.scene = "home"
+                            return True
+
+                    screen = Screen()
+
+                    class Detect(CustomRecognition):
+                        def analyze(self, context, argv):
+                            scenes, box = observations[argv.node_name]
+                            return box if screen.scene in scenes else None
+
+                    resource = Resource()
+                    self.assertTrue(resource.post_bundle(root).wait().succeeded)
+                    resource.register_custom_recognition("screen", Detect())
+                    self.assertTrue(screen.post_connection().wait().succeeded)
+                    tasker = Tasker()
+                    self.assertTrue(tasker.bind(resource, screen))
+                    try:
+                        job = tasker.post_task("整理礼物盒-导航到礼物盒").wait()
+                        steps = [step.name for step in tasker.get_task_detail(job.job_id).nodes]
+                        self.assertEqual(job.succeeded, not stalled, (steps, screen.inputs))
+                        self.assertEqual(screen.inputs, expected)
+                        self.assertEqual(screen.scene, opening if stalled else "giftbox")
+                    finally:
+                        tasker.post_stop().wait()
+
     def test_enhancement_settlement_checks_again_after_each_click(self):
         prefix = "强化从者-"
         confirm = prefix + "强化二次确认"
