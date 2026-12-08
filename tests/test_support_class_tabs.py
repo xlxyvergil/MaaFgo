@@ -54,7 +54,7 @@ class SupportClassTabActionTests(unittest.TestCase):
             "_match_ce": True, "_match_np": True, "_match_level": True, "_match_fen": True,
             "_check_active_skills": True, "_match_passive": True,
             "_ensure_skill_view": image, "_restore_active_skill_view": True,
-            "_match_bond": True, "_is_connecting": False, "_record_selected_support": None,
+            "_match_bond": True, "_record_selected_support": None,
         }.items():
             setattr(self.action, name, Mock(return_value=value))
         self.action._ensure_skill_view.side_effect = lambda _context, _controller, _directory, _origins, _target, frame: frame

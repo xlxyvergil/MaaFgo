@@ -179,11 +179,6 @@ FALLBACK_REFRESH_LIMIT = 5
 NPC_BOTTOM_CONFIRMATIONS = 2    # 两次有效下滑均停在同一组助战，才确认已到底
 SUPPORT_LIST_Y = (165, 710)
 NPC_MARKERS = (("助战选择-NPC侧标", 0), ("助战选择-NPC旗标", -57))
-CONNECT_ROI = (1158, 623, 101, 86)  # 连接中检测区域: x1158-1259 y623-709
-TH_WHITE = 245                  # 纯白判定阈值(灰度 >= 该值视为白)
-# 实测: 正常助战列表该区域白占比 0-0.3%, 连接中约 33%; 阈值取 10% 区分度充足
-WHITE_RATIO = 0.10              # 白像素占比 >= 10% 表示正在连接, 不能继续检测
-
 # 空礼装标记(选此项则不进行礼装匹配；保留旧名称兼容已有配置)
 EMPTY_CE = ("0_空.png", "空.png")
 
@@ -1014,24 +1009,6 @@ class SupportAction(CustomAction):
         raise ValueError(f"未能确认助战显示「{label}」，无法读取技能等级。"
                          "请在游戏「助战选择」界面点击「技能显示切换」，看到「持有技能」后重新运行。")
 
-    # ---------- 刷新后连接中检测 ----------
-    def _is_connecting(self, controller):
-        """刷新后判断是否仍在连接: (1158,623)-(1259,709) 区域白像素占比 >= 10%(WHITE_RATIO) 表示连接中;
-        截图失败视为已连接完成(避免卡死), 交由后续识别流程处理"""
-        import cv2
-        img = self._shot_base(controller)
-        if img is None:
-            return False
-        x0, y0 = CONNECT_ROI[0], CONNECT_ROI[1]
-        x1 = min(img.shape[1], x0 + CONNECT_ROI[2])
-        y1 = min(img.shape[0], y0 + CONNECT_ROI[3])
-        if x1 <= x0 or y1 <= y0:
-            return False
-        gray = cv2.cvtColor(img[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
-        white = float((gray >= TH_WHITE).mean())
-        mfaalog.diagnostic(f"[SupportAction] 刷新连接检测: 白像素占比={white:.2f}")
-        return white >= WHITE_RATIO
-
     # ---------- 主流程 ----------
     def _identify_unrestricted_support(self, image, face_dir, bx, by):
         """在已点击条目的留存帧上补识别身份；不改变礼装筛选或再次操作列表。"""
@@ -1593,18 +1570,15 @@ class SupportAction(CustomAction):
                         return self._select_fallback(context, controller, root, token)
                     mfaalog.info(f"[SupportAction] 连续{max_swipes_before_refresh}次滑动未匹配, 执行{REFRESH_TASK}")
                     detail = context.run_task(REFRESH_TASK)
-                    if context.tasker.stopping or detail is None or not detail.status.succeeded:
-                        mfaalog.error("[SupportAction] 助战刷新失败，停止查找")
+                    if context.tasker.stopping:
+                        return CustomAction.RunResult(success=False)
+                    if detail is None or not detail.status.succeeded:
+                        mfaalog.error("[SupportAction] 未能完成助战列表刷新，已停止查找。"
+                                      "请检查游戏「助战选择」界面的刷新提示，"
+                                      "等确认框关闭且「技能显示切换」按钮出现后再运行。")
                         return CustomAction.RunResult(success=False)
                     refresh_count += 1
-                    # 刷新后持续检测连接状态: 连接区白像素占比>=10%(WHITE_RATIO) 时不能继续检测, 等待其消失
-                    mfaalog.info("[SupportAction] 等待刷新连接完成...")
-                    while self._is_connecting(controller):
-                        if context.tasker.stopping:
-                            mfaalog.info("[SupportAction] 检测到任务停止信号, 中断助战查找")
-                            return CustomAction.RunResult(success=False)
-                        time.sleep(0.5)
-                    mfaalog.info("[SupportAction] 刷新完成, 继续检测")
+                    mfaalog.info("[SupportAction] 已重新识别到「技能显示切换」按钮，继续查找助战")
                     if check_npc_only:
                         npc_scan = _NpcSupportScan()
                     if try_match():

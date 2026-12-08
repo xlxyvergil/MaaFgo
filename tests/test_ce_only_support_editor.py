@@ -88,7 +88,7 @@ class CeOnlySupportCriteriaTests(unittest.TestCase):
         for name, value in {'_get_servant_map': {}, '_get_detector': NS(detect=Mock(return_value=[(0, 0, 100, 100, .99)])),
                             '_init_scale': None, '_tap': None, '_shot_base': object(), '_ref_shift': (0, 0),
                             '_match_ce': True, '_match_servant': False, '_ensure_skill_view': None,
-                            '_match_passive': False, '_is_connecting': False}.items():
+                            '_match_passive': False}.items():
             setattr(action, name, Mock(return_value=value))
         with patch('support_action.fetch_share_data', return_value=(team(support), None, None)), \
                 patch('support_action.os.path.isfile', return_value=True), \

@@ -37,7 +37,7 @@ class CeOnlySupportTests(unittest.TestCase):
             "_match_servant": False, "_match_ce": True,
             "_check_active_skills": False, "_match_passive": False,
             "_match_level": True, "_match_np": True,
-            "_match_bond": True, "_is_connecting": False,
+            "_match_bond": True,
         }.items():
             setattr(self.action, name, Mock(return_value=value))
         self.action._ensure_skill_view = Mock(side_effect=lambda *args: args[-1])

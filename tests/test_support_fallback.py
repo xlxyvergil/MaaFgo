@@ -90,7 +90,7 @@ class SupportFallbackTests(unittest.TestCase):
                                  {"test": {"images": ["test.png"]}}),
             "_get_detector": detector, "_init_scale": None, "_tap": None,
             "_swipe": None, "_shot_base": object(), "_ref_shift": (0, 0),
-            "_match_ce": True, "_check_active_skills": True, "_is_connecting": False,
+            "_match_ce": True, "_check_active_skills": True,
             "_match_level": True, "_match_np": True,
             "_match_bond": True, "_match_passive": True,
             "_restore_active_skill_view": True,
