@@ -111,7 +111,7 @@ class ReferenceShiftTests(unittest.TestCase):
         mocks = {"_get_servant_map": {"test": {"images": ["test.png"]}},
                  "_get_detector": NS(detect=lambda image: [(30, 311, 1212, 502, .99)]),
                  "_init_scale": None, "_shot_base": object(), "_ref_shift": None,
-                 "_match_servant": True, "_match_ce": True, "_check_active_view": True,
+                 "_match_servant": True, "_match_ce": True, "_ensure_skill_view": None,
                  "_tap": None}
         for name, result in mocks.items():
             setattr(action, name, Mock(return_value=result))
@@ -121,7 +121,7 @@ class ReferenceShiftTests(unittest.TestCase):
         action._ref_shift.assert_called_once()
         action._match_servant.assert_not_called()
         action._match_ce.assert_not_called()
-        action._check_active_view.assert_not_called()
+        action._ensure_skill_view.assert_not_called()
         # 开始扫描前仍按原流程点击三次职介页签，但不能点击任何助战条目。
         self.assertEqual(action._tap.call_count, 3)
         for call in action._tap.call_args_list:

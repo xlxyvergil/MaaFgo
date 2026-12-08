@@ -43,18 +43,21 @@ class SupportClassTabActionTests(unittest.TestCase):
         self.context = Context(enabled=False)
         self.addCleanup(support.sessions.stop_owner, "")
         self.action = support.SupportAction()
+        image = object()
         self.servant_map = {"1000200": {"id": 1000200, "class": "alterego", "images": ["test.png"]},
                             "test": {"images": ["test.png"]}}
         for name, value in {
             "_get_servant_map": self.servant_map,
             "_get_detector": NS(detect=Mock(return_value=[(0, 180, 100, 280, .99)])),
             "_init_scale": None, "_tap": None, "_swipe": None,
-            "_shot_base": object(), "_ref_shift": (0, 0), "_match_servant": True,
-            "_match_ce": True, "_check_active_view": True, "_match_passive": True,
-            "_ensure_skill_view": object(), "_restore_active_skill_view": True,
+            "_shot_base": image, "_ref_shift": (0, 0), "_match_servant": True,
+            "_match_ce": True, "_match_np": True, "_match_level": True, "_match_fen": True,
+            "_check_active_skills": True, "_match_passive": True,
+            "_ensure_skill_view": image, "_restore_active_skill_view": True,
             "_match_bond": True, "_is_connecting": False, "_record_selected_support": None,
         }.items():
             setattr(self.action, name, Mock(return_value=value))
+        self.action._ensure_skill_view.side_effect = lambda _context, _controller, _directory, _origins, _target, frame: frame
         for name in ("time.sleep", "mfaalog.info", "mfaalog.error"):
             mock = patch("support_action." + name)
             mock.start()
@@ -82,7 +85,10 @@ class SupportClassTabActionTests(unittest.TestCase):
         self.assertEqual(self.action._tap.call_args_list,
                          [call(controller, 698, 130)] * 3 + [call(controller, 50, 230)])
         self.action._match_servant.assert_called_once()
-        self.action._check_active_view.assert_called_once()
+        self.assertEqual(self.action._match_np.call_args.args[-1], 1)
+        self.assertEqual(self.action._match_level.call_args.args[-1], 1)
+        self.action._ensure_skill_view.assert_not_called()
+        self.action._check_active_skills.assert_not_called()
 
     def test_chaldea_attach_selects_mix_and_preserves_all_friend_requirements(self):
         self.context.attach.update({FLAG: True, "chaldea_enabled": True, "chaldea_import_source": "fixture"})
@@ -92,8 +98,9 @@ class SupportClassTabActionTests(unittest.TestCase):
         self.assertEqual(self.action._tap.call_args_list[:3],
                          [call(self.context.tasker.controller, 698, 130)] * 3)
         self.action._match_servant.assert_called_once()
-        self.assertEqual(self.action._check_active_view.call_args.args[-4], [10] * 3)
-        self.assertEqual(self.action._check_active_view.call_args.args[-2:], (5, 100))
+        self.assertEqual(self.action._check_active_skills.call_args.args[-1], [10] * 3)
+        self.assertEqual(self.action._match_np.call_args.args[-1], 5)
+        self.assertEqual(self.action._match_level.call_args.args[-1], 100)
         self.assertEqual(self.action._match_passive.call_args.args[-1], [0, 10, 0, 0, 10])
         self.assertEqual([item.args[-2] for item in self.action._ensure_skill_view.call_args_list],
                          ["active", "passive"])
@@ -117,7 +124,7 @@ class SupportClassTabActionTests(unittest.TestCase):
             self.assertTrue(self.run_search(chaldea=True).success)
         self.assertEqual(self.action._tap.call_args_list, [call(self.context.tasker.controller, 50, 230)])
         self.action._match_servant.assert_not_called()
-        self.action._check_active_view.assert_not_called()
+        self.action._check_active_skills.assert_not_called()
         self.action._match_passive.assert_not_called()
         self.action._ensure_skill_view.assert_not_called()
         self.assertEqual(self.action._match_ce.call_count, 2)
@@ -135,7 +142,7 @@ class SupportClassTabActionTests(unittest.TestCase):
         self.action._match_servant.side_effect = [False, True]
         self.assertTrue(self.run_search().success)
         self.assertEqual(self.action._tap.call_args_list[-1], call(self.context.tasker.controller, 50, 250))
-        self.action._check_active_view.assert_called_once()
+        self.action._match_np.assert_called_once()
 
     def test_passive_candidates_share_one_frame_and_keep_list_order(self):
         self.context.attach.update(chaldea_enabled=True, chaldea_import_source="fixture")
@@ -147,7 +154,7 @@ class SupportClassTabActionTests(unittest.TestCase):
         with patch.object(support, "fetch_share_data", return_value=(self.share(), None, None)), \
                 patch.object(support.os.path, "isfile", return_value=True):
             self.assertTrue(self.run_search(chaldea=True).success)
-        self.assertEqual([item.args[:3] for item in self.action._check_active_view.call_args_list],
+        self.assertEqual([item.args[:3] for item in self.action._check_active_skills.call_args_list],
                          [(active, 0, 180), (active, 0, 380)])
         self.assertEqual([item.args[:3] for item in self.action._match_passive.call_args_list],
                          [(passive, 0, 180), (passive, 0, 380)])
@@ -182,6 +189,82 @@ class SupportClassTabActionTests(unittest.TestCase):
         self.assertEqual(self.action._tap.call_args_list,
                          [call(self.context.tasker.controller, 698, 130)] * 3
                          + [call(self.context.tasker.controller, 50, 230)])
+
+    def test_views_are_not_requested_until_a_row_passes_other_requirements(self):
+        self.context.attach.update(chaldea_enabled=True, chaldea_import_source="fixture",
+                                   max_swipes_before_refresh=1)
+        team = self.share()
+        team["team"]["onFieldSvts"][0].update(starMapLevel=40, grandStarMapLevel=16)
+        for matcher in ("_match_servant", "_match_level", "_match_ce", "_match_bond",
+                        "_match_np", "_match_fen"):
+            with (
+                self.subTest(matcher=matcher),
+                patch.object(self.action, matcher, side_effect=lambda *_: self.context.refreshes == 1),
+                patch.object(support, "fetch_share_data", return_value=(team, None, None)),
+                patch.object(support.os.path, "isfile", return_value=True),
+            ):
+                self.context.refreshes = 0
+                self.action._swipe.reset_mock()
+                views = []
+
+                def ensure(context, controller, skill_dir, origins, target, image):
+                    views.append((context.refreshes, target))
+                    return image
+
+                self.action._ensure_skill_view.side_effect = ensure
+                self.assertTrue(self.run_search(chaldea=True).success)
+                self.action._swipe.assert_called_once()
+                self.assertEqual(self.context.refreshes, 1)
+                self.assertEqual(views, [(1, "active"), (1, "passive")])
+
+    def test_confirmed_active_frame_rechecks_the_row_before_reading_skills(self):
+        self.context.attach.update(chaldea_enabled=True, chaldea_import_source="fixture")
+        team = self.share()
+        team["team"]["onFieldSvts"][0].update(starMapLevel=40, grandStarMapLevel=16)
+        initial, active, passive = object(), object(), object()
+        original_box = (0, 180, 100, 280, .99)
+        moved_box = (0, 380, 100, 480, .99)
+        self.action._get_detector.return_value.detect.side_effect = lambda image: (
+            [original_box] if image is initial else [original_box, moved_box])
+        self.action._shot_base.return_value = initial
+        self.action._ensure_skill_view.side_effect = [active, passive]
+        self.action._match_servant.side_effect = lambda image, _path, _x, y, *_: (
+            image is initial or y == moved_box[1])
+        track = Mock()
+        prescreen = {"_match_servant", "_match_level", "_match_ce", "_match_bond",
+                     "_match_np", "_match_fen"}
+        for name in sorted(prescreen | {"_ensure_skill_view", "_check_active_skills", "_match_passive"}):
+            track.attach_mock(getattr(self.action, name), name)
+        with (
+            patch.object(support, "fetch_share_data", return_value=(team, None, None)),
+            patch.object(support.os.path, "isfile", return_value=True),
+        ):
+            self.assertTrue(self.run_search(chaldea=True).success)
+
+        steps = track.mock_calls
+        active_view = next(i for i, item in enumerate(steps) if item[0] == "_ensure_skill_view")
+        active_read = next(i for i, item in enumerate(steps) if item[0] == "_check_active_skills")
+        self.assertEqual({item[0] for item in steps[:active_view]}, prescreen)
+        self.assertTrue(all(item.args[0] is initial for item in steps[:active_view]))
+        self.assertEqual({item[0] for item in steps[active_view + 1:active_read]}, prescreen)
+        self.assertTrue(all(item.args[0] is active for item in steps[active_view + 1:active_read]))
+        self.assertEqual(self.action._check_active_skills.call_args.args[:3], (active, 0, 380))
+        self.assertEqual(self.action._match_passive.call_args.args[:3], (passive, 0, 380))
+        self.assertEqual(self.action._tap.call_args.args[-2:], (50, 430))
+
+    def test_append_only_still_confirms_the_active_view_before_switching(self):
+        self.context.attach.update(chaldea_enabled=True, chaldea_import_source="fixture")
+        team = self.share()
+        team["team"]["onFieldSvts"][0]["skillLvs"] = [0, 0, 0]
+        with (
+            patch.object(support, "fetch_share_data", return_value=(team, None, None)),
+            patch.object(support.os.path, "isfile", return_value=True),
+        ):
+            self.assertTrue(self.run_search(chaldea=True).success)
+        self.assertEqual([item.args[-2] for item in self.action._ensure_skill_view.call_args_list],
+                         ["active", "passive"])
+        self.action._check_active_skills.assert_not_called()
+        self.action._match_passive.assert_called_once()
 
 
 class SupportMixResourceContractTests(unittest.TestCase):

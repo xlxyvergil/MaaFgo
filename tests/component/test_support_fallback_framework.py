@@ -106,11 +106,13 @@ class FallbackFrameworkTests(unittest.TestCase):
                         "_init_scale": None, "_tap": None, "_swipe": None,
                         "_shot_base": object(), "_ref_shift": (0, 0),
                         "_match_servant": not active, "_match_ce": True,
-                        "_check_active_view": True, "_is_connecting": False,
+                        "_check_active_skills": True, "_is_connecting": False,
+                        "_match_level": True, "_match_np": True,
                         "_match_passive": True, "_match_bond": True,
-                        "_ensure_skill_view": object(), "_restore_active_skill_view": True,
+                        "_restore_active_skill_view": True,
                     }.items():
                         setattr(action, name, Mock(return_value=value))
+                    action._ensure_skill_view = Mock(side_effect=lambda *args: args[-1])
                     with tempfile.TemporaryDirectory() as temp:
                         folder = Path(temp, "pipeline")
                         folder.mkdir()
