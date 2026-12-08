@@ -8,6 +8,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from formation_test_support import formation as f
+from bond_completion_action import CompleteBondFormation
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -80,6 +81,41 @@ class ServantListFeatureTests(unittest.TestCase):
                 self.assertGreater(match[0], 0.95)
                 self.assertEqual(match[1], (int(363 * scale), int(596 * scale)))
                 self.assertEqual(match[2], "f_5026003.png")
+
+    def test_cn_bronze_cards_use_scrolled_row_in_both_formation_paths(self):
+        page = self.page_with_target(origin=(472, 435))
+        crop = read_image(ROOT / "tests/fixtures/servant_list/cn_bronze_after_scroll.png")
+        self.assertIsNotNone(crop)
+        page[222:412, 274:640] = crop
+        face_dir = ROOT / "assets/resource/base/image/servant_face"
+        templates = {
+            servant_id: [(path.name, read_image(path)) for path in sorted(face_dir.glob(f"f_{servant_id}*.png"))]
+            for servant_id in ("504400", "500700")
+        }
+        action = CompleteBondFormation.__new__(CompleteBondFormation)
+        action._servant_templates = lambda servant_id, for_list=True: templates[servant_id]
+        candidates = [{"id": servant_id} for servant_id in templates]
+        for image, scale in ((page, 1.0), (cv2.resize(page, (2560, 1440)), 2.0)):
+            with self.subTest(scale=scale):
+                center = (int(363 * scale), int(314 * scale))
+                match = f._match_servant_list_cards(image, templates["504400"], scale, scale)
+                self.assertTrue(f.AutoFormationFromChaldea._servant_list_match_accepted(match))
+                self.assertEqual(match[1], center)
+                action.sx = action.sy = scale
+                hits = action._fast_servant_hits(image, candidates)
+                self.assertEqual(hits["504400"][1], center)
+                self.assertGreater(hits["504400"][0], 0.95)
+                self.assertIn("500700", hits)
+
+    def test_jp_silver_card_anchors_a_scrolled_row_without_gold_cards(self):
+        page = np.random.default_rng(701300).integers(25, 90, (f.BASE_H, f.BASE_W, 3), dtype=np.uint8)
+        crop = read_image(ROOT / "tests/fixtures/servant_list/jp_silver_kiyohime.png")
+        self.assertIsNotNone(crop)
+        page[215:417, 462:644] = crop
+        face = read_image(ROOT / "assets/resource/base/image/servant_face/f_7013000.png")
+        match = f._match_servant_list_cards(page, [("f_7013000.png", face)])
+        self.assertTrue(f.AutoFormationFromChaldea._servant_list_match_accepted(match))
+        self.assertEqual(match[1], (551, 314))
 
     def test_bottom_clipped_last_row_is_not_a_click_target(self):
         page = self.page_with_target(origin=(472, 317))
