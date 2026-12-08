@@ -335,6 +335,21 @@ def _normalized_servant_list_feature(image):
     return feature / norm if norm > 0 else None
 
 
+def _servant_list_footer_origins(mask):
+    # 同一列必须形成足够宽的连续条带，避免把卡面里的零散色块拼成一行。
+    stripe_rows = np.zeros(BASE_H, dtype=bool)
+    for x in SERVANT_LIST_FACE_X:
+        ratio = np.mean(mask[:, x:x + SERVANT_LIST_FACE_SIZE] > 0, axis=1)
+        edges = np.diff(np.r_[False, ratio > 0.7, False].astype(int))
+        starts = np.flatnonzero(edges == 1)
+        ends = np.flatnonzero(edges == -1)
+        for start, end in zip(starts, ends):
+            if 8 <= end - start <= 24:
+                stripe_rows[start:end] = True
+    band_starts = np.flatnonzero(stripe_rows & ~np.r_[False, stripe_rows[:-1]])
+    return [int(y) - SERVANT_LIST_FACE_SIZE for y in band_starts if y >= 165 + SERVANT_LIST_FACE_SIZE]
+
+
 def _visible_servant_list_features(image, sx=1.0, sy=1.0):
     """返回从者仓库中完整卡片的头像特征和实际截图坐标。"""
     if image is None or image.size == 0:
@@ -343,45 +358,20 @@ def _visible_servant_list_features(image, sx=1.0, sy=1.0):
     if image.shape[:2] != (BASE_H, BASE_W):
         base_image = cv2.resize(image, (BASE_W, BASE_H))
 
-    # 从卡片底部黄色 Servant 条带反推每行头像原点。滑动落点会略有漂移，
-    # 不能把 y 固定为 206/406。逐列计算条带占比，末行只有一两张卡时也能
-    # 定位；不能按整屏黄色占比筛行，否则会漏掉完整显示的稀疏末行。
+    # 从卡片底部条带反推每行头像原点。低星卡使用铜色或银色条带。
+    # 同一行优先采用金色或铜色条带，避免银灰卡面细节抢占该行位置。
     hsv = cv2.cvtColor(base_image, cv2.COLOR_BGR2HSV)
-    yellow = cv2.inRange(hsv, (18, 100, 100), (40, 255, 255))
-    column_ratios = np.stack([
-        np.mean(yellow[:, x:x + SERVANT_LIST_FACE_SIZE] > 0, axis=1)
-        for x in SERVANT_LIST_FACE_X
-    ])
-    # 同一列至少连续 8px 形成宽条带，避免将不同卡面的零散黄色拼成一行。
-    stripe_rows = np.zeros(BASE_H, dtype=bool)
-    for ratio in column_ratios:
-        starts = np.flatnonzero(np.diff(np.r_[False, ratio > 0.7, False].astype(int)) == 1)
-        ends = np.flatnonzero(np.diff(np.r_[False, ratio > 0.7, False].astype(int)) == -1)
-        for start, end in zip(starts, ends):
-            if end - start >= 8:
-                stripe_rows[start:end] = True
-    rows = np.flatnonzero(stripe_rows)
-    runs = []
-    for row in rows:
-        row = int(row)
-        if not runs or row > runs[-1][-1] + 1:
-            runs.append([row])
-        else:
-            runs[-1].append(row)
-
+    gold = cv2.inRange(hsv, (18, 100, 100), (40, 255, 255))
+    bronze = cv2.inRange(hsv, (14, 42, 75), (25, 112, 200))
+    silver = cv2.inRange(hsv, (0, 0, 135), (179, 28, 198))
     y_origins = []
-    for run in runs:
-        if len(run) < 8:
-            continue
-        origin = run[0] - SERVANT_LIST_FACE_SIZE
-        if 165 <= origin and origin + SERVANT_LIST_FACE_SIZE <= BASE_H:
-            if not y_origins or abs(origin - y_origins[-1]) > 20:
+    for mask in (cv2.bitwise_or(gold, bronze), silver):
+        for origin in _servant_list_footer_origins(mask):
+            if all(abs(origin - existing) > 20 for existing in y_origins):
                 y_origins.append(origin)
-    if not y_origins:
-        y_origins = list(SERVANT_LIST_FALLBACK_Y)
 
     features, centers = [], []
-    for base_y in y_origins:
+    for base_y in sorted(y_origins or SERVANT_LIST_FALLBACK_Y):
         for base_x in SERVANT_LIST_FACE_X:
             card = base_image[
                 base_y:base_y + SERVANT_LIST_FACE_SIZE,

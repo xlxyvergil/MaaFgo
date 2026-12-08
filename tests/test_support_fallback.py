@@ -90,12 +90,14 @@ class SupportFallbackTests(unittest.TestCase):
                                  {"test": {"images": ["test.png"]}}),
             "_get_detector": detector, "_init_scale": None, "_tap": None,
             "_swipe": None, "_shot_base": object(), "_ref_shift": (0, 0),
-            "_match_ce": True, "_check_active_view": True, "_is_connecting": False,
+            "_match_ce": True, "_check_active_skills": True,
+            "_match_level": True, "_match_np": True,
             "_match_bond": True, "_match_passive": True,
-            "_ensure_skill_view": object(), "_restore_active_skill_view": True,
+            "_restore_active_skill_view": True,
         }
         for name, result in mocks.items():
             setattr(action, name, Mock(return_value=result))
+        action._ensure_skill_view = Mock(side_effect=lambda *args: args[-1])
         action._match_servant = Mock(side_effect=match or (lambda *args: False))
         tab_probe = nullcontext()
         if page_fingerprints is not None:

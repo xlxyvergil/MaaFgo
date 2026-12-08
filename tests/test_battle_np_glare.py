@@ -4,15 +4,17 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace as NS
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import cv2
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
-from battle.core.enums import Scene
-from battle.core.models import BattleState, Confidence, NpCard
+from battle.core.decider import RuleDecider
+from battle.core.enums import CardColor, Scene
+from battle.core.models import BattlePlan, BattleState, CommandCard, Confidence, NpCard, TurnPlan
+from battle.core.policy import StrategyProfile
 from battle.perception import perception
 from battle.perception.composed_card import ComposedCardRecognizer
 from battle.runtime.runtime import AutoBattleRuntime
@@ -28,8 +30,9 @@ def fixture(name):
     return image
 
 
-def state(*, unknown=(), nps=()):
-    return BattleState(Scene.COMMAND_SELECTION, Confidence(1), (), tuple(nps), (), unknown_fields=unknown)
+def state(*, unknown=(), nps=(), cards=()):
+    return BattleState(Scene.COMMAND_SELECTION, Confidence(1), tuple(cards), tuple(nps), (),
+                       unknown_fields=unknown)
 
 
 def context(*, blocked=()):
@@ -41,14 +44,11 @@ def context(*, blocked=()):
               tasker=NS(stopping=False))
 
 
-def runtime_for(frames, ctx=None):
-    runtime = AutoBattleRuntime.__new__(AutoBattleRuntime)
-    runtime.ctx = ctx or context()
-    runtime.decider = NS(plan=None)
-    runtime.controller = NS(post_screencap=Mock(side_effect=[
+def runtime_for(frames, ctx=None, *, plan=None):
+    controller = NS(post_screencap=Mock(side_effect=[
         NS(wait=lambda frame=frame: NS(get=lambda: frame)) for frame in frames]))
-    runtime.roster_servant_ids = ROSTER + (None,) * 3
-    runtime.candidate_servant_ids = runtime.roster_servant_ids
+    runtime = AutoBattleRuntime(ctx or context(), controller, RuleDecider(plan=plan), StrategyProfile(),
+                                roster_servant_ids=ROSTER + (None,) * 3)
     runtime.servant_recognizer = object()
     return runtime
 
@@ -105,13 +105,106 @@ class NpGlareRecognitionTests(unittest.TestCase):
 
 
 class NpGlareRetryTests(unittest.TestCase):
-    def test_persistent_glare_stops_after_three_frames_without_guessing_np_availability(self):
-        runtime = runtime_for([object(), object(), object()])
+    def test_persistent_glare_stops_a_fixed_plan_after_three_frames(self):
+        plan = BattlePlan((TurnPlan(np_order=(2,)),))
+        runtime = runtime_for([object(), object(), object()], plan=plan)
         with patch("battle.runtime.runtime.perception.build", return_value=state(unknown=GLARE)):
             with self.assertRaisesRegex(RuntimeError, "np_glare_unresolved"):
                 runtime._observe()
         self.assertEqual(runtime.controller.post_screencap.call_count, 3)
         self.assertEqual(runtime.ctx.run_task.call_count, 2)
+
+    def run_default_selection(self, latest, *, stop_on_latest=False):
+        older = state(unknown=GLARE, nps=(NpCard(1, Confidence(.97)),), cards=(
+            CommandCard(1, CardColor.BUSTER, 1, Confidence(.98)),
+        ))
+        victory = replace(state(), scene=Scene.VICTORY)
+        runtime = runtime_for([object() for _ in range(4)])
+        # All three observations start after the command selection has finished opening.
+        runtime._scene_confirmation = (Scene.COMMAND_SELECTION, -10.0)
+        runtime.executor = Mock(**{"select_card.return_value": True, "select_np.return_value": True})
+        runtime._wait_turn_settled = Mock(return_value=True)
+        runtime._post_attack_returned_to_map = False
+
+        def observations():
+            yield older
+            yield older
+            if stop_on_latest:
+                runtime.ctx.tasker.stopping = True
+            yield latest
+            yield victory
+
+        with patch("battle.runtime.runtime.perception.build",
+                   side_effect=observations()), \
+             patch("battle.runtime.runtime.perception.detect_scene",
+                   side_effect=(Scene.COMMAND_SELECTION, Scene.VICTORY)), \
+             patch("battle.runtime.runtime._PICK_DELAY_S", 0):
+            result = runtime.run()
+        self.assertEqual(runtime.ctx.run_task.call_args_list, [call("战斗_宝具闪光重拍等待")] * 2)
+        return runtime, result
+
+    def test_default_selection_uses_three_confirmed_cards_after_persistent_glare(self):
+        cards = (
+            CommandCard(1, CardColor.BUSTER, 1, Confidence(.89)),
+            CommandCard(2, CardColor.BUSTER, 2, Confidence(.98), can_attack=False),
+            CommandCard(3, CardColor.BUSTER, 3, Confidence(.98)),
+            CommandCard(4, CardColor.ARTS, 1, Confidence(.99)),
+            CommandCard(5, CardColor.QUICK, 2, Confidence(.99)),
+        )
+        for use_confirmed_np in (False, True):
+            with self.subTest(use_confirmed_np=use_confirmed_np):
+                sealed_np = NpCard(3, Confidence(.98), available=False)
+                latest = state(
+                    unknown=GLARE,
+                    nps=(NpCard(1, Confidence(.96)), sealed_np) if use_confirmed_np else (sealed_np,),
+                    cards=(*cards[:-1], replace(cards[-1], can_attack=False)) if use_confirmed_np else cards,
+                )
+                runtime, result = self.run_default_selection(latest)
+                self.assertTrue(result.ok)
+                self.assertEqual(result.turns, 1)
+                self.assertEqual(runtime.controller.post_screencap.call_count, 4)
+                runtime._wait_turn_settled.assert_called_once_with()
+                if use_confirmed_np:
+                    self.assertEqual(runtime.executor.method_calls[0], call.select_np(1))
+                    runtime.executor.select_np.assert_called_once_with(1)
+                    expected_face_picks = [call(3), call(4)]
+                else:
+                    runtime.executor.select_np.assert_not_called()
+                    expected_face_picks = [call(3), call(4), call(5)]
+                self.assertEqual(runtime.executor.select_card.call_count, len(expected_face_picks))
+                runtime.executor.select_card.assert_has_calls(expected_face_picks, any_order=True)
+
+    def test_default_selection_preserves_scene_if_fewer_than_three_picks_confirmed(self):
+        latest = state(unknown=GLARE, nps=(NpCard(1, Confidence(.79)),), cards=(
+            CommandCard(1, CardColor.ARTS, 1, Confidence(.98)),
+            CommandCard(2, CardColor.QUICK, 2, Confidence(.98)),
+            CommandCard(3, CardColor.BUSTER, 3, Confidence(.98), can_attack=False),
+            CommandCard(4, CardColor.BUSTER, 3, Confidence(.89)),
+            CommandCard(5, CardColor.UNKNOWN, None, Confidence(.98)),
+        ))
+        runtime, result = self.run_default_selection(latest)
+        self.assertFalse(result.ok)
+        self.assertEqual(result.reason, "np_glare_not_enough_confirmed_cards")
+        self.assertEqual(result.turns, 0)
+        self.assertEqual(runtime.controller.post_screencap.call_count, 3)
+        self.assertEqual(runtime.executor.method_calls, [])
+        runtime._wait_turn_settled.assert_not_called()
+
+    def test_stop_during_last_glare_observation_prevents_selection(self):
+        latest = state(unknown=GLARE, cards=(
+            CommandCard(1, CardColor.ARTS, 1, Confidence(.98)),
+            CommandCard(2, CardColor.QUICK, 2, Confidence(.98)),
+            CommandCard(3, CardColor.BUSTER, 3, Confidence(.98)),
+            CommandCard(4, CardColor.ARTS, 1, Confidence(.98)),
+            CommandCard(5, CardColor.QUICK, 2, Confidence(.98)),
+        ))
+        runtime, result = self.run_default_selection(latest, stop_on_latest=True)
+        self.assertFalse(result.ok)
+        self.assertEqual(result.reason, "stopped")
+        self.assertEqual(result.turns, 0)
+        self.assertEqual(runtime.controller.post_screencap.call_count, 3)
+        self.assertEqual(runtime.executor.method_calls, [])
+        runtime._wait_turn_settled.assert_not_called()
 
     def test_low_score_negative_has_no_retry(self):
         runtime = runtime_for([object()])

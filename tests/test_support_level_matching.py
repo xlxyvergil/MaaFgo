@@ -88,7 +88,6 @@ class SupportLevelMatchingTests(unittest.TestCase):
             "_match_np": True, "_tap": None, "_swipe": None,
         }.items():
             setattr(action, name, Mock(return_value=result))
-        action._is_connecting = Mock(return_value=False)
         return ctx, action
 
     def run_search(self, ctx, action):

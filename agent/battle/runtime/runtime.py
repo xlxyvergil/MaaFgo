@@ -33,6 +33,7 @@ from ..core.validator import (
 from ..execution.executor import Executor
 from ..data.servant_identity import canonical_servant_id, servant_name, servant_skill_has_no_target
 from ..perception import perception
+from ..perception.config import FRONTLINE_SLOTS, MIN_CARD_CONFIDENCE, MIN_NP_CONFIDENCE
 from ..perception.frontline import FrontlineIdentity
 from ..perception.status_catalog import StatusCatalogRecognizer
 import mfaalog
@@ -69,6 +70,11 @@ _SPECIAL_SKILL_GROUP_BY_ROOT = {group.root: group for group in SPECIAL_SKILL_GRO
 
 _TERMINAL_OR_MAIN = (Scene.MAIN_BATTLE, Scene.VICTORY, Scene.DEFEAT)
 _KNOWN_SCENES = (Scene.MAIN_BATTLE, Scene.COMMAND_SELECTION, Scene.ORDER_CHANGE, Scene.VICTORY, Scene.DEFEAT)
+
+
+def _np_glare_slots(state: BattleState) -> tuple[int, ...]:
+    unknown_fields = getattr(state, "unknown_fields", ())
+    return tuple(slot for slot in FRONTLINE_SLOTS if f"np[{slot}].presence:glare" in unknown_fields)
 
 
 @dataclass(frozen=True)
@@ -371,7 +377,28 @@ class AutoBattleRuntime:
                     for card in state.np_cards
                 ))
                 mfaalog.diagnostic(f"[AutoBattle] State: {state}")
-                action = waiting_action or self.decider.decide(state, turn_index=plan_turn)
+                glare_slots = _np_glare_slots(state)
+                selection_state = state
+                if glare_slots:
+                    min_face_confidence = max(MIN_CARD_CONFIDENCE, self.profile.min_card_confidence)
+                    selection_state = replace(
+                        state,
+                        cards=tuple(card for card in state.cards
+                                    if card.can_attack and card.color is not CardColor.UNKNOWN
+                                    and card.confidence.passes(min_face_confidence)),
+                        np_cards=tuple(card for card in state.np_cards
+                                       if card.available and card.servant_slot not in glare_slots
+                                       and card.confidence.passes(MIN_NP_CONFIDENCE)),
+                    )
+                action = waiting_action or self.decider.decide(selection_state, turn_index=plan_turn)
+                if glare_slots:
+                    slots = "、".join(map(str, glare_slots))
+                    if len(action.picks) != 3 or len(set(action.picks)) != 3:
+                        mfaalog.error(f"[自动战斗] 第 {turns + 1} 回合未能确认第 {slots} 格宝具卡，"
+                                      "剩余已确认可用的牌不足三张，无法继续出卡。请手动完成当前战斗后重试。")
+                        return BattleResult.fail("np_glare_not_enough_confirmed_cards", turns)
+                    mfaalog.info(f"[自动战斗] 第 {turns + 1} 回合跳过未能确认的第 {slots} 格宝具卡，"
+                                 "使用其余已确认可用的牌继续出卡。")
                 mfaalog.info(f"[AutoBattle] Decided Action: {action}")
                 
                 verdict = validate_card_action(action, state, self.profile)
@@ -397,7 +424,9 @@ class AutoBattleRuntime:
                         "[自动战斗] 出卡动作校验有提醒，本回合仍按现有逻辑继续。"
                         f"原因：{verdict.reason}"
                     )
-                    
+
+                if glare_slots and self.ctx.tasker.stopping:
+                    return BattleResult.fail("stopped", turns)
                 mfaalog.info("[AutoBattle] Executing picks...")
                 self._selection_in_flight = True
                 if not self._execute_selection(action):
@@ -596,14 +625,13 @@ class AutoBattleRuntime:
         if result is None:
             result = perception.build(self.ctx, img, **perception_args)
         for frame_index in range(1, _NP_GLARE_MAX_FRAMES):
-            uncertain = tuple(field for field in getattr(result, "unknown_fields", ())
-                              if field.startswith("np[") and field.endswith(".presence:glare"))
+            uncertain = _np_glare_slots(result)
             if result.scene is not Scene.COMMAND_SELECTION or not uncertain:
                 break
             if self.ctx.tasker.stopping:
                 raise RuntimeError("np_glare_retry_stopped")
             mfaalog.diagnostic(f"[NPGlare] frame={frame_index}/{_NP_GLARE_MAX_FRAMES} "
-                         f"uncertain={uncertain}; 保持0.80门槛，等待新相位后重拍")
+                               f"slots={uncertain}; 保持0.80门槛，等待新相位后重拍")
             detail = self.ctx.run_task("战斗_宝具闪光重拍等待")
             if not (detail and detail.status.succeeded):
                 raise RuntimeError("np_glare_retry_wait_failed")
@@ -611,10 +639,10 @@ class AutoBattleRuntime:
             # Use only the latest complete frame. Do not carry an available NP
             # over a newer seal/identity change, another turn, or another battle.
             result = perception.build(self.ctx, img, **perception_args)
-        unresolved = tuple(field for field in getattr(result, "unknown_fields", ())
-                           if field.startswith("np[") and field.endswith(".presence:glare"))
-        if result.scene is Scene.COMMAND_SELECTION and unresolved:
-            mfaalog.error(f"[NPGlare] {_NP_GLARE_MAX_FRAMES}帧仍无法确认 {unresolved}，保留选卡现场停止")
+        unresolved = _np_glare_slots(result)
+        if (result.scene is Scene.COMMAND_SELECTION and unresolved
+                and not (isinstance(self.decider, RuleDecider) and self.decider.plan is None)):
+            mfaalog.error(f"[NPGlare] {_NP_GLARE_MAX_FRAMES}帧仍无法确认宝具槽 {unresolved}，保留选卡现场停止")
             raise RuntimeError("np_glare_unresolved")
         # 阶段策略可能在确定本帧计划行后才决定补读 CD，必须使用同一张感知截图。
         self._observation_image = img

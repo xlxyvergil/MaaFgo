@@ -202,6 +202,40 @@ class BondCompletionOptionTest(unittest.TestCase):
         action.grand_class = ""
         self.assertEqual(len(action._servant_candidates(5)), len(action.servant_database))
 
+    def test_grand_servant_list_filter_checks_all_class_buttons_before_clicking(self):
+        action = CompleteBondFormation.__new__(CompleteBondFormation)
+        action.context = SimpleNamespace(override_pipeline=lambda _override: True)
+        action._run_pipeline = lambda _node: True
+        confirm_node = "羁绊补齐-从者筛点决定"
+        for quest_type, grand_class, rarity, expected in (
+            ("grand", "rider", 5, {"骑兵"}),
+            ("grand", "ex1", 0, {"裁定者", "复仇者", "月之癌", "盾兵"}),
+            ("grand", "ex2", 4, {"他人格", "降临者", "伪装者", "兽"}),
+            ("", "", 5, set()),
+        ):
+            with self.subTest(grand_class=grand_class, rarity=rarity):
+                action.quest_type, action.grand_class = quest_type, grand_class
+                with patch.object(action.context, "override_pipeline", return_value=True) as apply:
+                    self.assertTrue(action._filter_servant_rarity(rarity))
+                nodes = apply.call_args.args[0]
+                star = nodes["羁绊补齐-从者筛选星级"]
+                self.assertEqual(star["action"], "Click" if rarity else "DoNothing")
+                self.assertEqual(star["next"][-1], confirm_node)
+                if not expected:
+                    self.assertEqual(star["next"], [confirm_node])
+                    continue
+                gate = nodes[star["next"][0]]
+                class_nodes = gate["recognition"]["param"]["all_of"]
+                self.assertEqual(gate["next"], class_nodes[:1])
+                self.assertEqual(len(class_nodes), len(expected))
+                self.assertEqual(
+                    {nodes[node]["recognition"]["param"]["template"] for node in class_nodes},
+                    {f"强化从者/职介-{label}.png" for label in expected},
+                )
+                for node, next_node in zip(class_nodes, class_nodes[1:] + [confirm_node]):
+                    self.assertEqual(nodes[node]["action"], "Click")
+                    self.assertEqual(nodes[node]["next"], [next_node])
+
     def test_valid_local_inventory_document_returns_unique_ids(self):
         document = {
             "schema_version": 1,

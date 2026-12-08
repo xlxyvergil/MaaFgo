@@ -196,7 +196,7 @@ class ContinuationActionTests(unittest.TestCase):
             "_get_detector": NS(detect=lambda image: [(0, 0, 100, 100, .99)]),
             "_init_scale": None, "_tap": None, "_shot_base": object(),
             "_ref_shift": (0, 0), "_match_ce": True,
-            "_match_servant": False, "_check_active_view": False, "_match_passive": False,
+            "_match_servant": False, "_ensure_skill_view": None, "_match_passive": False,
         }.items():
             setattr(action, name, Mock(return_value=value))
 
@@ -237,7 +237,7 @@ class ContinuationActionTests(unittest.TestCase):
                     self.assertEqual([(skill.servant_slot, skill.skill_index) for skill in skills],
                                      [(slot, index) for slot in expected_slots for index in (1, 2, 3)])
         action._match_servant.assert_not_called()
-        action._check_active_view.assert_not_called()
+        action._ensure_skill_view.assert_not_called()
         action._match_passive.assert_not_called()
 
     def test_actual_support_action_both_success_branches_update_runtime_roster(self):
@@ -254,10 +254,12 @@ class ContinuationActionTests(unittest.TestCase):
                     "_get_servant_map": {"405900": {"images": ["selected.png"]}},
                     "_get_detector": NS(detect=lambda image: [(0, 180, 100, 280, .99)]),
                     "_init_scale": None, "_tap": None, "_shot_base": object(),
-                    "_ref_shift": (0, 0), "_match_ce": True, "_check_active_view": True,
-                    "_match_passive": True, "_ensure_skill_view": object(), "_restore_active_skill_view": True,
+                    "_ref_shift": (0, 0), "_match_ce": True, "_check_active_skills": True,
+                    "_match_passive": True, "_restore_active_skill_view": True,
+                    "_match_level": True, "_match_np": True,
                 }.items():
                     setattr(action, name, Mock(return_value=value))
+                action._ensure_skill_view = Mock(side_effect=lambda *args: args[-1])
                 def matched(*args):
                     action._matched_face_evidence = (.95, "selected.png")
                     return True
