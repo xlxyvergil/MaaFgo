@@ -1968,13 +1968,14 @@ class ExpballRuntimeTests(unittest.TestCase):
         action._context.next_terminal = ["强化从者-强化一次完成"]
         action._context.run_recognition_direct = Mock(side_effect=[
             NS(all_results=[NS(text="A1270")]),
+            NS(all_results=[NS(text="1270")]),
             NS(all_results=[NS(text="Lv.92/92")]),
             NS(all_results=[NS(text="Lv.100/100")]),
         ])
         with patch.object(servant_runtime.time, "sleep") as wait:
             self.assertEqual(action._levelup_loop(100), "target_reached")
         wait.assert_called_once_with(1.0)
-        self.assertEqual(action._context.run_recognition_direct.call_count, 3)
+        self.assertEqual(action._context.run_recognition_direct.call_count, 4)
         self.assertEqual(action._context.tasks, [("强化从者-强化一次", {})])
 
     def test_servant_level_read_exhausts_retries_without_claiming_success(self):

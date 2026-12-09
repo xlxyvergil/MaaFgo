@@ -23,6 +23,7 @@ from test_formation_framework import MemoryController
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "agent/custom"))
 from auto_battle_repeat_action import _DEFAULT_RESET_HIT_NODES, _continuous_entry_override
+from auto_battle_action import ConfirmContinuousFirstSupport
 from main_story_action import _BATTLE_RESET
 
 GUARD = "进本-盲点跳过剧情"
@@ -31,6 +32,7 @@ CHOICE = "跳过剧情-强制选项"
 CONTINUE = "跳过剧情-灰色继续"
 REPEAT = "原生自动战斗_多次入口"
 MAIN = "进本-战斗主界面已出现"
+FIRST_SUPPORT_READY = "连续出击-首个助战后进入战斗"
 START_IN_COMBAT = "原生自动战斗_首场已在战斗"
 SINGLE_BATTLE = "原生自动战斗调度"
 FIRST_BATTLE = "原生自动战斗_多次_第一场"
@@ -83,6 +85,11 @@ class EntryRoutingTests(unittest.TestCase):
                     state["index"] += 1
                 return True
 
+        class ConfirmFirstSupport(ConfirmContinuousFirstSupport):
+            def run(self, context, argv):
+                state["seen"].append(argv.node_name)
+                return super().run(context, argv)
+
         for name, node in nodes.items():
             node.pop("focus", None)
             node.pop("post_wait_freezes", None)
@@ -101,6 +108,7 @@ class EntryRoutingTests(unittest.TestCase):
             self.assertTrue(resource.post_bundle(temp).wait().succeeded)
             resource.register_custom_recognition("screen", Screen())
             resource.register_custom_action("record", Record())
+            resource.register_custom_action("confirm_continuous_first_support", ConfirmFirstSupport())
             # MaaFramework 5.10.4 serializes the override as-is and expects a JSON object.
             pipeline_override = make_override(resource) if make_override else {}
             controller = MemoryController(np.zeros((720, 1280, 3), dtype=np.uint8))
@@ -201,8 +209,28 @@ class EntryRoutingTests(unittest.TestCase):
                 with self.subTest(entry=entry, support=support):
                     competing = {support, "进本-点击上一次关卡", STRATEGY_HINT}
                     seen = self.run_continuous(entry, support, [competing, {MAIN}])
-                    self.assertEqual(seen, [entry, "执行进本", CONTINUOUS_ENTRY, support, MAIN,
+                    ready = FIRST_SUPPORT_READY if support == "进本-选择助战" else MAIN
+                    self.assertEqual(seen, [entry, "执行进本", CONTINUOUS_ENTRY, support, ready,
                                             "执行原生自动战斗", settlement])
+
+    def test_first_support_confirmation_follows_retry_and_respects_reformation(self):
+        support = "进本-选择助战"
+        formation = "进本-队伍确认"
+        prefix = [NEXT_BATTLE, "执行进本", CONTINUOUS_ENTRY, support]
+        seen = self.run_continuous(NEXT_BATTLE, support, [{support}, {support}, {MAIN}])
+        self.assertEqual(seen[:6], prefix + [support, FIRST_SUPPORT_READY])
+
+        seen = self.run_continuous(NEXT_BATTLE, support, [{support}, set(), {MAIN}])
+        self.assertIn(BLIND, seen)
+        self.assertEqual(seen[-3:], [FIRST_SUPPORT_READY, "执行原生自动战斗", "执行战斗结束_连续出击继续"])
+
+        seen = self.run_continuous(NEXT_BATTLE, support, [{support}, {formation, MAIN}])
+        self.assertEqual(seen[:5], prefix + [formation])
+        self.assertNotIn(FIRST_SUPPORT_READY, seen)
+
+        seen = self.run_continuous(NEXT_BATTLE, support, [{support}, {SUPPORT_UNAVAILABLE, MAIN}],
+                                   succeeds=False)
+        self.assertEqual(seen, prefix + [SUPPORT_UNAVAILABLE])
 
     def test_continuous_quest_and_popup_return_to_support(self):
         support = "Chaldea助战action"
