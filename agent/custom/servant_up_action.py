@@ -64,8 +64,9 @@ TAP_LEVELUP_BTN = (197, 157)   # 强化界面「强化」按钮（进入从者�
 # 从者列表滚动（手指上滑，列表下翻）
 SWIPE_LIST_BEGIN = (600, 560)
 SWIPE_LIST_END = (600, 200)
-# 等级 OCR ROI（从者详情页等级显示区，待校准）
+# 左侧当前等级栏。备用区域排除「等级」标签，只复读数字和分隔符。
 LEVEL_ROI = (396, 450, 200, 47)
+LEVEL_NUMBERS_ROI = (442, 451, 152, 46)
 
 TH_TEMPLATE = 0.65
 FACE_THRESHOLD = 0.55         # 从者头像匹配阈值（列表头像缩放/变形，比通用模板更宽松）
@@ -799,11 +800,18 @@ class ExecuteServantUp(CustomAction):
         return "failed"
 
     def _read_level(self):
-        """OCR 识别从者当前等级"""
+        """优先读取完整等级栏，失败时在同一张截图上复读数字区域。"""
         img = self._shot()
         if img is None:
             return None
-        x, y, w, h = LEVEL_ROI
+        for roi in (LEVEL_ROI, LEVEL_NUMBERS_ROI):
+            level = self._read_level_in_roi(img, roi)
+            if level is not None:
+                return level[0]
+        return None
+
+    def _read_level_in_roi(self, img, roi):
+        x, y, w, h = roi
         x, y = self._px(x), self._py(y)
         w, h = self._px(w), self._py(h)
         x, y = max(0, x), max(0, y)
@@ -821,10 +829,10 @@ class ExecuteServantUp(CustomAction):
         levels = set()
         for r in detail.all_results:
             text = (getattr(r, "text", "") or "").strip()
-            mfaalog.info(f"[强化从者] OCR 等级原文: {text!r}")
+            mfaalog.info(f"[强化从者] OCR 等级原文: {text!r}，识别区域 {(x, y, w, h)}")
             level = read_level(text)
             if level is not None:
                 levels.add(level)
         if len(levels) == 1:
-            return levels.pop()[0]
+            return levels.pop()
         return None

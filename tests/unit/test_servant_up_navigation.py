@@ -15,7 +15,40 @@ sys.path.insert(0, str(ROOT / "tests"))
 from formation_test_support import formation
 
 with patch.object(AgentServer, "custom_action", lambda *args: lambda cls: cls):
-    from servant_up_action import DOGFOOD_DEPLETED_END_NODE, DOGFOOD_DEPLETED_NODE, ExecuteServantUp
+    from servant_up_action import (
+        DOGFOOD_DEPLETED_END_NODE, DOGFOOD_DEPLETED_NODE, ExecuteServantUp, LEVEL_NUMBERS_ROI, LEVEL_ROI,
+    )
+
+
+class ServantUpLevelReadTests(unittest.TestCase):
+    def setUp(self):
+        self.action = ExecuteServantUp()
+        self.action.sx = self.action.sy = 1.0
+        self.image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        self.action._shot = Mock(return_value=self.image)
+        self.recognize = Mock()
+        self.action._context = NS(run_recognition_direct=self.recognize)
+
+    def test_valid_first_read_needs_no_retry(self):
+        self.recognize.return_value = NS(all_results=[NS(text="等级74/80")])
+
+        self.assertEqual(self.action._read_level(), 74)
+        self.recognize.assert_called_once()
+
+    def test_retries_slash_misread_with_a_different_crop_of_the_same_frame(self):
+        self.recognize.side_effect = [NS(all_results=[NS(text=text)]) for text in ("等级77180", "77/80")]
+
+        self.assertEqual(self.action._read_level(), 77)
+        self.action._shot.assert_called_once_with()
+        self.assertEqual([c.args[1].roi for c in self.recognize.call_args_list], [LEVEL_ROI, LEVEL_NUMBERS_ROI])
+        for recognition in self.recognize.call_args_list:
+            self.assertIs(recognition.args[2], self.image)
+
+    def test_retry_requires_a_slash_and_valid_current_level_and_cap(self):
+        for text in ("77180", "81/80", "77/121"):
+            with self.subTest(text=text):
+                self.recognize.side_effect = [NS(all_results=[NS(text="等级77180")]), NS(all_results=[NS(text=text)])]
+                self.assertIsNone(self.action._read_level())
 
 
 class ServantUpNavigationTests(unittest.TestCase):
