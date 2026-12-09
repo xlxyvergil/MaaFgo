@@ -98,6 +98,17 @@ class RememberContinuousFormation(CustomAction):
         return CustomAction.RunResult(success=True)
 
 
+@AgentServer.custom_action("confirm_continuous_first_support")
+class ConfirmContinuousFirstSupport(CustomAction):
+    def run(self, context: Context, argv: CustomAction.RunArg):
+        if context.tasker.stopping:
+            return CustomAction.RunResult(success=False)
+        root, token = context_session(context)
+        if sessions.confirm_continuous_first_support(root, token) is not None:
+            mfaalog.info("[羁绊结算] 连续出击已选首个助战并进入战斗，已沿用自有从者号位")
+        return CustomAction.RunResult(success=True)
+
+
 @AgentServer.custom_recognition("formation_restriction_enabled")
 class FormationRestrictionEnabled(CustomRecognition):
     def analyze(self, context: Context, argv: CustomRecognition.AnalyzeArg):

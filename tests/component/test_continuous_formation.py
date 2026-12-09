@@ -17,7 +17,7 @@ from test_formation_session import FakeContext
 from test_support_fallback import Context
 from support_action import SupportAction
 from battle.core.models import Confidence, FormationSlot, CONTINUOUS_FORMATION_SOURCE
-from battle.perception.bond_result import result_formation_order
+from battle.perception.bond_result import result_formation_order, result_slot_for_formation
 from battle.runtime.formation_session import FormationSessions, sessions, session_override, CONTINUE_NODE
 from battle.runtime.bond_stop_state import bond_stops
 
@@ -177,6 +177,28 @@ class ContinuationActionTests(unittest.TestCase):
         self.addCleanup(sessions.stop_owner, "")
         for target in ("support_action.time.sleep", "support_action.mfaalog.info", "support_action.mfaalog.error"):
             p = patch(target); p.start(); self.addCleanup(p.stop)
+
+    def test_first_support_confirms_bond_mapping_across_rounds(self):
+        ctx = Context()
+        self.addCleanup(bond_stops.finish, ctx.root)
+        original = publish(sessions, ctx.root, ctx.token, initial_slots(support=1))
+        action = battle.ConfirmContinuousFirstSupport()
+        self.assertTrue(action.run(ctx, NS()).success)
+        self.assertIs(sessions.read(ctx.root, ctx.token)[0], original)
+
+        for number in (2, 3):
+            with self.subTest(battle=number):
+                self.assertTrue(sessions.prepare_continuation(ctx.root, ctx.token))
+                sessions.battle_started(ctx.root, ctx.token, number)
+                self.assertEqual(bond_stops.formation(ctx.root), ())
+                self.assertTrue(action.run(ctx, NS()).success)
+                self.assertEqual(sessions.read(ctx.root, ctx.token), (None, number))
+                formation = bond_stops.formation(ctx.root)
+                self.assertEqual((formation[0]["status"], formation[0]["is_support"]), ("unknown", True))
+                self.assertFalse(sessions.support_fallback(ctx.root, ctx.token))
+                self.assertEqual(result_slot_for_formation(formation, 2), 1)
+                self.assertTrue(action.run(ctx, NS()).success)
+                self.assertEqual(bond_stops.formation(ctx.root), formation)
 
     def test_ce_only_reserve_support_keeps_frontline_skills_across_battles(self):
         from battle.core.enums import Scene

@@ -40,6 +40,7 @@ class _Session:
     battle: int = 1
     revision: int = 0
     snapshot: InitialFormation | None = None
+    bond_snapshot: InitialFormation | None = None
     collecting: bool = False
     frames: list[tuple[FormationSlot, ...]] = field(default_factory=list)
     error: str = ""
@@ -142,6 +143,7 @@ class FormationSessions:
     def _invalidate(session: _Session, reason: str) -> None:
         session.revision += 1
         session.snapshot = None
+        session.bond_snapshot = None
         session.collecting = False
         session.frames.clear()
         session.capture_seed = ()
@@ -162,7 +164,7 @@ class FormationSessions:
         """仅在实际点击连续出击后保存初始编队；选择助战前不暴露旧快照。"""
         with self._lock:
             session = self._get(task_id, token)
-            snapshot = session.snapshot
+            snapshot = session.snapshot or session.bond_snapshot
             eligible = (session.repeat and not session.error and not session.collecting
                         and self._can_replace_support(snapshot, session.battle))
             self._invalidate(session, session.error or ("unfinished_capture" if session.collecting else ""))
@@ -182,9 +184,17 @@ class FormationSessions:
                         and not session.collecting
                         and session.continuation_battle == session.battle)
 
+    def confirm_continuous_first_support(self, task_id: int, token: str) -> InitialFormation | None:
+        """首个助战直达战斗后，为羁绊结算发布本场槽位。"""
+        with self._lock:
+            if not self.valid(task_id, token, repeat=True) or not self.awaiting_continuous_support(task_id, token):
+                return None
+            return self.support_selected(task_id, token, None, bond_check_only=True)
+
     def support_selected(self, task_id: int, token: str, servant_id: str | None,
                          *, confidence: Confidence = Confidence(0.0),
-                         matched_template: str = "", fallback: bool = False) -> InitialFormation | None:
+                         matched_template: str = "", fallback: bool = False,
+                         bond_check_only: bool = False) -> InitialFormation | None:
         """选中后沿用自有成员；助战未识别时仅撤销助战身份，不保留旧 ID。"""
         with self._lock:
             session = self._get(task_id, token)
@@ -213,7 +223,11 @@ class FormationSessions:
                 datetime.now(timezone.utc).isoformat(), session.battle,
                 source=CONTINUOUS_FORMATION_SOURCE, calibration_id=previous.calibration_id,
             )
-            session.snapshot = snapshot
+            if bond_check_only:
+                # 首个助战只有点击和进战证据，自有位可用于结算，战斗仍按原入口取身份。
+                session.bond_snapshot = snapshot
+            else:
+                session.snapshot = snapshot
             bond_stops.set_formation(task_id, slots)
             return snapshot
 
