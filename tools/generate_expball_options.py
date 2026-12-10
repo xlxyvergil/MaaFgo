@@ -170,7 +170,7 @@ def build(root=ROOT):
     all_operations_off = {
         "make_ball": False, "draw_fp": False, "store4": False, "store5": False,
         "store_balls": False, "sell_servants": False, "sell4": False,
-        "sell5": False, "sell_wz": False, "levelup": False,
+        "sell5": False, "sell_wz": False, "levelup": False, "recommended_materials": False,
     }
     normal_options = [
         "搓丸子-自动搓丸子", "搓丸子-自动抽友情", "搓丸子-存储经验值卡",
@@ -184,7 +184,7 @@ def build(root=ROOT):
         ], "normal", "从者选择测试只查找配置的从者，不抽取、贩卖或强化。"),
         "搓丸子-自动搓丸子": toggle(
             "自动搓丸子", "make_ball", default=True,
-            children=["搓丸子-丸子星级", "搓丸子-额外材料", "搓丸子-礼装强化批次上限",
+            children=["搓丸子-丸子星级", "搓丸子-额外材料", "搓丸子-推荐素材", "搓丸子-礼装强化批次上限",
                       "搓丸子-礼装强化QP上限", "搓丸子-成品入库"],
         ),
         "搓丸子-丸子星级": select("丸子星级", [
@@ -196,7 +196,16 @@ def build(root=ROOT):
             choice("3", "额外允许3星", {"eat3": True, "eat4": False}),
             choice("4", "额外允许4星", {"eat3": False, "eat4": True}),
             choice("3_4", "额外允许3星和4星", {"eat3": True, "eat4": True}),
-        ], "none", "作为强化素材的礼装会被消耗；3星和4星互不连带。锁定、标记及保留目标不作为素材。"),
+        ], "none", "作为强化素材的礼装会被消耗。3星和4星可独立选择。逐张选取会跳过锁定、标记和保留目标中的礼装。"),
+        "搓丸子-推荐素材": toggle(
+            "满破后使用推荐素材", "recommended_materials",
+            description=(
+                "请先锁定要保留的礼装，包括仅做过标记的礼装。\n\n"
+                "在游戏「概念礼装强化」点「推荐选择」，只选「通常」「★1」「★2」「未强化」。"
+                "若只差「通常」，任务会尝试代为选中。\n\n"
+                "底卡满破后才批量选取。筛选不符、配置了礼装保留目标或需要使用其他允许的素材时，改为逐张选取。"
+            ),
+        ),
         "搓丸子-礼装强化批次上限": integer(
             "最多礼装强化批次", "max_material_batches", 10, r"^(0|[1-9][0-9]{0,3})$",
             "累计本次搓丸子任务的实际礼装强化批次，换底卡和仓满恢复时继续累计。填0时不提交礼装强化。",

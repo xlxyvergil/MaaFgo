@@ -1,0 +1,443 @@
+{
+    "搓丸子-推荐入口": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "搓丸子-底卡选定复查",
+                    {
+                        "recognition": {
+                            "type": "TemplateMatch",
+                            "param": {
+                                "template": [
+                                    "搓丸子/推荐选择国服.png",
+                                    "搓丸子/推荐选择日服.png"
+                                ],
+                                "roi": [1028, 154, 124, 29],
+                                "threshold": 0.88
+                            }
+                        }
+                    }
+                ],
+                "box_index": 1
+            }
+        },
+        "timeout": 0,
+        "on_error": [],
+        "doc": "在已选底卡的礼装强化页识别国服「推荐选择」或日服「おすすめ選択」。模板只裁按钮正文，自动配置的ON/OFF不影响入口。"
+    },
+    "搓丸子-打开推荐素材": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["搓丸子-礼装素材已清空", "搓丸子-推荐入口"],
+                "box_index": 1
+            }
+        },
+        "action": {"type": "Click"},
+        "max_hit": 1,
+        "pre_delay": 0,
+        "post_delay": 350,
+        "timeout": 4000,
+        "on_error": [],
+        "next": [
+            "[JumpBack]搓丸子网络-重试",
+            "搓丸子网络-重试耗尽",
+            "搓丸子-推荐弹窗"
+        ]
+    },
+    "搓丸子-推荐弹窗": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "搓丸子-推荐弹窗标题",
+                    "搓丸子-推荐关闭按钮",
+                    "搓丸子-推荐执行按钮"
+                ]
+            }
+        },
+        "timeout": 0,
+        "on_error": [],
+        "doc": "按720高的界面同时确认礼装推荐弹窗标题和底栏两颗按钮。按钮应处于前景可用状态。"
+    },
+    "搓丸子-推荐弹窗标题": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [482, 32, 318, 53],
+                "expected": ["^(?:推荐素材选择|おすすめ素材選択)$"],
+                "threshold": 0.8
+            }
+        },
+        "timeout": 0,
+        "on_error": []
+    },
+    "搓丸子-推荐关闭按钮": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    {
+                        "sub_name": "base/搓丸子推荐素材/搓丸子-推荐关闭按钮/OCR1",
+                        "recognition": {
+                            "type": "OCR",
+                            "param": {
+                                "roi": [766, 611, 126, 58],
+                                "expected": ["^(?:关闭|閉じる)$"],
+                                "threshold": 0.8
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {"roi": [734, 625, 29, 23], "method": 4, "lower": [176, 176, 172], "upper": [255, 255, 255], "count": 470}
+                        }
+                    }
+                ],
+                "box_index": 0
+            }
+        },
+        "timeout": 0,
+        "on_error": []
+    },
+    "搓丸子-推荐执行按钮": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    {
+                        "sub_name": "base/搓丸子推荐素材/搓丸子-推荐执行按钮/OCR1",
+                        "recognition": {
+                            "type": "OCR",
+                            "param": {
+                                "roi": [1001, 611, 126, 58],
+                                "expected": ["^(?:执行|実行)$"],
+                                "threshold": 0.8
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {"roi": [972, 625, 29, 23], "method": 4, "lower": [176, 176, 172], "upper": [255, 255, 255], "count": 470}
+                        }
+                    }
+                ],
+                "box_index": 0
+            }
+        },
+        "timeout": 0,
+        "on_error": []
+    },
+    "搓丸子-推荐其他筛选安全": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "搓丸子-推荐弹窗",
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [479, 188, 108, 38], "method": 4,
+                                "lower": [38, 69, 143], "upper": [114, 171, 248], "count": 1200
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [655, 188, 108, 38], "method": 4,
+                                "lower": [38, 69, 143], "upper": [114, 171, 248], "count": 1900
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [830, 188, 108, 38], "method": 4,
+                                "lower": [38, 69, 143], "upper": [114, 171, 248], "count": 1900
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [1006, 188, 108, 38], "method": 4,
+                                "lower": [38, 69, 143], "upper": [114, 171, 248], "count": 1900
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [301, 266, 108, 38], "method": 4,
+                                "lower": [38, 69, 143], "upper": [114, 171, 248], "count": 1900
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [479, 266, 108, 38], "method": 4,
+                                "lower": [38, 69, 143], "upper": [114, 171, 248], "count": 1900
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [301, 345, 108, 38], "method": 4,
+                                "lower": [176, 176, 172], "upper": [255, 255, 255], "count": 3100
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [479, 345, 108, 38], "method": 4,
+                                "lower": [176, 176, 172], "upper": [255, 255, 255], "count": 3100
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [655, 345, 108, 38], "method": 4,
+                                "lower": [38, 69, 143], "upper": [114, 171, 248], "count": 2900
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [830, 345, 108, 38], "method": 4,
+                                "lower": [38, 69, 143], "upper": [114, 171, 248], "count": 2900
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [1006, 345, 108, 38], "method": 4,
+                                "lower": [38, 69, 143], "upper": [114, 171, 248], "count": 2900
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [301, 423, 108, 38], "method": 4,
+                                "lower": [176, 176, 172], "upper": [255, 255, 255], "count": 2700
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [479, 423, 108, 38], "method": 4,
+                                "lower": [38, 69, 143], "upper": [114, 171, 248], "count": 2400
+                            }
+                        }
+                    }
+                ]
+            }
+        },
+        "timeout": 0,
+        "on_error": [],
+        "doc": "按界面行列检查通用以外六种类型、五个星级、两个强化状态：白色为选中，蓝色为未选中。只接受1、2星和未强化，其余逐项正向确认关闭。"
+    },
+    "搓丸子-推荐仅缺通常": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "搓丸子-推荐其他筛选安全",
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [301, 188, 108, 38], "method": 4,
+                                "lower": [38, 69, 143], "upper": [114, 171, 248], "count": 2900
+                            }
+                        }
+                    }
+                ]
+            }
+        },
+        "timeout": 0,
+        "on_error": [],
+        "doc": "只在另外13项筛选均符合预期的前提下，识别「通常」仍为关闭。所有类型按钮均关闭代表不限种类。"
+    },
+    "搓丸子-推荐筛选安全": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "搓丸子-推荐其他筛选安全",
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [301, 188, 108, 38], "method": 4,
+                                "lower": [176, 176, 172], "upper": [255, 255, 255], "count": 2900
+                            }
+                        }
+                    }
+                ]
+            }
+        },
+        "timeout": 0,
+        "on_error": [],
+        "doc": "须同时识别推荐弹窗与14项筛选状态，范围限未强化的通常1、2星概念礼装。"
+    },
+    "搓丸子-启用通常推荐素材": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["搓丸子-推荐仅缺通常"]}
+        },
+        "action": {"type": "Click", "param": {"target": [337, 196, 40, 22]}},
+        "max_hit": 1,
+        "pre_delay": 0,
+        "post_delay": 300,
+        "timeout": 3500,
+        "on_error": [],
+        "next": [
+            "[JumpBack]搓丸子网络-重试",
+            "搓丸子网络-重试耗尽",
+            "搓丸子-推荐筛选安全"
+        ]
+    },
+    "搓丸子-执行推荐素材": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["搓丸子-推荐筛选安全", "搓丸子-推荐执行按钮"],
+                "box_index": 1
+            }
+        },
+        "action": {"type": "Click"},
+        "max_hit": 1,
+        "pre_delay": 0,
+        "post_delay": 500,
+        "timeout": 5000,
+        "on_error": [],
+        "next": [
+            "[JumpBack]搓丸子网络-重试",
+            "搓丸子网络-重试耗尽",
+            "搓丸子-推荐无匹配素材",
+            "搓丸子-推荐已返回强化页"
+        ],
+        "doc": "临点击时重新确认全部筛选，仅预选素材。返回强化页后由业务核对素材及费用；本节点不走强化或警告确认。"
+    },
+    "搓丸子-推荐无匹配素材": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "搓丸子-推荐弹窗标题",
+                    {
+                        "sub_name": "base/搓丸子推荐素材/搓丸子-推荐无匹配素材/OCR1",
+                        "recognition": {
+                            "type": "OCR",
+                            "param": {
+                                "roi": [249, 216, 782, 257],
+                                "threshold": 0.8,
+                                "expected": [
+                                    "^(?:(?:未发现|未找到|未能找到|没有找到|找不到|没有|未持有)符合(?:要求|条件)的(?:概念)?礼装)[。！!]?$",
+                                    "^(?:(?:条件に(?:合う|合った|一致する|該当する)|該当する)概念礼装(?:が|は)(?:見つかりません|ありません)(?:でした)?)[。！!]?$"
+                                ]
+                            }
+                        }
+                    },
+                    {
+                        "sub_name": "base/搓丸子推荐素材/搓丸子-推荐无匹配素材/OCR2",
+                        "recognition": {
+                            "type": "OCR",
+                            "param": {
+                                "roi": [560, 531, 160, 66],
+                                "threshold": 0.8,
+                                "expected": ["^(?:关闭|閉じる)$"]
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [553, 547, 33, 24], "method": 4,
+                                "lower": [176, 176, 172], "upper": [255, 255, 255], "count": 490
+                            }
+                        }
+                    }
+                ],
+                "box_index": 2
+            }
+        },
+        "timeout": 0,
+        "on_error": [],
+        "doc": "仅确认推荐弹窗上的无匹配礼装提示及中央白色关闭按钮。国服实机正文首行为「未发现符合条件的概念礼装」，日服为「条件に合う概念礼装が見つかりませんでした」。两服关闭提示后仍显示推荐筛选，复用「搓丸子-关闭推荐素材」返回强化页。"
+    },
+    "搓丸子-关闭推荐无素材提示": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["搓丸子-推荐无匹配素材"]}
+        },
+        "action": {"type": "Click"},
+        "max_hit": 1,
+        "pre_delay": 0,
+        "post_delay": 350,
+        "timeout": 4000,
+        "on_error": [],
+        "next": [
+            "[JumpBack]搓丸子网络-重试",
+            "搓丸子网络-重试耗尽",
+            "搓丸子-推荐已返回强化页",
+            "搓丸子-推荐弹窗"
+        ],
+        "doc": "仅关闭无匹配提示。调用方根据终点关闭仍打开的推荐弹窗并检查强化页。"
+    },
+    "搓丸子-关闭推荐素材": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["搓丸子-推荐弹窗", "搓丸子-推荐关闭按钮"],
+                "box_index": 1
+            }
+        },
+        "action": {"type": "Click"},
+        "max_hit": 1,
+        "pre_delay": 0,
+        "post_delay": 350,
+        "timeout": 4000,
+        "on_error": [],
+        "next": [
+            "[JumpBack]搓丸子网络-重试",
+            "搓丸子网络-重试耗尽",
+            "搓丸子-推荐已返回强化页"
+        ]
+    },
+    "搓丸子-推荐已返回强化页": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["搓丸子-推荐入口"]}
+        },
+        "timeout": 0,
+        "on_error": [],
+        "doc": "弹窗关闭后重新确认已选底卡及强化页主按钮可见，调用方再判断素材槽和费用。"
+    }
+}

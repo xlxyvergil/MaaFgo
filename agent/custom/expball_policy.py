@@ -123,6 +123,7 @@ class ExpballConfig:
     levelup: bool
     level_servant_id: str
     target_level: int
+    recommended_materials: bool = False
 
     @classmethod
     def parse(cls, attach):
@@ -137,6 +138,15 @@ class ExpballConfig:
         for key, default in defaults.items():
             if isinstance(default, bool):
                 values[key] = boolean(values[key], key)
+        try:
+            values["recommended_materials"] = boolean(
+                attach.get("recommended_materials", False), "「满破后使用推荐素材」"
+            )
+        except ExpballConfigError:
+            raise ExpballConfigError(
+                "无法读取「满破后使用推荐素材」的设置，无法确定如何选择素材。"
+                "请在该选项中重新选择「启用」或「不启用」。"
+            ) from None
         for key, low, high in (("ball_star", 1, 2), ("draw_batch", 10, 100),
                                ("max_draw_batches", 1, 9999), ("friend_points_reserve", 0, 999999999),
                                ("max_cycles", 1, 9999), ("target_level", 0, 120)):
