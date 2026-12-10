@@ -58,11 +58,11 @@
 
 自定义助战礼装使用标准图片文件列表，选择已有礼装和满破条件即可，不依赖修改版 MXU。列表来自 APK 内置模板；桌面上的目录刷新和大图预览未移植，添加自定义图片需要重新打包。模型已随包提供，但 ARM64 的模型加载和离线推理通过不等于所有助战条件的实屏筛选均已验收。
 
-### 从 Chaldea 获取队伍
+### 导入队伍方案
 
-在战斗任务中将“是否使用 Chaldea 队伍”设为“是”，向“Chaldea 队伍导入”粘贴分享链接；独立“Chaldea 自动编队”使用同一输入方式。手机会直接下载并缓存，不需要先在电脑下载 JSON。
+在战斗任务中将“使用编辑器/chaldea配置”设为“是”，在“编辑器/chaldea方案导入”点“从图片或 JSON 导入”。选择编辑器导出的一图流原图或已保存的方案 JSON，核对前排、候补和固定回合后，点“确认并应用到当前任务”。APK 会将方案保存到本机并填写文件名。通过聊天软件发送一图流时请选择原图，保留底部全部二维码。导入这两种文件均可离线完成。
 
-输入框支持分享链接、队伍 ID、关卡 ID、已有缓存文件名和手机实际可读的 JSON 文件路径。Windows 文件路径不能直接使用，Android 文件选择器给出的 `content://` 地址也不会自动转换。网络获取、缓存读取与原生计划转换已验证，完整游戏自动编队及攻略实战仍需按队伍单独测试。
+有 Chaldea 分享链接时，可直接粘贴到输入框，由手机下载并缓存。输入框也支持队伍 ID、关卡 ID、已有缓存文件名和手机实际可读的 JSON 路径。独立“Chaldea 自动编队”使用同一入口。完整游戏自动编队及攻略实战需按队伍单独测试。
 
 ### 构建个人从者礼装库
 
@@ -158,7 +158,7 @@ python tools/build_android.py --abi x86_64 --skip-runtime
 
 | 层面 | 适配方式 |
 | --- | --- |
-| 界面与选项 | 展开 `interface.json` imports；`scan_select` 转标准图片文件列表，保留完整文件名、默认项及 attach 参数；`default` 转 `default_case`；Chaldea 文件按钮退回文本输入，任务说明并入 description |
+| 界面与选项 | 展开 `interface.json` imports；`scan_select` 转标准图片文件列表，保留完整文件名、默认项及 attach 参数；`default` 转 `default_case`；安卓外壳为队伍方案输入框提供系统文件选择器，任务说明并入 description |
 | Windows 依赖 | 安卓生成副本移除 BBC 入口、路径、DLL、预设步骤和进程监听；安卓 Agent 不导入 BBC/psutil，公共 Chaldea 解析仍保留，桌面入口和默认配置不变 |
 | Python 与原生库 | APK 内置 CPython、NumPy、maafw 和 NDK 编译的 cv2，配置运行路径；不能直接复用 Windows wheel。`psutil`、`highspy` 不进入手机运行时 |
 | YOLO 与 OCR | 打包 `support_det.onnx`、`quest_detect.onnx` 和 OCR 模型；安卓复用 APK 的 `libonnxruntime.so`，经 C API v17 做单输入 float32 图像的 CPU 推理；桌面继续使用官方 Python wheel |

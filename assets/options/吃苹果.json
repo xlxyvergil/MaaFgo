@@ -12,7 +12,9 @@
                 {
                     "name": "copper",
                     "label": "铜苹果",
+                    "option": ["消耗完后吃其他苹果"],
                     "pipeline_override": {
+                        "全局-苹果接续-执行": {"attach": {"preferred": "copper"}},
                         "全局-战前吃体力": {
                             "next": [
                                 "全局-吃体力选择铜"
@@ -23,7 +25,9 @@
                 {
                     "name": "silver",
                     "label": "银苹果",
+                    "option": ["消耗完后吃其他苹果"],
                     "pipeline_override": {
+                        "全局-苹果接续-执行": {"attach": {"preferred": "silver"}},
                         "全局-战前吃体力": {
                             "next": [
                                 "全局-吃体力选择银"
@@ -34,7 +38,9 @@
                 {
                     "name": "gold",
                     "label": "金苹果",
+                    "option": ["消耗完后吃其他苹果"],
                     "pipeline_override": {
+                        "全局-苹果接续-执行": {"attach": {"preferred": "gold"}},
                         "全局-战前吃体力": {
                             "next": [
                                 "全局-吃体力选择金"
@@ -45,7 +51,9 @@
                 {
                     "name": "blue",
                     "label": "蓝苹果",
+                    "option": ["消耗完后吃其他苹果"],
                     "pipeline_override": {
+                        "全局-苹果接续-执行": {"attach": {"preferred": "blue"}},
                         "全局-战前吃体力": {
                             "next": [
                                 "全局-吃体力选择蓝"
@@ -56,11 +64,35 @@
                 {
                     "name": "colorful",
                     "label": "彩苹果",
+                    "option": ["消耗完后吃其他苹果"],
                     "pipeline_override": {
+                        "全局-苹果接续-执行": {"attach": {"preferred": "colorful"}},
                         "全局-战前吃体力": {
                             "next": [
                                 "全局-吃体力选择石头"
                             ]
+                        }
+                    }
+                }
+            ]
+        },
+        "消耗完后吃其他苹果": {
+            "type": "switch",
+            "label": "消耗完后吃其他苹果",
+            "description": "所选道具耗尽后，按金苹果、银苹果、铜苹果、蓝苹果的顺序补充体力。圣晶石仅在主动选择「彩苹果」时使用。",
+            "default_case": "No",
+            "cases": [
+                {
+                    "name": "No",
+                    "label": "关闭"
+                },
+                {
+                    "name": "Yes",
+                    "label": "开启",
+                    "pipeline_override": {
+                        "全局-战前吃体力": {
+                            "recognition": {"type": "And", "param": {"all_of": ["全局-苹果接续-列表"]}},
+                            "next": ["全局-苹果接续-执行"]
                         }
                     }
                 }
