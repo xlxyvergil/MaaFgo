@@ -1,0 +1,25 @@
+{
+    "option": {
+        "活动处于主界面第几个": {
+            "type": "input",
+            "label": "活动处于主界面第几个",
+            "description": "从游戏主界面右侧的轮播广告下方开始，按入口从上到下数。最上面的入口填 1。",
+            "inputs": [
+                {
+                    "name": "event_entry_index",
+                    "label": "活动处于主界面第几个",
+                    "default": "1",
+                    "pipeline_type": "int",
+                    "verify": "^[1-9][0-9]*$"
+                }
+            ],
+            "pipeline_override": {
+                "通用活动-入口配置": {
+                    "attach": {
+                        "entry_index": "{event_entry_index}"
+                    }
+                }
+            }
+        }
+    }
+}
