@@ -22,7 +22,7 @@
     "无限池-活动报酬入口": {
         "recognition": {
             "type": "OCR",
-            "param": {"roi": [1080, 0, 200, 105], "expected": ["活动报酬|活動報酬|イベント報酬"]}
+            "param": {"roi": [1080, 0, 200, 105], "expected": ["活动报酬|活動報酬|イベント報酬|交换道具"]}
         }
     },
     "无限池-活动报酬前景亮字": {
@@ -71,7 +71,7 @@
     },
     "无限池-选择最终物资补给作战": {
         "on_error": [],
-        "doc": "国服最终物资补给作战入口实图。先确认活动奖励选择弹窗，再点匹配到的活动横幅；其它活动的入口不按排序推断。",
+        "doc": "先确认活动奖励选择弹窗，再点最终物资补给作战横幅。国服从「交换道具」进入时，横幅可能在列表底部只露出「最终物资」，此时可用上半部标题定位。",
         "recognition": {
             "type": "And",
             "param": {
@@ -79,7 +79,7 @@
                     "无限池-活动报酬选择",
                     {"recognition": {"type": "TemplateMatch", "param": {
                         "roi": [356, 101, 580, 473],
-                        "template": "无限池/final_supply_banner.png",
+                        "template": ["无限池/final_supply_banner.png", "无限池/final_supply_banner_top.png"],
                         "threshold": 0.88
                     }}}
                 ],
