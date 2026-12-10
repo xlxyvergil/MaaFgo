@@ -23,7 +23,7 @@ from ..core.enums import CardColor, PrimitiveKind, Scene
 from ..core.models import (ActorBinding, BattlePlan, BattleState, CardPick, Confidence, InitialFormation,
                            MasterSkillAction, OrderChangeAction, RetireAction,
                            ServantSkillAction, VERIFIED_FORMATION_SOURCE,
-                           CONTINUOUS_FORMATION_SOURCE, is_slot)
+                           CONTINUOUS_FORMATION_SOURCE, is_enemy_slot, is_slot)
 from ..core.policy import BattlePolicy, Goal, StrategyProfile
 from ..core.validator import (
     skip_unusable_servant_skills,
@@ -293,7 +293,7 @@ class AutoBattleRuntime:
                             f"[AutoBattle] selecting enemy target {action.target_enemy}"
                         )
                         self._mark_action("select_enemy")
-                        if not self.executor.select_enemy(action.target_enemy):
+                        if not self.executor.select_enemy(enemy.slot, double_row=enemy.double_row):
                             mfaalog.warning(
                                 f"[自动战斗] 点击敌人{action.target_enemy}未成功，沿用游戏当前目标继续执行。"
                             )
@@ -1015,7 +1015,7 @@ class AutoBattleRuntime:
     def _ensure_enemy_target(self, slot: int, *, label: str = "select_skill_enemy",
                              timeout_s: float = _ENEMY_TARGET_READY_TIMEOUT_S) -> bool:
         """等待动画收尾再尽力选敌；选不到时警告并继续，仅非法目标或停止返回失败。"""
-        if not is_slot(slot, 1, 3) or self.ctx.tasker.stopping:
+        if not is_enemy_slot(slot) or self.ctx.tasker.stopping:
             return False
 
         def skip_target(reason: str) -> bool:
@@ -1042,7 +1042,7 @@ class AutoBattleRuntime:
                         mfaalog.info(f"[AutoBattle] {label}: enemy {slot} already targeted")
                         return True
                     self._mark_action(label)
-                    if not self.executor.select_enemy(slot):
+                    if not self.executor.select_enemy(slot, double_row=enemy.double_row):
                         return skip_target(f"点击敌人{slot}未成功")
                     confirmed = self._wait_until_enemy_targeted(slot)
                     if confirmed:

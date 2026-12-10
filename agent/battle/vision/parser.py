@@ -4,6 +4,7 @@ import json
 import re
 from typing import Any, Optional
 from battle.core.enums import CardColor, Scene
+from battle.core.models import ENEMY_SLOTS, is_enemy_slot
 from .models import VisualCard, VisualDialog, VisualEnemy, VisualObservation, VisualServant
 
 class VisionParseError(ValueError):
@@ -85,7 +86,9 @@ def _servant(value: Any) -> VisualServant:
 def _enemy(value: Any) -> VisualEnemy:
     if not isinstance(value, dict):
         raise VisionParseError("enemy must be an object")
-    slot = _slot(value.get("slot"), 1, 3, "enemy.slot")
+    slot = value.get("slot")
+    if not is_enemy_slot(slot):
+        raise VisionParseError(f"enemy.slot must be an integer in [{ENEMY_SLOTS[0]}, {ENEMY_SLOTS[-1]}]")
     hp = value.get("hp_ratio")
     if hp is not None and (not isinstance(hp, (int, float)) or not 0 <= hp <= 1):
         raise VisionParseError("enemy.hp_ratio must be in [0, 1]")

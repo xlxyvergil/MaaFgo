@@ -15,16 +15,19 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
 
 class BattleEnemyTargetsFrameworkTests(FrameworkResources, unittest.TestCase):
-    def targets(self, server, relative):
+    def fixture(self, relative):
         image = cv2.imdecode(np.fromfile(FIXTURES / relative, np.uint8), cv2.IMREAD_COLOR)
         self.assertIsNotNone(image, relative)
+        return image
+
+    def targets(self, server, image, *, slots=None):
         controller = ScreenController(image)
         self.assertTrue(controller.post_connection().wait().succeeded)
         enemies = []
 
         class Probe(CustomAction):
             def run(self, context, argv):
-                enemies.extend(_detect_enemies(context, image))
+                enemies.extend(_detect_enemies(context, image, slots=slots))
                 return True
 
         resource = self.resource(server)
@@ -45,9 +48,27 @@ class BattleEnemyTargetsFrameworkTests(FrameworkResources, unittest.TestCase):
     def test_jp_grand_crests_do_not_look_selected_without_blue_outline(self):
         for slot in (1, 3):
             with self.subTest(slot=slot):
-                self.assertEqual(self.targets("jp", f"battle_enemy_targets/jp_caster_grand_slot_{slot}.png"),
+                image = self.fixture(f"battle_enemy_targets/jp_caster_grand_slot_{slot}.png")
+                self.assertEqual(self.targets("jp", image),
                                  [(1, slot == 1), (3, slot == 3)])
 
     def test_cn_regular_crest_keeps_its_blue_selection(self):
-        self.assertEqual(self.targets("cn", "battle_preset_fallback_cn/main_after_cancel.png"),
-                         [(3, True)])
+        image = self.fixture("battle_preset_fallback_cn/main_after_cancel.png")
+        self.assertEqual(self.targets("cn", image), [(3, True)])
+
+    def test_jp_six_enemy_hud_keeps_both_rows_and_the_selected_position(self):
+        image = self.fixture("battle_enemy_targets/jp_bone_shattering_slot_5.png")
+        self.assertEqual(self.targets("jp", image),
+                         [(slot, slot == 5) for slot in range(1, 7)])
+        self.assertEqual(self.targets("jp", image, slots=(2, 5)), [(2, False), (5, True)])
+
+    def test_jp_wounded_enemy_keeps_its_double_row_position_when_alone(self):
+        image = self.fixture("battle_enemy_targets/jp_bone_shattering_slot_5.png")
+        sparse = np.zeros_like(image)
+        sparse[:98, 305:505] = image[:98, 305:505]
+        # Simulate an unfilled HP bar beside the right cap without changing its frame.
+        fill = sparse[27:40, 483:487]
+        red = (fill[:, :, 2].astype(int) - fill[:, :, 1]) > 35
+        fill[red] = (31, 32, 34)
+        self.assertEqual(self.targets("jp", sparse), [(5, True)])
+        self.assertEqual(self.targets("jp", sparse, slots=(2,)), [])
