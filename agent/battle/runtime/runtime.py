@@ -252,6 +252,9 @@ class AutoBattleRuntime:
                         continue
                 mfaalog.info("[AutoBattle] MAIN_BATTLE -> deciding skills...")
                 action = self.decider.decide(state, turn_index=plan_turn)
+                if is_enemy_slot(action.target_enemy) and not state.enemies:
+                    state = perception.read_enemy_target(self.ctx, self._observation_image, state,
+                                                         action.target_enemy)
                 action, skipped_skills = skip_unusable_servant_skills(
                     action, state, self.profile
                 )
@@ -591,25 +594,23 @@ class AutoBattleRuntime:
             perception_args = dict(frontline_servant_ids=frontline,
                                    candidate_servant_ids=candidates,
                                    servant_recognizer=self.servant_recognizer)
-        if enemy_slots is not None:
-            # 目标复核仍取新截图，只省去另外两个无关敌人的 OCR。
-            perception_args["enemy_slots"] = enemy_slots
+        # 普通观察无需读敌人。点名目标时，初次识别用当前帧，复核用新截图。
+        perception_args["enemy_slots"] = () if enemy_slots is None else enemy_slots
         read_skill_cooldowns = self._should_read_skill_cooldowns()
         if not read_skill_cooldowns:
             perception_args["read_skill_cooldowns"] = False
         result = None
         if scene is Scene.MAIN_BATTLE:
             deadline = (confirmed_at if confirmed_at is not None else time.monotonic()) + _MAIN_BATTLE_SETTLE_S
-            # 无需读 CD 的固定回合可在血条和敌方目标出现后提前采用该帧。
+            # 无需读 CD 的固定回合可在确认前排后提前采用该帧。
             if (captured_at < deadline and not read_skill_cooldowns and not self._reads_cooldowns_after_observation
                     and not self._use_positional_skills and all(frontline) and not is_android()
                     and (not self._startup_frontline_pending or self.initial_formation is not None)
                     and perception.occupied_frontline_slots(self.ctx, img) == (1, 2, 3)):
                 candidate = perception.build(self.ctx, img, **perception_args)
                 if (candidate.scene is Scene.MAIN_BATTLE
-                        and tuple(s.servant_id for s in candidate.servants) == frontline
-                        and sum(enemy.targeted for enemy in candidate.enemies) == 1):
-                    mfaalog.diagnostic("[AutoBattle] 固定回合的站位与敌方目标可用")
+                        and tuple(s.servant_id for s in candidate.servants) == frontline):
+                    mfaalog.diagnostic("[AutoBattle] 固定回合的站位可用")
                     result = candidate
             if result is None and captured_at < deadline:
                 remaining = (_MAIN_BATTLE_SETTLE_S if confirmed_at is None and read_skill_cooldowns
@@ -745,7 +746,7 @@ class AutoBattleRuntime:
                                                         *(sid for sid in frontline if sid))))
         self._observation_image = image
         if image is not original_image or self._use_positional_skills:
-            state = perception.build(self.ctx, image, read_skill_cooldowns=read_skill_cooldowns)
+            state = perception.build(self.ctx, image, enemy_slots=(), read_skill_cooldowns=read_skill_cooldowns)
             if not self._use_positional_skills:
                 state = replace(state, servants=tuple(s for s in state.servants if s.slot in matches))
         return self._apply_frontline_matches(state, image, matches, read_skill_cooldowns)

@@ -529,6 +529,36 @@ class VerifiedFormationPlanTests(unittest.TestCase):
 
     @patch("battle.runtime.runtime.time.sleep")
     @patch.object(perception, "occupied_frontline_slots", return_value=(1, 2, 3))
+    def test_run_reads_enemy_hud_only_for_explicit_attack_target(self, _slots, _sleep):
+        gauge = config.DOUBLE_ROW_ENEMY_GAUGE_NODE
+        alive = config.ENEMY_NODE.format(slot=2)
+        targeted = config.ENEMY_TARGET_NODE.format(slot=2)
+        for slot in (None, 2):
+            with self.subTest(slot=slot):
+                rt = runtime(plan=BattlePlan((TurnPlan(target_enemy=slot),)), initial_formation=self.formation)
+                rt.executor.open_command_cards = Mock(return_value=True)
+                rt.executor.select_enemy = Mock(return_value=True)
+
+                def recognize(node, _frame):
+                    scene = "战斗_胜利" if rt.executor.open_command_cards.called else "战斗_主界面"
+                    return NS(hit=node == scene or node == alive
+                              or node == targeted and rt.executor.select_enemy.called,
+                              best_result=NS(score=.99))
+
+                rt.ctx.run_recognition.side_effect = recognize
+                self.assertTrue(rt.run().ok)
+                nodes = [args.args[0] for args in rt.ctx.run_recognition.call_args_list]
+                enemy_nodes = {gauge, *(config.ENEMY_NODE.format(slot=i) for i in (1, 2, 3)),
+                               *(config.ENEMY_TARGET_NODE.format(slot=i) for i in (1, 2, 3))}
+                if slot is None:
+                    rt.executor.select_enemy.assert_not_called()
+                    self.assertTrue(enemy_nodes.isdisjoint(nodes))
+                else:
+                    rt.executor.select_enemy.assert_called_once_with(slot, double_row=False)
+                    self.assertEqual([node for node in nodes if node in enemy_nodes], [gauge, alive, targeted] * 2)
+
+    @patch("battle.runtime.runtime.time.sleep")
+    @patch.object(perception, "occupied_frontline_slots", return_value=(1, 2, 3))
     def test_verified_plan_keeps_portrait_identity_when_restoring_attack_target(self, _slots, _sleep):
         rt = runtime(plan=self.plan, initial_formation=self.formation)
         portraits = tuple(FrontlineIdentity(slot, sid, Confidence(.95))

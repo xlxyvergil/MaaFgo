@@ -464,18 +464,17 @@ class SkillEnemyTargetTests(unittest.TestCase):
         warning.assert_called_once()
         self.assertIn("未识别到敌人1", warning.call_args.args[0])
 
-    def test_unspecified_attack_target_restores_the_existing_decider_fallback(self):
+    def test_unspecified_attack_target_keeps_the_game_target_after_a_targeted_skill(self):
         plan = convert_chaldea_actions_to_battle_plan([
             {"type": "skill", "svt": 0, "skill": 0, "options": {"enemyTarget": 2}},
             {"type": "attack", "attacks": []},
         ])
         self.assertIsNone(plan.turns[0].target_enemy)
-        # The decider keeps the currently selected right-side enemy as before.
         action = RuleDecider(plan=plan).decide(state(selected=3), turn_index=0)
-        self.assertEqual(action.target_enemy, 3)
+        self.assertIsNone(action.target_enemy)
         runtime = self.runtime(selected=3)
         self.assertTrue(runtime._execute_skills(action))
-        self.assertEqual(runtime.events, [("enemy", 1), ("servant", 1, 1), ("enemy", 3)])
+        self.assertEqual(runtime.events, [("enemy", 1), ("servant", 1, 1)])
 
     def test_skill_killing_original_attack_target_does_not_block_opening_command_cards(self):
         runtime = self.runtime(selected=1)

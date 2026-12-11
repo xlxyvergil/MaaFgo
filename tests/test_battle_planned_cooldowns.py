@@ -53,7 +53,7 @@ def cooldown_calls(run):
 
 
 class PlannedCooldownTests(unittest.TestCase):
-    def test_plan_skips_all_cooldowns_but_keeps_identity_enemy_and_empty_slot_checks(self):
+    def test_default_plan_skips_cooldowns_and_enemies_but_keeps_identity_and_empty_slot_checks(self):
         run = runtime(known_roster=True)
         state = run._observe()
         self.assertEqual(cooldown_calls(run), [])
@@ -61,9 +61,10 @@ class PlannedCooldownTests(unittest.TestCase):
         self.assertEqual([(servant.slot, servant.servant_id) for servant in state.servants],
                          [(1, ROSTER[0]), (3, ROSTER[2])])
         self.assertIsNone(run.roster_servant_ids[1])
-        self.assertEqual([(enemy.slot, enemy.targeted) for enemy in state.enemies], [(1, True)])
+        self.assertEqual(state.enemies, ())
         action, skipped = skip_unusable_servant_skills(run.decider.decide(state), state, run.profile)
         self.assertEqual(skipped, ())
+        self.assertIsNone(action.target_enemy)
         self.assertEqual(action.servant_skills, PLAN.turns[0].servant_skills)
         self.assertTrue(all(skill.available for servant in state.servants for skill in servant.skills))
         self.assertTrue(all(skill.available for skill in state.master_skills))
@@ -122,7 +123,9 @@ class PlannedCooldownTests(unittest.TestCase):
 
     def test_deferred_cd_read_preserves_identity_enemies_and_missing_slots_on_same_frame(self):
         run = runtime(known_roster=True)
-        state = replace(run._observe(), unknown_fields=("servant[1].skill[1].available", "other_unknown"))
+        state = replace(run._observe(enemy_slots=(1,)),
+                        unknown_fields=("servant[1].skill[1].available", "other_unknown"))
+        self.assertEqual([(enemy.slot, enemy.targeted) for enemy in state.enemies], [(1, True)])
         frame = run._observation_image
         run.ctx.run_recognition.reset_mock()
         observed = perception.read_skill_cooldowns(run.ctx, frame, state)

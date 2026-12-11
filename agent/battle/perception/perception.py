@@ -152,9 +152,10 @@ def build(
         # 换人界面：检测从者技能状态无意义，只识别场景即可
         pass
 
-    # 结算、换人和动画中没有可操作的敌人；不要把报酬/弹窗文字送进敌人 OCR。
+    # 空槽位列表表示跳过敌方识别；结算、换人和动画也无需识别敌人。
     enemies = (_detect_enemies(context, img, slots=enemy_slots)
-               if scene in (Scene.MAIN_BATTLE, Scene.COMMAND_SELECTION) else ())
+               if (enemy_slots is None or enemy_slots)
+               and scene in (Scene.MAIN_BATTLE, Scene.COMMAND_SELECTION) else ())
 
     return BattleState(
         scene=scene,
@@ -167,6 +168,11 @@ def build(
         screenshot_id=screenshot_id,
         unknown_fields=tuple(unknown),
     )
+
+
+def read_enemy_target(context, img, state: BattleState, slot: int) -> BattleState:
+    """在当前战斗主界面截图上补读指定敌人的存活和选中状态。"""
+    return replace(state, enemies=_detect_enemies(context, img, slots=(slot,)))
 
 
 def _command_servants(frontline_ids, cards, np_cards):
