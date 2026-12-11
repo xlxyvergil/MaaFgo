@@ -1,0 +1,18 @@
+{
+  "option": {
+    "主线物语-选择物语": {
+      "type": "select",
+      "label": "主线物语",
+      "default_case": "虚数大海战",
+      "cases": [
+        {
+          "name": "虚数大海战",
+          "label": "虚数大海战 幻想急航",
+          "pipeline_override": {
+            "主线物语-配置": {"attach": {"story": "imaginary_voyage"}}
+          }
+        }
+      ]
+    }
+  }
+}
