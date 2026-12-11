@@ -8,7 +8,8 @@ from unittest.mock import Mock, patch
 sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 from formation_test_support import formation as f, battle_action as a
 from test_formation_session import FakeContext
-from battle.core.models import FormationSlot, VERIFIED_FORMATION_SOURCE
+from battle.core.models import (DEFERRED_FORMATION_SLOT_REASON, FormationSlot,
+                                UNCONFIGURED_RESERVE_REASON, VERIFIED_FORMATION_SOURCE)
 from battle.runtime.formation_session import FormationSessions, sessions, session_override
 from bond_completion_action import CompleteBondFormation
 
@@ -122,6 +123,90 @@ class VerifiedActionTests(unittest.TestCase):
         action = cls()
         action.context = self.ctx
         return action
+
+    def publish_planned_formation(self):
+        share = {
+            "team": {
+                "onFieldSvts": [{"svtId": 100100}, {"svtId": 200100},
+                                {"svtId": 100100, "supportType": "friend"}],
+                "backupSvts": [{"svtId": 300100}, None, None],
+                "mysticCode": {"mysticCodeId": 210},
+            },
+            "actions": [{"type": "skill", "svt": None, "skill": 2}],
+            "delegate": {"replaceMemberIndexes": [[2, 0]]},
+        }
+        action = self.action()
+        action.expected = action._build_expected(share)
+        actual = layout()[:3] + [
+            dict(kind="LOCAL", svt_id=300100, score=.99),
+            dict(kind="OTHER", svt_id=None), dict(kind="OTHER", svt_id=None),
+        ]
+        action._begin_verified_formation_update()
+        action._publish_verified_layout(actual)
+        self.ctx.nodes["进本-编队限制配置"] = {"attach": {"auto_handle_restrictions": False}}
+        param = {"chaldea_share": share}
+        self.ctx.nodes["原生自动战斗入口"] = {
+            "action": {"type": "Custom", "param": {"custom_action": "auto_battle", "custom_action_param": param}},
+        }
+        return sessions.verified_snapshot(self.ctx.root, self.token), param
+
+    def test_fixed_plan_swapping_known_reserve_skips_only_unconfigured_reserves(self):
+        before, _ = self.publish_planned_formation()
+        self.assertEqual([slot.reason for slot in before.slots[4:]], [UNCONFIGURED_RESERVE_REASON] * 2)
+        self.assertTrue(f.CaptureInitialFormation().run(self.ctx, NS(node_name="编队身份-采集")).success)
+        self.ctx.run_task.assert_not_called()
+        after, _ = sessions.read(self.ctx.root, self.token)
+        self.assertEqual(after.slots[:4], before.slots[:4])
+        self.assertEqual([(slot.status, slot.servant_id, slot.reason) for slot in after.slots[4:]],
+                         [("unknown", None, DEFERRED_FORMATION_SLOT_REASON)] * 2)
+
+    def test_explicit_plan_permissions_and_genuine_required_identity(self):
+        snapshot, param = self.publish_planned_formation()
+        # An explicit plan overrides the Chaldea actions, as it does at battle entry.
+        param["plan"] = {"turns": [{"np_order": [1]}]}
+        param["chaldea_share"]["actions"] = []
+        self.assertTrue(a.can_defer_unconfigured_reserves(self.ctx, snapshot))
+        del param["plan"]
+        self.assertFalse(a.can_defer_unconfigured_reserves(self.ctx, snapshot))
+        param["plan"] = {"turns": [{"order_change": {"starting_member_idx": 3, "sub_member_idx": 5}}]}
+        self.assertFalse(a.can_defer_unconfigured_reserves(self.ctx, snapshot))
+        param["plan"] = {"turns": [{"np_order": [1]}]}
+        param["chaldea_share"]["team"]["backupSvts"][1] = {"svtId": 400100}
+        self.assertFalse(a.can_defer_unconfigured_reserves(self.ctx, snapshot))
+
+    def test_retirement_restrictions_bond_and_special_stage_keep_normal_capture(self):
+        for case in ("retirement", "restriction", "bond_completion", "bond_stop", "trial", "reset",
+                     "missing_frontline_identity", "opening_hand"):
+            with self.subTest(case=case):
+                snapshot, param = self.publish_planned_formation()
+                if case == "retirement":
+                    param["chaldea_share"]["actions"] = [
+                        {"type": "retire", "svt": 0, "actor": {"initialSlot": 0, "svtId": 100100}},
+                    ]
+                elif case == "restriction":
+                    self.ctx.nodes["进本-编队限制配置"]["attach"]["auto_handle_restrictions"] = True
+                elif case == "bond_completion":
+                    with patch.dict(self.ctx.nodes, {"执行羁绊补齐自动编队": {
+                            "attach": {"bond_completion_enabled": True}}}):
+                        self.assertFalse(a.can_defer_unconfigured_reserves(self.ctx, snapshot))
+                    continue
+                elif case == "bond_stop":
+                    with patch.dict(self.ctx.nodes, {a.BOND_STOP_CONFIG_NODE: {
+                            "attach": {"native_bond_stop_mode": "slots"}}}):
+                        self.assertFalse(a.can_defer_unconfigured_reserves(self.ctx, snapshot))
+                    continue
+                elif case == "trial":
+                    self.ctx.nodes["原生自动战斗入口"]["attach"] = {"native_battle_trial_profile": "hellish_202611"}
+                elif case == "reset":
+                    param["native_battle_formation_reset"] = True
+                elif case == "missing_frontline_identity":
+                    snapshot = f.replace(snapshot, slots=(
+                        FormationSlot(1, "unknown", is_support=False), *snapshot.slots[1:]))
+                else:
+                    param["card_policy"] = {"native_strategy": {
+                        "opening_hand": {"enabled": True, "servant_ids": [100100]},
+                    }}
+                self.assertFalse(a.can_defer_unconfigured_reserves(self.ctx, snapshot))
 
     def test_real_auto_action_publishes_after_success_then_capture_does_not_sample(self):
         action = self.action()

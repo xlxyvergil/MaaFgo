@@ -31,15 +31,15 @@ from battle.core.decider import RuleDecider
 from battle.core.advanced_strategy import (ADVANCED_STRATEGY_FIELD,
                                           advanced_strategy_to_param,
                                           validate_advanced_strategy)
-from battle.core.models import BattlePlan
+from battle.core.models import (BattlePlan, CONTINUOUS_FORMATION_SOURCE, DEFERRED_FORMATION_SLOT_REASON,
+                                OrderChangeAction, RetireAction, UNCONFIGURED_RESERVE_REASON)
 from battle.core.special_skills import SpecialSkillChoiceError
-from battle.core.models import CONTINUOUS_FORMATION_SOURCE
 from battle.core.plan_parser import (_load_action_param, _parse_battle_policy,
                                     _parse_native_card_strategy, _parse_plan,
                                     _parse_strategy_profile)
 from battle.core.policy import StrategyProfile
 from battle.data.chaldea_converter import convert_chaldea_actions_to_battle_plan
-from battle.data.chaldea_roster import laplace_replay_slots
+from battle.data.chaldea_roster import is_empty_member, laplace_replay_slots
 from battle.data.servant_identity import canonical_servant_id
 from battle.runtime.runtime import (AutoBattleRuntime, BattleResult, STARTUP_FRONTLINE_PLAN_MISMATCH,
                                     STARTUP_FRONTLINE_UNCONFIRMED)
@@ -49,7 +49,8 @@ from battle.runtime.hellish_trial import (HellishTrialDecider, HellishTrialRunti
 from battle.runtime.formation_session import (context_session, restriction_settings,
                                                session_override, sessions)
 from battle.runtime.skill_confirmation_reminder import skill_confirmation_reminders
-from bond_stop_action import inspect_victory_settlement, skip_bond_check_for_restricted_formation
+from bond_stop_action import (CONFIG_NODE as BOND_STOP_CONFIG_NODE, inspect_victory_settlement,
+                              skip_bond_check_for_restricted_formation)
 from chaldea import fetch_share_data
 
 
@@ -366,12 +367,14 @@ def _continue_without_preset(context, controller, runtime, result, profile, *,
     )
     # Old IDs are unordered visual candidates only. No original frontline slots,
     # retired instances, actor bindings or special-choice queues survive.
+    # 延后识别的候补可能已经上场，回退时保持候选为空以全量识别当前前排。
+    initial = getattr(runtime, "initial_formation", None)
     if reason == STARTUP_FRONTLINE_UNCONFIRMED:
         fallback.enable_frontline_position_fallback(runtime.roster_servant_ids[:3])
     elif startup_fallback:
         # 全库识别已确认实际前排，重新截图只复核这批身份。
         fallback.candidate_servant_ids = tuple(sid for sid in runtime.roster_servant_ids[:3] if sid)
-    else:
+    elif initial is None or not any(slot.reason == DEFERRED_FORMATION_SLOT_REASON for slot in initial.slots):
         candidates = set()
         for name in ("candidate_servant_ids", "roster_servant_ids", "_initial_servant_ids"):
             values = getattr(runtime, name, ())
@@ -636,7 +639,7 @@ def _battle_setup_from_chaldea_share(
     return None, None
 
 
-def _share_data_from_param(param: dict) -> dict | None:
+def _share_data_from_param(param: dict, *, cached_only: bool = False) -> dict | None:
     """Obtain one document for its actions, identities, and global strategy."""
     share = param.get("chaldea_share")
     if isinstance(share, dict):
@@ -645,6 +648,8 @@ def _share_data_from_param(param: dict) -> dict | None:
 
     source = param.get("chaldea_import_source") or param.get("chaldea_import_source_file")
     if isinstance(source, str) and source.strip():
+        if cached_only:
+            return fetch_share_data(source.strip(), allow_network=False)[0]
         mfaalog.info(f"[auto_battle] chaldea_import_source 开始下载/解码: {source[:100]}...")
         share_data, quest_id, team_id = fetch_share_data(source.strip())
         mfaalog.info(f"[auto_battle] fetch_share_data 结果: ok={share_data is not None} quest_id={quest_id} team_id={team_id}")
@@ -657,6 +662,73 @@ def _share_data_from_param(param: dict) -> dict | None:
         return share_data
 
     return None
+
+
+def can_defer_unconfigured_reserves(context, snapshot) -> bool:
+    """只略过本场固定方案不会用到、编队已核验为自有的未指定候补。"""
+    unknown = tuple(slot for slot in snapshot.slots if slot.status == "unknown")
+    if (not unknown or any(slot.status != "identified" for slot in snapshot.slots[:3])
+            or any(slot.reason != UNCONFIGURED_RESERVE_REASON or slot.is_support is not False for slot in unknown)
+            or restriction_settings(context).get("auto_handle_restrictions") is not False):
+        return False
+    completion = (context.get_node_data("执行羁绊补齐自动编队") or {}).get("attach") or {}
+    bond_stop = (context.get_node_data(BOND_STOP_CONFIG_NODE) or {}).get("attach") or {}
+    if (completion.get("bond_completion_enabled") not in (None, False)
+            or bond_stop.get("native_bond_stop_mode", "off") != "off"):
+        return False
+
+    node_name = "原生自动战斗入口"
+    node = context.get_node_data(node_name) or {}
+    attach = node.get("attach") or {}
+    action = (node.get("action") or {}).get("param") or {}
+    param = _load_action_param(action.get("custom_action_param"))
+    if (node.get("enabled") is False or action.get("custom_action") != "auto_battle"
+            or attach.get("native_battle_trial_profile")
+            or attach.get("native_battle_formation_restricted") is True
+            or param.get("native_battle_formation_reset") is True):
+        return False
+
+    # 编队已解析过导入数据。有本地缓存时复用，缓存缺失时保留原视觉流程。
+    try:
+        share = _share_data_from_param(param, cached_only=True)
+        if share is None and (param.get("chaldea_import_source") or param.get("chaldea_import_source_file")):
+            return False
+        plan = _parse_plan(param)
+        if share is not None:
+            roster = _roster_from_share(share)
+            if (roster is None or not all(roster[:3]) or any(
+                    sid is not None and sid != canonical_servant_id(slot.servant_id)
+                    for sid, slot in zip(roster, snapshot.slots))):
+                return False
+            backup = share["team"].get("backupSvts") or []
+            if any(slot.slot - 4 < len(backup) and not is_empty_member(backup[slot.slot - 4])
+                   for slot in unknown):
+                return False
+            if plan is None:
+                plan = _build_plan_from_share(share)
+        if not plan or not any(
+                turn.skill_sequence or turn.servant_skills or turn.master_skills or turn.order_change
+                or turn.card_sequence or turn.np_order or turn.target_enemy is not None
+                for turn in plan.turns):
+            return False
+        policy_param = _battle_param_with_attached_config(context, node_name, param, share)
+        if _parse_battle_policy(policy_param).card.native_strategy.opening_hand.enabled:
+            return False
+    except (ValueError, TypeError, KeyError, AttributeError, OSError):
+        return False
+
+    # 自然退场按实际候补顺序递补。显式换人仍可使用已确认的候补位置。
+    reserves = {slot.slot for slot in snapshot.slots[3:] if slot.status == "identified"}
+    for turn in plan.turns:
+        for step in (*turn.skill_sequence, turn.order_change, *turn.card_sequence):
+            if isinstance(step, RetireAction):
+                return False
+            if isinstance(step, OrderChangeAction) and step.sub_member_idx not in reserves:
+                return False
+            actor = getattr(step, "actor", None)
+            if actor is not None and snapshot.slots[actor.initial_slot].status != "identified":
+                return False
+    return True
 
 
 class TeamFetchError(RuntimeError):

@@ -43,7 +43,7 @@ from resource_package import resolve_resource_package
 from support_ce import resolve_external_image
 from chaldea.servant_aliases import build_servant_lookup, canonical_servants, servant_aliases
 import mfaalog
-from battle.core.models import Confidence, FormationSlot
+from battle.core.models import Confidence, FormationSlot, UNCONFIGURED_RESERVE_REASON
 from battle.perception.formation_candidates import FormationCandidateIndex
 from battle.runtime.formation_session import context_session, restriction_settings, sessions
 
@@ -630,6 +630,7 @@ class AutoFormationFromChaldea(CustomAction):
         try:
             if len(layout) != 6:
                 raise ValueError("incomplete verified formation layout")
+            expected = getattr(self, "expected", ())
             slots = []
             for index, actual in enumerate(layout, 1):
                 kind, sid = actual.get("kind"), actual.get("svt_id")
@@ -637,6 +638,12 @@ class AutoFormationFromChaldea(CustomAction):
                 servant = self._get_servant_info(sid) if sid is not None else None
                 sid = str(servant["id"]) if servant else str(sid) if type(sid) is int and sid > 0 else None
                 identified = kind in {"LOCAL", "SUPPORT"} and sid is not None
+                reason = ""
+                if (kind == "OTHER" and index >= 4 and not actual.get("hidden_servant")
+                        and len(expected) == 6 and expected[index - 1]["kind"] == "EMPTY"):
+                    reason = UNCONFIGURED_RESERVE_REASON
+                elif not identified and kind != "EMPTY":
+                    reason = "unspecified_identity_not_verified"
                 score = float(actual.get("identity_score" if support else "score", 0.0))
                 slots.append(FormationSlot(
                     slot=index, status="empty" if kind == "EMPTY" else "identified" if identified else "unknown",
@@ -646,13 +653,13 @@ class AutoFormationFromChaldea(CustomAction):
                     best_candidate_id=sid if identified else None,
                     best_score=score if identified else 0.0,
                     matched_template=actual.get("template") or "",
-                    reason="" if identified or kind == "EMPTY" else "unspecified_identity_not_verified",
+                    reason=reason,
                     search_scope="chaldea_final_verification",
                 ))
             sessions.publish_verified(*update, tuple(slots))
             self._formation_update = None
             known = sum(slot.status != "unknown" for slot in slots)
-            mfaalog.info(f"[初始编队] 已传递最终编队复核结果：已知{known}/6槽，未知槽位将在进本前补识别")
+            mfaalog.info(f"[初始编队] 已传递最终编队复核结果，已确认{known}/6槽")
         except (ValueError, TypeError) as exc:
             mfaalog.warning(f"[初始编队] 编队结果传递未完成，保留正常识别路径: {exc}")
 
@@ -2857,31 +2864,28 @@ class FormationIdentityReader(AutoFormationFromChaldea):
     def acquire(cls, roots, calibration):
         """按 (roots, calibration) 复用实例。
 
-        模板索引带 mtime/size 失效检测，但目录扫描与实例重建在
-        单次任务内是纯重复开销（几百次 stat + 重复读图）；任务级
-        复用可显著降低采样延迟。sx/sy 每帧重置，无跨帧状态残留。"""
+        先读取用于判定页面和槽位的资源，直到遇到需识别身份的槽位
+        才加载从者头像索引。同任务复用索引，sx/sy 每帧更新。"""
         return cls._acquire(tuple(roots), calibration)
 
     # 容量与 _cached_identity_index 一致；被淘汰的读图器连同其模板一起释放。
     @classmethod
     @lru_cache(maxsize=2)
     def _acquire(cls, roots, calibration):
-        return cls(roots, calibration)
+        return cls(roots, calibration, defer_identity=True)
 
-    def __init__(self, roots, calibration=None, catalog_path=None):
+    def __init__(self, roots, calibration=None, catalog_path=None, *, defer_identity=False):
         self.image_roots = list(roots)
         self.sx = self.sy = 1.0
         self.calibration = calibration or FormationCalibration()
-        self.records, self.templates, self.by_class, self.coverage = _cached_identity_index(
-            *_identity_manifest(self.image_roots, self.calibration.template_family,
-                                catalog_path or os.path.join(_CUSTOM_DIR, "servant_list.json"))
-        )
+        self._catalog_path = catalog_path or os.path.join(_CUSTOM_DIR, "servant_list.json")
+        self.templates = None
         self._candidate_index = None
         self._frame_match_cache = None
         self.identity_templates = {}
         self.multi_support_templates = None
-        if self.calibration.identity_crop:
-            self.identity_templates = self._crop_identity_templates(self.calibration.identity_crop)
+        if not defer_identity:
+            self._load_identity_templates()
         self.page_marker_paths = {
             name: self._template_path(f"battle/{name}.png")
             for name in ("配置变更", "开始任务", "战斗开始")
@@ -2903,7 +2907,18 @@ class FormationIdentityReader(AutoFormationFromChaldea):
                 raise ValueError(f"class_template_missing:{name}")
             self.class_templates[name] = values
 
-    def _crop_identity_templates(self, bounds):
+    def _load_identity_templates(self):
+        if self.templates is not None:
+            return
+        self.records, templates, self.by_class, self.coverage = _cached_identity_index(
+            *_identity_manifest(self.image_roots, self.calibration.template_family, self._catalog_path)
+        )
+        if self.calibration.identity_crop:
+            self.identity_templates = self._crop_identity_templates(self.calibration.identity_crop, templates)
+        self.templates = templates
+
+    @staticmethod
+    def _crop_identity_templates(bounds, templates):
         left, top, right, bottom = bounds
 
         def crop(template):
@@ -2912,14 +2927,15 @@ class FormationIdentityReader(AutoFormationFromChaldea):
                             round(left * width):round(right * width)]
 
         return {sid: tuple((name, crop(template)) for name, template in variants)
-                for sid, variants in self.templates.items()}
+                for sid, variants in templates.items()}
 
     def _rank(self, image, roi, identities, *, cropped=False, multi_support_crop=False):
         scores = []
         templates = self.identity_templates if cropped else self.templates
         if multi_support_crop:
             if self.multi_support_templates is None:
-                self.multi_support_templates = self._crop_identity_templates(MULTI_SUPPORT_IDENTITY_CROP)
+                self.multi_support_templates = self._crop_identity_templates(
+                    MULTI_SUPPORT_IDENTITY_CROP, self.templates)
             templates = self.multi_support_templates
         cache = self._frame_match_cache
         for sid in identities:
@@ -3030,6 +3046,8 @@ class FormationIdentityReader(AutoFormationFromChaldea):
         use_support_portrait_crop = multiple_supports or locked_slots == len(SLOT_ROIS) - 1
         pending = [(i, roi) for i, roi in enumerate(SLOT_ROIS)
                    if i not in known and i not in empty_slots and i not in hidden_slots]
+        if pending and (c.verified or diagnostics):
+            self._load_identity_templates()
         pools = None
         if (pending and not full_audit and (c.verified or diagnostics)
                 and len(self.templates) >= IDENTITY_COARSE_MIN_IDENTITIES):
@@ -3115,7 +3133,7 @@ class FormationIdentityReader(AutoFormationFromChaldea):
                 "slot": index + 1, "scope": scope,
                 "candidates": (len(pool.ids) if pool is not None and not pool.fallback
                                and scope not in {"multi_support_crop", "solo_support_crop", "status_overlay_crop"}
-                               else len(self.templates)),
+                               else len(self.templates or ())),
                 "ms": (time.perf_counter() - slot_started) * 1000,
             })
             identified = self._accepted(ranked)
@@ -3219,6 +3237,15 @@ class CaptureInitialFormation(CustomAction):
                 bond_stops.set_formation(root, verified.slots)
                 mfaalog.info("[初始编队] 已复用 Chaldea 最终编队结果（6/6槽），跳过重复身份识别")
                 return CustomAction.RunResult(success=True)
+            if verified is not None and not sessions.restricted(root, token):
+                from auto_battle_action import can_defer_unconfigured_reserves
+                can_defer = can_defer_unconfigured_reserves(context, verified)
+                if context.tasker.stopping:
+                    raise ValueError("formation_session_stopped")
+                if can_defer and sessions.defer_verified_reserves(verified):
+                    skipped = "、".join(str(slot.slot) for slot in verified.slots if slot.status == "unknown")
+                    mfaalog.info(f"[初始编队] 固定方案未使用候补第{skipped}槽，开战前跳过这些槽位的身份识别")
+                    return CustomAction.RunResult(success=True)
             revision = sessions.begin_capture(root, token, reuse_verified=True)
             node = context.get_node_data(argv.node_name) or {}
             config = (node.get("attach") or {}).get("calibration", {})

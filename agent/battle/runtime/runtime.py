@@ -23,7 +23,8 @@ from ..core.enums import CardColor, PrimitiveKind, Scene
 from ..core.models import (ActorBinding, BattlePlan, BattleState, CardPick, Confidence, InitialFormation,
                            MasterSkillAction, OrderChangeAction, RetireAction,
                            ServantSkillAction, VERIFIED_FORMATION_SOURCE,
-                           CONTINUOUS_FORMATION_SOURCE, is_enemy_slot, is_slot)
+                           CONTINUOUS_FORMATION_SOURCE, DEFERRED_FORMATION_SLOT_REASON,
+                           is_enemy_slot, is_slot)
 from ..core.policy import BattlePolicy, Goal, StrategyProfile
 from ..core.validator import (
     skip_unusable_servant_skills,
@@ -1094,6 +1095,11 @@ class AutoBattleRuntime:
                     parts.append(f"等待从者{step.servant_slot}自然退场")
             mfaalog.info(f"[AutoBattle] 执行技能队列: {' | '.join(parts)}")
 
+        initial_formation = getattr(self, "initial_formation", None)
+        deferred_plan_reserves = (turn is not None and initial_formation is not None and any(
+            slot.status == "unknown" and slot.reason == DEFERRED_FORMATION_SLOT_REASON
+            for slot in initial_formation.slots[3:]
+        ))
         for index, step in enumerate(sequence):
             if isinstance(step, RetireAction):
                 if not self._execute_retirement(step):
@@ -1164,14 +1170,19 @@ class AutoBattleRuntime:
                 mfaalog.warning(f"[自动战斗] 换人的首发或候补位置超出范围，本次换人已跳过：{oc}")
                 continue
             self._ensure_member_tracking()
-            if self._member_order[oc.sub_member_idx - 1] in self._retired_instances:
-                mfaalog.error("[AutoBattle] 已退场从者不能再次换入；未点击换人")
-                return False
             front = oc.starting_member_idx - 1
             back = oc.sub_member_idx - 1
+            incoming_instance = self._member_order[back]
+            if incoming_instance in self._retired_instances:
+                mfaalog.error("[AutoBattle] 已退场从者不能再次换入；未点击换人")
+                return False
             planned_incoming = None
-            if self._uses_planned_frontline():
-                planned_incoming = canonical_servant_id(self.roster_servant_ids[back])
+            if deferred_plan_reserves or self._uses_planned_frontline():
+                # 未采集的其他候补不影响本次换人。预期身份取自计划跟踪的实例，
+                # 仍须在战斗画面看到该从者入场后才更新当前阵容。
+                incoming_id = (self._initial_servant_ids[incoming_instance]
+                               if deferred_plan_reserves else self.roster_servant_ids[back])
+                planned_incoming = canonical_servant_id(incoming_id)
                 if planned_incoming is None:
                     mfaalog.error("[自动战斗] 换人的候补位置没有确认的从者，无法执行换人。请检查方案中的换人位置。")
                     return False
@@ -1192,7 +1203,7 @@ class AutoBattleRuntime:
                 return False
             self._member_order[front], self._member_order[back] = self._member_order[back], self._member_order[front]
             roster = list(self.roster_servant_ids)
-            roster[front], roster[back] = roster[back], roster[front]
+            roster[front], roster[back] = planned_incoming or roster[back], roster[front]
             self.roster_servant_ids = tuple(roster)
             if planned_incoming is not None:
                 self._last_seen_frontline_ids = self.roster_servant_ids[:3]

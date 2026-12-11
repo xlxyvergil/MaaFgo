@@ -12,7 +12,8 @@ sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 from battle.core.decider import RuleDecider
 from battle.core.enums import CardColor, PrimitiveKind, Scene
 from battle.core.models import (ActorBinding, BattleAction, BattlePlan, Confidence, FormationSlot, InitialFormation,
-                                OrderChangeAction, PlannedCard, ServantSkillAction, TurnPlan, VERIFIED_FORMATION_SOURCE)
+                                OrderChangeAction, PlannedCard, ServantSkillAction, TurnPlan, VERIFIED_FORMATION_SOURCE,
+                                DEFERRED_FORMATION_SLOT_REASON)
 from battle.core.policy import BattlePolicy, CardPolicy, NativeCardStrategy, SkillPolicy, StrategyProfile
 from battle.core.validator import skip_unusable_servant_skills, validate_main_action
 from battle.execution import coords
@@ -149,6 +150,33 @@ class WithoutFormationTests(unittest.TestCase):
                                  ("504500", "100100" if should_scan or candidate_hit else None, None))
                 self.assertEqual(tuple(member.slot for member in state.servants),
                                  (1, 2) if should_scan or candidate_hit else (1,))
+
+    @patch("battle.runtime.runtime.time.sleep")
+    def test_extra_turn_identifies_deferred_reserve_when_it_reaches_frontline(self, _sleep):
+        frontline = ("504400", "1100300", "504500")
+        initial = InitialFormation(
+            slots=(*(FormationSlot(slot, "identified", sid, is_support=slot == 1)
+                     for slot, sid in enumerate(frontline, 1)),
+                   FormationSlot(4, "identified", "500800", is_support=False),
+                   FormationSlot(5, "unknown", is_support=False, reason=DEFERRED_FORMATION_SLOT_REASON),
+                   FormationSlot(6, "empty", is_support=False)),
+            task_id=1, session_id="test", revision=1, captured_at="", captured_battle=1,
+            source=VERIFIED_FORMATION_SOURCE, calibration_id="test-calibration",
+        )
+        rt = runtime(initial_formation=initial, plan=BattlePlan((TurnPlan(np_order=(1,)),)))
+        first, second, third = tuple(FrontlineIdentity(i, sid, Confidence(.99))
+                                     for i, sid in enumerate(frontline, 1))
+        newcomer = FrontlineIdentity(2, "501900", Confidence(.99))
+        rt.servant_recognizer = NS(detect=Mock(side_effect=[(first, second, third), (first, third)]))
+        with patch.object(perception, "occupied_frontline_slots", return_value=()), \
+                patch.object(rt, "_match_frontline_catalog", return_value={2: newcomer}) as recover:
+            rt._observe(settle_main=True)
+            recover.assert_not_called()
+            rt._turn_index = 1
+            rt._observe(settle_main=True)
+        self.assertTrue(rt._should_read_skill_cooldowns())
+        self.assertEqual(recover.call_args.kwargs["slots"], (2,))
+        self.assertEqual(rt.roster_servant_ids[:3], ("504400", "501900", "504500"))
 
     @patch("battle.runtime.runtime.time.sleep")
     @patch("battle.runtime.runtime.StatusCatalogRecognizer")

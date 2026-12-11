@@ -42,6 +42,8 @@ class Confidence:
 REQUIRED_FRAME_COUNT = 1
 VERIFIED_FORMATION_SOURCE = "chaldea_formation_verified"
 CONTINUOUS_FORMATION_SOURCE = "continuous_support_selection"
+UNCONFIGURED_RESERVE_REASON = "unconfigured_reserve"
+DEFERRED_FORMATION_SLOT_REASON = "unused_plan_reserve"
 
 
 @dataclass(frozen=True)
