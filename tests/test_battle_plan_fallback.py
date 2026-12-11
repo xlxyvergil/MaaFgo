@@ -205,6 +205,7 @@ class PlanFallbackEntryTests(unittest.TestCase):
 class PlanFallbackRuntimeTests(unittest.TestCase):
     def runtime(self, plan):
         context = NS(tasker=NS(stopping=False),
+                     run_recognition=Mock(return_value=None),
                      run_task=Mock(return_value=NS(status=NS(succeeded=True))))
         capture = Mock()
         capture.wait.return_value = capture

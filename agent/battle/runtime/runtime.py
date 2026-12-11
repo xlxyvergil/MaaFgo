@@ -18,6 +18,7 @@ from dataclasses import dataclass, replace
 from ..core.decider import Decider, RuleDecider
 from ..core.special_skills import SPECIAL_SKILL_GROUPS, TD, SpecialSkillChoiceError, SpecialSkillChoices
 from . import BATTLE_ENTRY_TIMEOUT_S
+from .formation_session import restriction_settings
 from .special_skills import DEFAULT_NP_MENU_ROOTS, NP_IDENTITY_GUARD, SpecialSkillDispatcher
 from ..core.enums import CardColor, PrimitiveKind, Scene
 from ..core.models import (ActorBinding, BattlePlan, BattleState, CardPick, Confidence, InitialFormation,
@@ -192,6 +193,7 @@ class AutoBattleRuntime:
         mfaalog.info(f"[AutoBattle] run() start, max_turns={self.profile.max_turns}")
         turns = 0
         battle_entered = False
+        self._entry_tutorial_pending = restriction_settings(self.ctx).get("auto_handle_restrictions") is True
         plan_turn = 0
         opening_waits = 0
         native = self.battle_policy.card.native_strategy
@@ -214,6 +216,8 @@ class AutoBattleRuntime:
             plan_turn = self._plan_turn_after_observation(plan_turn, state)
             self._turn_index = plan_turn
             scene = state.scene
+            if scene is Scene.COMMAND_SELECTION:
+                self._entry_tutorial_pending = False
             battle_entered = battle_entered or scene in _KNOWN_SCENES
             mfaalog.info(f"[AutoBattle] Turn {turns+1} | scene={scene.name} | unknown={state.unknown_fields}")
 
@@ -568,12 +572,28 @@ class AutoBattleRuntime:
         action = RuleDecider(recovery).decide(state)
         return replace(action, rationale_tag="opening_hand:wait_without_skills_or_np")
 
+    def _advance_entry_tutorial(self, image) -> bool:
+        if image is None or self.ctx.tasker.stopping:
+            return False
+        node = "进本-战斗教程前进"
+        result = self.ctx.run_recognition(node, image)
+        if not result or not result.hit:
+            return False
+        if not self.ctx.tasker.stopping:
+            action = self.ctx.run_action(node, result.box)
+            if action and action.success:
+                mfaalog.info("[AutoBattle] 已点击战斗教程的“前进”，继续确认战斗画面")
+        return True
+
     def _observe(self, *, settle_main: bool = False, enemy_slots=None, verify_frontline: bool = False):
         mfaalog.diagnostic("[AutoBattle] _observe() -> post_screencap")
         previous_confirmation = self._scene_confirmation
         self._scene_confirmation = None
         captured_at = time.monotonic()
         img = self.controller.post_screencap().wait().get()
+        check_entry_tutorial = settle_main and getattr(self, "_entry_tutorial_pending", False)
+        if check_entry_tutorial and self._advance_entry_tutorial(img):
+            return BattleState(Scene.UNKNOWN, Confidence(0.0), (), (), ())
         scene = perception.detect_scene(self.ctx, img) if settle_main else None
         confirmed_at = (previous_confirmation[1] if previous_confirmation
                         and previous_confirmation[0] is scene else None)
@@ -619,6 +639,8 @@ class AutoBattleRuntime:
                     mfaalog.diagnostic(f"[AutoBattle] MAIN_BATTLE detected; waiting {remaining:.2f}s before observation")
                     time.sleep(remaining)
                 img = self.controller.post_screencap().wait().get()
+                if check_entry_tutorial and self._advance_entry_tutorial(img):
+                    return BattleState(Scene.UNKNOWN, Confidence(0.0), (), (), ())
         elif scene is Scene.COMMAND_SELECTION:
             deadline = (confirmed_at if confirmed_at is not None else time.monotonic()) + _COMMAND_CARD_SETTLE_S
             if captured_at < deadline:
@@ -1725,6 +1747,10 @@ class AutoBattleRuntime:
         map_since = None
         command_selection_since = None
         command_selection_observations = 0
+        waiting_for_cards = scenes == (Scene.COMMAND_SELECTION,)
+        check_entry_tutorial = getattr(self, "_entry_tutorial_pending", False) and (
+            scenes is _KNOWN_SCENES or waiting_for_cards)
+        reopen_cards = False
         while time.monotonic() < deadline:
             if self.ctx.tasker.stopping:
                 mfaalog.info("[AutoBattle] _wait_until() detected stop signal, aborting wait")
@@ -1733,9 +1759,18 @@ class AutoBattleRuntime:
             if img is None:
                 mfaalog.error("[AutoBattle] 等待界面时截图失败")
                 return False
+            if check_entry_tutorial and self._advance_entry_tutorial(img):
+                reopen_cards = waiting_for_cards
+                time.sleep(0.5)
+                continue
             # 换人只由明确的换人技能等待触发；普通出卡/技能返回不轮询大范围 OCR。
             scene = (perception.detect_scene(self.ctx, img) if Scene.ORDER_CHANGE in scenes
                      else perception.detect_scene(self.ctx, img, check_order_change=False))
+            if reopen_cards and scene is Scene.MAIN_BATTLE:
+                # 教程可能挡住第一次攻击点击，前进后在战斗主界面重新点攻击。
+                if self.ctx.tasker.stopping or not self.executor.open_command_cards():
+                    return False
+                reopen_cards = False
             if scene in scenes:
                 if scene is Scene.MAIN_BATTLE and check_skill_overlays:
                     overlay = self.ctx.run_recognition(self._SKILL_RETURN_OVERLAY, img)

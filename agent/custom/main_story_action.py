@@ -486,9 +486,10 @@ class StoryRunner:
         # run_action 不执行 next；必须调用实际关闭叶子，不能调用仅分发的父节点。
         names = ["主线-右上公告关闭", "进本-普通告知弹窗关闭"]
         if formation_stage:
-            names[:0] = ["进本-攻略提示关闭", "进本-战斗教程前进", "主线-编队弹窗关闭保底"]
+            names[:0] = ["进本-攻略提示关闭", "主线-编队弹窗关闭保底"]
             if self.auto_handle_restrictions:
                 names.insert(0, "进本-编成条件提示")
+                names.insert(2, "进本-战斗教程前进")
         if entering:
             quest_starts = ["主线-纯剧情任务开始", "进本-编队提示-点击开始", "进本-点击任务开始"]
             names = quest_starts + names if self.auto_handle_restrictions else names + quest_starts

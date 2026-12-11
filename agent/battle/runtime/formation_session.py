@@ -31,6 +31,7 @@ _RESTRICTED_ENTRY_NODES = (
     "进本-限制编队需补齐",
     "进本-限制编队直接开战",
     "特殊编队-编成条件未满足",
+    "进本-战斗教程前进",
 )
 
 
@@ -428,7 +429,9 @@ def context_session(context) -> tuple[int, str]:
 
 
 def restriction_settings(context) -> dict:
-    return (context.get_node_data(RESTRICTION_CONFIG_NODE) or {}).get("attach") or {}
+    get_node_data = getattr(context, "get_node_data", None)
+    node = get_node_data(RESTRICTION_CONFIG_NODE) if get_node_data is not None else None
+    return (node or {}).get("attach") or {}
 
 
 def restriction_entry_override(context, *, enabled: bool | None = None) -> dict:

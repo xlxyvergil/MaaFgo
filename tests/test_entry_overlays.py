@@ -14,8 +14,8 @@ from battle.core.enums import Scene
 from battle.perception import perception
 
 
-def runner():
-    context = Context()
+def runner(**config):
+    context = Context(config=config)
     clock = [0.0]
     return StoryRunner(
         context, clock=lambda: clock[0],
@@ -25,9 +25,16 @@ def runner():
 
 class EntryOverlayTests(unittest.TestCase):
     def test_battle_tutorial_forward_is_clicked_during_entry(self):
-        runtime, context = runner()
+        runtime, context = runner(auto_handle_restrictions=True)
+        self.assertFalse(runtime.current_restricted)
         self.assertTrue(runtime.interrupt({"进本-战斗教程前进"}, entering=True))
         self.assertEqual([name for name, _ in context.actions], ["进本-战斗教程前进"])
+
+    def test_battle_tutorial_is_not_recognized_when_restrictions_are_disabled(self):
+        runtime, context = runner(auto_handle_restrictions=False)
+        self.assertFalse(runtime.interrupt({"进本-战斗教程前进"}, entering=True))
+        self.assertNotIn("进本-战斗教程前进", context.recognitions)
+        self.assertEqual(context.actions, [])
 
     def test_battle_tutorial_is_not_clicked_after_battle(self):
         runtime, context = runner()
@@ -58,7 +65,13 @@ class OverlayPipelineTests(unittest.TestCase):
         self.assertEqual(node["action"], {"type": "Click"})
         self.assertEqual(node["next"], [])
         self.assertEqual(node["recognition"]["type"], "And")
-        self.assertEqual(node["recognition"]["param"]["all_of"][0]["recognition"]["type"], "OCR")
+        gate, button = node["recognition"]["param"]["all_of"]
+        self.assertEqual(gate, "进本-编队限制已开启")
+        self.assertEqual(node["recognition"]["param"]["box_index"], 1)
+        self.assertEqual(button["recognition"]["type"], "Or")
+        matchers = [item["recognition"] for item in button["recognition"]["param"]["any_of"]]
+        self.assertEqual([matcher["type"] for matcher in matchers], ["TemplateMatch", "OCR"])
+        self.assertEqual(matchers[0]["param"]["template"], "battle/教程前进.png")
         self.assertIn("[JumpBack]进本-战斗教程前进",
                       pipeline["进本-等待战斗主界面或剧情"]["next"])
 
