@@ -1286,54 +1286,69 @@ class AutoFormationFromChaldea(CustomAction):
     def _same_item(self, actual, expected):
         return self._matches(expected, actual)
 
+    def _formation_servant_name(self, svt_id):
+        name = (self._get_servant_info(svt_id) or {}).get("name")
+        return f"「{name}」" if name else f"编号 {svt_id} 的从者"
+
     def _configure_support_target(self, current, expected_support_count):
         """校验助战身份，并在开启替代时生成最终 SUPPORT 目标。"""
         support_indices = [
             index for index, item in enumerate(current) if item["kind"] == "SUPPORT"
         ]
         if len(support_indices) > 1:
-            return self._fail("support_count_invalid: 当前识别到多个助战槽")
-
-        if expected_support_count or self.use_support_substitution:
-            if not support_indices:
-                reason = (
-                    "Chaldea 要求助战"
-                    if expected_support_count
-                    else "已开启助战替代"
-                )
-                return self._fail(f"support_missing: {reason}，但当前编队没有助战")
-            support_index = support_indices[0]
-            actual = current[support_index]
-            actual_id = actual.get("svt_id")
-            requires_identity = not expected_support_count or any(
-                item["kind"] == "SUPPORT" and item.get("svt_id") is not None
-                for item in self.expected
+            positions = "、".join(str(index + 1) for index in support_indices)
+            return self._fail(
+                f"当前编队的{positions}号位均识别到助战标记，无法确定要核对哪位助战。"
+                "请在游戏中确认队伍只使用一位助战后重试。"
             )
-            if actual_id is None and requires_identity:
-                if actual.get("hidden_servant"):
-                    return self._fail(
-                        f"当前编队第{support_index + 1}位助战显示为‘未知从者’，无法核对助战身份。"
-                        "请在游戏中选用能核对身份、符合方案的助战。"
-                        "如果正在运行战斗任务，也可开启‘自动处理编队限制情况’后重试。"
-                    )
-                return self._fail(
-                    "support_identity_unknown: 无法识别"
-                    f"槽位{support_index + 1}助战人物，"
-                    f"最高分={actual.get('identity_score', 0.0):.3f}/"
-                    f"{FACE_THRESHOLD:.2f}，template={actual.get('template') or '-'}"
-                )
 
+        if not expected_support_count and not self.use_support_substitution:
+            mfaalog.info("[自动编队] 未开启助战替代；沿用空位安置规则")
+            return True
+
+        target_index = None
+        expected_id = None
         if expected_support_count:
             target_index = next(
                 index for index, item in enumerate(self.expected)
                 if item["kind"] == "SUPPORT"
             )
             expected_id = self.expected[target_index]["svt_id"]
+            requirement = f"方案要求{target_index + 1}号位使用助战。"
+            if expected_id is not None:
+                requirement = f"方案要求{target_index + 1}号位借用{self._formation_servant_name(expected_id)}。"
+            retry = "请返回游戏的助战选择界面，核对所选助战是否符合方案后重试。"
+        else:
+            requirement = "已开启「是否用助战代替编队数据」，需要借用与方案内自有从者同名的助战。"
+            retry = (
+                "请在游戏中核对所选助战，或关闭「是否用助战代替编队数据」后重试。"
+            )
+
+        if not support_indices:
+            return self._fail(f"当前编队未识别到助战，无法完成编队核对。{requirement}{retry}")
+
+        support_index = support_indices[0]
+        actual = current[support_index]
+        actual_id = actual.get("svt_id")
+        position = f"当前编队的{support_index + 1}号位"
+        if actual_id is None and (expected_id is not None or target_index is None):
+            if actual.get("hidden_servant"):
+                problem = f"{position}助战显示为「未知从者」，无法核对身份。"
+                retry += "如果正在运行战斗任务，也可开启「自动处理编队限制情况」后重试。"
+            else:
+                mfaalog.diagnostic(
+                    f"[编队识别] support_identity_unknown: 槽位{support_index + 1}，"
+                    f"最高分={actual.get('identity_score', 0.0):.3f}/"
+                    f"{FACE_THRESHOLD:.2f}，template={actual.get('template') or '-'}"
+                )
+                problem = f"{position}有助战，但未能确认是哪位从者，无法完成编队核对。"
+            return self._fail(f"{problem}{requirement}{retry}")
+
+        if target_index is not None:
             if expected_id is not None and actual_id != expected_id:
                 return self._fail(
-                    "support_identity_mismatch: "
-                    f"当前助战槽位{support_index + 1}为 svtId={actual_id}，"
-                    f"Chaldea 槽位{target_index + 1}要求 svtId={expected_id}"
+                    f"{position}助战识别为{self._formation_servant_name(actual_id)}，与方案不符。"
+                    f"{requirement}请返回游戏的助战选择界面，改选方案指定的从者后重试。"
                 )
             if expected_id is None:
                 mfaalog.info(
@@ -1346,22 +1361,14 @@ class AutoFormationFromChaldea(CustomAction):
                 )
             return True
 
-        if not self.use_support_substitution:
-            mfaalog.info("[自动编队] 未开启助战替代；沿用空位安置规则")
-            return True
-
         candidate_indices = [
             index for index, item in enumerate(self.expected)
             if item["kind"] == "LOCAL" and item["svt_id"] == actual_id
         ]
         if not candidate_indices:
-            expected_ids = sorted({
-                item["svt_id"] for item in self.expected if item["kind"] == "LOCAL"
-            })
             return self._fail(
-                "support_identity_mismatch: "
-                f"当前助战槽位{support_index + 1}为 svtId={actual_id}，"
-                f"Chaldea 本地从者中没有同 ID 目标；候选={expected_ids}"
+                f"{position}助战识别为{self._formation_servant_name(actual_id)}，"
+                f"无法替代方案内的自有从者。{requirement}{retry}"
             )
         target_index = (
             support_index if support_index in candidate_indices else candidate_indices[0]
@@ -2646,29 +2653,25 @@ class ValidateFormationFromChaldea(AutoFormationFromChaldea):
         missing_counts = expected_counts - current_counts
         if not missing_counts:
             return True
+        missing_servants = []
+        for svt_id, count in missing_counts.items():
+            positions = "、".join(
+                str(index) for index, item in enumerate(self.expected, 1)
+                if item["kind"] == "LOCAL" and item["svt_id"] == svt_id
+            )
+            description = f"{positions}号位要求{self._formation_servant_name(svt_id)}"
+            if expected_counts[svt_id] > 1:
+                description += f"（还差{count}位未确认）"
+            missing_servants.append(description)
+
         hidden_slots = [str(index) for index, item in enumerate(current, 1)
                         if item.get("hidden_servant") and item["kind"] == "OTHER"]
+        problem = "当前编队未能确认方案要求的自有从者，无法完成编队核对。"
+        retry = "请在游戏中按方案核对自有从者，调整编队后重试。"
         if hidden_slots:
-            missing_names = []
-            for sid, count in missing_counts.items():
-                name = (self._get_servant_info(sid) or {}).get("name", str(sid))
-                missing_names.append(f"{name}×{count}" if count > 1 else name)
-            return self._fail(
-                f"当前编队第{'、'.join(hidden_slots)}位显示为‘未知从者’，"
-                f"未能核对方案要求的从者{'、'.join(missing_names)}。"
-                "请在游戏中按方案调整编队。如果正在运行战斗任务，也可开启‘自动处理编队限制情况’后重试。"
-            )
-        other_slots = [
-            index + 1 for index, item in enumerate(current) if item["kind"] == "OTHER"
-        ]
-        self._fail(
-            "manual_formation_servant_mismatch: 缺少 Chaldea 指定的从者；"
-            f"当前目标候选={dict(sorted(current_counts.items()))}，"
-            f"Chaldea目标={dict(sorted(expected_counts.items()))}，"
-            f"缺少={dict(sorted(missing_counts.items()))}，"
-            f"其他/未识别槽位={other_slots or '-'}"
-        )
-        return False
+            problem = f"当前编队的{'、'.join(hidden_slots)}号位显示为「未知从者」，无法完成编队核对。"
+            retry += "如果正在运行战斗任务，也可开启「自动处理编队限制情况」后重试。"
+        return self._fail(f"{problem}方案中{'，'.join(missing_servants)}。{retry}")
 
     def _save_manual_formation(self):
         if not self._run_pipeline("自动编队-编队决定"):

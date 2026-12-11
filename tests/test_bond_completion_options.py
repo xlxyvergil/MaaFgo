@@ -810,20 +810,22 @@ class BondCompletionOptionTest(unittest.TestCase):
 
     def test_manual_formation_rejects_unknown_or_wrong_servants(self):
         action = ValidateFormationFromChaldea.__new__(ValidateFormationFromChaldea)
+        action._get_servant_info = lambda sid: {"name": "梅林"} if sid == 20 else None
         action.expected = [
             {"kind": "LOCAL", "svt_id": 10},
             {"kind": "LOCAL", "svt_id": 20},
             {"kind": "EMPTY", "svt_id": None},
         ]
         failures = []
-        action._fail = lambda message: failures.append(message) is None
+        action._fail = failures.append
 
         self.assertFalse(action._manual_identities_match([
             {"kind": "LOCAL", "svt_id": 10},
             {"kind": "OTHER", "svt_id": None},
             {"kind": "EMPTY", "svt_id": None},
         ]))
-        self.assertIn("manual_formation_servant_mismatch", failures[0])
+        self.assertIn("未能确认方案要求的自有从者", failures[0])
+        self.assertIn("2号位要求「梅林」", failures[0])
 
     def test_manual_formation_ignores_extra_servant_in_unspecified_slot(self):
         action = ValidateFormationFromChaldea.__new__(ValidateFormationFromChaldea)
@@ -840,6 +842,7 @@ class BondCompletionOptionTest(unittest.TestCase):
 
     def test_manual_formation_requires_duplicate_servant_count(self):
         action = ValidateFormationFromChaldea.__new__(ValidateFormationFromChaldea)
+        action._get_servant_info = lambda sid: {"name": "陈宫"} if sid == 10 else None
         action.expected = [
             {"kind": "LOCAL", "svt_id": 10},
             {"kind": "LOCAL", "svt_id": 10},
@@ -853,7 +856,7 @@ class BondCompletionOptionTest(unittest.TestCase):
             {"kind": "LOCAL", "svt_id": 20},
             {"kind": "OTHER", "svt_id": None},
         ]))
-        self.assertIn("缺少={10: 1}", failures[0])
+        self.assertIn("1、2号位要求「陈宫」（还差1位未确认）", failures[0])
 
     def test_new_servant_bond_ocr_treats_empty_or_non_digit_as_full(self):
         class Context:
