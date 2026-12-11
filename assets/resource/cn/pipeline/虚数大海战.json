@@ -1,11 +1,9 @@
 {
   "自动主线物语调度": {
     "doc": "从物语地图、副本列表或队伍确认界面进入，复用自动推主线调度的单关推进、限制编队与结算。虚数大海战推进到暗幕，须从对应的NEXT行读到关卡标题且确认剧情返回后才结束。",
+    "enabled": true,
     "action": {"type": "Custom", "param": {"custom_action": "auto_main_interlude"}},
     "on_error": []
-  },
-  "主线物语-配置": {
-    "attach": {"story": "imaginary_voyage"}
   },
   "虚数大海战-副本徽记": {
     "recognition": {"type": "TemplateMatch", "param": {
