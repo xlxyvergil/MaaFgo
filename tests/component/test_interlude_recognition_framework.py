@@ -317,7 +317,9 @@ class InterludeRecognitionFrameworkTests(FrameworkResources, unittest.TestCase):
         self.assertEqual(back["recognition"]["type"], "And")
         clauses = back["recognition"]["param"]["all_of"]
         self.assertIn("幕间-地图返回前景", clauses)
-        expected = clauses[1]["recognition"]["param"]["expected"]
+        # MaaFramework 5.10.4 exposes inline recognition fields directly on the clause.
+        ocr = clauses[1].get("recognition", clauses[1])
+        expected = ocr["param"]["expected"]
         self.assertTrue(any("幕間の物語" in value for value in expected))
         self.assertEqual(back["action"]["type"], "Click")
 
