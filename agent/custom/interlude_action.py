@@ -11,6 +11,7 @@ from maa.custom_action import CustomAction
 import mfaalog
 from battle.runtime.bond_stop_state import bond_stops
 from bond_stop_action import BondStopReached
+from interlude_recognition import green_row_tops, row_candidates
 from main_story_action import StoryRunner, StoryStopped
 
 
@@ -29,20 +30,52 @@ def recognition_detail(result):
     return detail if isinstance(detail, dict) else {}
 
 
-def same_list(first, second):
-    """比较卡片头像右缘，避开下沿轮播文字、PICKUP/NEW和进度箭头。"""
+def same_list(first, second, *, map_mode=False):
+    """比较任务卡标题的位置和内容，只在卡片色带内取样。"""
     if not isinstance(first, np.ndarray) or not isinstance(second, np.ndarray):
         return False
-    if first.shape != second.shape:
+    if first.shape != second.shape or first.ndim != 3 or first.shape[2] != 3 or not first.size:
         return False
-    def patch(image):
-        h, w = image.shape[:2]
-        # 1280×720国服实拍：下沿增益说明从x775起，PICKUP最右约x740。
-        # 保留整段绝对纵坐标，滚动时头像和卡片边界仍会移动；不逐行对齐。
-        crop = image[round(h * .14):round(h * .81),
-                     round(w * 745 / 1280):round(w * 765 / 1280)]
-        return cv2.resize(cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY), (32, 220))
-    return float(np.mean(cv2.absdiff(patch(first), patch(second)))) < 1.5
+    h, w = first.shape[:2]
+    sx, sy = w / 1280, h / 720
+    left, right = round(777 * sx), round(1085 * sx)
+    title_width = round(1020 * sx) - left
+    divider_step = max(1, round(3 * sy))
+    if title_width <= 0 or round(28 * sy) <= round(8 * sy):
+        return False
+
+    def card_titles(image):
+        gray = cv2.cvtColor(image[:, left:right], cv2.COLOR_BGR2GRAY)
+        tops = [row["row_box"][1] for row in row_candidates(image)]
+        if map_mode:
+            tops.extend(green_row_tops(image))
+        confirmed = []
+        for top in sorted(tops):
+            # 卡片的标题下方有一条贯穿横栏的分隔线。色带还需确认这条线，
+            # 否则地图上同色的地形或列表边缘的残缺色块也可能被当作卡片。
+            start, end = top + round(40 * sy), top + round(48 * sy)
+            divider = gray[start:end + divider_step].astype(np.int16)
+            if len(divider) <= divider_step:
+                continue
+            change = divider[divider_step:] - divider[:-divider_step]
+            if np.maximum((change >= 8).mean(axis=1), (change <= -8).mean(axis=1)).max() >= .8:
+                confirmed.append(top)
+        return confirmed, gray[:, :title_width]
+
+    before, first_titles = card_titles(first)
+    after, second_titles = card_titles(second)
+    if not before or len(before) != len(after):
+        return False
+    for old_top, new_top in zip(before, after):
+        if abs(old_top - new_top) > round(2 * sy):
+            return False
+        # 只比较两帧色带交集里的标题区域，避开卡片间隙、角标和下沿轮播。
+        # 保留绝对坐标，翻动整行高度时也要核对标题，避免重复布局误判触底。
+        top = max(old_top, new_top) + round(8 * sy)
+        bottom = min(old_top, new_top) + round(28 * sy)
+        if float(np.mean(cv2.absdiff(first_titles[top:bottom], second_titles[top:bottom]))) >= 1.5:
+            return False
+    return True
 
 
 class InterludeRunner(StoryRunner):
@@ -255,11 +288,11 @@ class InterludeRunner(StoryRunner):
                 self.pause(.6)
                 image = self.frame()
                 self._ensure_list(image, map_mode)
-                if same_list(previous, image):
+                if same_list(previous, image, map_mode=map_mode):
                     self.pause(.5)
                     stable = self.frame()
                     self._ensure_list(stable, map_mode)
-                    if same_list(image, stable):
+                    if same_list(image, stable, map_mode=map_mode):
                         image = stable
                         break
             else:
@@ -276,11 +309,11 @@ class InterludeRunner(StoryRunner):
             self.pause(.6)
             image = self.frame()
             self._ensure_list(image, map_mode)
-            if same_list(previous, image):
+            if same_list(previous, image, map_mode=map_mode):
                 self.pause(.6)
                 stable = self.frame()
                 self._ensure_list(stable, map_mode)
-                if same_list(image, stable):
+                if same_list(image, stable, map_mode=map_mode):
                     # 最后稳定帧再复核一次，不能用滑动前的候选/空结果。
                     target = find_target(stable)
                     if target:
