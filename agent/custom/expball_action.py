@@ -602,6 +602,77 @@ class ExpballRunner:
             raise ExpballFailure(f"素材列表选中了{count}张，本批应选{expected}张，未提交强化。"
                                  "请在礼装强化页点「清除」，确认素材槽清空后重试。")
 
+    def select_recommended_ce_materials(self):
+        """仅在推荐已填入素材且费用可读时返回费用，否则恢复到空强化页。"""
+        if not self.reco("搓丸子-推荐入口"):
+            return None
+        try:
+            self.task("搓丸子-打开推荐素材", ["搓丸子-推荐弹窗"])
+            filters_verified = bool(self.reco("搓丸子-推荐筛选安全"))
+            if not filters_verified and self.reco("搓丸子-推荐仅缺通常"):
+                self.task("搓丸子-启用通常推荐素材", ["搓丸子-推荐筛选安全"])
+                filters_verified = True
+            if filters_verified:
+                state = self.task("搓丸子-执行推荐素材", ["搓丸子-推荐已返回强化页", "搓丸子-推荐无匹配素材"])
+                if state == "搓丸子-推荐无匹配素材":
+                    self.task("搓丸子-关闭推荐无素材提示", ["搓丸子-推荐弹窗", "搓丸子-推荐已返回强化页"])
+                else:
+                    cost = self.ce_page_number("搓丸子-强化页所需量子")
+                    if cost is not None and cost > 0:
+                        return cost
+        except ExpballFailure:
+            self.check_stop()
+        # 推荐操作只填素材。退回强化页并确认空槽及费用归零后，才允许逐张选取。
+        try:
+            if self.reco("搓丸子-推荐弹窗"):
+                self.task("搓丸子-关闭推荐素材", ["搓丸子-推荐已返回强化页"])
+            elif not self.reco("搓丸子-推荐已返回强化页"):
+                raise ExpballFailure("当前画面未识别为概念礼装强化页")
+            self.clear_ce_materials()
+        except ExpballFailure as exc:
+            self.check_stop()
+            raise ExpballFailure("未能从「推荐素材选择」返回强化页并确认素材已清空，本批未提交强化。"
+                                 "请关闭弹窗，在概念礼装强化页点「清除」后重试。") from exc
+        return None
+
+    def select_verified_ce_materials(self, base, *, limit):
+        material_overrides = {}
+        for star, enabled in ((3, self.config.eat3), (4, self.config.eat4)):
+            if enabled:
+                material_overrides[f"搓丸子-材料选择{star}星"] = {"next": [
+                    f"搓丸子-材料{star}星已选", f"搓丸子-材料点{star}星"]}
+        self.task("搓丸子-打开素材列表", ["搓丸子-素材候选就绪", "搓丸子-素材不足", "搓丸子-识别失败"], material_overrides)
+        self.require_ce_material_count(0)
+        planned = []
+        for _page, boxes in self.visible_pages():
+            for box in boxes:
+                if not self._has_card(box):
+                    continue
+                candidate = self._preview(box, "材料")
+                if material_allowed(candidate, base, self.config, self.protected):
+                    planned.append((box, candidate))
+                if len(planned) >= limit:
+                    break
+            if planned:
+                break
+        if not planned:
+            return None
+        for count, (box, planned_card) in enumerate(planned, start=1):
+            # 列表重排或选择状态变化时取消本批，不能消耗旧坐标对应的新个体。
+            actual = self._preview(box, "材料")
+            if actual != planned_card or not material_allowed(actual, base, self.config, self.protected):
+                raise ExpballFailure("素材列表发生变化，已停止提交")
+            self.task("搓丸子-选择素材", ["搓丸子-选择素材完成", "搓丸子-识别失败"], {
+                "搓丸子-选择素材": {"enabled": True, "action": {"param": {"target": box}}},
+                "搓丸子-素材已选中": {"recognition": {"param": {"roi": box}}},
+            })
+            self.require_ce_material_count(count)
+        high_star = any(card.rarity in (3, 4) for _box, card in planned)
+        # 只对本批已逐张核验并选中的实际高星素材授权，不因配置开关直接确认。
+        confirm_override = {"搓丸子-高星素材决定确认": {"next": ["搓丸子-高星素材决定授权确认"]}} if high_star else {}
+        self.task("搓丸子-确认素材", ["搓丸子-素材已选择", "搓丸子-识别失败"], confirm_override)
+        return high_star
+
     def make_one(self):
         if reason := self.ce_budget_stop():
             return reason
@@ -610,6 +681,8 @@ class ExpballRunner:
             return "no_base"
         selected_identity = base.identity
         expected_base = base
+        final_level = {1: 50, 2: 55}[self.config.ball_star]
+        try_recommended = self.config.recommended_materials and not self.protected
         while True:
             self.check_stop()
             base = self.current_base()
@@ -628,45 +701,23 @@ class ExpballRunner:
             if base.current < base.maximum and (remaining_exp is None or remaining_exp <= 0):
                 raise ExpballFailure("未能读出左侧底卡的「升级剩余」或「NEXT」，无法核对本批强化结果。"
                                      "请确认底卡等级及剩余经验完整显示后重试。")
-            material_overrides = {}
-            for star, enabled in ((3, self.config.eat3), (4, self.config.eat4)):
-                if enabled:
-                    material_overrides[f"搓丸子-材料选择{star}星"] = {"next": [f"搓丸子-材料{star}星已选", f"搓丸子-材料点{star}星"]}
-            self.task("搓丸子-打开素材列表", ["搓丸子-素材候选就绪", "搓丸子-素材不足", "搓丸子-识别失败"], material_overrides)
-            self.require_ce_material_count(0)
-            planned = []
-            for _page, boxes in self.visible_pages():
-                for box in boxes:
-                    if not self._has_card(box):
-                        continue
-                    candidate = self._preview(box, "材料")
-                    if material_allowed(candidate, base, self.config, self.protected):
-                        planned.append((box, candidate))
-                    if len(planned) >= 20:
-                        break
-                if planned:
-                    break
-            if not planned:
-                self.task("搓丸子-保护半成品", ["搓丸子-半成品保护完成", "搓丸子-识别失败"])
-                protected = self.current_base()
-                if protected.identity != base.identity or not protected.locked:
-                    raise ExpballFailure("未能确认半成品保护状态")
-                return "materials_exhausted"
-            for count, (box, planned_card) in enumerate(planned, start=1):
-                # 列表重排或选择状态变化时取消本批，不能消耗旧坐标对应的新个体。
-                actual = self._preview(box, "材料")
-                if actual != planned_card or not material_allowed(actual, base, self.config, self.protected):
-                    raise ExpballFailure("素材列表发生变化，已停止提交")
-                self.task("搓丸子-选择素材", ["搓丸子-选择素材完成", "搓丸子-识别失败"], {
-                    "搓丸子-选择素材": {"enabled": True, "action": {"param": {"target": box}}},
-                    "搓丸子-素材已选中": {"recognition": {"param": {"roi": box}}},
-                })
-                self.require_ce_material_count(count)
-            high_star = any(card.rarity in (3, 4) for _box, card in planned)
-            # 只对本批已逐张核验并选中的实际高星素材授权，不因配置开关直接确认。
-            confirm_override = {"搓丸子-高星素材决定确认": {"next": ["搓丸子-高星素材决定授权确认"]}} if high_star else {}
-            self.task("搓丸子-确认素材", ["搓丸子-素材已选择", "搓丸子-识别失败"], confirm_override)
-            cost = self.ce_page_number("搓丸子-强化页所需量子")
+            cost, high_star = None, False
+            if try_recommended and base.maximum == final_level:
+                cost = self.select_recommended_ce_materials()
+                if cost is None:
+                    try_recommended = False
+                    mfaalog.info("[搓丸子] 推荐选择未填入可确认的素材，本张底卡改为逐张选取。")
+            if cost is None:
+                # 低星礼装每次同名突破提升10级上限。快速模式只核对满破所需的份数。
+                limit = (final_level - base.maximum + 9) // 10 if try_recommended and base.maximum < final_level else 20
+                high_star = self.select_verified_ce_materials(base, limit=limit)
+                if high_star is None:
+                    self.task("搓丸子-保护半成品", ["搓丸子-半成品保护完成", "搓丸子-识别失败"])
+                    protected = self.current_base()
+                    if protected.identity != base.identity or not protected.locked:
+                        raise ExpballFailure("未能确认半成品保护状态")
+                    return "materials_exhausted"
+                cost = self.ce_page_number("搓丸子-强化页所需量子")
             if cost is None or cost <= 0:
                 self.clear_ce_materials()
                 raise ExpballFailure("未能读出概念礼装强化页的所需量子，已清空本批素材。"

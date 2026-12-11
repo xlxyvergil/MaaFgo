@@ -174,10 +174,10 @@ class ValidationTests(unittest.TestCase):
         data = battle()
         data["actions"] = [
             {"type": "skill", "svt": 0, "skill": 0, "options": {"enemyTarget": 2}},
-            {"type": "skill", "svt": 0, "skill": 0, "options": {"enemyTarget": 0}},
-            {"type": "skill", "skill": 1, "options": {"enemyTarget": 1}},
+            {"type": "skill", "svt": 0, "skill": 0, "options": {"enemyTarget": 5}},
+            {"type": "skill", "skill": 1, "options": {"enemyTarget": 4}},
             {"type": "skill", "skill": 1},
-            {"type": "attack", "attacks": [], "options": {"enemyTarget": 2}},
+            {"type": "attack", "attacks": [], "options": {"enemyTarget": 3}},
         ]
         original = copy.deepcopy(data)
         report = validate_battle(data)
@@ -186,6 +186,9 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(data, original)
         data["actions"][0]["options"]["enemyTarget"] = True
         self.assertIn("invalid_integer", self.codes(validate_battle(data)))
+        data["actions"][0]["options"] = {"enemyTarget": 5, "playerTarget": 3}
+        issues = [issue for issue in validate_battle(data)["issues"] if issue["code"] == "invalid_integer"]
+        self.assertEqual([issue["path"] for issue in issues], ["actions[0].options.playerTarget"])
 
     def test_official_optional_fields_unknown_fields_and_three_or_five_appends_roundtrip(self):
         for appends in ([], [0, 10, 0], [0, 10, 0, 0, 0]):
@@ -216,7 +219,7 @@ class ValidationTests(unittest.TestCase):
         for modify, code in (
             (lambda d: d["actions"].append({"type": "wait", "opaque": {"a": 1}}), "unsupported_action"),
             (lambda d: d.update(delegate={"actWeightSelections": [1]}), "unsupported_delegate"),
-            (lambda d: d["actions"][0].update(options={"enemyTarget": 3}), "invalid_integer"),
+            (lambda d: d["actions"][0].update(options={"enemyTarget": 6}), "invalid_integer"),
             (lambda d: d["actions"][0].update(attacks=[{"svt": 0, "card": 0, "cardType": 5}]), "unsupported_card_color"),
             (lambda d: d["actions"][0].update(attacks=[{"svt": 0, "cardType": 1}]), "invalid_deck_index"),
             (lambda d: d["actions"].insert(0, {"type": "skill", "svt": 3, "skill": 0}), "invalid_front_slot"),

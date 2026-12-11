@@ -100,15 +100,10 @@ class RuleDecider:
         return policy
 
     def _pick_enemy_target(self, state: BattleState, turn_index: int) -> int | None:
-        # 目标取自攻略；未指定或目标已不在场时沿用既有选怪行为。
-        tp = self.plan.active_turn(turn_index) if self.plan is not None else None
-        if tp is not None:
-            planned = tp.target_enemy
-            if planned is not None and any(
-                enemy.slot == planned and enemy.alive for enemy in state.enemies
-            ):
-                return planned
-        return _pick_target(state)
+        if state.scene is not Scene.MAIN_BATTLE or self.plan is None:
+            return None
+        turn = self.plan.active_turn(turn_index)
+        return turn.target_enemy if turn is not None else None
 
     def _decide_main_battle(self, state: BattleState, turn_index: int,
                             target, card_policy: CardPolicy) -> BattleAction:
@@ -470,13 +465,6 @@ def _native_card_score(
     chain_scores = (*chain_priorities, score)
     return ((attackable, known_colors, *owner_scores, *chain_scores) if native.fill_priority == "servant"
             else (attackable, known_colors, *chain_scores, *owner_scores))
-
-
-def _pick_target(state: BattleState):
-    tgt = next((e.slot for e in state.enemies if e.alive and e.targeted), None)
-    if tgt is None:
-        tgt = next((e.slot for e in state.enemies if e.alive), None)
-    return tgt
 
 
 def _auto_servant_skills(

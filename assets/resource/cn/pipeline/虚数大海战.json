@@ -1,0 +1,341 @@
+{
+  "自动主线物语调度": {
+    "doc": "从物语地图、副本列表或队伍确认界面进入，复用自动推主线调度的单关推进、限制编队与结算。虚数大海战推进到暗幕，须从对应的NEXT行读到关卡标题且确认剧情返回后才结束。",
+    "enabled": true,
+    "action": {"type": "Custom", "param": {"custom_action": "auto_main_interlude"}},
+    "on_error": []
+  },
+  "虚数大海战-副本徽记": {
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [620, 113, 145, 486], "template": "main_interlude/imaginary_voyage_quest.png", "threshold": 0.85
+    }}
+  },
+  "虚数大海战-副本列表": {
+    "recognition": {"type": "And", "param": {
+      "all_of": ["主线-列表后退", "虚数大海战-副本徽记"]
+    }}
+  },
+  "虚数大海战-地图标题": {
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [805, 0, 475, 80], "template": "main_interlude/imaginary_voyage_map.png", "threshold": 0.85
+    }}
+  },
+  "虚数大海战-地图": {
+    "doc": "序幕第2段战斗结算后进入幻想海沟。使用右上专属标题，以及自动推主线的地图菜单和地图控件复核实际地图状态。",
+    "recognition": {"type": "And", "param": {
+      "all_of": ["虚数大海战-地图标题", "主线-地图菜单", "主线-地图控件"]
+    }}
+  },
+  "虚数大海战-暗幕标题": {
+    "recognition": {"type": "OCR", "param": {"expected": ["^暗幕\\s*混沌兼善$"], "threshold": 0.8}}
+  },
+  "虚数大海战-鱼雷手渔场第二节": {
+    "doc": "本节首段是无攻击指令的战斗演出。国服实测确认队伍后播放演出与后续剧情，随后直接返回地图。需要打开同一副本列表，确认首个进度箭头变蓝，才继续后两段正常战斗。",
+    "recognition": {"type": "OCR", "param": {
+      "roi": [766, 125, 351, 31], "expected": ["^第二幕\\s*鱼雷手的渔场[（(]2/4[）)]$"], "threshold": 0.8
+    }}
+  },
+  "虚数大海战-鱼雷手首段完成": {
+    "recognition": {"type": "ColorMatch", "param": {
+      "roi": [909, 203, 20, 29], "method": 40, "lower": [94, 130, 165], "upper": [130, 255, 255], "count": 300
+    }}
+  },
+  "虚数大海战-鱼雷手渔场末节": {
+    "recognition": {"type": "OCR", "param": {
+      "expected": ["^第二幕\\s*鱼雷手的渔场[（(]4/4[）)]$"], "threshold": 0.8
+    }}
+  },
+  "虚数大海战-鱼雷手渔场末节策略": {
+    "doc": "国服第二幕(4/4)默认选卡推进到第三面后败北。此固定编队优先积攒杨贵妃的NP，使用现有的原生选卡策略及实测可识别的NPC身份。",
+    "attach": {
+      "native_battle_strategy_source": "manual",
+      "native_battle_preferred_attacker": "2500400",
+      "native_battle_fill_priority": "servant",
+      "native_battle_card_policy": {
+        "goal": "build_np",
+        "color_priority": ["A", "Q", "B"],
+        "native_strategy": {"color_weights": {"A": 4, "Q": 2, "B": 1}}
+      }
+    }
+  },
+  "虚数大海战-探查点数解锁提示": {
+    "doc": "海域点数不足时，鹦鹉螺号的灰色关卡仍显示“下一个”。应读取点数门槛，关闭列表后扫描，不能按普通主线入口点击灰色卡片。",
+    "recognition": {"type": "OCR", "param": {
+      "roi": [765, 119, 420, 48], "expected": ["虚数探查点数达\\s*[0-9,，.．]+\\s*以上后开放"], "threshold": 0.8
+    }}
+  },
+  "虚数大海战-第四海域敌影解锁提示": {
+    "doc": "第四幕(3/3)的关卡条件含两项，113,000点及探查完整一处第四海域敌影。第二项可能换行，单独在锁定条件的文字区域核对第4海域和敌影。",
+    "recognition": {"type": "OCR", "param": {
+      "roi": [765, 121, 440, 78], "expected": ["第\\s*[4４四]\\s*海域.*(?:影|探查)", "(?:探查|敌影).*第\\s*[4４四]\\s*海域"], "threshold": 0.8
+    }}
+  },
+  "虚数大海战-当前探查点数": {
+    "doc": "“现在”与点数随上方进度条的小船移动。500点时在右侧，1200点已向左移；识别范围覆盖整条进度条的上缘。",
+    "recognition": {"type": "OCR", "param": {
+      "roi": [282, 0, 468, 29], "expected": ["现在\\s*[0-9,，.．]+"], "threshold": 0.8
+    }}
+  },
+  "虚数大海战-下个局面点数": {
+    "recognition": {"type": "OCR", "param": {
+      "roi": [286, 59, 252, 30], "expected": ["点数\\s*[0-9,，.．]+"], "threshold": 0.8
+    }}
+  },
+  "虚数大海战-漂流物图标": {
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [175, 94, 947, 477], "template": ["main_interlude/drifting_treasure.png", "main_interlude/drifting_treasure_small.png"], "threshold": 0.87
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 600
+  },
+  "虚数大海战-普通敌影图标": {
+    "doc": "仅在尚未达到主线点数门槛且遍历地图未找到可扫描地格或漂流物后，才尝试打开普通敌影。打开后的关卡标题必须是“攻击？？？”。",
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [175, 94, 947, 477], "template": ["main_interlude/shadow_enemy.png", "main_interlude/shadow_enemy_small.png"], "threshold": 0.9
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 600
+  },
+  "虚数大海战-普通敌影标题": {
+    "recognition": {"type": "OCR", "param": {
+      "roi": [767, 122, 350, 44], "expected": ["^攻击\\s*[?？]{2,3}$"], "threshold": 0.8
+    }}
+  },
+  "虚数大海战-普通敌影列表": {
+    "recognition": {"type": "And", "param": {
+      "all_of": ["主线-列表后退", "虚数大海战-普通敌影标题"], "box_index": 1
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 700
+  },
+  "虚数大海战-漂流物任务标题": {
+    "recognition": {"type": "OCR", "param": {
+      "roi": [767, 122, 350, 44], "expected": ["^回收漂流物$"], "threshold": 0.8
+    }}
+  },
+  "虚数大海战-漂流物列表": {
+    "recognition": {"type": "And", "param": {
+      "all_of": ["主线-列表后退", "虚数大海战-漂流物任务标题"], "box_index": 1
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 650
+  },
+  "虚数大海战-漂流物确认标题": {
+    "recognition": {"type": "OCR", "param": {
+      "roi": [477, 105, 327, 54], "expected": ["^回收漂流物$"], "threshold": 0.8
+    }}
+  },
+  "虚数大海战-开始回收漂流物": {
+    "doc": "海域扫描后发现的金色漂流物，每处可回收一次。列表没有“下一个”，以关卡标题和无战斗确认框为依据。复用主线-纯剧情任务开始的按钮模板，完成后读探查点数增量。",
+    "recognition": {"type": "And", "param": {
+      "all_of": ["虚数大海战-漂流物确认标题", "主线-纯剧情任务开始"], "box_index": 1
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 850
+  },
+  "虚数大海战-收取指令纹章": {
+    "doc": "有的漂流物先展示指令纹章，点击底部继续后打开指令纹章详情。类型和底部触屏提示均确认后点击。",
+    "recognition": {"type": "And", "param": {
+      "all_of": [{"recognition": {"type": "TemplateMatch", "param": {
+        "roi": [473, 664, 343, 56], "template": "main_interlude/command_code_tap.png", "threshold": 0.91
+      }}}, {"sub_name": "cn/虚数大海战/虚数大海战-收取指令纹章/OCR1", "recognition": {"type": "OCR", "param": {
+        "roi": [511, 596, 260, 31], "expected": ["^COMMAND\\s*CODE$"], "threshold": 0.8
+      }}}]
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 850
+  },
+  "虚数大海战-关闭指令纹章详情": {
+    "doc": "收取全新纹章后出现带‘能力’及‘详细信息’选项卡的详情页，关闭后才回到地图。",
+    "recognition": {"type": "And", "param": {
+      "all_of": [{"recognition": {"type": "TemplateMatch", "param": {
+        "roi": [0, 0, 78, 84], "template": "main_interlude/command_code_close.png", "threshold": 0.9
+      }}}, {"sub_name": "cn/虚数大海战/虚数大海战-关闭指令纹章详情/OCR1", "recognition": {"type": "OCR", "param": {
+        "roi": [1025, 57, 239, 41], "expected": ["^COMMAND\\s*CODE$"], "threshold": 0.8
+      }}}]
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 850
+  },
+  "虚数大海战-可扫描地格": {
+    "doc": "只在已确认幻想海沟地图且点数未达门槛时点击绿色十字格。扫描后的普通亮格、回收后转暗的格子纹理不同，分别使用实图模板。亮格模板在普通网格交点最高0.839，暗格模板的同类负样本最高0.771。点击后须识别海域扫描方式弹窗。",
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [175, 94, 947, 477], "template": [
+        "main_interlude/scan_tile.png", "main_interlude/scan_tile_dark.png",
+        "main_interlude/scan_tile_small.png", "main_interlude/scan_tile_dark_small.png"
+      ], "threshold": 0.87
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 350
+  },
+  "虚数大海战-向右下查找": {
+    "doc": "第一、第二海域初次进入时，鹦鹉螺号和首批可扫描格位于右下。地图浮层确认后优先向右下找三次，每次重新识别，再复用地图轮巡扩大范围。",
+    "action": {"type": "Swipe", "param": {
+      "begin": [955, 540, 1, 1], "end": [[300, 185, 1, 1]], "duration": 680
+    }},
+    "post_delay": 750
+  },
+  "虚数大海战-扫描方式": {
+    "recognition": {"type": "OCR", "param": {
+      "roi": [481, 25, 325, 40], "expected": ["^海域扫描$"], "threshold": 0.8
+    }}
+  },
+  "虚数大海战-新扫描器说明": {
+    "doc": "解锁后的第一次扫描会在海域扫描弹窗前显示新扫描器说明。先确认前景标题和关闭按钮，再重新识别扫描方式。",
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [471, 162, 332, 93], "template": "main_interlude/new_scanner_title.png", "threshold": 0.88
+    }}
+  },
+  "虚数大海战-关闭新扫描器说明": {
+    "recognition": {"type": "And", "param": {
+      "all_of": ["虚数大海战-新扫描器说明", {"sub_name": "cn/虚数大海战/虚数大海战-关闭新扫描器说明/OCR1", "recognition": {"type": "OCR", "param": {
+        "roi": [525, 531, 235, 62], "expected": ["^关闭$"], "threshold": 0.8
+      }}}],
+      "box_index": 1
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 650
+  },
+  "虚数大海战-选择刑部结界扫描": {
+    "recognition": {"type": "And", "param": {
+      "all_of": ["虚数大海战-扫描方式", {"recognition": {"type": "TemplateMatch", "param": {
+        "roi": [315, 145, 135, 118], "template": "main_interlude/scan_osakabehime.png", "threshold": 0.9
+      }}}],
+      "box_index": 1
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 550
+  },
+  "虚数大海战-扫描确认文字": {
+    "doc": "描边文字在首轮国服实测中OCR漏读。确认框会避让要扫描的格子，标题与按钮可整体上移或下移400像素。两处实图标题均超过0.96，执行按钮均超过0.96。",
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [443, 90, 391, 495], "template": "main_interlude/scan_confirm.png", "threshold": 0.91
+    }}
+  },
+  "虚数大海战-执行扫描": {
+    "recognition": {"type": "And", "param": {
+      "all_of": ["虚数大海战-扫描确认文字", {"recognition": {"type": "TemplateMatch", "param": {
+        "roi": [685, 180, 188, 475], "template": "main_interlude/scan_execute.png", "threshold": 0.9
+      }}}],
+      "box_index": 1
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 850
+  },
+  "虚数大海战-援护请求标题": {
+    "doc": "第一幕(2/2)的队伍确认按下“开始任务”后，弹出援护请求。关闭弹窗会回到编队，须在通用关闭节点之前选择援护并确认。",
+    "recognition": {"type": "OCR", "param": {
+      "roi": [492, 23, 296, 47], "expected": ["^援护请求$"], "threshold": 0.8
+    }}
+  },
+  "虚数大海战-选择推荐援护": {
+    "recognition": {"type": "OCR", "param": {
+      "roi": [311, 144, 657, 426], "expected": ["^推荐$"], "threshold": 0.8
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 600
+  },
+  "虚数大海战-选择齐声呐喊": {
+    "doc": "第二幕(4/4)优先请求提高Arts性能和防御力的援护，以便固定编队积攒宝具并减少前两面的损耗。",
+    "recognition": {"type": "OCR", "param": {
+      "roi": [311, 144, 657, 426], "expected": ["^齐声呐喊$"], "threshold": 0.8
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 600
+  },
+  "虚数大海战-选择千代纸突击队": {
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [417, 149, 420, 51], "template": "main_interlude/reinforcement_first.png", "threshold": 0.9
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 600
+  },
+  "虚数大海战-援护确认标题": {
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [423, 128, 434, 63], "template": "main_interlude/reinforcement_confirm_title.png", "threshold": 0.9
+    }}
+  },
+  "虚数大海战-确认援护并出击": {
+    "recognition": {"type": "And", "param": {
+      "all_of": ["虚数大海战-援护确认标题", {"recognition": {"type": "TemplateMatch", "param": {
+        "roi": [712, 515, 233, 67], "template": "main_interlude/reinforcement_confirm.png", "threshold": 0.9
+      }}}],
+      "box_index": 1
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 950
+  },
+  "虚数大海战-重新进入剧情地图": {
+    "doc": "探查点数达标且当前视野没有NEXT时使用。国服实测第1海域8400点时，扫描后视野已远离鹦鹉螺号。点击管理室并复用地图导航-虚数大海战，重新进入后鹦鹉螺号与NEXT回到默认可见位置。点数不足时继续保留当前扫描视野。",
+    "next": ["虚数大海战-返回管理室"],
+    "timeout": 4000,
+    "on_error": []
+  },
+  "虚数大海战-返回管理室": {
+    "recognition": {"type": "And", "param": {
+      "all_of": ["虚数大海战-地图", {"recognition": {"type": "TemplateMatch", "param": {
+        "roi": [5, 6, 173, 73], "template": "main_interlude/management_room.png", "threshold": 0.9
+      }}}],
+      "box_index": 1
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 2500,
+    "next": ["地图导航-虚数大海战"],
+    "timeout": 10000,
+    "on_error": []
+  },
+  "地图导航-虚数大海战": {
+    "next": ["地图导航-打开主线物语", "[JumpBack]地图导航-主线查找入口"],
+    "timeout": 5000,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-打开主线物语": {
+    "doc": "复用地图导航-主线查找入口向主界面底部查找。国服 MaaMCP 实测从幻想海沟返回主界面，经“主线物语”与虚数大海战横幅重新进入地图。",
+    "recognition": {"type": "And", "param": {
+      "all_of": ["地图导航-主界面", {"recognition": {"type": "TemplateMatch", "param": {
+        "roi": [645, 92, 580, 517], "template": "CitLostbelt/主线物语.png"
+      }}}],
+      "box_index": 1
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 1000,
+    "next": ["地图导航-打开虚数大海战", "[JumpBack]地图导航-主线物语归位", "[JumpBack]地图导航-查找虚数大海战"],
+    "timeout": 8000,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-打开虚数大海战": {
+    "recognition": {"type": "And", "param": {
+      "all_of": ["主线-列表后退", {"recognition": {"type": "TemplateMatch", "param": {
+        "roi": [650, 92, 555, 500], "template": "main_interlude/imaginary_voyage_banner.png", "threshold": 0.87
+      }}}],
+      "box_index": 1
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 1200,
+    "next": ["地图导航-确认虚数大海战"],
+    "timeout": 12000,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-主线物语归位": {
+    "doc": "主线物语选择页可能保留列表位置。参考地图导航-主线记录归位，优先识别目标徽记，首次未命中才归位。",
+    "recognition": {"type": "And", "param": {"all_of": ["主线-列表后退"]}},
+    "action": {"type": "Swipe", "param": {"begin": [929, 145, 1, 1], "end": [929, 597, 1, 1], "duration": 500}},
+    "max_hit": 1,
+    "repeat": 3,
+    "repeat_delay": 450,
+    "post_delay": 800,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-查找虚数大海战": {
+    "recognition": {"type": "And", "param": {"all_of": ["主线-列表后退"]}},
+    "action": {"type": "Swipe", "param": {"begin": [941, 541, 1, 1], "end": [941, 280, 1, 1], "duration": 650}},
+    "max_hit": 8,
+    "post_delay": 800,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-确认虚数大海战": {
+    "doc": "序幕阶段打开物语后停在副本列表，序幕战斗结算后再次进入则直接打开幻想海沟。两种入口分别复核专属徽记和地图标题。",
+    "recognition": {"type": "Or", "param": {"any_of": ["虚数大海战-副本列表", "虚数大海战-地图"]}},
+    "next": ["地图导航-抵达"]
+  }
+}

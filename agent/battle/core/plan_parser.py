@@ -10,7 +10,7 @@ from typing import Tuple
 
 from battle.core.enums import CardColor
 from battle.core.models import (BattlePlan, MasterSkillAction, OrderChangeAction,
-                                ServantSkillAction, TurnPlan, is_slot)
+                                ServantSkillAction, TurnPlan, is_enemy_slot, is_slot)
 from battle.core.policy import (BattlePolicy, CardPolicy, Goal, NativeCardStrategy, OpeningHandPolicy, SkillPolicy,
                                 StrategyProfile)
 
@@ -76,7 +76,7 @@ def _parse_plan(param: dict | None) -> BattlePlan | None:
             if target_ally is not None and (not isinstance(target_ally, int) or not 1 <= target_ally <= 3):
                 continue
             target_enemy = s.get("target_enemy")
-            if target_enemy is not None and not is_slot(target_enemy, 1, 3):
+            if target_enemy is not None and not is_enemy_slot(target_enemy):
                 continue
             svts = (*svts, ServantSkillAction(
                 servant_slot=s["servant_slot"],
@@ -95,7 +95,7 @@ def _parse_plan(param: dict | None) -> BattlePlan | None:
             if target_ally is not None and (not isinstance(target_ally, int) or not 1 <= target_ally <= 3):
                 continue
             target_enemy = m.get("target_enemy")
-            if target_enemy is not None and not is_slot(target_enemy, 1, 3):
+            if target_enemy is not None and not is_enemy_slot(target_enemy):
                 continue
             masters = (*masters, MasterSkillAction(
                 skill_index=m["skill_index"],

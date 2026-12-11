@@ -16,9 +16,11 @@ from battle.runtime.runtime import AutoBattleRuntime
 
 
 class CommandConfirmationTests(unittest.TestCase):
-    def run_scenario(self, observations, *, cancel_during_recognition=False):
+    def run_scenario(self, observations, *, cancel_during_recognition=False, restrictions=False):
         clock = [0.0]
-        context = SimpleNamespace(tasker=SimpleNamespace(stopping=False))
+        context = SimpleNamespace(tasker=SimpleNamespace(stopping=False),
+                                  get_node_data=lambda _: {"attach": {"auto_handle_restrictions": restrictions}},
+                                  run_recognition=Mock(return_value=None))
         capture = Mock()
         capture.wait.return_value = capture
         capture.get.return_value = object()
@@ -66,6 +68,19 @@ class CommandConfirmationTests(unittest.TestCase):
         self.assertTrue(result.ok, result.reason)
         self.assertEqual(elapsed, 0.1)  # 最大等待时间不是固定等待时间。
         runtime.executor.open_command_cards.assert_called_once()
+
+    def test_tutorial_recognition_follows_task_option(self):
+        for option in (False, True):
+            with self.subTest(restrictions=option):
+                result, runtime, _ = self.run_scenario(
+                    [(Scene.COMMAND_SELECTION, 0.1)], restrictions=option)
+                self.assertTrue(result.ok, result.reason)
+                recognize = runtime.ctx.run_recognition
+                if option:
+                    recognize.assert_called_once()
+                    self.assertEqual(recognize.call_args.args[0], "进本-战斗教程前进")
+                else:
+                    recognize.assert_not_called()
 
     def test_stuck_main_scene_exhausts_bounded_retries(self):
         result, runtime, _ = self.run_scenario(

@@ -7,7 +7,8 @@
 Chaldea actions 数据结构（与 bbc_formatter.convert_actions_to_bbc_rounds 同源）：
 - {"type":"skill","svt":0..5|None,"skill":0..2,"options":{"playerTarget":N,"enemyTarget":N}}
     svt=None 表示御主技能；其余索引在需要时从 Laplace 映射到战斗槽位。
-    enemyTarget 为 Chaldea 从右向左 0..2；仅作用于此技能，施放前单独切敌并确认。
+    enemyTarget 为 Chaldea 的单排或第二排 0..2、第一排 3..5，每排从右向左。
+    技能的目标仅作用于此技能，施放前单独切敌并确认。
 - {"type":"attack","attacks":[{"isTD":bool,"svt":0..5}, ...]}
     一次攻击组：把此前的技能累积成"一个回合"；attacks 里的 isTD 条目是宝具。
 
@@ -29,10 +30,12 @@ import mfaalog
 from ..core.enums import CardColor, PrimitiveKind
 from ..core.special_skills import parse_special_skill_choices
 from ..core.models import (ActorBinding, BattlePlan, MasterSkillAction, OrderChangeAction,
-                           PlannedCard, RetireAction, ServantSkillAction, TurnPlan)
+                           PlannedCard, RetireAction, ServantSkillAction, TurnPlan, is_slot)
 
 # 换人服 mysticCodeId（与 agent/chaldea/servant_types.py 保持一致）
 _ORDER_CHANGE_MYSTIC_CODE_IDS = {20, 210, 440}
+# Chaldea 的每排按右、中、左编号，原生的每排按左、中、右编号。
+_CHALDEA_ENEMY_SLOTS = (3, 2, 1, 6, 5, 4)
 
 
 def _parse_card_color(value: object) -> Optional[CardColor]:
@@ -70,11 +73,11 @@ def _parse_target(options: Optional[dict]) -> Optional[int]:
 
 
 def _parse_enemy_target(options: Optional[dict]) -> Optional[int]:
-    """Chaldea 从右向左 0..2 -> 原生界面从左向右 1..3。"""
+    """将 Chaldea 的零基敌方位置转换为原生战斗槽位。"""
     if isinstance(options, dict):
         target = options.get("enemyTarget")
-        if type(target) is int and 0 <= target <= 2:
-            return 3 - target
+        if is_slot(target, 0, len(_CHALDEA_ENEMY_SLOTS) - 1):
+            return _CHALDEA_ENEMY_SLOTS[target]
     return None
 
 

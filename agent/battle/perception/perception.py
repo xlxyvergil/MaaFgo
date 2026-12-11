@@ -19,7 +19,7 @@ from typing import List, Optional, Sequence, Tuple
 import mfaalog
 
 from ..core.enums import CardColor, Scene
-from ..core.models import (BattleState, CommandCard, Confidence, EnemyState,
+from ..core.models import (ENEMY_SLOTS, BattleState, CommandCard, Confidence, EnemyState,
                            NpCard, ServantState, SkillState)
 from ..data.servant_identity import canonical_servant_id, servant_has_attack_np
 from . import config
@@ -152,9 +152,10 @@ def build(
         # 换人界面：检测从者技能状态无意义，只识别场景即可
         pass
 
-    # 结算、换人和动画中没有可操作的敌人；不要把报酬/弹窗文字送进敌人 OCR。
+    # 空槽位列表表示跳过敌方识别；结算、换人和动画也无需识别敌人。
     enemies = (_detect_enemies(context, img, slots=enemy_slots)
-               if scene in (Scene.MAIN_BATTLE, Scene.COMMAND_SELECTION) else ())
+               if (enemy_slots is None or enemy_slots)
+               and scene in (Scene.MAIN_BATTLE, Scene.COMMAND_SELECTION) else ())
 
     return BattleState(
         scene=scene,
@@ -167,6 +168,11 @@ def build(
         screenshot_id=screenshot_id,
         unknown_fields=tuple(unknown),
     )
+
+
+def read_enemy_target(context, img, state: BattleState, slot: int) -> BattleState:
+    """在当前战斗主界面截图上补读指定敌人的存活和选中状态。"""
+    return replace(state, enemies=_detect_enemies(context, img, slots=(slot,)))
 
 
 def _command_servants(frontline_ids, cards, np_cards):
@@ -374,8 +380,26 @@ def _detect_np(context, img, servant_slot: int, owner=None) -> Optional[NpCard]:
 
 
 def _detect_enemies(context, img, *, slots: Sequence[int] | None = None) -> Tuple[EnemyState, ...]:
+    # 即使只复核一个目标，也从整个敌方 HUD 确认阵型，避免双排空位误用单排坐标。
+    gauges = _reco(context, config.DOUBLE_ROW_ENEMY_GAUGE_NODE, img)
+    double_row_scores = {}
+    if gauges and gauges.hit:
+        for match in gauges.filtered_results:
+            mx, my, _, _ = match.box
+            for slot, (x, y) in zip(ENEMY_SLOTS, config.DOUBLE_ROW_ENEMY_GAUGE_POINTS):
+                if abs(mx - x) <= 5 and abs(my - y) <= 5:
+                    double_row_scores[slot] = max(double_row_scores.get(slot, 0.0), match.score)
     out: List[EnemyState] = []
-    for slot in config.ENEMY_SLOTS:
+    if double_row_scores:
+        for slot in ENEMY_SLOTS:
+            if slot not in double_row_scores or (slots is not None and slot not in slots):
+                continue
+            target = _reco(context, config.DOUBLE_ROW_ENEMY_TARGET_NODE.format(slot=slot), img)
+            out.append(EnemyState(slot, True, bool(target and target.hit),
+                                  Confidence(double_row_scores[slot], "hud"), double_row=True))
+        return tuple(out)
+
+    for slot in config.SINGLE_ROW_ENEMY_SLOTS:
         if slots is not None and slot not in slots:
             continue
         alive_r = _reco(context, config.ENEMY_NODE.format(slot=slot), img)

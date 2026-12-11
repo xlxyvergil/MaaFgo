@@ -12,6 +12,7 @@ import type {CardPreviewConfig} from './npCardRequest';
 import './battleSummary.css';
 import {specialSkillChoiceLabel} from './specialSkillChoices';
 import {battleSlotNumber,resolveAllyTarget} from './actionRoster';
+import {enemyTargetLabel} from './enemyTargets';
 import './specialSkillChoices.css';
 
 function SummaryPortrait({src,label}:{src?:string|null;label:string}) {
@@ -35,8 +36,7 @@ function SummaryMember({data,roster,slot,catalog,backup=false,memberOverride}:{d
 }
 
 function SummaryEnemy({value}:{value:unknown}) {
- const label=value===2?'敌方 1 · 左侧':value===1?'敌方 2 · 中间':value===0?'敌方 3 · 右侧':`未支持敌方目标 ${String(value)}`;
- return <span className="summary-enemy"><Target size={14} aria-hidden="true"/>{label}</span>;
+ return <span className="summary-enemy"><Target size={14} aria-hidden="true"/>{enemyTargetLabel(value)}</span>;
 }
 
 function SummaryEntry({entry,data,catalog,region,config}:{entry:Entry;data:Json;catalog:Catalog;region:string;config?:CardPreviewConfig}) {

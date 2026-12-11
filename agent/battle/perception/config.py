@@ -12,6 +12,7 @@ composed_card 的纯视觉识别器维护，可用离线截图直接回归。
   - 战斗_指令卡_暴击星 / 暴击率  下排面卡的暴击率定位与 OCR
   - 战斗_宝具卡{1..3}_卡面 / _封印  回退卡面证据与独立限制状态
   - 战斗_敌人{1..3} / 战斗_敌人{1..3}_选中
+  - 战斗_双排敌人血条 / 战斗_双排敌人{1..6}_选中
 战斗 HUD 头像参数定义在 自动战斗_前排身份.json 的 attach 中。
 身份已知时，composed_card 使用 CommandCardComposer 合成的卡面识别卡色、
 归属和宝具存在；完整候选的负匹配不能由背景 OCR 再次判为宝具。
@@ -43,6 +44,11 @@ NP_BLOCKED_NODE = "战斗_宝具卡{servant_slot}_封印"
 FACE_BLOCKED_NODE = "战斗_卡{ui_slot}_封印"
 ENEMY_NODE = "战斗_敌人{slot}"                     # 存活/位置
 ENEMY_TARGET_NODE = "战斗_敌人{slot}_选中"         # 当前目标
+DOUBLE_ROW_ENEMY_GAUGE_NODE = "战斗_双排敌人血条"
+DOUBLE_ROW_ENEMY_TARGET_NODE = "战斗_双排敌人{slot}_选中"
+# 血条右端模板的左上角。按原生槽位排序：下排 1..3，上排 4..6。
+DOUBLE_ROW_ENEMY_GAUGE_POINTS = ((187, 126), (387, 126), (587, 126),
+                                 (287, 27), (487, 27), (687, 27))
 
 # 从者技能 CD/可用识别节点名模板 (servant_slot 1..3, skill_index 1..3)
 SERVANT_SKILL_NODE = "战斗_从者{servant_slot}技能{skill_index}"
@@ -59,6 +65,5 @@ MIN_SCENE_CONFIDENCE = 0.95
 MIN_CARD_CONFIDENCE = 0.90
 MIN_NP_CONFIDENCE = 0.80
 
-# V1 前排/敌方槽位数（先按最多算，实际存活由识别决定）
 FRONTLINE_SLOTS = (1, 2, 3)
-ENEMY_SLOTS = (1, 2, 3)
+SINGLE_ROW_ENEMY_SLOTS = (1, 2, 3)

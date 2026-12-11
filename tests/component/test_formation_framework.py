@@ -17,7 +17,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from formation_test_support import ROOT, formation as f, battle_action as a
 from battle.runtime.formation_session import context_session, sessions
-from battle.core.models import FormationSlot, VERIFIED_FORMATION_SOURCE
+from battle.core.models import (DEFERRED_FORMATION_SLOT_REASON, FormationSlot,
+                                UNCONFIGURED_RESERVE_REASON, VERIFIED_FORMATION_SOURCE)
 from maa.controller import CustomController
 from maa.custom_action import CustomAction
 from maa.define import LoggingLevelEnum
@@ -80,7 +81,8 @@ class FrameworkTests(unittest.TestCase):
         self.fixture.setUp()
         self.addCleanup(self.fixture.doCleanups)
 
-    def run_pipeline(self, page_ok, fail_capture=False, verified_slots=None, *, expected_slots=None):
+    def run_pipeline(self, page_ok, fail_capture=False, verified_slots=None, *, expected_slots=None,
+                     plan=None):
         source = json.loads((ROOT / "assets/resource/base/pipeline/自动编队.json").read_text(encoding="utf-8"))
         nodes = {n: v for n, v in source.items() if n.startswith("编队身份-")}
         nodes.update({
@@ -99,6 +101,12 @@ class FrameworkTests(unittest.TestCase):
             nodes["root"]["next"] = ["seed_verified"]
             nodes["seed_verified"] = {"action": {"type": "Custom", "param": {
                 "custom_action": "seed_verified"}}, "next": ["进本-点击队伍确认"], "on_error": []}
+        if plan is not None:
+            nodes["进本-编队限制配置"] = {"attach": {"auto_handle_restrictions": False}}
+            nodes["原生自动战斗入口"] = {
+                "action": {"type": "Custom", "param": {
+                    "custom_action": "auto_battle", "custom_action_param": {"plan": plan}}},
+            }
         for node in nodes.values():
             node.update(rate_limit=1, post_delay=0, timeout=200)
         with tempfile.TemporaryDirectory() as temp:
@@ -170,7 +178,7 @@ class FrameworkTests(unittest.TestCase):
                 self.assertEqual(later_screenshots, [False] * len(observed))
             else:
                 complete = verified_slots is not None and all(s.status != "unknown" for s in verified_slots)
-                self.assertEqual(len(received_images), 0 if complete else 1)
+                self.assertEqual(len(received_images), 0 if complete or plan is not None else 1)
                 self.assertEqual(len(observed), 1)
                 self.assertEqual(later_screenshots, [True])
             if page_ok and not fail_capture:
@@ -183,6 +191,8 @@ class FrameworkTests(unittest.TestCase):
                                      expected_slots)
                 if verified_slots is not None:
                     self.assertEqual(snapshot.source, VERIFIED_FORMATION_SOURCE)
+                if plan is not None:
+                    self.assertEqual(snapshot.slots[5].reason, DEFERRED_FORMATION_SLOT_REASON)
                 self.assertFalse(sessions.valid(snapshot.task_id, snapshot.session_id))
             elif observed:
                 self.assertIsNone(observed[0])
@@ -216,6 +226,12 @@ class FrameworkTests(unittest.TestCase):
                       if i != 6 else FormationSlot(i, "unknown", is_support=False)
                       for i in range(1, 7))
         self.run_pipeline(True, verified_slots=known)
+
+    def test_verified_unused_reserve_skips_reader_through_real_context(self):
+        known = tuple(FormationSlot(i, "identified", "1000", is_support=False) for i in range(1, 6))
+        reserve = FormationSlot(6, "unknown", is_support=False, reason=UNCONFIGURED_RESERVE_REASON)
+        self.run_pipeline(True, verified_slots=(*known, reserve), plan={"turns": [{"np_order": [1]}]},
+                          expected_slots=[("identified", False, "1000")] * 5 + [("unknown", False, None)])
 
 
 if __name__ == "__main__":

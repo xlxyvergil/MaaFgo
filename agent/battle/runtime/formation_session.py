@@ -6,13 +6,14 @@ repeat 的 finally、Tasker 终态/停止回调负责清理。采集代次阻止
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from threading import RLock
 from uuid import uuid4
 
 from ..core.models import (Confidence, FormationSlot, InitialFormation, REQUIRED_FRAME_COUNT,
-                           VERIFIED_FORMATION_SOURCE, CONTINUOUS_FORMATION_SOURCE)
+                           VERIFIED_FORMATION_SOURCE, CONTINUOUS_FORMATION_SOURCE,
+                           DEFERRED_FORMATION_SLOT_REASON, UNCONFIGURED_RESERVE_REASON)
 from .bond_stop_state import bond_stops
 
 
@@ -30,6 +31,7 @@ _RESTRICTED_ENTRY_NODES = (
     "进本-限制编队需补齐",
     "进本-限制编队直接开战",
     "特殊编队-编成条件未满足",
+    "进本-战斗教程前进",
 )
 
 
@@ -311,6 +313,24 @@ class FormationSessions:
                 return None
             return snapshot
 
+    def defer_verified_reserves(self, snapshot: InitialFormation) -> bool:
+        """原样保留已复核的身份，标记本场无须确认的候补。"""
+        with self._lock:
+            current = self.verified_snapshot(snapshot.task_id, snapshot.session_id)
+            if current is not snapshot:
+                return False
+            unknown = tuple(slot for slot in snapshot.slots if slot.status == "unknown")
+            if not unknown or any(slot.reason != UNCONFIGURED_RESERVE_REASON for slot in unknown):
+                return False
+            slots = tuple(
+                replace(slot, reason=DEFERRED_FORMATION_SLOT_REASON)
+                if slot.status == "unknown" else slot for slot in snapshot.slots
+            )
+            session = self._get(snapshot.task_id, snapshot.session_id)
+            session.snapshot = replace(snapshot, slots=slots)
+            bond_stops.set_formation(snapshot.task_id, slots)
+            return True
+
     def begin_capture(self, task_id: int, token: str, *, reuse_verified=False) -> int:
         with self._lock:
             session = self._get(task_id, token)
@@ -409,7 +429,9 @@ def context_session(context) -> tuple[int, str]:
 
 
 def restriction_settings(context) -> dict:
-    return (context.get_node_data(RESTRICTION_CONFIG_NODE) or {}).get("attach") or {}
+    get_node_data = getattr(context, "get_node_data", None)
+    node = get_node_data(RESTRICTION_CONFIG_NODE) if get_node_data is not None else None
+    return (node or {}).get("attach") or {}
 
 
 def restriction_entry_override(context, *, enabled: bool | None = None) -> dict:

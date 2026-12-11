@@ -17,6 +17,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom"), str(ROOT / "tests")]
 from formation_test_support import battle_action, formation
 from test_main_story_framework import FrameworkResources, ScreenController
+from battle.core.enums import Scene
+from battle.core.policy import StrategyProfile
+from battle.runtime.runtime import AutoBattleRuntime
 
 
 class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
@@ -64,10 +67,10 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
         support_title = "base/助战选择/助战选择-界面标题锚点/OCR1"
         no_support = "base/Dummy/全局-支援不存在/OCR1"
         strategy_hint = "base/进本流程/进本-攻略提示关闭/OCR1"
+        tutorial = {"base/进本流程/进本-战斗教程前进/OCR1"}
         ordinary = {
             support_title, no_support, strategy_hint,
             "base/进本流程/进本-断网重连/OCR1",
-            "base/进本流程/进本-战斗教程前进/OCR1",
         }
 
         class EntryController(ScreenController):
@@ -158,14 +161,17 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
             finally:
                 Tasker.set_log_dir("")
         if len(results) == 2:
-            self.assertFalse(results["No"] & (restricted | restricted_at_team_confirmation))
-            self.assertEqual(results["Yes"] - results["No"], restricted | restricted_at_team_confirmation)
+            gated = restricted | restricted_at_team_confirmation | tutorial
+            self.assertFalse(results["No"] & gated)
+            self.assertEqual(results["Yes"] - results["No"], gated)
             self.assertEqual(results["No"] - results["Yes"], set())
 
-    def hits(self, folder, name, server, node):
+    def hits(self, folder, name, server, node, *, restrictions=True):
         image = cv2.imdecode(np.fromfile(ROOT / "tests/fixtures" / folder / name, np.uint8), 1)
         self.assertIsNotNone(image)
         resource = self.resource(server)
+        self.assertTrue(resource.register_custom_recognition(
+            "formation_restriction_enabled", battle_action.FormationRestrictionEnabled()))
         outcomes, errors = [], []
 
         class Probe(CustomAction):
@@ -187,7 +193,8 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
             status = tasker.post_task("entry_overlay_probe", {
                 "entry_overlay_probe": {"action": {"type": "Custom", "param": {
                     "custom_action": "entry_overlay_probe"
-                }}, "on_error": []}
+                }}, "on_error": []},
+                "进本-编队限制配置": {"attach": {"auto_handle_restrictions": restrictions}},
             }).wait()
             self.assertTrue(status.succeeded, errors)
             self.assertEqual(controller.clicks, [])
@@ -200,11 +207,67 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
         self.assertTrue(self.hits(
             "main_story", "cn_battle_tutorial_forward.png", "cn", "进本-战斗教程前进"))
 
+    def test_cn_battle_tutorial_is_ignored_when_restrictions_are_disabled(self):
+        self.assertFalse(self.hits(
+            "main_story", "cn_battle_tutorial_forward.png", "cn",
+            "进本-战斗教程前进", restrictions=False))
+
     def test_battle_screen_is_not_mistaken_for_tutorial_or_completion(self):
         for node in ("进本-战斗教程前进", "战斗_任务完成"):
             with self.subTest(node=node):
                 self.assertFalse(self.hits(
                     "battle_preset_fallback_cn", "partial_cards.png", "cn", node))
+
+    def test_native_battle_advances_late_tutorial_before_first_card_selection(self):
+        def read(path):
+            return cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+
+        fixtures = ROOT / "tests/fixtures"
+        tutorial = read(fixtures / "main_story/cn_battle_tutorial_forward.png")
+        battle = read(fixtures / "battle_preset_fallback_cn/main_after_cancel.png")
+        cards = read(fixtures / "battle_preset_fallback_cn/partial_cards.png")
+
+        class EntryController(ScreenController):
+            def click(self, x, y):
+                super().click(x, y)
+                if self.image is tutorial and 1080 < x < 1190 and y > 640:
+                    self.image = battle
+                elif self.image is battle and x > 1050 and y > 550:
+                    self.image = cards
+                return True
+
+        outcomes = []
+
+        class Probe(CustomAction):
+            def run(self, context, argv):
+                runtime = AutoBattleRuntime(context, context.tasker.controller, None, StrategyProfile())
+                runtime._entry_tutorial_pending = True
+                outcomes.append(runtime._observe(settle_main=True).scene)
+                # 重新放入教程，复现首次点击攻击被浮层挡住的情况。
+                controller.image = tutorial
+                outcomes.append(runtime._wait_until((Scene.COMMAND_SELECTION,), 10))
+                return True
+
+        resource = self.resource("cn")
+        self.assertTrue(resource.register_custom_recognition(
+            "formation_restriction_enabled", battle_action.FormationRestrictionEnabled()))
+        self.assertTrue(resource.register_custom_action("late_entry_tutorial_probe", Probe()))
+        controller = EntryController(tutorial)
+        self.assertTrue(controller.post_connection().wait().succeeded)
+        tasker = Tasker()
+        self.assertTrue(tasker.bind(resource, controller))
+        try:
+            status = tasker.post_task("测试-迟到的战斗教程", {
+                "测试-迟到的战斗教程": {"action": {"type": "Custom", "param": {
+                    "custom_action": "late_entry_tutorial_probe",
+                }}},
+                "进本-编队限制配置": {"attach": {"auto_handle_restrictions": True}},
+            }).wait()
+            self.assertTrue(status.succeeded)
+            self.assertEqual(outcomes, [Scene.UNKNOWN, True])
+            self.assertEqual(len(controller.clicks), 3, controller.clicks)
+        finally:
+            tasker.post_stop().wait()
 
     def test_cn_quest_complete_reward_is_victory_scene(self):
         self.assertTrue(self.hits(

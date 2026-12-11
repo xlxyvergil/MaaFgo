@@ -14,7 +14,8 @@ from battle.core.enums import Scene
 from battle.core.models import (
     ActorBinding, BattleAction, BattlePlan, BattleState, Confidence, FormationSlot,
     InitialFormation, MasterSkillAction, OrderChangeAction, ServantSkillAction,
-    ServantState, TurnPlan, CONTINUOUS_FORMATION_SOURCE,
+    ServantState, TurnPlan, CONTINUOUS_FORMATION_SOURCE, DEFERRED_FORMATION_SLOT_REASON,
+    VERIFIED_FORMATION_SOURCE,
 )
 from battle.core.policy import StrategyProfile
 from battle.runtime.runtime import AutoBattleRuntime
@@ -141,6 +142,62 @@ class PlannedSkillExecutionTests(unittest.TestCase):
                     expected_tasks.append(ACCELERATION)
                 self.assertEqual(tasks, expected_tasks)
                 self.assertEqual(runtime._run_special_skill_pipeline.call_count, 0 if confirmed else 1)
+
+    def test_partial_formation_confirms_planned_incoming_member_before_updating(self):
+        roster = ("704700", "1100300", "504500", "500800", None, None)
+        slots = tuple(
+            FormationSlot(slot, "identified", sid) if sid else
+            FormationSlot(slot, "unknown", is_support=False, reason=DEFERRED_FORMATION_SLOT_REASON)
+            for slot, sid in enumerate(roster, 1)
+        )
+        swap, skill = OrderChangeAction(3, 4), ServantSkillAction(3, 1, actor=ActorBinding(3, "500800"))
+        turn = TurnPlan(servant_skills=(skill,), order_change=swap, skill_sequence=(swap, skill))
+        action = BattleAction(None, (), (skill,), order_change=swap, skill_sequence=(swap, skill))
+
+        for source in (VERIFIED_FORMATION_SOURCE, CONTINUOUS_FORMATION_SOURCE):
+            for detected_id in ("500800", "504500"):
+                with self.subTest(source=source, detected_id=detected_id):
+                    formation = InitialFormation(
+                        slots, task_id=1, session_id="deferred", revision=2, captured_at="test",
+                        captured_battle=2, source=source, calibration_id="chaldea-final-check-v1",
+                    )
+                    frame = object()
+                    controller = Mock()
+                    controller.post_screencap.return_value.wait.return_value.get.return_value = frame
+                    runtime = AutoBattleRuntime(
+                        NS(tasker=NS(stopping=False)), controller, RuleDecider(plan=BattlePlan((turn,))),
+                        StrategyProfile(), initial_formation=formation, formation_battle=2,
+                    )
+                    runtime.executor = NS(order_change=Mock(return_value=True))
+                    runtime.servant_recognizer = NS(detect=Mock(
+                        return_value=(NS(slot=3, servant_id=detected_id),),
+                    ))
+                    runtime._wait_until = Mock(return_value=True)
+                    runtime._wait_order_change_settled = Mock(return_value=True)
+                    runtime._execute_skill_cast = Mock(return_value=True)
+                    # The in-battle candidate roster can lose a reserve's position.
+                    # The plan's member tracking still knows which instance should enter.
+                    runtime.roster_servant_ids = (*roster[:3], None, None, None)
+                    previous = runtime.roster_servant_ids
+                    confirmed = detected_id == "500800"
+
+                    with patch("battle.runtime.runtime.perception.detect_scene", return_value=Scene.MAIN_BATTLE), \
+                            patch("battle.runtime.runtime.time.monotonic", side_effect=(0, .1, .2, 99)), \
+                            patch("battle.runtime.runtime.time.sleep"):
+                        self.assertEqual(runtime._execute_skills(action), confirmed)
+
+                    self.assertFalse(runtime._uses_planned_frontline())
+                    self.assertIsNone(runtime._special_skill_servant_ids)
+                    runtime.executor.order_change.assert_called_once_with(3, 4)
+                    runtime.servant_recognizer.detect.assert_called_once_with(frame, roster, slots=(3,))
+                    if confirmed:
+                        self.assertEqual(runtime.roster_servant_ids, (*roster[:2], roster[3], roster[2], None, None))
+                        self.assertEqual(runtime._member_order, [0, 1, 3, 2, 4, 5])
+                        runtime._execute_skill_cast.assert_called_once()
+                    else:
+                        self.assertEqual(runtime.roster_servant_ids, previous)
+                        self.assertEqual(runtime._member_order, list(range(6)))
+                        runtime._execute_skill_cast.assert_not_called()
 
     def test_fast_wait_timeout_rechecks_overlay_without_recasting_or_repeating_acceleration(self):
         for branch in (NO_OVERLAY, ACCELERATION):

@@ -45,6 +45,7 @@ import event_entry_action
 import bond_stop_action
 import main_story_recognition
 import main_story_action
+import main_interlude_action
 import interlude_recognition
 import interlude_action
 import strengthening_recognition

@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 
 from .enums import PrimitiveKind, Scene
 from .models import (ActorBinding, BattleAction, BattleState, OrderChangeAction, RetireAction,
-                     ServantSkillAction, is_slot)
+                     ServantSkillAction, is_enemy_slot, is_slot)
 from .policy import StrategyProfile
 
 
@@ -37,7 +37,7 @@ def skip_unusable_servant_skills(
             not is_slot(skill.servant_slot, 1, 3)
             or not is_slot(skill.skill_index, 1, 3)
             or (skill.target_ally is not None and not is_slot(skill.target_ally, 1, 3))
-            or (skill.target_enemy is not None and not is_slot(skill.target_enemy, 1, 3))
+            or (skill.target_enemy is not None and not is_enemy_slot(skill.target_enemy))
         ):
             return action, ()
         key = (skill.servant_slot, skill.skill_index)
@@ -128,7 +128,7 @@ def skip_unusable_master_skills(
         if (
             not is_slot(skill.skill_index, 1, 3)
             or (skill.target_ally is not None and not is_slot(skill.target_ally, 1, 3))
-            or (skill.target_enemy is not None and not is_slot(skill.target_enemy, 1, 3))
+            or (skill.target_enemy is not None and not is_enemy_slot(skill.target_enemy))
         ):
             return action, ()
 
@@ -205,7 +205,7 @@ def validate_main_action(
         # 不校验同回合重复技能: 减CD策略/部分英灵技能允许同一技能一回合多次释放
         if skill.target_ally is not None and not is_slot(skill.target_ally, 1, 3):
             return Verdict(False, "invalid_skill_target")
-        if skill.target_enemy is not None and not is_slot(skill.target_enemy, 1, 3):
+        if skill.target_enemy is not None and not is_enemy_slot(skill.target_enemy):
             return Verdict(False, "invalid_skill_enemy_target")
 
         # 换人后该位置属于新从者；当前帧里仍是换人前的技能状态。
@@ -230,7 +230,7 @@ def validate_main_action(
         # 同回合减 CD / 再使用机制允许重复御主技能，保留次序与每项安全门。
         if skill.target_ally is not None and not is_slot(skill.target_ally, 1, 3):
             return Verdict(False, "invalid_skill_target")
-        if skill.target_enemy is not None and not is_slot(skill.target_enemy, 1, 3):
+        if skill.target_enemy is not None and not is_enemy_slot(skill.target_enemy):
             return Verdict(False, "invalid_skill_enemy_target")
 
         skill_state = master_states.get(skill.skill_index)
@@ -305,7 +305,7 @@ def _validate_enemy_target(
 ) -> Verdict:
     if action.target_enemy is None:
         return Verdict(True)
-    if not is_slot(action.target_enemy, 1, 3):
+    if not is_enemy_slot(action.target_enemy):
         return Verdict(False, "invalid_enemy_target")
     enemy = next(
         (

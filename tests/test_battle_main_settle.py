@@ -50,8 +50,9 @@ class BattleMainSettleTest(unittest.TestCase):
             self.assertEqual(seconds, 1.0)
             events.append("sleep")
 
-        def build(_context, image):
+        def build(_context, image, *, enemy_slots):
             self.assertIs(image, settled)
+            self.assertEqual(enemy_slots, ())
             events.append("build")
             return state
 
@@ -74,7 +75,7 @@ class BattleMainSettleTest(unittest.TestCase):
             self.assertIs(runtime._observe(settle_main=True), state)
 
         sleep.assert_not_called()
-        build.assert_called_once_with(runtime.ctx, frame)
+        build.assert_called_once_with(runtime.ctx, frame, enemy_slots=())
         self.assertEqual(events, ["screenshot"])
 
     def test_main_battle_reuses_elapsed_confirmation_time_but_reads_a_new_frame(self):
@@ -88,7 +89,7 @@ class BattleMainSettleTest(unittest.TestCase):
                 patch("battle.runtime.runtime.time.sleep") as sleep:
             self.assertIs(runtime._observe(settle_main=True), state)
         sleep.assert_called_once_with(.25)
-        build.assert_called_once_with(runtime.ctx, settled)
+        build.assert_called_once_with(runtime.ctx, settled, enemy_slots=())
         self.assertIsNone(runtime._scene_confirmation)
 
     def test_slow_capture_started_before_the_deadline_is_refreshed(self):
@@ -102,9 +103,9 @@ class BattleMainSettleTest(unittest.TestCase):
                 patch("battle.runtime.runtime.time.sleep") as sleep:
             self.assertIs(runtime._observe(settle_main=True), state)
         sleep.assert_not_called()
-        build.assert_called_once_with(runtime.ctx, settled)
+        build.assert_called_once_with(runtime.ctx, settled, enemy_slots=())
 
-    def test_fixed_plan_uses_current_hud_only_with_confirmed_frontline_and_target(self):
+    def test_fixed_plan_uses_current_hud_with_confirmed_frontline_without_reading_enemies(self):
         first, settled = object(), object()
         frontline = ("100100", "504500", "304800")
         for needs_deferred_cd, occupied, ids, early in (
@@ -125,7 +126,7 @@ class BattleMainSettleTest(unittest.TestCase):
                 runtime._update_frontline = Mock()
                 state = SimpleNamespace(scene=Scene.MAIN_BATTLE,
                                         servants=tuple(SimpleNamespace(servant_id=sid) for sid in ids),
-                                        enemies=(SimpleNamespace(targeted=True),))
+                                        enemies=())
                 runtime._observe_frontline = Mock(return_value=state)
                 with patch("battle.runtime.runtime.time.monotonic", return_value=10.0), \
                         patch("battle.runtime.runtime.is_android", return_value=False), \
@@ -134,6 +135,7 @@ class BattleMainSettleTest(unittest.TestCase):
                         patch("battle.runtime.runtime.perception.build", return_value=state) as build, \
                         patch("battle.runtime.runtime.time.sleep") as sleep:
                     self.assertIs(runtime._observe(settle_main=True), state)
+                self.assertEqual(build.call_args.kwargs["enemy_slots"], ())
                 if early:
                     sleep.assert_not_called()
                     self.assertEqual(events, ["screenshot"])

@@ -84,6 +84,8 @@
     "tasks/直接战斗.json",
     "tasks/自动推主线.json",
     "options/自动推主线.json",
+    "tasks/自动主线物语.json",
+    "options/自动主线物语.json",
     "tasks/自动幕间副本.json",
     "options/自动幕间副本.json",
     "tasks/挑战强化本.json",

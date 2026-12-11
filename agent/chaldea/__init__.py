@@ -210,12 +210,12 @@ def _load_local_file(source: str) -> Optional[dict]:
     return None
 
 
-def fetch_share_data(source: str):
+def fetch_share_data(source: str, *, allow_network: bool = True):
     """下载 + 解码 Chaldea BattleShareData（BBC 与 auto-battle 共用入口）。
 
     解析 source（team_id / quest_id / URL / data= 压缩串），按需从 Chaldea
     API 下载（team_id / quest_id）或离线解码（data= 内联数据），返回解码后的
-    BattleShareData dict。
+    BattleShareData dict。allow_network=False 时只读取已有缓存和离线来源。
 
     Returns:
         (share_data, quest_id, team_id)：
@@ -250,7 +250,7 @@ def fetch_share_data(source: str):
             team_id = str(team_id)
             quest_id = (share_data.get("quest") or {}).get("id", "0")
             mfaalog.info(f"[Chaldea] 使用缓存队伍, 跳过下载: team_id={team_id}")
-        else:
+        elif allow_network:
             mfaalog.info(f"[Chaldea] 按 team_id={team_id} 下载队伍...")
             team_resp = fetch_team_by_id(team_id)
             if team_resp and "content" in team_resp:
@@ -271,7 +271,7 @@ def fetch_share_data(source: str):
         if share_data:
             mfaalog.info(f"[Chaldea] 使用缓存队伍, 跳过搜索: quest_id={quest_id}")
             team_id = "cached"
-        else:
+        elif allow_network:
             mfaalog.info(f"[Chaldea] 按 quest_id={quest_id} 搜索队伍...")
             teams = fetch_teams_by_quest(quest_id, phase=None, limit=10)
             mfaalog.info(f"[Chaldea] 获取到 {len(teams)} 个队伍")

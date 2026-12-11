@@ -14,6 +14,7 @@ import {actionRosterAt,actionSlotLayout,resolveActionActor,resolveAllyTarget} fr
 import {PartyCard,SkillIcon} from './PartyCard';
 import {Modal} from './EditorModal';
 import {BattleStage} from './BattleStage';
+import {EnemyTargetField} from './EnemyTargetField';
 import {GlobalAdvancedStrategy as AdvancedStrategy} from './GlobalAdvancedStrategy';
 import {patchAdvancedStrategy} from './advancedStrategy';
 import {BattleSummary} from './BattleSummary';
@@ -536,21 +537,25 @@ function ActionEditor({entry,data,catalog,edit,error,npCardPreview,cardPreviewRe
    clearCardEdit();
   }catch(e){error((e as Error).message);}
  };
+ const setEnemyTarget=(target:number|undefined)=>edit(item=>{
+  if(target===undefined){
+   if(item.raw.options)delete item.raw.options.enemyTarget;
+  }else{
+   item.raw.options??={};
+   item.raw.options.enemyTarget=target;
+  }
+ });
  return <div className="detail-scroll"><div className="roster-preview"><div className="subsection-title">动作开始时的前排</div><div className="preview-members">{front.map((m,i)=><div key={i}><Avatar item={svt(m)}/><span>{i+1} · {memberLabel(m,catalog)}</span></div>)}</div></div><div className="action-detail-title">{actionTitle(entry,data,catalog)}</div>
   {actorIssue&&<p className="summary-retirement-error">此技能仍绑定 {memberLabel(boundActor,catalog)}：{actorIssue.message}。请重新选择执行者，或删除后为递补从者重新安排技能。</p>}
   {isRetire(a)&&<RetirementDetails data={data} entry={entry} catalog={catalog}/>}
-  {a?.type==='skill'&&!swap&&<><label className="field"><span>执行者</span><select value={actorIssue?'stale':a.svt==null?'master':a.svt} onChange={event=>edit(item=>bindEntryActor(item,data,event.target.value==='master'?null:Number(event.target.value)))}><option value="master">御主</option>{actorIssue&&<option value="stale" disabled>{memberLabel(boundActor,catalog)}（需重新选择）</option>}{front.map((m,i)=><option value={i} key={i} disabled={!hasServantIdentity(m)}>前排 {position(i)} · {memberLabel(m,catalog)}</option>)}</select></label><label className="field"><span>技能</span><select disabled={a.svt!=null&&!hasServantIdentity(front[a.svt])} value={a.skill??''} onChange={e=>edit(e2=>e2.raw.skill=Number(e.target.value))}><option value="" disabled>请选择技能</option>{[0,1,2].map(i=><option key={i} value={i}>{i+1} · {(a.svt==null?catalog.mysticCodes.find(m=>m.id===data.team?.mysticCode?.mysticCodeId)?.skills?.[i]?.name:skillAt(front[a.svt],svt(front[a.svt]),i)?.name)??`技能 ${i+1}`}</option>)}</select></label><label className="field"><span>我方目标{(a.svt==null?catalog.mysticCodes.find(m=>m.id===data.team?.mysticCode?.mysticCodeId)?.skills?.[a.skill]:skillAt(front[a.svt],svt(front[a.svt]),a.skill))?.target==="ally"&&"（必选）"}</span><select value={resolveAllyTarget(data,a.options?.playerTarget)??''} onChange={e=>edit(e2=>{if(e.target.value===''){if(e2.raw.options)delete e2.raw.options.playerTarget;}else{e2.raw.options??={};e2.raw.options.playerTarget=Number(e.target.value);}})}><option value="">不指定 / 自动作用</option>{front.flatMap((m,i)=>m?[<option value={i} key={i}>前排 {position(i)} · {memberLabel(m,catalog)}</option>]:[])}</select></label><label className="field"><span>敌方目标（此技能前切换）</span><select value={a.options?.enemyTarget??''} onChange={event=>edit(e=>{if(event.target.value===''){if(e.raw.options)delete e.raw.options.enemyTarget;}else{e.raw.options??={};e.raw.options.enemyTarget=Number(event.target.value);}})}><option value="">不指定 / 保持当前目标</option><option value={2}>敌方 1 · 左侧</option><option value={1}>敌方 2 · 中间</option><option value={0}>敌方 3 · 右侧</option></select></label><Hint>没有可靠目标元数据时，按技能编号编辑；不强制为无目标技能指定从者。</Hint></>}
+  {a?.type==='skill'&&!swap&&<><label className="field"><span>执行者</span><select value={actorIssue?'stale':a.svt==null?'master':a.svt} onChange={event=>edit(item=>bindEntryActor(item,data,event.target.value==='master'?null:Number(event.target.value)))}><option value="master">御主</option>{actorIssue&&<option value="stale" disabled>{memberLabel(boundActor,catalog)}（需重新选择）</option>}{front.map((m,i)=><option value={i} key={i} disabled={!hasServantIdentity(m)}>前排 {position(i)} · {memberLabel(m,catalog)}</option>)}</select></label><label className="field"><span>技能</span><select disabled={a.svt!=null&&!hasServantIdentity(front[a.svt])} value={a.skill??''} onChange={e=>edit(e2=>e2.raw.skill=Number(e.target.value))}><option value="" disabled>请选择技能</option>{[0,1,2].map(i=><option key={i} value={i}>{i+1} · {(a.svt==null?catalog.mysticCodes.find(m=>m.id===data.team?.mysticCode?.mysticCodeId)?.skills?.[i]?.name:skillAt(front[a.svt],svt(front[a.svt]),i)?.name)??`技能 ${i+1}`}</option>)}</select></label><label className="field"><span>我方目标{(a.svt==null?catalog.mysticCodes.find(m=>m.id===data.team?.mysticCode?.mysticCodeId)?.skills?.[a.skill]:skillAt(front[a.svt],svt(front[a.svt]),a.skill))?.target==="ally"&&"（必选）"}</span><select value={resolveAllyTarget(data,a.options?.playerTarget)??''} onChange={e=>edit(e2=>{if(e.target.value===''){if(e2.raw.options)delete e2.raw.options.playerTarget;}else{e2.raw.options??={};e2.raw.options.playerTarget=Number(e.target.value);}})}><option value="">不指定 / 自动作用</option>{front.flatMap((m,i)=>m?[<option value={i} key={i}>前排 {position(i)} · {memberLabel(m,catalog)}</option>]:[])}</select></label>
+   <EnemyTargetField label="敌方目标（此技能前切换）" value={a.options?.enemyTarget}
+    defaultLabel="不指定 / 保持当前目标" onChange={setEnemyTarget}/>
+   <Hint>没有可靠目标元数据时，按技能编号编辑；不强制为无目标技能指定从者。</Hint></>}
   {swap&&<><label className="field"><span>换出的当前前排</span><select value={entry.replacement?.[0]??0} onChange={event=>edit(e=>{e.replacement??=[0,0];e.replacement[0]=Number(event.target.value);e.paired=true;})}>{front.map((m,i)=><option key={i} value={i} disabled={!m}>{position(i)} · {memberLabel(m,catalog)}</option>)}</select></label><div className="swap-icon"><ArrowLeftRight size={22}/></div><label className="field"><span>换入的当前候补</span><select value={entry.replacement?.[1]!=null?entry.replacement[1]%3:0} onChange={event=>edit(e=>{e.replacement??=[0,0];e.replacement[1]=Number(event.target.value);e.paired=true;})}>{roster.slice(3,6).map((m,i)=><option key={i} value={i} disabled={!m}>{position(i+3)-3} · {memberLabel(m,catalog)}</option>)}</select></label>{!entry.paired&&<Hint>此换人动作没有对应的换人索引，请选择双方以补全。</Hint>}<div className="roster-preview after-swap"><div className="subsection-title">换人后的前排</div><div className="preview-members">{rosterAt(data,entry.index+1).slice(0,3).map((m,i)=><div key={i}><Avatar item={svt(m)}/><span>{position(i)} · {memberLabel(m,catalog)}</span></div>)}</div></div><Hint>换人依赖御主技能 3。后续动作使用交换后的当前前排位置；回合或动作排序时，换人索引与动作保持配对。</Hint></>}
   {a?.type==='attack'&&<>
-   <label className="field"><span>敌方目标</span>
-    <select value={a.options?.enemyTarget??''} onChange={event=>edit(e=>{
-     if(event.target.value===''){if(e.raw.options)delete e.raw.options.enemyTarget;}
-     else{e.raw.options??={};e.raw.options.enemyTarget=Number(event.target.value);}
-    })}>
-     <option value="">原生默认选敌</option><option value={2}>左侧敌人</option><option value={1}>中间敌人</option><option value={0}>右侧敌人</option>
-     {a.options?.enemyTarget!=null&&![0,1,2].includes(a.options.enemyTarget)&&<option value={a.options.enemyTarget}>未支持目标 {a.options.enemyTarget}</option>}
-    </select>
-   </label>
+   <EnemyTargetField label="敌方目标" value={a.options?.enemyTarget}
+    defaultLabel="原生默认选敌" onChange={setEnemyTarget}/>
    <div className="subsection-title">出卡顺序 <small>宝具与 B / A / Q 混排</small></div>
    <div className="card-intents">{Array.from({length:Math.max(3,a.attacks?.length??0)},(_,i)=>{
     const card=a.attacks?.[i],concrete=!!card&&!isAutoAttackCard(card),wildcard=isAnyServantAttackCard(card);

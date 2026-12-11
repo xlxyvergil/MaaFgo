@@ -12,7 +12,7 @@ sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 
 from battle.core.decider import RuleDecider
 from battle.core.enums import CardColor, Scene
-from battle.core.models import (BattleAction, BattlePlan, BattleState, CommandCard, Confidence, EnemyState,
+from battle.core.models import (ENEMY_SLOTS, BattleAction, BattlePlan, BattleState, CommandCard, Confidence, EnemyState,
                                 MasterSkillAction, OrderChangeAction,
                                 ServantSkillAction, ServantState, SkillState, TurnPlan)
 from battle.core.plan_parser import _parse_plan
@@ -67,7 +67,7 @@ class SkillEnemyTargetTests(unittest.TestCase):
         runtime._mark_action = Mock()
         runtime._observe = Mock(side_effect=lambda **_kw: state(selected=runtime.selected))
 
-        def select(slot):
+        def select(slot, *, double_row=False):
             runtime.events.append(("enemy", slot))
             runtime.selected = slot
             return True
@@ -85,14 +85,14 @@ class SkillEnemyTargetTests(unittest.TestCase):
 
     def test_chaldea_target_mapping_preserves_each_skill_and_attack(self):
         actions = [{"type": "skill", "svt": 0, "skill": 1, "options": {"enemyTarget": value, "playerTarget": 2}}
-                   for value in (2, 1, 0)]
-        actions += [{"type": "skill", "svt": None, "skill": 0, "options": {"enemyTarget": 1}},
-                    {"type": "attack", "attacks": [], "options": {"enemyTarget": 2}}]
+                   for value in (2, 5, 1, 4, 0, 3)]
+        actions += [{"type": "skill", "svt": None, "skill": 0, "options": {"enemyTarget": 4}},
+                    {"type": "attack", "attacks": [], "options": {"enemyTarget": 5}}]
         turn = convert_chaldea_actions_to_battle_plan(actions).turns[0]
-        self.assertEqual([s.target_enemy for s in turn.servant_skills], [1, 2, 3])
-        self.assertEqual([s.target_ally for s in turn.servant_skills], [3, 3, 3])
-        self.assertEqual(turn.master_skills[0].target_enemy, 2)
-        self.assertEqual(turn.target_enemy, 1)
+        self.assertEqual([s.target_enemy for s in turn.servant_skills], [1, 4, 2, 5, 3, 6])
+        self.assertEqual([s.target_ally for s in turn.servant_skills], [3] * 6)
+        self.assertEqual(turn.master_skills[0].target_enemy, 5)
+        self.assertEqual(turn.target_enemy, 4)
         self.assertEqual(turn.skill_sequence, (*turn.servant_skills, *turn.master_skills))
 
     def test_chaldea_swap_master_target_is_retained_next_to_paired_swap(self):
@@ -111,7 +111,7 @@ class SkillEnemyTargetTests(unittest.TestCase):
         self.assertEqual([s.target_enemy for s in turn.skill_sequence], [1, 2, 3])
 
     def test_invalid_chaldea_enemy_values_do_not_become_valid_targets(self):
-        for value in (True, False, -1, 3, 1.0, "1", [], {}, None):
+        for value in (True, False, -1, 6, 1.0, "1", [], {}, None):
             with self.subTest(value=value):
                 turn = convert_chaldea_actions_to_battle_plan([
                     {"type": "skill", "svt": 0, "skill": 0, "options": {"enemyTarget": value}},
@@ -132,14 +132,16 @@ class SkillEnemyTargetTests(unittest.TestCase):
         self.assertEqual(turn.skill_sequence, (ServantSkillAction(2, 3, 1), MasterSkillAction(2)))
 
     def test_parser_accepts_optional_native_enemy_target_and_rejects_bool_or_out_of_range(self):
-        for target in (1, 2, 3):
+        for target in ENEMY_SLOTS:
             turn = _parse_plan({"plan": {"turns": [{
+                "target_enemy": target,
                 "servant_skills": [{"servant_slot": 1, "skill_index": 2, "target_enemy": target}],
                 "master_skills": [{"skill_index": 3, "target_enemy": target}],
             }]}}).turns[0]
             self.assertEqual(turn.servant_skills[0].target_enemy, target)
             self.assertEqual(turn.master_skills[0].target_enemy, target)
-        for target in (True, False, 0, 4, -1, "1", 1.0):
+            self.assertEqual(turn.target_enemy, target)
+        for target in (True, False, 0, 7, -1, "1", 1.0):
             turn = _parse_plan({"plan": {"turns": [{
                 "servant_skills": [{"servant_slot": 1, "skill_index": 2, "target_enemy": target}],
                 "master_skills": [{"skill_index": 3, "target_enemy": target}],
@@ -164,9 +166,22 @@ class SkillEnemyTargetTests(unittest.TestCase):
     def test_validator_rejects_structurally_invalid_skill_enemy_targets(self):
         for kind in (lambda target: ServantSkillAction(1, 1, target_enemy=target),
                      lambda target: MasterSkillAction(1, target_enemy=target)):
-            for target in (True, False, 0, 4, -1, "1", 1.0):
+            for target in (True, False, 0, 7, -1, "1", 1.0):
                 self.assertEqual(validate_main_action(action_for([kind(target)]), state(), StrategyProfile()).reason,
                                  "invalid_skill_enemy_target")
+
+    def test_validator_accepts_both_rows_and_distinguishes_absent_from_invalid(self):
+        profile = StrategyProfile()
+        enemies = tuple(EnemyState(slot, True, False, Confidence(1)) for slot in ENEMY_SLOTS)
+        observed = state(enemies=enemies)
+        action = action_for([ServantSkillAction(1, 1, target_enemy=6), MasterSkillAction(1, target_enemy=4)], target=5)
+        self.assertTrue(validate_main_action(action, observed, profile).ok)
+        absent = validate_main_action(action, state(), profile)
+        self.assertEqual(absent.reason, "invalid_enemy_target")
+        self.assertFalse(absent.fatal)
+        malformed = validate_main_action(replace(action, target_enemy=7), observed, profile)
+        self.assertEqual(malformed.reason, "invalid_enemy_target")
+        self.assertTrue(malformed.fatal)
 
     def test_mixed_sequence_switches_before_each_cast_and_restores_attack_target(self):
         runtime = self.runtime()
@@ -221,7 +236,7 @@ class SkillEnemyTargetTests(unittest.TestCase):
                     self.assertIn("沿用游戏当前目标继续执行", warning.call_args.args[0])
 
     def test_invalid_target_rejected_without_observe_or_cast(self):
-        for target in (True, False, 0, 4, -1, "1", 1.0):
+        for target in (True, False, 0, 7, -1, "1", 1.0):
             runtime = self.runtime()
             self.assertFalse(runtime._execute_skills(action_for([MasterSkillAction(1, target_enemy=target)])))
             runtime._observe.assert_not_called();runtime._execute_skill_cast.assert_not_called()
@@ -254,7 +269,7 @@ class SkillEnemyTargetTests(unittest.TestCase):
         for stage in ("click", "confirmation"):
             runtime = self.runtime()
 
-            def stop(*_args):
+            def stop(*_args, **_kwargs):
                 runtime.ctx.tasker.stopping = True
                 return False
 
@@ -413,7 +428,7 @@ class SkillEnemyTargetTests(unittest.TestCase):
         with fast_clock(), patch("battle.runtime.runtime.mfaalog.warning") as warning:
             result = runtime.run()
         self.assertTrue(result.ok)
-        runtime.executor.select_enemy.assert_called_once_with(1)
+        runtime.executor.select_enemy.assert_called_once_with(1, double_row=False)
         self.assertEqual(runtime.events, [("master", 2), ("attack", 3, 3)])
         warning.assert_called_once()
         self.assertIn("未能确认敌人1已选中", warning.call_args.args[0])
@@ -449,18 +464,17 @@ class SkillEnemyTargetTests(unittest.TestCase):
         warning.assert_called_once()
         self.assertIn("未识别到敌人1", warning.call_args.args[0])
 
-    def test_unspecified_attack_target_restores_the_existing_decider_fallback(self):
+    def test_unspecified_attack_target_keeps_the_game_target_after_a_targeted_skill(self):
         plan = convert_chaldea_actions_to_battle_plan([
             {"type": "skill", "svt": 0, "skill": 0, "options": {"enemyTarget": 2}},
             {"type": "attack", "attacks": []},
         ])
         self.assertIsNone(plan.turns[0].target_enemy)
-        # The decider keeps the currently selected right-side enemy as before.
         action = RuleDecider(plan=plan).decide(state(selected=3), turn_index=0)
-        self.assertEqual(action.target_enemy, 3)
+        self.assertIsNone(action.target_enemy)
         runtime = self.runtime(selected=3)
         self.assertTrue(runtime._execute_skills(action))
-        self.assertEqual(runtime.events, [("enemy", 1), ("servant", 1, 1), ("enemy", 3)])
+        self.assertEqual(runtime.events, [("enemy", 1), ("servant", 1, 1)])
 
     def test_skill_killing_original_attack_target_does_not_block_opening_command_cards(self):
         runtime = self.runtime(selected=1)
