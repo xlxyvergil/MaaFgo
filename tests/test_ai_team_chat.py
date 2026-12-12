@@ -237,6 +237,18 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(events["reply"]["text"], "记下了，前辈。")
         self.assertNotIn("training", events)
 
+    def test_direct_member_edits_do_not_repeat_on_the_next_turn_with_same_identities(self):
+        current = {**EMPTY_PLAN, "team": [{"slot": 1, "svtId": 604200, "support": False}] + [None] * 5}
+        member = {"slot": 1, "servant": None, "support": None, **NO_FIELDS}
+        proposal = {"team": [dict(member, level=100)], "questKey": None, "mysticCode": None, "turns": []}
+        first = dict(self.events("光狐等级 100", assistant(tool("write_plan", proposal)), reply(), plan=current))
+        self.assertEqual(first["plan"]["team"][0]["lv"], 100)
+        follow = dict(self.events("只修改宝具等级", assistant(tool("write_plan", {
+            **proposal, "team": [dict(member, np=2)]})), reply(), plan=current,
+            conversation=first["conversation"]["conversationId"], resume_preview=False))
+        self.assertEqual(follow["plan"]["team"], [
+            {"slot": 1, "svtId": 604200, "support": False, "equipId": None, "tdLv": 2}])
+
     def test_write_plan_is_validated_and_only_emits_a_preview(self):
         member = {"slot": 1, "servant": "光狐", "support": True, **NO_FIELDS}
         action = {"kind": "skill", "actor": {"slot": 1, "name": "光狐"}, "skill": 2, "target": None, "enemy": None}

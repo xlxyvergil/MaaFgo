@@ -3,7 +3,7 @@ import type {CommonTeam} from './commonTeamsModel';
 import {clone,replaceServant,setMember} from './model';
 import type {Catalog,Json} from './model';
 import {readPlan} from './aiPlanModel';
-import type {Plan} from './aiPlanModel';
+import type {Plan,PlanOutcome} from './aiPlanModel';
 
 /** Contract: .dev/codex-prompts/AT-接口约定-AI组队.md. Readers reject drifted shapes instead of guessing. */
 export type ScanStatus={available:boolean;scanComplete:boolean;count:number;generatedAt:string|null};
@@ -204,7 +204,7 @@ export function splitRunningSteps(lines:StepLine[]):{folded:StepLine[];open:Step
  return {folded,open:lines.slice(folded.length),foldedSteps:folded.reduce((sum,line)=>sum+line.count,0)};
 }
 
-export type ChatMessage={role:'user'|'assistant';text:string;note?:string;sent?:string[]}|{role:'plan';plan:Plan}|{role:'choice';choice:AiChoice;picked?:number};
+export type ChatMessage={role:'user'|'assistant';text:string;note?:string;sent?:string[]}|{role:'plan';plan:Plan;base?:Json;outcome?:PlanOutcome}|{role:'choice';choice:AiChoice;picked?:number};
 export type AiTeamState={conversationId:string|null;messages:ChatMessage[];steps:string[];sent:string[];quests:AiQuest[];questChoice:boolean;questKey:string|null;
  page:RankedPage|null;recommend:number[];substitutions:Substitution[];partial:string;error:string;running:boolean;done:boolean};
 

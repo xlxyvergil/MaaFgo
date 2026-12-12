@@ -20,7 +20,7 @@ from .knowledge.render import render_servant
 
 
 _WRITE = (
-    "把用户描述的编队、成员练度要求、礼装和回合动作写成工坊预览，用户在预览卡上点「应用」才会写入。"
+    "把用户要求修改的编队、成员练度、礼装和回合动作交给工坊。局部调整会直接更新草稿，多人换阵或补位才需要确认。"
     "每次调用都在当前预览上合并：本轮已有预览时以它为基础，否则以本对话上一张尚未应用的预览为基础，"
     "都没有时以工坊当前编队为基础。只写要改的编队位和字段，没提到的位置、字段、回合保持不变；"
     "每个字段都可填 null，表示用户没提这一项：已有的位置保持不改，新位置不加这项要求。servant 为 null 时沿用该位已有的从者。"
@@ -374,7 +374,7 @@ def team_summary(entry, names):
 
 _KINDS = {"servant": "servants", "equip": "equips", "mysticCode": "mysticCodes"}
 _UNKNOWN_OWNED = "持有清单没有完整扫描，owned 为 null 表示不知道是否持有，不是未持有。"
-_APPLY = "请在工坊预览卡上点击「应用」。"
+_APPLY = "以工坊处理结果为准。局部调整直接更新草稿，只有多人换阵或补位才需点「应用」。"
 _STEP_KINDS = {"servant": "从者", "equip": "礼装", "mysticCode": "御主礼装", "quest": "关卡"}
 _STEP_PARTS = {"skills": "技能", "np": "宝具", "stats": "数值", "traits": "特性", "owned": "持有",
                "members": "成员", "turns": "回合"}
@@ -428,11 +428,14 @@ def unapplied_preview(turns, plan):
 class WorkshopTools:
     """Stateless lookups chained by ID. Only teams found by search_teams are kept, so show_teams can check them."""
 
-    def __init__(self, root, doc, catalog, plan, cost_limit, bond_team=None, bond_planner=None, team_import=None):
+    def __init__(self, root, doc, catalog, plan, cost_limit, bond_team=None, bond_planner=None, team_import=None,
+                 *, resume_preview=True):
         self.root, self.doc, self.catalog, self.cost_limit = root, doc, catalog, cost_limit
         self.current_plan, self.preview = plan, None
         # The conversation's latest preview, while the workshop is still as it was when that preview was made.
-        self.base = unapplied_preview(doc["turns"][:-1], plan)
+        # A CE change or a turn edit can leave the identity-only summary unchanged.
+        # Only the editor knows whether the last plan is still waiting for confirmation.
+        self.base = unapplied_preview(doc["turns"][:-1], plan) if resume_preview else None
         self.bond_team, self.bond_planner, self.team_import = bond_team, bond_planner, team_import
         self.plan_names = PlanNames(catalog, plan)
         self.names = {row["id"]: row["name"] for row in catalog["servants"]}

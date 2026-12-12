@@ -42,8 +42,8 @@ import type {BattleLibraryItem} from './battleLibraryModel';
 import {ShareImageExport} from './ShareImageExport';
 import {BondOptimizer} from './BondOptimizer';
 import {AiTeamPanel} from './AiTeamPanel';
-import {compilePlan} from './aiPlanModel';
-import type {Plan} from './aiPlanModel';
+import {planTarget,previewPlan} from './aiPlanModel';
+import type {Plan,PlanOutcome} from './aiPlanModel';
 import {substituteMember} from './aiTeamModel';
 import type {Substitution} from './aiTeamModel';
 import {PartyCostDisplay,PartyCostSettings} from './PartyCostPanel';
@@ -193,7 +193,17 @@ export default function App(){
  const selectedHasStarMap=hasSupportStarMapRequirement(selectedMember);
  const selectedTurn=turns[turn];const selectedEntry=selectedTurn?.entries[action];
  const selectedEmptyTurn=selectedTurn?.entries.length===1&&selectedTurn.entries[0].raw?.type==='attack'&&Array.isArray(selectedTurn.entries[0].raw.attacks)&&selectedTurn.entries[0].raw.attacks.length===0;
- const apply=useCallback((mutator:(d:Json)=>void)=>{const prev=current.current,next=clone(prev);let specialNotice='';try{mutator(next);specialNotice=reconcileSpecialSkillChoices(prev,next,catalog).find(item=>item.code==='special_defaults_materialized')?.message??'';}catch(e){setError((e as Error).message);return;}if(encode(next)===encode(prev))return;current.current=next;setHistory(h=>[...h.slice(-79),prev]);setFuture([]);setData(next);setValidation(null);if(specialNotice){setNotice(specialNotice);queueMicrotask(()=>setNotice(message=>message.includes(specialNotice)?message:`${message} ${specialNotice}`.trim()));}},[catalog]);
+ const apply=useCallback((edit:((d:Json)=>void)|Json)=>{
+  const prev=current.current,next=typeof edit==='function'?clone(prev):edit;
+  let specialNotice='';
+  try{
+   if(typeof edit==='function')edit(next);
+   specialNotice=reconcileSpecialSkillChoices(prev,next,catalog).find(item=>item.code==='special_defaults_materialized')?.message??'';
+  }catch(e){setError((e as Error).message);return;}
+  if(encode(next)===encode(prev))return;
+  current.current=next;setHistory(h=>[...h.slice(-79),prev]);setFuture([]);setData(next);setValidation(null);
+  if(specialNotice){setNotice(specialNotice);queueMicrotask(()=>setNotice(message=>message.includes(specialNotice)?message:`${message} ${specialNotice}`.trim()));}
+ },[catalog]);
  const undo=useCallback(()=>{if(!history.length)return;const previous=current.current;setFuture(f=>[previous,...f]);const next=history[history.length-1];current.current=next;setData(next);setHistory(h=>h.slice(0,-1));setValidation(null);},[history]);
  const redo=useCallback(()=>{if(!future.length)return;const prev=current.current;setHistory(h=>[...h,prev]);current.current=future[0];setData(future[0]);setFuture(f=>f.slice(1));setValidation(null);},[future]);
  useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem('maafgo-editor-theme-v2',theme);},[theme]);
@@ -224,17 +234,27 @@ export default function App(){
   return true;
  };
  const openBattle=async(name:string)=>{setBusy(true);try{const r=await api(`/battles/${encodeURIComponent(name)}`);if(await install(r.data,battleSourceRecord(r)))setNotice(`已打开 ${r.name}`);}catch(e){setError((e as Error).message);}finally{setBusy(false);}};
- const validate=useCallback(async()=>{const r=await api('/validate','POST',{data:current.current});setValidation(r);return r;},[]);
- /** True when the plan changed the workshop. */
- const applyAiPlan=(plan:Plan):boolean=>{
-  const before=current.current;
-  apply(draft=>{compilePlan(draft,plan,catalog);});
-  if(current.current===before)return false;
+ const validate=useCallback(async()=>{const snapshot=current.current;const r=await api('/validate','POST',{data:snapshot});if(current.current===snapshot)setValidation(r);return r;},[]);
+ // Only a completed reply or an explicit lineup confirmation can create an undo entry.
+ const applyAiPlan=(plan:Plan,before:Json,confirmed:boolean):PlanOutcome=>{
+  if(current.current!==before||saving.current)return 'stale';
+  const result=previewPlan(before,plan,catalog);
+  const target=planTarget(before,result.draft,catalog);
+  if(target.confirm&&!confirmed)return 'confirm';
+  if(!confirmed&&(result.failed.length||plan.unresolved.length||plan.workshop?.failed.length))return 'incomplete';
+  if(!result.changed)return 'unchanged';
+  apply(result.draft);
+  if(current.current===before)return 'incomplete';
   const firstTurn=plan.turns.reduce((first,item)=>Math.min(first,item.turn),Infinity);
   if(firstTurn<=turnsOf(current.current,catalog).length){setTurn(firstTurn-1);setAction(0);}
-  setTab('turns');
+  if(confirmed)setAiOpen(false);
+  if(confirmed||target.slot!==null||plan.mysticCodeId!==null){
+   setTab('team');
+   if(target.slot!==null)setSlot(target.slot);
+   requestAnimationFrame(()=>document.querySelector('.fgo-member-card.selected')?.scrollIntoView({block:'nearest',inline:'nearest'}));
+  }else setTab('turns');
   void validate().catch(cause=>setError((cause as Error).message));
-  return true;
+  return confirmed?'applied':'updated';
  };
  const findSaveTarget=useCallback(async(name:string):Promise<BattleSource|null>=>{
   const listing=await api('/battles');const records=listing.battles??[];setBattles(records);

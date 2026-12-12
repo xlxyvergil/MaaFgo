@@ -12,7 +12,8 @@ const frame=(event:string,data:unknown)=>`event: ${event}\ndata: ${JSON.stringif
 test('the AI team empty state and chat input use the BB copy',()=>{
  const source=readFileSync(new URL('./AiTeamPanel.tsx',import.meta.url),'utf8');
  assert.ok(source.includes('前辈，告诉 BB 主输出是谁，或者直接指定前排吧♪'));
- assert.ok(source.includes('先看预览，点「应用」才会写进工坊。'));
+ assert.ok(source.includes('局部修改会直接写入草稿，可以撤销。'));
+ assert.ok(source.includes('多人换阵或补位时，先看预览再点「应用」。'));
  assert.ok(source.includes('MXU 设置 → AI 组队'));
  assert.ok(source.includes('关闭并重新打开「AI 组队」即可对话'));
  assert.ok(!source.includes('大模型战斗'));

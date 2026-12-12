@@ -134,6 +134,11 @@ class AiTeamHTTPTests(unittest.TestCase):
                          dict(events)["reply"]["text"])
         settings.provider.return_value.chat.assert_not_called()
 
+    def test_resume_preview_requires_a_boolean(self):
+        status, error = self.request("POST", "/api/ai-team/chat", {"message": "继续", "resumePreview": "false"})
+        self.assertEqual(status, 400)
+        self.assertIn("resumePreview", error["error"]["message"])
+
     def test_invalid_plan_summary_is_rejected_as_sse_before_loading_credentials(self):
         valid = {"team": [None] * 6, "mysticCodeId": None, "turns": 0}
         variants = [None, valid | {"team": []}, valid | {"turns": -1}, valid | {"turns": False},

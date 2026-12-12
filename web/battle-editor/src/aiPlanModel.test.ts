@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {compilePlan,planMemberLines,planSummary,planTurnLines,previewPlan,previewRoster,readPlan,workshopCheck} from './aiPlanModel';
+import {compilePlan,planMemberLines,planSummary,planTarget,planTurnLines,previewPlan,previewRoster,readPlan,workshopCheck} from './aiPlanModel';
 import type {Plan} from './aiPlanModel';
 import {EventStreamReader} from './aiTeamModel';
 import {members,newBattle,rosterAt,turnsOf} from './model';
@@ -12,6 +12,37 @@ const catalog:Catalog={equips:[{id:9001,name:'礼装'} as any],mysticCodes:[{id:
  servants:ids.map((id,index)=>({id,name:names[index],image:`/${id}.png`,cards:[1,1,2,2,3],np:{id:id*100,name:`${names[index]}宝具`,cardType:1},skills:[0,1,2].map(skill=>({id:id*10+skill,num:skill+1,name:`${names[index]}技能${skill+1}`,target:'none',coolDown:Array(10).fill(6)}))}))};
 const fixture=():Json=>({team:{onFieldSvts:ids.slice(0,3).map(svtId=>({svtId,skillLvs:[10,10,10]})),backupSvts:ids.slice(3).map(svtId=>({svtId,skillLvs:[10,10,10]})),mysticCode:{mysticCodeId:210}},actions:[]});
 const plan=(more:Partial<Plan>):Plan=>({team:[],mysticCodeId:null,turns:[],unresolved:[],...more});
+
+test('one member or a CE edit updates directly even when all six members were repeated',()=>{
+ const data=fixture();
+ const team=ids.map((svtId,i)=>({slot:i+1,svtId,support:false,equipId:i===2?9001:null}));
+ const {draft}=previewPlan(data,plan({team}),catalog);
+ assert.deepEqual(planTarget(data,draft,catalog),{slot:2,confirm:false});
+ assert.equal(members(draft)[2].equip1.id,9001);
+ assert.equal(members(data)[2].equip1,undefined);
+ const swap=plan({team:[{...team[0],svtId:77}]});
+ assert.deepEqual(planTarget(data,previewPlan(data,swap,catalog).draft,catalog),{slot:0,confirm:false});
+ assert.deepEqual(planTarget(data,data,catalog),{slot:null,confirm:false});
+});
+
+test('a requirement-only edit preserves a fixed or NPC support and does not change the lineup',()=>{
+ for(const supportType of ['npc','fixed']){
+  const data=fixture();
+  data.team.onFieldSvts[1].supportType=supportType;
+  const member=planSummary(data).team[1]!;
+  const {draft}=previewPlan(data,plan({team:[{...member,equipId:9001}]}),catalog);
+  assert.equal(members(draft)[1].supportType,supportType);
+  assert.deepEqual(planTarget(data,draft,catalog),{slot:1,confirm:false});
+ }
+});
+
+test('the first fill is direct and a lineup spanning multiple positions needs confirmation',()=>{
+ const empty=newBattle();
+ const front=ids.slice(0,3).map((svtId,i)=>({slot:i+1,svtId,support:false,equipId:null}));
+ const target=(team:typeof front)=>planTarget(empty,previewPlan(empty,plan({team}),catalog).draft,catalog);
+ assert.deepEqual(target([front[1]]),{slot:1,confirm:false});
+ assert.deepEqual(target(front),{slot:0,confirm:true});
+});
 
 test('the reader accepts the contract shape and rejects drifted actions',()=>{
  const value={team:[{slot:1,svtId:11,support:true,equipId:null}],mysticCodeId:210,turns:[{turn:1,actions:[{kind:'skill',actor:11,skill:3,target:22,enemy:null},{kind:'swap',out:33,in:44},{kind:'np',actor:11}]}],unresolved:[{text:'看情况补刀',slots:[],turn:null}]};

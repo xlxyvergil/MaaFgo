@@ -127,7 +127,7 @@ export function readPlan(value:unknown):Plan {
 /** Identity only (who sits where, which mystic code, how many turns), sent with every chat turn. */
 export function planSummary(data:Json):PlanSummary {
  return {team:members(data).map((member,index)=>hasServantIdentity(member)?{
-  slot:index+1,svtId:member.svtId,support:member.supportType==='friend'||member.supportType==='npc',
+  slot:index+1,svtId:member.svtId,support:isSupportMember(member),
  }:null),
   mysticCodeId:id(data.team?.mysticCode?.mysticCodeId)?data.team.mysticCode.mysticCodeId:null,turns:turnsOf(data).length};
 }
@@ -239,8 +239,9 @@ export function compilePlan(data:Json,plan:Plan,catalog:Catalog):PlanResult {
    const old=fill&&!hasServantIdentity(workshop)&&canonical(catalog,fill.svtId)===canonical(catalog,item.svtId)?fill.member:workshop;
    if(old!==workshop)fills.delete(item.slot);
    // The same servant keeps everything this preview does not name.
-   const member=canonical(catalog,old?.svtId)===canonical(catalog,item.svtId)?clone(old):replaceServant(old,item.svtId,catalog,newServantDefaults());
-   setMemberSupportType(member,item.support?'friend':'none');
+   const same=canonical(catalog,old?.svtId)===canonical(catalog,item.svtId);
+   const member=same?clone(old):replaceServant(old,item.svtId,catalog,newServantDefaults());
+   if(!same||item.support!==isSupportMember(old))setMemberSupportType(member,item.support?'friend':'none');
    writeMemberFields(member,item,catalog,result.failed);
    setMember(data,index,member);
    if(item.equips==null&&item.equipId!==null)setMemberEquipRequirement(data,index,'equip1',item.equipId);
@@ -288,6 +289,20 @@ export function previewPlan(data:Json,plan:Plan,catalog:Catalog):PlanResult&{cha
  const draft=clone(data);
  const result=compilePlan(draft,plan,catalog);
  return {...result,changed:JSON.stringify(draft)!==JSON.stringify(data),draft};
+}
+
+export type PlanOutcome='confirm'|'applied'|'updated'|'unchanged'|'incomplete'|'stale';
+
+/** Compare the compiled party, including bond fills. A model may repeat every
+ * existing slot while changing only one CE. Only a multi-slot lineup needs approval. */
+export function planTarget(before:Json,after:Json,catalog:Catalog){
+ const previous=members(before),current=members(after);
+ const changed=current.flatMap((member,index)=>JSON.stringify(member??null)===JSON.stringify(previous[index]??null)?[]:[index]);
+ const lineup=changed.filter(index=>{
+  const a=previous[index],b=current[index];
+  return canonical(catalog,a?.svtId)!==canonical(catalog,b?.svtId)||isSupportMember(a)!==isSupportMember(b);
+ });
+ return {slot:lineup[0]??changed[0]??null,confirm:lineup.length>1};
 }
 
 // Match Apply, including the editor's special-choice reconciliation, on a private clone.

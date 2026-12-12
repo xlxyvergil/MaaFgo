@@ -6,6 +6,8 @@ from .quests import normalize_lookup_text, servant_name_index
 
 
 _LABELS = {"servants": "从者", "equips": "礼装", "mysticCodes": "御主礼装"}
+# Player names absent from the catalogue. Both search and write_plan use this index.
+_EQUIP_NICKNAMES = {9400340: ("宝石翁",)}  # 万华镜 · https://fgo.wiki/w/宝石
 # How many closest rows a miss lists. Measured on the catalogue (.dev/codex-reports/AT4-near-eval.py, 600
 # one-character slips of real spellings per kind): the intended row is among the 5 closest for 99.7% of
 # servants and 100% of equips, and is the closest for 95% / 98%.
@@ -17,6 +19,8 @@ def _spellings(kind, row, indexed_servants):
              *(alias for alias in row.get("aliases", ()) if isinstance(alias, str))]
     if kind == "servants" and row["id"] in indexed_servants:
         names.extend(indexed_servants[row["id"]][2])
+    if kind == "equips":
+        names.extend(_EQUIP_NICKNAMES.get(row["id"], ()))
     return {term for name in names if (term := normalize_lookup_text(name)) and not term.isdecimal()}
 
 

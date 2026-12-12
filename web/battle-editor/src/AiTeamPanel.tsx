@@ -8,7 +8,7 @@ import type {RosterMark} from './CommonTeamsDialog';
 import {CHOICE_LETTERS,TRAINING_STEP,THINKING_LEVELS,THINKING_SHORT,choiceStatus,pickChoice,applyAiTeamEvent,beginTurn,chatRequestBody,chatThinking,endTurn,readChatStream,FIT_LABEL,initialAiTeamState,loadThinkingLevel,mergeSteps,readAiQuests,readAiTeamStatus,readRankedPage,saveThinkingLevel,splitRunningSteps,trainingNeeds} from './aiTeamModel';
 import type {AiChoice,AiQuest,AiTeamState,AiTeamStatus,ChatMessage,Constraints,RankedPage,RankedTeam,ScanStatus,Substitution,ThinkingLevel,TrainingNeeds} from './aiTeamModel';
 import {bondTeamSnapshot,planMemberLines,planSummary,planTurnLines,previewPlan,previewRoster,workshopCheck} from './aiPlanModel';
-import type {Plan} from './aiPlanModel';
+import type {Plan,PlanOutcome} from './aiPlanModel';
 import {members} from './model';
 import type {Catalog,Json} from './model';
 import {BB_SERVANT_ID} from './aiTeamFun';
@@ -17,7 +17,7 @@ import './commonTeams.css';
 import './aiTeam.css';
 
 type Props={open:boolean;onClose:()=>void;catalog:Catalog;data:Json;costLimit:number;disabled:boolean;
- onOpen:(teamId:number,substitution:Substitution|null)=>Promise<boolean>;onApplyPlan:(plan:Plan)=>boolean};
+ onOpen:(teamId:number,substitution:Substitution|null)=>Promise<boolean>;onApplyPlan:(plan:Plan,base:Json,confirmed:boolean)=>PlanOutcome};
 
 const message=(cause:unknown,fallback:string)=>cause instanceof Error&&!(cause instanceof TypeError)&&cause.message?cause.message:fallback;
 const isAbort=(cause:unknown)=>cause instanceof DOMException&&cause.name==='AbortError';
@@ -60,7 +60,7 @@ const needLabel=(need:TrainingNeeds)=>[need.np!==null?`宝${need.np}`:'',need.sk
 
 type TrainingBody={np?:number;skills?:number[]};
 
-const GREETING='前辈，告诉 BB 主输出是谁，或者直接指定前排吧♪ 我可以帮你挑队友、排技能和宝具。先看预览，点「应用」才会写进工坊。';
+const GREETING='前辈，告诉 BB 主输出是谁，或者直接指定前排吧♪ 局部修改会直接写入草稿，可以撤销。多人换阵或补位时，先看预览再点「应用」。';
 const SUGGESTIONS=['打狂冠位战，用摩根 + 水 C 呆 + 助战水 C 呆，剩下的位置按羁绊最大化配','梅林强不强？','帮我找 90++ 的 3T 周回队'];
 
 /** The service keeps the three skills together, so a skill confirmation asks for all three explicit levels. */
@@ -114,18 +114,20 @@ function ChoiceCard({choice,picked,status,locked,onPick}:{choice:AiChoice;picked
  </article>;
 }
 
-function PlanPreview({plan,data,catalog,busy,onApply}:{plan:Plan;data:Json;catalog:Catalog;busy:boolean;onApply:()=>boolean}){
+function PlanPreview({plan,data,catalog,busy,onApply,outcome}:{plan:Plan;data:Json;catalog:Catalog;busy:boolean;onApply?:()=>void;outcome:PlanOutcome}){
  const result=useMemo(()=>previewPlan(data,plan,catalog),[data,plan,catalog]);
  const lookups=useCommonTeamLookups(catalog);
  const roster=useMemo(()=>previewRoster(data,plan,result.draft),[data,plan,result]),lines=useMemo(()=>planTurnLines(plan,catalog,members(result.draft)),[plan,catalog,result]),fields=useMemo(()=>planMemberLines(plan,catalog),[plan,catalog]);
- const [applied,setApplied]=useState(false);
+ const lineup=outcome==='confirm'||outcome==='applied';
  const mystic=plan.mysticCodeId===null?null:catalog.mysticCodes.find(code=>code.id===plan.mysticCodeId);
  const bond=plan.bond,bondLabels={equip1:'普通礼装',equip2:'羁绊礼装',equip3:'追加礼装'};
- return <article className="common-team-card ai-team-card ai-team-plan" aria-label="方案预览">
-  <div className="common-team-card-heading"><h3>方案预览</h3>
+ const title=lineup?'方案预览':outcome==='updated'?'已更新草稿':outcome==='unchanged'?'与当前草稿相同':'未更新草稿';
+ return <article className="common-team-card ai-team-card ai-team-plan" aria-label={title}>
+  <div className="common-team-card-heading"><h3>{title}</h3>
+   {outcome==='updated'&&<span className="ai-team-plan-applied"><CheckCircle2 size={13}/>Ctrl+Z 撤销</span>}
    {bond&&<span className="chip" title={`COST ${bond.summary.beforeCost} → ${bond.summary.afterCost} / ${bond.summary.costLimit}`}>羁绊 {bond.summary.beforeBond}→{bond.summary.afterBond}</span>}</div>
-  <ol className="common-team-roster">{roster.map((slot,index)=><RosterSlot key={index} member={slot.member} position={index+1} {...lookups} grandRows={false} mark={slot.mark}
-   className={slot.changed?'ai-team-slot-changed':slot.member?'ai-team-slot-kept':''}/>)}</ol>
+  {(lineup||roster.some(slot=>slot.changed))&&<ol className="common-team-roster">{roster.map((slot,index)=><RosterSlot key={index} member={slot.member} position={index+1} {...lookups} grandRows={false} mark={slot.mark}
+   className={slot.changed?'ai-team-slot-changed':slot.member?'ai-team-slot-kept':''}/>)}</ol>}
   {fields.length>0&&<ul className="ai-team-plan-turns ai-team-plan-fields">{fields.map(line=><li key={line} title={line}><span>{line}</span></li>)}</ul>}
   {(mystic||lines.length>0)&&<ul className="ai-team-plan-turns">
    {mystic&&<li className="ai-team-plan-mystic">{mystic.image&&<img src={mystic.image} alt=""/>}<span>{mystic.name}</span></li>}
@@ -143,11 +145,13 @@ function PlanPreview({plan,data,catalog,busy,onApply}:{plan:Plan;data:Json;catal
   {plan.workshop&&plan.workshop.warnings.length>0&&<details className="ai-team-plan-issues"><summary>工坊提醒 · {plan.workshop.warnings.length} 条</summary>
    <ul>{plan.workshop.warnings.map((item,index)=><li key={index}>{item}</li>)}</ul></details>}
   {plan.unresolved.length>0&&<div className="ai-team-plan-issues"><b>待确认</b><ul>{plan.unresolved.map((item,index)=><li key={index}>{item.text}</li>)}</ul></div>}
-  <div className="common-team-card-footer">
-   {applied?<span className="ai-team-plan-applied"><CheckCircle2 size={13} aria-hidden="true"/>已应用到工坊</span>
-    :!result.changed&&<span className="muted">和工坊当前方案相同，无需应用</span>}
-   <button type="button" className="button primary" disabled={busy||applied||!result.changed} onClick={()=>setApplied(onApply())}>{applied?'已应用':'应用'}</button>
-  </div>
+  {outcome==='incomplete'&&<p className="ai-team-plan-issues">本次修改未完整确认，请补充后再试。</p>}
+  {outcome==='stale'&&<p className="ai-team-plan-issues">草稿已变化或正在保存，请按当前编队重新提出修改。</p>}
+  {lineup&&<div className="common-team-card-footer">
+   {outcome==='applied'?<span className="ai-team-plan-applied"><CheckCircle2 size={13} aria-hidden="true"/>已应用到工坊</span>
+    :onApply?<button type="button" className="button primary" disabled={busy} onClick={onApply}>应用</button>
+    :<span className="muted">这份预览已过期</span>}
+  </div>}
  </article>;
 }
 
@@ -156,6 +160,8 @@ export function AiTeamPanel({open,onClose,catalog,data,costLimit,disabled,onOpen
  const servantName=useCallback((id:number)=>lookups.servants.get(id)?.name??`从者 #${id}`,[lookups.servants]);
  const [status,setStatus]=useState<AiTeamStatus|null>(null),[statusError,setStatusError]=useState('');
  const [state,setState]=useState<AiTeamState>(initialAiTeamState);
+ const lastPlan=[...state.messages].reverse().find(item=>item.role==='plan');
+ const pending=lastPlan?.outcome==='confirm'&&lastPlan.base===data?lastPlan:null;
  const [input,setInput]=useState(''),[query,setQuery]=useState(''),[questResults,setQuestResults]=useState<AiQuest[]|null>(null);
  const [working,setWorking]=useState(false);
  const [savedThinking,setSavedThinking]=useState<ThinkingLevel|null>(()=>loadThinkingLevel());
@@ -183,20 +189,33 @@ export function AiTeamPanel({open,onClose,catalog,data,costLimit,disabled,onOpen
   finally{setWorking(false);}
  },[costLimit]);
 
- const send=useCallback(async(text:string)=>{
+ // Only complete responses and explicit confirmations may change the draft.
+ // Keep each receipt tied to what the user was editing when the request started.
+ const deliver=(plan:Plan,confirmed:boolean)=>{
+  const outcome=onApplyPlan(plan,data,confirmed);
+  setState(current=>({...current,messages:current.messages.map(item=>
+   item.role==='plan'&&item.plan===plan?{...item,base:data,outcome}:item)}));
+ };
+ const send=async(text:string)=>{
   const trimmed=text.trim();if(!trimmed||state.running)return;
   const controller=new AbortController();stream.current=controller;follow.current=true;
   setInput('');setState(current=>beginTurn(current,trimmed));
   try{
-   const body=await apiEventStream('/ai-team/chat',chatRequestBody({stream:true,checkPreview:true,conversationId:state.conversationId,message:trimmed,costLimit,plan:planSummary(data),bondTeam:bondTeamSnapshot(data)},thinking),controller.signal);
+   let proposal:Plan|undefined,failed=false;
+   const body=await apiEventStream('/ai-team/chat',chatRequestBody({stream:true,checkPreview:true,resumePreview:!!pending,conversationId:state.conversationId,message:trimmed,costLimit,plan:planSummary(data),bondTeam:bondTeamSnapshot(data)},thinking),controller.signal);
    const finished=await readChatStream(body,async items=>{
     controller.signal.throwIfAborted();
     setState(current=>items.reduce(applyAiTeamEvent,current));
-    for(const item of items)if(item.event==='check'){
-     const result=workshopCheck(data,item.data.plan,catalog,costLimit);
-     await api('/ai-team/check','POST',{id:item.data.id,...result},controller.signal);
+    for(const item of items){
+     if(item.event==='plan')proposal=item.data;
+     if(item.event==='error')failed=true;
+     if(item.event==='check'){
+      const result=workshopCheck(data,item.data.plan,catalog,costLimit);
+      await api('/ai-team/check','POST',{id:item.data.id,...result},controller.signal);
+     }
     }
    });
+   if(stream.current===controller&&finished&&!failed&&proposal&&!controller.signal.aborted)deliver(proposal,false);
    if(stream.current===controller)setState(current=>endTurn(current,finished?'done':'interrupted'));
   }catch(cause){
    if(stream.current!==controller)return;
@@ -208,7 +227,7 @@ export function AiTeamPanel({open,onClose,catalog,data,costLimit,disabled,onOpen
     void loadStatus();
    }
   }
- },[state.running,state.conversationId,costLimit,data,catalog,loadStatus,thinking]);
+ };
 
  const restart=()=>{stream.current?.abort();stream.current=null;setState(initialAiTeamState());setQuestResults(null);setInput('');};
 
@@ -269,7 +288,7 @@ export function AiTeamPanel({open,onClose,catalog,data,costLimit,disabled,onOpen
       ?<li><ChoiceCard choice={item.choice} picked={item.picked} status={choiceStatus(state.messages,index)} locked={waiting}
         onPick={option=>{const pick=pickChoice(state,index,option);if(pick){setState(pick.state);void send(pick.message);}}}/></li>
       :item.role==='plan'
-      ?<li><PlanPreview plan={item.plan} data={data} catalog={catalog} busy={busy} onApply={()=>onApplyPlan(item.plan)}/></li>
+      ?item.outcome&&item.base&&<li><PlanPreview plan={item.plan} data={item.base} catalog={catalog} busy={busy||state.running} outcome={item.outcome} onApply={pending===item?()=>deliver(item.plan,true):undefined}/></li>
       :item.role==='user'
       ?<li className="ai-team-bubble user"><p>{item.text}</p></li>
       :<li className="ai-team-turn assistant"><BBAvatar bb={bb}/><div className="ai-team-bubble assistant">

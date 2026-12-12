@@ -28,6 +28,8 @@ class PlanNamesTests(unittest.TestCase):
         names = PlanNames(CATALOG, EMPTY_PLAN)
         self.assertEqual(names.resolve("servants", "术呆"), (504500, None))
         self.assertEqual(names.resolve("equips", "カレイドスコープ"), (9400340, None))
+        self.assertEqual(names.resolve("equips", "宝石翁"), (9400340, None))
+        self.assertEqual([row["id"] for row in names.search("equips", "宝石翁", 1)], [9400340])
 
     def test_shared_name_uses_only_unambiguous_current_roster(self):
         empty = PlanNames(CATALOG, EMPTY_PLAN)

@@ -1,5 +1,9 @@
 /* AI 组队侧边栏：只写布局，颜色与组件外观全部沿用 style.css + fgo.css 的变量和类。 */
-.ai-team-drawer{position:fixed;top:0;right:0;bottom:0;z-index:90;width:min(460px,100vw);display:flex;flex-direction:column;background:var(--surface);border-left:1px solid var(--line-bright);box-shadow:var(--shadow)}
+.app-shell{--ai-team-width:min(460px,100vw)}
+.ai-team-drawer{position:fixed;top:0;right:0;bottom:0;z-index:90;width:var(--ai-team-width);display:flex;flex-direction:column;background:var(--surface);border-left:1px solid var(--line-bright);box-shadow:var(--shadow)}
+@media(min-width:901px){
+ .app-shell:has(.ai-team-drawer:not([hidden])) .team-layout{margin-right:var(--ai-team-width)}
+}
 .ai-team-drawer[hidden]{display:none}
 .ai-team-drawer-head{flex-shrink:0;padding:16px 18px 12px;border-bottom:2px solid var(--gold);display:flex;flex-direction:column;gap:10px}
 .ai-team-drawer-title{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
