@@ -283,7 +283,8 @@ class StoryRunner:
         data = self.ctx.get_node_data(name)
         if data and not data.get("enabled", True):
             return None
-        if self._mictlan and name in ("主线-地图NEXT", "主线-地图NEXT标记"):
+        # FreeQuestRunner 也复用此方法，只有主线地图定位需要章节状态。
+        if name in ("主线-地图NEXT", "主线-地图NEXT标记") and getattr(self, "_mictlan", False):
             result = self.ctx.run_recognition(name, image, {
                 "主线-配置": {"attach": {"mictlan": True}},
             })

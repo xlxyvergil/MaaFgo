@@ -34,6 +34,13 @@ INTERLUDE_NODE = "幕间-地图关卡"
 
 
 class RoutingTests(unittest.TestCase):
+    def test_shared_recognition_does_not_require_story_chapter_state(self):
+        r, ctx = runner()
+        for node in ("Free-地图数字", "主线-地图NEXT", "主线-地图NEXT标记"):
+            with self.subTest(node=node):
+                self.assertIsNotNone(r.reco(node, {node}))
+        self.assertEqual(ctx.recognitions, ["Free-地图数字", "主线-地图NEXT", "主线-地图NEXT标记"])
+
     def test_four_entry_screens_and_visible_map_target(self):
         for entry in ("主线-助战界面", "进本-队伍确认", "进本-战斗主界面已出现"):
             r, c = runner([{entry}])
