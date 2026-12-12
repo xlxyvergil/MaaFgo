@@ -13,7 +13,6 @@
     "主线-自动处理编队限制": {
       "type": "switch",
       "label": "自动处理编队限制情况",
-      "description": "开启后识别单骑出击、多个助战等编队限制。查找助战滑到底并确认只有 NPC 时，直接选择首个助战。本关按游戏要求编队并使用默认战斗逻辑，下一关恢复原配置。关闭后沿用常规编队和战斗设置。",
       "default_case": "Yes",
       "cases": [
         {"name": "Yes", "label": "开启", "pipeline_override": {"主线-配置": {"attach": {"auto_handle_restrictions": true}}}},
