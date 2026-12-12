@@ -109,7 +109,8 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
             with self.subTest(server=server):
                 resource = self.resource(server)
                 parts = resource.get_node_data(node)["recognition"]["param"]["all_of"]
-                self.assertEqual([p["recognition"]["type"] for p in parts],
+                # MaaFramework 5.10.4 直接返回子项，5.15.0 将其放在 recognition 下。
+                self.assertEqual([p.get("recognition", p)["type"] for p in parts],
                                  ["TemplateMatch", "TemplateMatch"])
                 path = ROOT / "tests/fixtures/main_story" / f"{server}_ce_detail.png"
                 frame = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
