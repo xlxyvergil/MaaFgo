@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {SHARE_IMAGE_MAX_ACTIONS,SHARE_IMAGE_MAX_TEXT,shareImageModel} from './shareImageModel';
+import {shareImagePreview} from './screenshotImportModel';
 import type {Catalog,Json} from './model';
 import type {CardPreviewConfig} from './npCardRequest';
 
@@ -27,6 +28,28 @@ test('share projection keeps zero turns distinct from an explicit empty attack',
  if(attack.kind!=='attack')throw new Error('expected attack');
  assert.equal(attack.cards.length,3);assert.equal(attack.cards.every(card=>card.automatic),true);
  assert.deepEqual(data.team,original.team);assert.deepEqual(data.actions,[{type:'attack',attacks:[]}]);
+});
+
+test('extra turns keep their own roster and numbering in share images and import summaries',()=>{
+ const data=team(),np={type:'attack',attacks:[{isTD:true,svt:0}]};
+ data.actions=[
+  {type:'attack',attacks:[],maaExtraTurns:[
+   {actions:[{type:'skill',svt:null,skill:2},{type:'attack',attacks:[]}],delegate:{replaceMemberIndexes:[[0,0]]}},
+   {actions:[np]},
+  ]},
+  np,
+ ];
+ const before=structuredClone(data),view=shareImageModel(data,catalog),preview=shareImagePreview(data,catalog);
+ assert.deepEqual(view.turns.map(t=>[t.number,t.extra]),[[1,undefined],[1,1],[1,2],[2,undefined]]);
+ assert.equal(view.actions,5);
+ const child=view.turns[2].actions[0],next=view.turns[3].actions[0];
+ assert.equal(child.kind,'attack');assert.equal(next.kind,'attack');
+ assert.equal(child.cards[0].person?.name,'候补乙');
+ assert.equal(next.cards[0].person?.name,'前排甲');
+ assert.deepEqual([preview.turns,preview.extraTurns,preview.skills,preview.cards],[2,2,1,2]);
+ assert.deepEqual(data,before);
+ data.actions[0].maaExtraTurns=Array.from({length:SHARE_IMAGE_MAX_ACTIONS},()=>({actions:[np]}));
+ assert.throws(()=>shareImageModel(data,catalog),/超过 .* 条动作/);
 });
 
 test('share skill rows include their own special choice after ordinary skills and an order change',()=>{

@@ -19,8 +19,9 @@ const storage=(raw:string|null=null)=>{
 };
 
 test('fresh equip preferences keep common essences enabled and other filters unrestricted',()=>{
- assert.deepEqual(defaultEquipSelectorPreferences(),{version:2,rarity:'',common:true,owned:false,kind:'',source:'',advanced:newEquipAdvancedFilters(),sortKey:'id',direction:'asc'});
+ assert.deepEqual(defaultEquipSelectorPreferences(),{version:3,rarity:'',common:true,owned:false,kind:'',source:'',advanced:newEquipAdvancedFilters(),sortKey:'id',direction:'asc'});
  const first=defaultEquipSelectorPreferences(),second=defaultEquipSelectorPreferences();
+ assert.equal(first.advanced.includeConditional,true);
  first.common=false;assert.equal(second.common,true);
  assert.deepEqual(loadEquipSelectorPreferences(storage()),second);
 });
@@ -37,7 +38,7 @@ test('all rarity choices and false toggles survive storage round-trips',()=>{
 });
 
 test('invalid versions shapes and JSON reset to defaults',()=>{
- for(const raw of ['{','null','[]','"string"','3','true','{"version":3,"rarity":"5","common":false,"owned":true}','{"rarity":"5"}','{"version":"1"}']){
+ for(const raw of ['{','null','[]','"string"','3','true','{"version":4,"rarity":"5","common":false,"owned":true}','{"rarity":"5"}','{"version":"1"}']){
   assert.deepEqual(loadEquipSelectorPreferences(storage(raw)),defaultEquipSelectorPreferences());
  }
  for(const value of [undefined,null,[],true,3,'',{}])assert.deepEqual(normalizeEquipSelectorPreferences(value),defaultEquipSelectorPreferences());
@@ -47,11 +48,25 @@ test('v1 choices migrate under the original storage key without activating advan
  const store=storage(JSON.stringify({version:1,rarity:'5',common:false,owned:true,query:'do not keep',kind:'bond',advanced:{effects:['bad']},sortKey:'cost'}));
  const migrated=loadEquipSelectorPreferences(store);
  assert.deepEqual(migrated,preferences({rarity:'5',common:false,owned:true}));
+ assert.equal(migrated.advanced.includeConditional,true);
  assert.equal(saveEquipSelectorPreferences(migrated,store),true);
  assert.deepEqual(JSON.parse(store.entries.get(EQUIP_SELECTOR_STORAGE_KEY)!),migrated);assert.equal(store.entries.size,1);
 });
 
-test('v2 remembers categories, effect basis/mode/ranges and all sort keys without storing query or page',()=>{
+test('v2 enables conditional effects once while keeping other filters and later opt-outs',()=>{
+ const previous=preferences({rarity:'5',common:false,owned:true,kind:'normal',source:'shop',sortKey:'cost',direction:'desc',advanced:{...newEquipAdvancedFilters(),effects:['bond'],effectMode:'any',basis:'mlb',includeConditional:false,costMax:12,statType:'atk'}});
+ const store=storage(JSON.stringify({...previous,version:2}));
+ const migrated=loadEquipSelectorPreferences(store);
+ assert.deepEqual(migrated,{...previous,advanced:{...previous.advanced,includeConditional:true}});
+ assert.equal(saveEquipSelectorPreferences(migrated,store),true);
+ assert.equal(JSON.parse(store.entries.get(EQUIP_SELECTOR_STORAGE_KEY)!).version,3);
+ migrated.advanced.includeConditional=false;
+ assert.equal(saveEquipSelectorPreferences(migrated,store),true);
+ assert.deepEqual(loadEquipSelectorPreferences(store),previous);
+ assert.equal(store.entries.size,1);
+});
+
+test('v3 remembers categories, effect basis/mode/ranges and all sort keys without storing query or page',()=>{
  const store=storage();
  for(const sortKey of ['id','collectionNo','rarity','cost'] as const){
   const selected=preferences({kind:'bond',source:'bondReward',common:false,sortKey,direction:'desc',advanced:{...newEquipAdvancedFilters(),effects:['npDamage','buster'],effectMode:'any',basis:'mlb',includeConditional:true,initialNpMin:0,initialNpMax:100,costMin:0,costMax:12,statType:'atk'}});

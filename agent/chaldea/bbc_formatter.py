@@ -253,6 +253,12 @@ def _reject_special_skill_choices(delegate) -> None:
                          + "）；请使用原生自动战斗，不能忽略选项后转换。")
 
 
+def _reject_extra_turns(actions) -> None:
+    if isinstance(actions, list) and any(
+            isinstance(action, dict) and action.get("maaExtraTurns", []) != [] for action in actions):
+        raise ValueError("方案包含额外回合，BBC 导出无法保留按战斗轮次补伤害的安排。请在 MaaFGO 中使用原生自动战斗载入此方案。")
+
+
 def _reject_native_actor_guards(actions) -> None:
     """BBC positions cannot enforce original-instance identity after editing."""
     for index, action in enumerate(actions):
@@ -299,6 +305,7 @@ def convert_actions_to_bbc_rounds(
     - 7-9: 从者2的技能1-3
     - 10-12: 御主技能1-3
     """
+    _reject_extra_turns(actions)
     _reject_special_skill_choices(delegate)
     _reject_native_actor_guards(actions)
     _reject_native_card_order(actions)
@@ -408,6 +415,7 @@ def chaldea_to_bbc(share_data: dict) -> dict:
         logger.error("[Chaldea] share_data 类型错误，期望 dict")
         return {}
 
+    _reject_extra_turns(share_data.get("actions"))
     advanced = share_data.get("maaAdvancedStrategy")
     if advanced is not None and (not isinstance(advanced, dict) or advanced):
         raise ValueError("BBC 无法等价执行 maaAdvancedStrategy 全局高级策略；请使用原生自动战斗，不能忽略策略后转换。")

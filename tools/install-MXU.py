@@ -83,7 +83,7 @@ def validate_editor_bundle(root, *, packaged=False):
         "agent/battle_editor/validation.py", "agent/battle_editor/bond_optimizer.py",
         "agent/battle_editor/special_choices.py", "agent/battle/core/special_skills.py",
         "agent/battle/core/advanced_strategy.py",
-        "agent/battle/data/chaldea_roster.py",
+        "agent/battle/data/chaldea_roster.py", "agent/battle/data/extra_turns.py",
         "agent/battle_editor/equip_filters.py",
         "agent/battle_editor/np_cards.py", "agent/battle_editor/np_card_metadata.py",
         "agent/battle_editor/screenshot_import.py", "agent/battle/perception/formation_candidates.py",
@@ -94,7 +94,7 @@ def validate_editor_bundle(root, *, packaged=False):
         "agent/battle_editor/bbc_import.py", "agent/chaldea/bbc_importer.py", "agent/chaldea/bbc_special_skills.py", "agent/chaldea/servant_types.py",
         "agent/custom/battle_editor_action.py", "agent/custom/bond_matcher.py",
         "agent/chaldea/servant_aliases.py", "agent/battle/card_composer.py",
-        "agent/battle/perception/composed_card.py",
+        "agent/battle/perception/composed_card.py", "agent/battle/perception/wave.py",
         "打开编队编辑器.cmd", "docs/HTML编队与战斗逻辑工具使用说明.md",
     ):
         required(root / relative)

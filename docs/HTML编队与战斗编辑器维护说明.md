@@ -810,7 +810,9 @@ BBC 运行端会将完全空的固定回合折叠为自由战斗，无法无损�
 
 本次索引覆盖1156条工程礼装，其中472条由官方 owner/flags 确认是羁绊礼装。旧运行清单有470条被错误标为“通常”；仅修正其 `acquisition_category_jp` 与 `filter_tag` 两字段，ID、图片、important、bond 等保持。精确 ID 权威表位于 `agent/custom/equip_categories.json`，`tools/build_equip_list.py` 重建时优先读取它，避免旧源表分类再次覆盖。同步这张表与运行清单可使用 `python tools/build_battle_editor_equip_filters.py --sync-runtime-categories`；没有修改外部 CSV/Excel。Android 仅保留轻量独立分类资料，不依赖编辑器；MXU 校验效果索引、来源清单及哈希。 源清单、分类表与来源清单的生成器显式写 LF，与 Git 属性保持一致；否则 Windows 的 CRLF 原文件哈希在 Linux 检出后会变化。提交前同时核对暂存 blob 的源哈希和索引哈希，不能只检验工作目录字节。
 
-前端 `equipFilters.ts` 负责纯筛选、数值摘要、排序及未知值处理；`equipSelectorPreferences.ts` 原存储键内迁移到 v2，保留旧常用/星级/库存偏好。查询基准与条件开关不写入编队 JSON，不改变 candidates、limitBreak 或 Chaldea/BBC 转换字段。星级与来源是快捷筛选，类型及其他条件放在可折叠高级筛选；高级计数含类型、不含星级，清除高级保留星级与来源。详情入口与直接选择按钮分开。
+条件羁绊加成的职阶、特性取自运行清单的 `bond.target`，数值分别取自离线索引的 `base` 和 `mlb`。编译器在对应效果上写入 `bondScope`，复合条件等另有中文 `displayCondition` 供详情展示。新增目标时同步检查 `BOND_TARGETS` 和卡片摘要。助战倍率与自用倍率分开展示，活动限定效果保留适用范围。
+
+前端 `equipFilters.ts` 负责纯筛选、数值摘要、排序及未知值处理。`equipSelectorPreferences.ts` 在原存储键内迁移到 v3。v2 会自动保存旧的未勾选状态，因此迁移时仅将“包含有触发条件的效果”恢复为默认勾选，之后记住手动选择。查询基准与条件开关不写入编队 JSON，不改变 candidates、limitBreak 或 Chaldea/BBC 转换字段。星级与来源是快捷筛选，类型及其他条件放在可折叠高级筛选。高级计数含类型、不含星级，清除高级保留星级与来源。详情入口与直接选择按钮分开。
 
 
 ## MaaFramework 原生回调集成夹具补齐（2026-10-29）

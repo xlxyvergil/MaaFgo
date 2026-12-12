@@ -80,10 +80,10 @@
             "type": "TemplateMatch",
             "param": {
                 "roi": [
-                    358,
-                    490,
-                    197,
-                    68
+                    340,
+                    484,
+                    256,
+                    80
                 ],
                 "template": [
                     "召唤2次.png",

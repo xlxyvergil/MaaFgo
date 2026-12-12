@@ -47,12 +47,12 @@ test('all/any effects combine with independent NP/cost/stat requirements without
  assert.equal(matchEquipAdvanced(item,advanced({costMin:13,costMax:12})).matches,false);
 });
 
-test('conditional effects are opt-in, retain explanations and never inflate unconditional initial NP',()=>{
+test('conditional effects are included by default, can be excluded and never inflate initial NP',()=>{
  const conditional={tags:['npDamage','bondGain'],description:'前排存在指定从者时，宝具威力提升并获得额外羁绊',conditional:true,target:'party',condition:'指定从者在场'},
   conditionalCharge={tags:['initialNp'],description:'符合条件时额外获得50% NP',conditional:true,target:'self',condition:'场地满足条件'};
  const item=equip(2,{filters:meta({base:{tags:['buster'],initialNp:0,effects:[conditional,conditionalCharge]}})});
- assert.equal(matchEquipAdvanced(item,advanced({effects:['npDamage']})).matches,false);
- const match=matchEquipAdvanced(item,advanced({effects:['buster','npDamage'],includeConditional:true}));assert.equal(match.matches,true);assert.equal(match.conditionalOnly,true);
+ assert.equal(matchEquipAdvanced(item,advanced({effects:['npDamage'],includeConditional:false})).matches,false);
+ const match=matchEquipAdvanced(item,advanced({effects:['buster','npDamage']}));assert.equal(match.matches,true);assert.equal(match.conditionalOnly,true);
  assert.equal(matchEquipAdvanced(item,advanced({effects:['buster','npDamage'],effectMode:'any',includeConditional:true})).conditionalOnly,false);
  assert.equal(matchEquipAdvanced(item,advanced({includeConditional:true,initialNpMin:1})).matches,false);
  const summary=equipEffectSummary(item,'base',catalog([item]));
@@ -112,15 +112,59 @@ test('sorts numeric IDs/collection/rarity/COST across the full result with unkno
  assert.deepEqual(sortEquips(rows,'rarity','asc').map(row=>row.id),[10,20,30,40]);assert.deepEqual(rows,original);
 });
 
+const {equips}=JSON.parse(readFileSync(new URL('../../../agent/battle_editor/data/equip_filters.json',import.meta.url),'utf8')) as {equips:Record<string,EquipFilterMetadata>};
+const real=(id:number)=>{assert.ok(equips[id],`missing bundled filter facts for ${id}`);return equip(id,{filters:equips[id]});};
+
 test('bundled real CE index agrees with frontend gates, numeric summaries, bond type and support conditions',()=>{
- const index=JSON.parse(readFileSync(new URL('../../../agent/battle_editor/data/equip_filters.json',import.meta.url),'utf8')) as {equips:Record<string,EquipFilterMetadata>};
- const real=(id:number)=>{assert.ok(index.equips[id],`missing bundled filter facts for ${id}`);return equip(id,{filters:index.equips[id]});};
  const kaleidoscope=real(9400340),cosmos=real(9400400),grail=real(9400480),mona=real(9400780),snow=real(9300070),bella=real(9403690);
  assert.equal(matchEquipAdvanced(kaleidoscope,advanced({initialNpMin:100})).matches,false);assert.equal(matchEquipAdvanced(kaleidoscope,advanced({basis:'mlb',initialNpMin:100})).matches,true);
  assert.equal(matchEquipAdvanced(cosmos,advanced({effects:['npTurn'],initialNpMin:1})).matches,false);assert.match(equipEffectSummary(cosmos).text,/8%/);assert.match(equipEffectSummary(cosmos,'mlb').text,/10%/);
  assert.match(equipEffectSummary(grail).text,/60%/);assert.match(equipEffectSummary(grail,'mlb').text,/80%/);assert.equal(matchEquipAdvanced(grail,advanced({effects:['heal']})).matches,false);
  assert.match(equipEffectSummary(mona).text,/2%/);assert.match(equipEffectSummary(mona,'mlb').text,/10%/);
  assert.equal(snow.filters!.kind,'bond');assert.equal(snow.filters!.bondOwner,700100);assert.equal(matchEquipAdvanced(snow,advanced({effects:['bond'],includeConditional:true})).matches,false);
- assert.equal(matchEquipAdvanced(snow,advanced({effects:['guts']})).matches,false);assert.equal(matchEquipAdvanced(snow,advanced({effects:['guts'],includeConditional:true})).conditionalOnly,true);
+ assert.equal(matchEquipAdvanced(snow,advanced({effects:['guts'],includeConditional:false})).matches,false);assert.equal(matchEquipAdvanced(snow,advanced({effects:['guts']})).conditionalOnly,true);
  const supportSummary=equipEffectSummary(bella,'mlb');assert.match(supportSummary.text,/5%/);assert.doesNotMatch(supportSummary.text,/15%/);assert.ok(supportSummary.lines.some(line=>line.conditional&&line.condition?.includes('助战')));
+});
+
+test('conditional bond summaries identify the affected servants and show the selected rate first',()=>{
+ const targets:Record<string,string>={
+  9407480:'兽科从者',9407740:'活在当下的人类',9407850:'秩序且善',9408060:'术阶',9408220:'骑阶',
+  9408390:'拥有灵衣之人',9408590:'秩序且女性',9408800:'星之力或恶',9408990:'混沌且七骑士',
+  9409210:'中立',9409320:'剑阶',9409490:'杀阶',9409790:'狂阶',
+ };
+ for(const [id,target] of Object.entries(targets)){
+  const item=real(Number(id));
+  assert.equal(matchEquipAdvanced(item,advanced({effects:['bond']})).conditionalOnly,true);
+  assert.equal(matchEquipAdvanced(item,advanced({effects:['bond'],includeConditional:false})).matches,false);
+  const base=equipEffectSummary(item),mlb=equipEffectSummary(item,'mlb');
+  assert.equal(base.text,`${target}羁绊+4%（满破+20%）`);
+  assert.equal(mlb.text,`${target}羁绊+20%（未满破+4%）`);
+  for(const summary of [base,mlb])assert.equal(summary.lines[0].condition,`仅限${target}`);
+ }
+ const fsn=real(9308100);
+ for(const basis of ['base','mlb'] as const)assert.equal(equipEffectSummary(fsn,basis).text,'FSN 从者羁绊+10%');
+});
+
+test('support and limited event bond rates retain their conditions and separate targets',()=>{
+ const tea=real(9403520);
+ assert.equal(equipEffectSummary(tea).text,'自用羁绊+1% / 助战时羁绊+3%');
+ assert.equal(equipEffectSummary(tea,'mlb').text,'自用羁绊+5% / 助战时羁绊+15%');
+ assert.equal(matchEquipAdvanced(tea,advanced({effects:['bond'],includeConditional:false})).matches,true);
+ const spa=equipEffectSummary(real(9404310),'mlb');
+ assert.equal(spa.bondLines.length,2);
+ assert.match(spa.text,/活动限定·自身羁绊\+200%/);
+ assert.match(spa.text,/盾阶玛修装备时·全队羁绊\+40%/);
+ assert.match(spa.lines.at(-1)!.condition!,/盾阶玛修装备，助战无效/);
+ const raid=equipEffectSummary(real(9405710));
+ assert.match(raid.text,/活动主线及团战·全队羁绊\+30%/);
+ assert.match(raid.text,/初始 NP 40%/);
+});
+
+test('missing or mismatched bond details never invent a rate or borrow a different target',()=>{
+ const item=structuredClone(real(9408060));
+ item.filters!.mlb.effects[0].bondScope='骑阶';
+ assert.equal(equipEffectSummary(item).text,'术阶羁绊+4%');
+ item.filters!.base.effects[0].value=null;
+ const cat=catalog([item]);cat.equipFilters!.effects.push({id:'bond',label:'羁绊获取'});
+ assert.equal(equipEffectSummary(item,'base',cat).text,'条件效果：羁绊获取');
 });

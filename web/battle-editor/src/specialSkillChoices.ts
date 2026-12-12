@@ -1,5 +1,6 @@
 import type {Catalog,Entry,Json,Servant} from './model';
 import {advanceActionRoster,initialActionRoster,isRetire,resolveActionActor} from './actionRoster';
+import type {RosterActor} from './actionRoster';
 
 export type SpecialSkillChoiceField='tdTypeChanges'|'skillActSelectSelections';
 export interface SpecialSkillChoiceOption {value:number;label:string;target?:'ally'|'none';targets?:string[];cardType?:number;npId?:number;npIdsByBase?:Record<string,number>}
@@ -57,16 +58,38 @@ export function specialSkillChoiceLabel(entry:Entry,catalog?:Catalog):string {
 
 interface Event {entry:Entry;group:SpecialSkillChoiceGroup;actionIndex:number}
 interface Projection {events:Record<SpecialSkillChoiceField,Event[]>;uncertain:Set<SpecialSkillChoiceField>;diagnostics:SpecialSkillChoiceDiagnostic[]}
+// An extra turn shares the roster of preceding turns but has its own queues.
+// This metadata lives only on temporary editor projections, never in saved JSON.
+interface ChoicePrefix {length:number;delegate?:Json}
+const prefixes=new WeakMap<Json,ChoicePrefix[]>();
+const branchRosters=new WeakMap<Json,RosterActor[]>();
+export function setChoicePrefixes(data:Json,scopes:Json[]) {
+ prefixes.set(data,scopes.map(scope=>({length:scope.actions.length,delegate:scope.delegate})));
+}
+const copyRoster=(roster:RosterActor[])=>roster.map(actor=>({...actor}));
 function project(data:Json,entries:Entry[],catalog?:Catalog,bind=false):Projection {
+ const initial=branchRosters.get(data),roster=initial?copyRoster(initial):initialActionRoster(data);
+ const retirementPlan=entries.some(entry=>isRetire(entry.raw))||(data.actions??[]).some(isRetire);
+ let start=0;
+ for(const scope of prefixes.get(data)??[]){
+  // Bind preceding choices for NP preview, without counting those events
+  // when editing or rebuilding the selected turn's delegate.
+  projectScope({...data,delegate:scope.delegate},entries.slice(start,start+scope.length),catalog,bind,roster,start,retirementPlan);
+  start+=scope.length;
+ }
+ return projectScope(data,start?entries.slice(start):entries,catalog,bind,roster,start,retirementPlan);
+}
+function projectScope(data:Json,entries:Entry[],catalog:Catalog|undefined,bind:boolean,roster:RosterActor[],offset:number,retirementPlan:boolean):Projection {
  const result:Projection={events:{tdTypeChanges:[],skillActSelectSelections:[]},uncertain:new Set(),diagnostics:[]};
- const groups=groupsOf(catalog),roster=initialActionRoster(data),retirementPlan=entries.some(entry=>isRetire(entry.raw))||(data.actions??[]).some(isRetire);
+ const groups=groupsOf(catalog);
  const enabled=fields.filter(field=>active(data.delegate?.[field])||entries.some(e=>e.specialChoice?.field===field&&e.specialChoice.source==='explicit'));
  if(!groups.length){
   for(const field of enabled)result.uncertain.add(field);
   if(enabled.length)result.diagnostics.push({code:'special_metadata_unavailable',severity:'warning',message:'特殊技能资料尚未加载，已保留选项队列，暂不重新配对。'});
   return result;
  }
- for(const [actionIndex,entry] of entries.entries()){
+ for(const [index,entry] of entries.entries()){
+  const actionIndex=index+offset;
   const raw=entry.raw;
   if(raw?.type==='skill'&&raw.svt!=null){
    const member=resolveActionActor(roster,raw,retirementPlan?entry.actorBinding:undefined).actor?.member,servant=servantOf(member,catalog);
@@ -159,6 +182,43 @@ const rebuiltObjects=new WeakMap<object,{diagnostics:SpecialSkillChoiceDiagnosti
 export function markSpecialSkillChoicesRebuilt(data:Json,diagnostics:SpecialSkillChoiceDiagnostic[]=[]):void {rebuiltObjects.set(data,{diagnostics,state:rebuildState(data)});}
 /** Covers team/variant changes that do not go through writeTurns. */
 export function reconcileSpecialSkillChoices(before:Json,after:Json,catalog?:Catalog):SpecialSkillChoiceDiagnostic[]{
+ const result=reconcileScope(before,after,catalog);
+ if(!(after.actions??[]).some((action:Json)=>action?.maaExtraTurns?.length)||signature(before,[])===signature(after,[]))return result;
+ // A team edit preserves the action order, including a role-based slot
+ // remap. Follow each branch once, carrying swaps/retirements only to its
+ // later siblings, so an explicit choice cannot migrate to a different menu.
+ const oldEntries=plainEntries(before),newEntries=plainEntries(after);
+ if(oldEntries.length!==newEntries.length)return result;
+ const previous=initialActionRoster(before),next=initialActionRoster(after);
+ let parent=0;
+ for(const [index,entry] of newEntries.entries()){
+  const oldEntry=oldEntries[index];
+  advanceActionRoster(before,previous,oldEntry);
+  advanceActionRoster(after,next,entry);
+  if(entry.raw?.type!=='attack')continue;
+  parent++;
+  const extras=entry.raw.maaExtraTurns,oldExtras=oldEntry.raw?.maaExtraTurns;
+  if(!extras?.length||oldExtras?.length!==extras.length)continue;
+  const oldBranch=copyRoster(previous),newBranch=copyRoster(next);
+  for(const [child,extra] of extras.entries()){
+   const oldChild={...before,actions:oldExtras[child].actions,delegate:oldExtras[child].delegate};
+   const newChild={...after,actions:extra.actions,delegate:extra.delegate};
+   if(fields.some(field=>active(oldChild.delegate?.[field]))){
+    branchRosters.set(oldChild,oldBranch);
+    branchRosters.set(newChild,newBranch);
+    try{
+     result.push(...reconcileScope(oldChild,newChild,catalog));
+    }catch(error){
+     throw new Error(`第 ${parent} 回合的额外回合 ${child+1} 无法保留原技能选项。${(error as Error).message}`);
+    }
+   }
+   for(const step of plainEntries(oldChild))advanceActionRoster(oldChild,oldBranch,step);
+   for(const step of plainEntries(newChild))advanceActionRoster(newChild,newBranch,step);
+  }
+ }
+ return result;
+}
+function reconcileScope(before:Json,after:Json,catalog?:Catalog):SpecialSkillChoiceDiagnostic[]{
  const previousRebuild=rebuiltObjects.get(after);rebuiltObjects.delete(after);
  if(previousRebuild?.state===rebuildState(after))return [...previousRebuild.diagnostics,...specialSkillChoiceDiagnostics(after,catalog)];
  if(fields.some(field=>JSON.stringify(before.delegate?.[field])!==JSON.stringify(after.delegate?.[field])))return specialSkillChoiceDiagnostics(after,catalog);
@@ -166,6 +226,15 @@ export function reconcileSpecialSkillChoices(before:Json,after:Json,catalog?:Cat
  if(oldEntries.length!==nextEntries.length){
   if(fields.some(field=>active(before.delegate?.[field]))&&groupsOf(catalog).length)throw new Error('特殊技能动作数量发生变化，请使用技能或回合编辑功能以保留选项配对。');
   return specialSkillChoiceDiagnostics(after,catalog);
+ }
+ if(branchRosters.has(before)){
+  const checked=plainEntries(after);
+  bindSpecialSkillChoices(after,checked,catalog);
+  for(const [index,entry] of oldEntries.entries()){
+   const binding=entry.specialChoice,next=checked[index].specialChoice;
+   if(binding?.source==='queue'&&(binding.groupId!==next?.groupId||binding.field!==next?.field))
+    throw new Error('编队调整会改变技能的可选效果。请先在「回合逻辑」中移除该技能步骤，调整编队后再添加并选择效果。');
+  }
  }
  for(const [index,entry] of nextEntries.entries())if(oldEntries[index].specialChoice)entry.specialChoice=copy(oldEntries[index].specialChoice);
  const rebuilt=rebuildSpecialSkillChoices(before,oldEntries,nextEntries,catalog,after);

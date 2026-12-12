@@ -60,7 +60,21 @@ export function assertEditable(value:any):asserts value is Json {
  if(value.team?.mysticCode!=null&&!object(value.team.mysticCode))throw new Error('mysticCode 必须是对象或 null。');
  if(value.actions!=null&&!Array.isArray(value.actions))throw new Error('actions 必须是数组。');
  if(value.delegate!=null&&!object(value.delegate))throw new Error('delegate 必须是对象或 null。');
- for(const a of value.actions??[]){if(a?.type==='attack'&&a.attacks!=null){if(!Array.isArray(a.attacks))throw new Error('attack.attacks 必须是数组。');if(a.attacks.some((c:any)=>!object(c)))throw new Error('attack.attacks 包含无效出卡项，请先修正。');}if(['skill','attack'].includes(a?.type)&&a.options!=null&&!object(a.options))throw new Error('动作 options 必须是对象或 null。');}
+ for(const a of value.actions??[]){
+  if(a?.maaExtraTurns===undefined)continue;
+  if(a.type!=='attack'||!Array.isArray(a.maaExtraTurns))throw new Error('额外回合未放在主回合的攻击组中，无法确定所属回合。请核对原方案后重新导入。');
+  for(const [i,extra] of a.maaExtraTurns.entries()){
+   if(!object(extra)||extra.maaExtraTurns!==undefined||!Array.isArray(extra.actions)||extra.actions.at(-1)?.type!=='attack'||
+     extra.actions.some((step:any,index:number)=>!object(step)||step.maaExtraTurns!==undefined||step.type==='attack'&&index!==extra.actions.length-1))
+    throw new Error(`额外回合 ${i+1} 的步骤无法读取。请检查原方案，每个额外回合只能在最后保留一个攻击组，且不能嵌套额外回合，然后重新导入。`);
+   if(extra.delegate!=null&&!object(extra.delegate))throw new Error(`额外回合 ${i+1} 的换人或技能选项无法读取。请核对原方案中该回合的设置后重新导入。`);
+  }
+ }
+ for(const a of allPlanActions(value)){if(a?.type==='attack'&&a.attacks!=null){if(!Array.isArray(a.attacks))throw new Error('attack.attacks 必须是数组。');if(a.attacks.some((c:any)=>!object(c)))throw new Error('attack.attacks 包含无效出卡项，请先修正。');}if(['skill','attack'].includes(a?.type)&&a.options!=null&&!object(a.options))throw new Error('动作 options 必须是对象或 null。');}
+}
+/** All stored actions, including optional branches, for formation-wide edits. */
+export function allPlanActions(data:Json):Json[] {
+ return (data.actions??[]).flatMap((a:Json)=>[a,...(a?.maaExtraTurns??[]).flatMap((extra:Json)=>extra.actions)]);
 }
 export const members = (data:Json):any[] => partyMembers(data);
 /** A new editor session may suggest support without recording a member in an empty slot. */
@@ -308,7 +322,8 @@ export function actionTitle(entry:Entry,data:Json,catalog:Catalog):string {
  if(a.svt==null){const skills=catalog.mysticCodes.find(m=>m.id===data.team?.mysticCode?.mysticCodeId)?.skills;const skill=skills?.find(s=>s.num===a.skill+1)??skills?.find((s,i)=>s.num==null&&i===a.skill);return `御主 · ${skill?.name??`技能 ${Number(a.skill)+1}`}`;}const member=actionMemberAt(data,entry.index,a),servant=servantFor(catalog,member?.svtId);const name=memberLabel(member,catalog),slot=battleSlotNumber(data,Number(a.svt));if(!hasServantIdentity(member))return `前排 ${slot} · ${name} · 未指定从者，无法安排技能`;return `前排 ${slot} · ${name} · ${skillAt(member,servant,a.skill)?.name??`技能 ${Number(a.skill)+1}`}`;
 }
 export function remapSlots(data:Json,first:number,second:number) { // Only safe while no order changes or unknown actions exist.
- if((data.actions??[]).some((a:any)=>!['attack','skill'].includes(a?.type)||isSwap(data,a)))throw new Error('存在换人或未知动作，不能可靠重映射角色。请使用保留槽位指向。');
+ const actions=allPlanActions(data);
+ if(actions.some(a=>!['attack','skill'].includes(a?.type)||isSwap(data,a)))throw new Error('存在换人或未知动作，不能可靠重映射角色。请使用保留槽位指向。');
  if(first>=3||second>=3) {if((data.actions??[]).length)throw new Error('前排与候补交换会改变执行资格，不能自动重映射。请逐项检查后保留槽位指向。');}
  const {partySlots:before,laplaceFrontCount}=actionSlotLayout(data),roster=members(data);
  setMember(data,first,roster[second]);setMember(data,second,roster[first]);
@@ -320,7 +335,7 @@ export function remapSlots(data:Json,first:number,second:number) { // Only safe 
   return next<0?n:next;
  };
  const remapActor=(raw:any)=>{if(validActorBinding(raw?.actor))raw.actor.initialSlot=map(raw.actor.initialSlot);};
- for(const a of data.actions??[]){
+ for(const a of actions){
   if(a.type==='skill'){
    if(a.svt!=null)a.svt=map(a.svt);
    remapActor(a);

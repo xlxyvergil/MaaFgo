@@ -27,7 +27,8 @@ def _parse_plan(param: dict | None) -> BattlePlan | None:
                     "master_skills": [{"skill_index": 1}],
                     "np_order": [1, 3],
                     "target_enemy": 1,
-                    "order_change": {"starting_member_idx": 1, "sub_member_idx": 4}
+                    "order_change": {"starting_member_idx": 1, "sub_member_idx": 4},
+                    "extra_turns": [{}, {"np_order": [2]}]
                 }
             ]
         }
@@ -46,17 +47,30 @@ def _parse_plan(param: dict | None) -> BattlePlan | None:
     turns_data = plan_data.get("turns", [])
     if not isinstance(turns_data, list):
         return None
+    return BattlePlan(turns=_parse_turns(turns_data))
 
+
+def _parse_turns(turns_data: list, *, is_extra: bool = False) -> tuple[TurnPlan, ...]:
     turns: list[TurnPlan] = []
     for td in turns_data:
         # 保留空回合占位，避免坏配置导致后续回合索引前移。
         if not isinstance(td, dict):
+            if is_extra:
+                raise ValueError("有额外回合无法读取。请在原生战斗方案中将每个额外回合写成对象，空回合可用 {}。")
             turns.append(TurnPlan())
             continue
+
+        if is_extra and "extra_turns" in td:
+            raise ValueError("额外回合不能再嵌套。请把这些额外回合按执行顺序放在同一个主回合下。")
+        extras = td.get("extra_turns", [])
+        if not isinstance(extras, list):
+            raise ValueError("原生战斗方案中的额外回合无法按顺序读取。请将 extra_turns 改为数组后重试。")
 
         servant_data = td.get("servant_skills", [])
         master_data = td.get("master_skills", [])
         np_data = td.get("np_order", [])
+        if is_extra and not all(isinstance(items, list) for items in (servant_data, master_data, np_data)):
+            raise ValueError("额外回合的技能或宝具顺序无法读取。请将原生战斗方案里的技能和宝具列表改为数组。")
         if not isinstance(servant_data, list):
             servant_data = []
         if not isinstance(master_data, list):
@@ -68,12 +82,10 @@ def _parse_plan(param: dict | None) -> BattlePlan | None:
         for s in servant_data:
             if not isinstance(s, dict):
                 continue
-            if not isinstance(s.get("servant_slot"), int) or not isinstance(s.get("skill_index"), int):
-                continue
-            if not 1 <= s["servant_slot"] <= 3 or not 1 <= s["skill_index"] <= 3:
+            if not is_slot(s.get("servant_slot"), 1, 3) or not is_slot(s.get("skill_index"), 1, 3):
                 continue
             target_ally = s.get("target_ally")
-            if target_ally is not None and (not isinstance(target_ally, int) or not 1 <= target_ally <= 3):
+            if target_ally is not None and not is_slot(target_ally, 1, 3):
                 continue
             target_enemy = s.get("target_enemy")
             if target_enemy is not None and not is_enemy_slot(target_enemy):
@@ -87,12 +99,10 @@ def _parse_plan(param: dict | None) -> BattlePlan | None:
 
         masters: tuple[MasterSkillAction, ...] = ()
         for m in master_data:
-            if not isinstance(m, dict) or not isinstance(m.get("skill_index"), int):
-                continue
-            if not 1 <= m["skill_index"] <= 3:
+            if not isinstance(m, dict) or not is_slot(m.get("skill_index"), 1, 3):
                 continue
             target_ally = m.get("target_ally")
-            if target_ally is not None and (not isinstance(target_ally, int) or not 1 <= target_ally <= 3):
+            if target_ally is not None and not is_slot(target_ally, 1, 3):
                 continue
             target_enemy = m.get("target_enemy")
             if target_enemy is not None and not is_enemy_slot(target_enemy):
@@ -108,14 +118,23 @@ def _parse_plan(param: dict | None) -> BattlePlan | None:
         if isinstance(oc_data, dict):
             starting = oc_data.get("starting_member_idx")
             sub = oc_data.get("sub_member_idx")
-            if (isinstance(starting, int) and 1 <= starting <= 3
-                    and isinstance(sub, int) and 4 <= sub <= 6):
+            if is_slot(starting, 1, 3) and is_slot(sub, 4, 6):
                 oc = OrderChangeAction(
                     starting_member_idx=starting,
                     sub_member_idx=sub,
                 )
 
-        np_order = tuple(slot for slot in np_data if isinstance(slot, int) and 1 <= slot <= 3)
+        np_order = tuple(slot for slot in np_data if is_slot(slot, 1, 3))
+
+        if is_extra:
+            if len(svts) != len(servant_data) or len(masters) != len(master_data):
+                raise ValueError("额外回合有无法执行的技能。请核对从者位置、技能编号和施放目标。")
+            if len(np_order) != len(np_data) or len(np_order) != len(set(np_order)):
+                raise ValueError("额外回合的宝具位置有误或重复。请从前排 1 至 3 号位中选择，每位最多安排一次宝具。")
+            if oc_data is not None and oc is None:
+                raise ValueError("额外回合的换人位置有误。请指定前排 1 至 3 号位和候补 4 至 6 号位各一位从者。")
+            if td.get("target_enemy") is not None and not is_enemy_slot(td["target_enemy"]):
+                raise ValueError("额外回合的攻击目标无法识别。请重新选择敌人，或清空目标以沿用游戏当前选择。")
 
         turns.append(TurnPlan(
             servant_skills=svts,
@@ -123,9 +142,10 @@ def _parse_plan(param: dict | None) -> BattlePlan | None:
             order_change=oc,
             np_order=np_order,
             target_enemy=td.get("target_enemy"),
+            extra_turns=_parse_turns(extras, is_extra=True) if extras else (),
         ))
 
-    return BattlePlan(turns=tuple(turns))
+    return tuple(turns)
 
 
 def _load_action_param(raw_param: object) -> dict:

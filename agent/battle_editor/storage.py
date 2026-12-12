@@ -241,7 +241,11 @@ class BattleStorage:
                     front = team.get("onFieldSvts")
                     row["servants"] = [s.get("svtId") if isinstance(s, dict) else None for s in (front if isinstance(front, list) else [])]
                     actions = data.get("actions")
-                    row["turnCount"] = sum(isinstance(a, dict) and a.get("type") == "attack" for a in (actions if isinstance(actions, list) else []))
+                    if isinstance(actions, list):
+                        attacks = [a for a in actions if isinstance(a, dict) and a.get("type") == "attack"]
+                        row["turnCount"] = len(attacks)
+                        row["extraTurnCount"] = sum(len(a["maaExtraTurns"]) for a in attacks
+                                                    if isinstance(a.get("maaExtraTurns"), list))
                 except (EditorError, OSError) as exc:
                     row["error"] = str(exc)
                 rows.append(row)

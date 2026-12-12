@@ -1,4 +1,5 @@
 .summary-turn-content{min-width:0;flex:1}
+.visual-battle-summary .summary-extra{margin-left:clamp(12px,3vw,34px);padding-left:12px;border-left:2px solid var(--line-bright)}
 .summary-actions{display:flex;flex-direction:column;gap:8px}
 .summary-action{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;min-height:34px;font-size:14px;line-height:1.5;color:var(--text)}
 .summary-person,.summary-skill,.summary-recipient,.summary-swap-pair,.summary-enemy,.summary-action-label{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%}

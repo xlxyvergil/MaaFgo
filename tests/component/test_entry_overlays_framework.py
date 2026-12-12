@@ -15,14 +15,93 @@ from maa.tasker import Tasker
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom"), str(ROOT / "tests")]
-from formation_test_support import battle_action, formation
+from formation_test_support import battle_action, formation, repeat_action
 from test_main_story_framework import FrameworkResources, ScreenController
 from battle.core.enums import Scene
 from battle.core.policy import StrategyProfile
 from battle.runtime.runtime import AutoBattleRuntime
 
 
+def batch_ocr_plans(log, offset=0):
+    batches = []
+    with log.open("rb") as stream:
+        stream.seek(offset)
+        for line in stream.read().decode("utf-8", errors="replace").splitlines():
+            _, marker, rest = line.partition("prepared batch OCR plan [ctx.plan.node_names=")
+            if marker:
+                names, _ = json.JSONDecoder().raw_decode(rest)
+                batches.append(set(names))
+    return batches
+
+
 class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
+    def test_repeat_limits_settlement_ocr_only_inside_ordinary_rounds(self):
+        entry = "原生自动战斗_多次入口"
+        final, again = "结束战斗_不回主界面", "结束战斗_连续出击继续"
+        ordinary = {
+            "剧情奖励-展示继续",
+            "base/原生自动战斗调度/剧情奖励-礼装详情关闭/OCR1",
+            "base/原生自动战斗调度/剧情奖励-礼装详情关闭/OCR2",
+        }
+        for server, count in (("cn", 1), ("jp", 3)):
+            with self.subTest(server=server), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
+                resource = self.resource(server)
+                next_step = "作战成功_结束战斗"
+                original = resource.get_node_data(next_step)
+                observed = []
+
+                class ReadSettlement(CustomAction):
+                    def run(self, context, argv):
+                        observed.append(context.get_node_data(next_step))
+                        return True
+
+                self.assertTrue(resource.register_custom_action("read_settlement", ReadSettlement()))
+                self.assertTrue(resource.register_custom_action(
+                    "auto_battle_repeat", repeat_action.AutoBattleRepeatAction()))
+                self.assertTrue(resource.register_custom_action(
+                    "begin_native_formation_session", battle_action.BeginNativeFormationSession()))
+                controller = ScreenController(np.zeros((720, 1280, 3), np.uint8))
+                self.assertTrue(controller.post_connection().wait().succeeded)
+                tasker = Tasker()
+                self.assertTrue(tasker.bind(resource, controller))
+                # 保留真实结算 next 和批量 OCR，预取后立即结束。返回外层再跑一次共享结算。
+                overrides = {
+                    entry: {"attach": {"battle_count": count}, "next": [final]},
+                    "原生自动战斗调度": {"next": [final]},
+                    "原生自动战斗_多次_第一场": {"next": [again]},
+                    "原生自动战斗_多次_下一场": {"next": [again]},
+                    "原生自动战斗_多次_最后一场": {"next": [final]},
+                    "结算-羁绊满停止": {
+                        "enabled": True, "recognition": {"type": "DirectHit"},
+                        "action": {"type": "Custom", "param": {"custom_action": "read_settlement"}},
+                        "next": [], "on_error": [],
+                    },
+                }
+                self.assertTrue(Tasker.set_log_dir(Path(temp)))
+                try:
+                    job = tasker.post_task(entry, overrides)
+                    deadline = time.monotonic() + 45
+                    while not job.status.done and time.monotonic() < deadline:
+                        time.sleep(.01)
+                    self.assertTrue(job.status.succeeded, "Settlement replay failed or timed out")
+                    batches = batch_ocr_plans(Path(temp) / "maafw.log")
+                finally:
+                    tasker.post_stop().wait()
+                    Tasker.set_log_dir("")
+                full = ordinary | {
+                    f"base/原生自动战斗调度/剧情奖励-从者加入详情关闭/OCR{i}" for i in range(1, 4)
+                }
+                full.add("base/原生自动战斗调度/结算-已返回幕间列表/OCR2" if server == "cn"
+                         else "jp/自动幕间副本资源/幕间-列表界面/OCR2")
+                self.assertEqual(batches, [ordinary] * count + [full])
+                self.assertEqual(len(observed), count + 1)
+                for node in observed[:-1]:
+                    self.assertEqual(node["post_wait_freezes"]["time"], 0)
+                    self.assertEqual(node["post_delay"], 500)
+                    self.assertEqual(node["next"], original["next"])
+                self.assertEqual(observed[-1], original)
+                self.assertEqual(controller.clicks, [])
+
     def test_full_entry_omits_only_disabled_restriction_ocr_from_batch(self):
         def load_image(relative_path):
             image = cv2.imdecode(np.fromfile(ROOT / "tests/fixtures" / relative_path, np.uint8), 1)
@@ -144,14 +223,7 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
                         self.assertEqual(actions, expected_actions)
                         self.assertEqual(len(controller.clicks), 1)
                         self.assertEqual(controller.swipes, [])
-                        batches = []
-                        with log.open("rb") as stream:
-                            stream.seek(before)
-                            for line in stream.read().decode("utf-8", errors="replace").splitlines():
-                                _, marker, rest = line.partition("prepared batch OCR plan [ctx.plan.node_names=")
-                                if marker:
-                                    names, _ = json.JSONDecoder().raw_decode(rest)
-                                    batches.append(set(names))
+                        batches = batch_ocr_plans(log, before)
                         plans = set().union(*batches)
                         self.assertTrue(ordinary <= plans, ordinary - plans)
                         active_restrictions = restricted if case_name == "Yes" else set()

@@ -1,11 +1,40 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type {Catalog,Json} from './model';
-import {restoreNamingSource,suggestBattleFileName,importedBattleFileName,canonicalBattleFileName,sameBattleFileName,availableBattleFileName} from './battleFileName';
+import {restoreNamingSource,suggestBattleFileName,importedBattleFileName,canonicalBattleFileName,sameBattleFileName,availableBattleFileName,battleFileStem} from './battleFileName';
 
 const catalog:Catalog={servants:[{id:1,name:'阿尔托莉雅·卡斯特'},{id:2,name:'奥伯龙',aliases:[2002]},{id:3,name:'玛修'},{id:4,name:'候补从者'}],equips:[],mysticCodes:[]};
-const formation=(slots:any[]):Json=>({team:{name:'标题不会参与命名',onFieldSvts:slots,backupSvts:[{svtId:4},null,null]},actions:[]});
+const formation=(slots:any[]):Json=>({team:{name:'未命名方案',onFieldSvts:slots,backupSvts:[{svtId:4},null,null]},actions:[]});
 const neverRandom=():string=>{throw new Error('A free base name must not request randomness.');};
+
+test('new plans follow the current title until it is cleared or reset',()=>{
+ const data=formation([{svtId:1},{svtId:2},{svtId:3}]);
+ const suggest=()=>suggestBattleFileName(data,catalog,'local',[],neverRandom);
+ const fallback=suggest();
+ data.team.name='测试队伍';
+ assert.equal(suggest(),'测试队伍.json');
+ data.team.name='  周回/第二版.json  ';
+ assert.equal(suggest(),'周回-第二版.json');
+ assert.equal(data.team.name,'  周回/第二版.json  ');
+ for(const title of ['','   ','未命名方案','...']){
+  data.team.name=title;
+  assert.equal(suggest(),fallback);
+ }
+});
+
+test('title suggestions avoid overwriting an existing file',()=>{
+ const data={team:{name:'测试队伍'}};
+ assert.equal(suggestBattleFileName(data,catalog,'local',['测试队伍.JSON'],()=> 'abcdef'),'测试队伍_abcdef.json');
+});
+
+test('the editable filename excludes the JSON extension and keeps interior dots',()=>{
+ for(const value of ['活动.v2','活动.v2.json','活动.v2.JsOn  ']){
+  assert.equal(battleFileStem(value),'活动.v2');
+  assert.equal(canonicalBattleFileName(battleFileStem(value)),'活动.v2.json');
+ }
+ assert.equal(battleFileStem('.json'),'');
+ assert.equal(battleFileStem('方案 '),'方案 ');
+});
 
 test('Chinese names use the selected source and an available base name never consumes randomness',()=>{
  const data=formation([{svtId:1},{svtId:2},{svtId:3}]);

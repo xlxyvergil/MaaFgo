@@ -1,0 +1,148 @@
+import {clone,isSwap,move,turnsOf} from './model';
+import type {Catalog,Json,Turn} from './model';
+import {setChoicePrefixes} from './specialSkillChoices';
+
+export interface TurnPosition {parent:number;extra:number|null}
+export type TurnEdit =
+ | {kind:'add'}
+ | {kind:'addExtra'|'duplicate'|'delete';at:TurnPosition}
+ | {kind:'move';at:TurnPosition;to:TurnPosition};
+
+const emptyAttack=():Json=>({type:'attack',attacks:[]});
+export function extraTurnsOf(turn:Turn|undefined):Json[] {
+ const raw=turn?.entries.at(-1)?.raw;
+ return raw?.type==='attack'&&Array.isArray(raw.maaExtraTurns)?raw.maaExtraTurns:[];
+}
+
+/** Chaldea also accepts a final turn consisting only of skills. Give it an
+ * attack boundary before attaching children, moving it or appending a turn. */
+function closeTurn(turn:Turn):Json {
+ const last=turn.entries.at(-1);
+ if(last?.raw?.type==='attack')return last.raw;
+ const raw=emptyAttack();
+ turn.entries.push({raw,index:(last?.index??-1)+1});
+ return raw;
+}
+
+export function canMoveTurn(from:TurnPosition,to:TurnPosition) {
+ return from.extra===null
+  ? to.extra===null&&from.parent!==to.parent
+  : to.extra!==null&&from.parent===to.parent&&from.extra!==to.extra;
+}
+
+/** Operate on a cloned list from turnsOf. A main turn owns its extra turns
+ * through the closing attack, so copying or moving it keeps the group intact. */
+export function editTurnList(turns:Turn[],edit:TurnEdit):TurnPosition|null {
+ if(edit.kind==='add'){
+  const last=turns.at(-1);
+  if(last)closeTurn(last);
+  turns.push({entries:[{raw:emptyAttack(),index:0}]});
+  return {parent:turns.length-1,extra:null};
+ }
+ const {parent,extra}=edit.at,turn=turns[parent];
+ if(!turn)return null;
+ const extras=extraTurnsOf(turn);
+ if(extra!==null&&!extras[extra])return null;
+ if(edit.kind==='addExtra'){
+  const index=extra===null?extras.length:extra+1;
+  extras.splice(index,0,{actions:[emptyAttack()]});
+  closeTurn(turn).maaExtraTurns=extras;
+  return {parent,extra:index};
+ }
+ if(edit.kind==='move'){
+  if(!canMoveTurn(edit.at,edit.to))return null;
+  if(extra===null){
+   if(!turns[edit.to.parent])return null;
+   closeTurn(turns[turns.length-1]);
+   turns.splice(0,turns.length,...move(turns,parent,edit.to.parent));
+  }else{
+   if(edit.to.extra===null||!extras[edit.to.extra])return null;
+   closeTurn(turn).maaExtraTurns=move(extras,extra,edit.to.extra);
+  }
+  return edit.to;
+ }
+ if(extra!==null){
+  if(edit.kind==='duplicate'){
+   extras.splice(extra+1,0,clone(extras[extra]));
+   return {parent,extra:extra+1};
+  }
+  extras.splice(extra,1);
+  if(!extras.length)delete closeTurn(turn).maaExtraTurns;
+  return {parent,extra:extras.length?Math.min(extra,extras.length-1):null};
+ }
+ if(edit.kind==='duplicate'){
+  closeTurn(turn);
+  turns.splice(parent+1,0,clone(turn));
+  return {parent:parent+1,extra:null};
+ }
+ turns.splice(parent,1);
+ return {parent:Math.max(0,Math.min(parent,turns.length-1)),extra:null};
+}
+
+const fields=['replaceMemberIndexes','tdTypeChanges','skillActSelectSelections'] as const;
+
+/**
+ * Replay the guaranteed main turns up to this parent, then only this parent's
+ * extra turns through the selection. The ordinary editor can thus use absolute
+ * action indices and the same cooldown, swap, retirement and NP preview code.
+ * Queues in each scope are independent. In particular the next main turn's
+ * choices must never be consumed by a child, even when a parent uses defaults.
+ */
+function project(data:Json,parentIndex:number,extraIndex:number,catalog?:Catalog) {
+ const parent=turnsOf(data,catalog)[parentIndex],extras=extraTurnsOf(parent);
+ const selected=extras[extraIndex];
+ if(!selected)throw new Error('这个额外回合已不存在，请在回合列表中重新选择。');
+ const main=data.actions.slice(0,parent.entries.at(-1)!.index+1).map((action:Json)=>{
+  if(!action?.maaExtraTurns)return action;
+  const {maaExtraTurns,...plain}=action;
+  return plain;
+ });
+ const scopes:Json[]=[{actions:main,delegate:data.delegate},...extras.slice(0,extraIndex+1)];
+ const actions:Json[]=scopes.flatMap(scope=>scope.actions);
+ const offset=actions.length-selected.actions.length;
+ const delegate:Json={...selected.delegate};
+ const projected:Json={...data,actions,delegate};
+ const prefixPairs=actions.slice(0,offset).filter(action=>isSwap(data,action)).length;
+ const pairs=scopes.flatMap(scope=>{
+  const queue=scope.delegate?.replaceMemberIndexes;
+  if(scope===selected)return Array.isArray(queue)?queue:[];
+  const count=scope.actions.filter((action:Json)=>isSwap(data,action)).length;
+  return Array.from({length:count},(_,i)=>queue?.[i]);
+ });
+ if(pairs.length)delegate.replaceMemberIndexes=pairs;
+
+ setChoicePrefixes(projected,scopes.slice(0,-1));
+ return {projected,selected,offset,prefixPairs};
+}
+
+export function projectExtraTurn(data:Json,parentIndex:number,extraIndex:number,catalog?:Catalog):Json {
+ return project(data,parentIndex,extraIndex,catalog).projected;
+}
+
+/** Keep edits local to the selection. The projected prefix is read-only,
+ * including any actor guards or default choices generated by writeTurns. */
+export function editExtraTurn(data:Json,parentIndex:number,extraIndex:number,catalog:Catalog,mutate:(projected:Json)=>void) {
+ const {projected,selected,offset,prefixPairs}=project(data,parentIndex,extraIndex,catalog);
+ const before=projected.delegate;
+ projected.delegate=clone(before);
+ mutate(projected);
+ selected.actions=projected.actions.slice(offset);
+ for(const field of fields){
+  const queue=projected.delegate[field];
+  if(!Array.isArray(queue)||JSON.stringify(queue)===JSON.stringify(before[field]))continue;
+  const values=field==='replaceMemberIndexes'?queue.slice(prefixPairs):queue;
+  if(values.length||Array.isArray(selected.delegate?.[field])){
+   selected.delegate??={};
+   selected.delegate[field]=values;
+  }
+ }
+}
+
+export function locateExtraTurn(turns:Turn[],path:string) {
+ const match=/^actions\[(\d+)\]\.maaExtraTurns\[(\d+)\](?:\.actions\[(\d+)\])?/.exec(path);
+ if(!match)return null;
+ const parent=turns.findIndex(turn=>turn.entries.at(-1)?.index===Number(match[1]));
+ const extra=Number(match[2]);
+ if(!extraTurnsOf(turns[parent])[extra])return null;
+ return {parent,extra,action:match[3]===undefined?null:Number(match[3])};
+}

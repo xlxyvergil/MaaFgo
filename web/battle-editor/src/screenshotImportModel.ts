@@ -1,4 +1,5 @@
-import {assertEditable,isSupportMember,members,memberLabel,servantFor,turnsOf} from './model';
+import {allPlanActions,assertEditable,isSupportMember,members,memberLabel,servantFor,turnsOf} from './model';
+import {extraTurnsOf} from './extraTurns';
 import type {Catalog,Json} from './model';
 import {equipCandidatesForDisplay} from './equipRequirements';
 
@@ -69,8 +70,8 @@ export function shareImagePreview(data:Json,catalog:Catalog) {
   });
   return {slot,name:member?memberLabel(member,catalog):'不要求此位置',image:servant?.image,support:!!supportLabel,supportLabel,equips};
  });
- const actions:Json[]=Array.isArray(data.actions)?data.actions:[],mysticId=data.team?.mysticCode?.mysticCodeId;
- return {roster,title:typeof data.team?.name==='string'&&data.team.name?data.team.name:'一图流导入方案',turns:turnsOf(data).length,skills:actions.filter(action=>action?.type==='skill').length,cards:actions.reduce((count,action)=>count+(action?.type==='attack'&&Array.isArray(action.attacks)?action.attacks.filter((card:Json)=>card?.isAuto!==true).length:0),0),mystic:catalog.mysticCodes.find(item=>item.id===mysticId)?.name??(mysticId?`御主服 #${mysticId}`:'未指定御主服')};
+ const turns=turnsOf(data),actions=allPlanActions(data),mysticId=data.team?.mysticCode?.mysticCodeId;
+ return {roster,title:typeof data.team?.name==='string'&&data.team.name?data.team.name:'一图流导入方案',turns:turns.length,extraTurns:turns.reduce((total,t)=>total+extraTurnsOf(t).length,0),skills:actions.filter(action=>action?.type==='skill').length,cards:actions.reduce((count,action)=>count+(action?.type==='attack'&&Array.isArray(action.attacks)?action.attacks.filter((card:Json)=>card?.isAuto!==true).length:0),0),mystic:catalog.mysticCodes.find(item=>item.id===mysticId)?.name??(mysticId?`御主服 #${mysticId}`:'未指定御主服')};
 }
 export function screenshotTeam(slots:ScreenshotSlot[],catalog:Catalog,mysticCodeId:number|null=null):Json {
  const result=readScreenshotResult({slots});

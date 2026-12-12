@@ -3,6 +3,7 @@ import {AlertTriangle,CheckCircle2,FolderOpen,Heart,LoaderCircle,Play,Search,Shi
 import {api,apiBondInventory} from './api';
 import type {BondInventoryImportResult,BondInventorySettings,BondInventoryStatus} from './api';
 import {Modal} from './EditorModal';
+import {BondBreakdown} from './BondBreakdown';
 import {ServantClassButtons} from './ServantClassButtons';
 import {filterCatalog,members,isSupportMember} from './model';
 import type {Catalog,Json,Servant} from './model';
@@ -47,7 +48,7 @@ export function BondOptimizer({data,catalog,onApply,onClose,onInventoryImported,
  const [reserved,setReserved]=useState<number|null>(()=>reservedBondSupport(data,preferences.reservedSupportSlot??preferredSupportSlot));
  const [excluded,setExcluded]=useState<number[]>(preferences.excludeServantIds),[query,setQuery]=useState(''),[rememberFailed,setRememberFailed]=useState(false);
  const resultRef=useRef<HTMLDivElement>(null),errorRef=useRef<HTMLDivElement>(null),importFeedbackRef=useRef<HTMLDivElement>(null),inventoryFile=useRef<HTMLInputElement>(null);
- useEffect(()=>{if(result)resultRef.current?.scrollIntoView({block:'nearest'});},[result]);
+ useEffect(()=>{if(result)resultRef.current?.scrollIntoView({block:'start'});},[result]);
  useEffect(()=>{if(error)errorRef.current?.scrollIntoView({block:'nearest'});},[error]);
  useEffect(()=>{if(importResult||importError)importFeedbackRef.current?.scrollIntoView({block:'nearest'});},[importResult,importError]);
  const roster=members(data),support=roster.findIndex(isSupportMember);
@@ -164,7 +165,19 @@ export function BondOptimizer({data,catalog,onApply,onClose,onInventoryImported,
    </fieldset>
    <p className="bond-footnote">预估总羁绊统计自有从者。助战礼装各槽按首选的已知羁绊效果估算，冠位助战的追加礼装也计入。</p>
    {operation==='optimize'&&<div className="bond-running" role="status"><LoaderCircle size={18}/>正在规划从者与礼装组合，请稍候…</div>}
-   {result&&<div ref={resultRef} className="bond-result" role="status"><h3><CheckCircle2 size={19}/>已应用到当前草稿</h3><div className="bond-result-grid"><span>COST<strong>{result.summary.beforeCost} → {result.summary.afterCost}<small> / {result.summary.costLimit}</small></strong></span><span>预估总羁绊<strong>{result.summary.beforeBond.toLocaleString()} → {result.summary.afterBond.toLocaleString()}</strong></span><span>预计变化<strong>{result.summary.gain.toLocaleString(undefined,{signDisplay:'exceptZero'})}</strong></span></div><p>补入{result.summary.addedServants}名从者，调整{result.summary.changedSlots}个槽位。关闭弹窗后可用Ctrl+Z撤销本次结果。</p><ul>{result.warnings.map((text:string)=><li key={text}>{text}</li>)}</ul></div>}
+   {result&&<div ref={resultRef} className="bond-result">
+    <div role="status">
+     <h3><CheckCircle2 size={19}/>已应用到当前草稿</h3>
+     <div className="bond-result-grid">
+      <span>COST<strong>{result.summary.beforeCost} → {result.summary.afterCost}<small> / {result.summary.costLimit}</small></strong></span>
+      <span>预估总羁绊<strong>{result.summary.beforeBond.toLocaleString()} → {result.summary.afterBond.toLocaleString()}</strong></span>
+      <span>预计变化<strong>{result.summary.gain.toLocaleString(undefined,{signDisplay:'exceptZero'})}</strong></span>
+     </div>
+    </div>
+    <p>补入{result.summary.addedServants}名从者，调整{result.summary.changedSlots}个槽位。关闭弹窗后可用Ctrl+Z撤销本次结果。</p>
+    {result.breakdown&&<BondBreakdown breakdown={result.breakdown} data={result.data} catalog={catalog}/>}
+    <ul>{result.warnings.map((text:string)=><li key={text}>{text}</li>)}</ul>
+   </div>}
   </div>
   <div className="modal-bottom bond-modal-footer"><p id="bond-disabled-reason" className="bond-disabled-reason" role="status">{!busy&&disabledReason}</p><div className="bond-footer-actions"><button className="button" disabled={busy} onClick={onClose}>{result||importResult?'完成':'取消'}</button><button className="button primary" aria-describedby={!busy&&disabledReason?'bond-disabled-reason':undefined} disabled={!settings||busy||blocked||invalid} onClick={()=>void execute()}>{operation==='optimize'?<LoaderCircle className="bond-spinner" size={16}/>:<Play size={16}/>}执行羁绊最大化</button></div></div>
  </Modal>;

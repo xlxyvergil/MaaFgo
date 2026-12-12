@@ -5,6 +5,7 @@ import type {Catalog,Servant} from './model';
 import {BATTLE_LIBRARY_SORT_OPTIONS,battleLibraryTimeText,battleLibraryTitle,changeBattleLibrarySort,filterAndSortBattleLibrary,loadBattleLibraryPreferences,saveBattleLibraryPreferences} from './battleLibraryModel';
 import type {BattleLibraryItem,BattleLibrarySortKey} from './battleLibraryModel';
 import './battleLibrary.css';
+import {turnCountText} from './turnSummary';
 
 export type BattleLibraryProps={
  catalog:Catalog;battles:BattleLibraryItem[];draftCount:number;battleDirectory?:string;busy?:boolean;warning?:string;
@@ -65,7 +66,7 @@ export function BattleLibrary({catalog,battles,draftCount,battleDirectory,busy=f
      const title=battleLibraryTitle(item),favorited=item.favorite===true,pending=favorites.has(item.name);
      return <div className={`library-item ${item.error?'damaged ':''}${favorited?'battle-library-favorited':''}`} key={item.name}>
       <div className="library-portraits">{(item.servants??[]).slice(0,3).map((id,index)=><LibraryAvatar key={index} servant={servants.get(id??0)}/>)}</div>
-      <div className="library-info"><h3 title={title}>{title}</h3><span>{item.error?String(item.error):`${item.name} · ${item.turnCount??0} 回合 · ${battleLibraryTimeText(item,preferences.sortKey)}`}</span></div>
+      <div className="library-info"><h3 title={title}>{title}</h3><span>{item.error?String(item.error):`${item.name} · ${turnCountText(item.turnCount??0,item.extraTurnCount)} · ${battleLibraryTimeText(item,preferences.sortKey)}`}</span></div>
       <button type="button" className={`icon battle-library-favorite ${favorited?'active':''}`} aria-label={`${favorited?'取消收藏':'收藏'} ${title}`} aria-pressed={favorited} aria-busy={pending||undefined} title={pending?'正在保存收藏…':favorited?'取消收藏':'收藏方案并置顶'} disabled={locked||pending} onClick={()=>void toggleFavorite(item)}>{pending?<LoaderCircle size={19} className="battle-library-spinner"/>:<Star size={20} fill={favorited?'currentColor':'none'}/>}</button>
       <button type="button" className="icon battle-library-copy" title="复制到新草稿" aria-label={`复制 ${title}`} disabled={locked||!!item.error} onClick={()=>void run(`copy:${item.name}`,()=>onCopy(item.name))}><Copy size={17}/></button>
       <button type="button" className="button battle-library-open" disabled={locked||!!item.error} onClick={()=>void run(`open:${item.name}`,()=>onOpen(item.name))}>打开 <ExternalLink size={14}/></button>

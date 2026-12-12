@@ -35,6 +35,17 @@ class LibraryStorageTests(unittest.TestCase):
     def rows(self, store=None):
         return {row["name"]: row for row in (store or self.store).list_battles()["battles"]}
 
+    def test_extra_turns_are_listed_separately_and_survive_reopening(self):
+        data = battle()
+        data["actions"][0]["maaExtraTurns"] = [
+            {"actions": [{"type": "attack", "attacks": []}]},
+            {"actions": [{"type": "skill", "skill": 0, "svt": 0}, {"type": "attack", "attacks": []}]},
+        ]
+        path = self.fixture(raw=json.dumps(data).encode())
+        row = self.rows()[path.name]
+        self.assertEqual((row["turnCount"], row["extraTurnCount"]), (1, 2))
+        self.assertEqual(self.store.read_battle(path.name)["data"], data)
+
     def test_favorite_survives_reopening_and_cancels_without_modifying_script(self):
         path = self.fixture()
         original = path.read_bytes(), path.stat().st_mtime_ns

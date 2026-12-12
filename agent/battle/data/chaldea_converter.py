@@ -12,6 +12,7 @@ Chaldea actions 数据结构（与 bbc_formatter.convert_actions_to_bbc_rounds �
     技能的目标仅作用于此技能，施放前单独切敌并确认。
 - {"type":"attack","attacks":[{"isTD":bool,"svt":0..5}, ...]}
     一次攻击组：把此前的技能累积成"一个回合"；attacks 里的 isTD 条目是宝具。
+    可选 maaExtraTurns 中每个元素有自己的 actions 和 delegate，只在本轮未推进时依次执行。
 
 约束（诚实边界）：
 - attacks 按原顺序保留从者、卡色和宝具；card 是从者牌组索引，不能当作屏幕位置。
@@ -24,6 +25,7 @@ Chaldea actions 数据结构（与 bbc_formatter.convert_actions_to_bbc_rounds �
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
 import mfaalog
@@ -32,6 +34,7 @@ from ..core.enums import CardColor, PrimitiveKind
 from ..core.special_skills import parse_special_skill_choices
 from ..core.models import (OLGA_TARGETS, ActorBinding, BattlePlan, MasterSkillAction, OrderChangeAction,
                            PlannedCard, RetireAction, ServantSkillAction, TurnPlan, is_slot)
+from .extra_turns import extra_turn_actions, extra_turns_of
 
 # 换人服 mysticCodeId（与 agent/chaldea/servant_types.py 保持一致）
 _ORDER_CHANGE_MYSTIC_CODE_IDS = {20, 210, 440}
@@ -108,6 +111,17 @@ def _normalize_replace_member(item: object) -> Optional[Tuple[int, int]]:
     return front + 1, sub_member_idx
 
 
+@dataclass
+class _Actors:
+    order: list[int] = field(default_factory=lambda: list(range(6)))
+    retired: set[int] = field(default_factory=set)
+    bound_ids: dict[int, str] = field(default_factory=dict)
+
+    def fork(self) -> _Actors:
+        # 兄弟额外回合按顺序共享队伍变化，主线按跳过分支的阵容继续编译。
+        return _Actors(self.order.copy(), self.retired.copy(), self.bound_ids.copy())
+
+
 def convert_chaldea_actions_to_battle_plan(
     actions: Optional[List[dict]],
     delegate: Optional[dict] = None,
@@ -133,11 +147,26 @@ def convert_chaldea_actions_to_battle_plan(
 
     mfaalog.info(f"[chaldea_converter] 开始转换: actions={len(actions)}条, "
                  f"mystic_code_id={mystic_code_id}, delegate={'有' if delegate else '无'}")
+    occupied = (tuple(sid is not None for sid in initial_servant_ids)
+                if initial_servant_ids is not None and len(initial_servant_ids) == 6 else (True,) * 6)
+    turns = _convert_actions(actions, delegate, mystic_code_id, occupied, laplace_slots)
+    return BattlePlan(turns=turns, special_choices=parse_special_skill_choices(delegate)) if turns else None
+
+
+def _convert_actions(actions, delegate, mystic_code_id, occupied, laplace_slots,
+                     branch: _Actors | None = None) -> tuple[TurnPlan, ...]:
+    is_extra = branch is not None
+    actors = branch if branch is not None else _Actors()
+    member_order, retired, bound_ids = actors.order, actors.retired, actors.bound_ids
 
     # 换人信息统一为战斗界面的实际槽位：首发 1..3，候补 4..6。
     replace_members: List[Tuple[int, int]] = []
     if isinstance(delegate, dict):
         raw = delegate.get("replaceMemberIndexes")
+        if is_extra and raw is not None and (not isinstance(raw, list) or any(
+                not isinstance(pair, list) or len(pair) != 2 or _normalize_replace_member(pair) is None
+                for pair in raw)):
+            raise ValueError("换人位置无法读取。请在「回合逻辑」中重新选择换出的前排和换入的候补。")
         if isinstance(raw, list):
             for item in raw:
                 normalized = _normalize_replace_member(item)
@@ -159,11 +188,6 @@ def convert_chaldea_actions_to_battle_plan(
     cur_enemy: Optional[int] = None
     cur_order_change: Optional[OrderChangeAction] = None
     cur_sequence: list[ServantSkillAction | MasterSkillAction | OrderChangeAction | RetireAction] = []
-    member_order = list(range(6))
-    retired: set[int] = set()
-    bound_ids: dict[int, str] = {}
-    occupied = (tuple(sid is not None for sid in initial_servant_ids)
-                if initial_servant_ids is not None and len(initial_servant_ids) == 6 else (True,) * 6)
 
     def map_slot(slot, *, target=False):
         if laplace_slots is None:
@@ -205,7 +229,7 @@ def convert_chaldea_actions_to_battle_plan(
         bound_ids[initial] = sid
         return ActorBinding(initial, sid)
 
-    def _flush() -> None:
+    def _flush(extras: tuple[TurnPlan, ...] = ()) -> None:
         """把当前累积的回合内容结算成 TurnPlan。"""
         nonlocal cur_skills, cur_masters, cur_np, cur_order_change, cur_sequence, cur_cards, cur_enemy
         turn = TurnPlan(
@@ -216,6 +240,8 @@ def convert_chaldea_actions_to_battle_plan(
             skill_sequence=tuple(cur_sequence),
             card_sequence=tuple(cur_cards),
             target_enemy=cur_enemy,
+            extra_turns=extras,
+            special_choices=parse_special_skill_choices(delegate if is_extra else None),
         )
         mfaalog.info(f"[chaldea_converter] 回合{turns.__len__() + 1}: "
                      f"servant_skills={len(cur_skills)} master_skills={len(cur_masters)} "
@@ -234,10 +260,16 @@ def convert_chaldea_actions_to_battle_plan(
         if not isinstance(action, dict):
             continue
         action_type = action.get("type", "")
+        children = extra_turns_of(action, is_extra=is_extra)
+        if is_extra and (options := action.get("options")) is not None:
+            if (not isinstance(options, dict)
+                    or (options.get("playerTarget") is not None and not is_slot(options["playerTarget"], 0, 2))
+                    or (options.get("enemyTarget") is not None and _parse_enemy_target(options) is None)):
+                raise ValueError("技能或攻击目标无法读取。请在「回合逻辑」中重新选择目标后保存。")
 
         if action_type == "skill":
             skill_idx = action.get("skill")
-            if not isinstance(skill_idx, int) or not (0 <= skill_idx <= 2):
+            if not is_slot(skill_idx, 0, 2):
                 continue
             target = _parse_target(action.get("options"))
             if target is not None:
@@ -247,6 +279,8 @@ def convert_chaldea_actions_to_battle_plan(
             svt_idx = action.get("svt")
             if svt_idx is None:
                 # 御主技能
+                if is_extra and skill_idx == 2 and is_order_change and replace_ptr >= len(replace_members):
+                    raise ValueError("换人技能没有指定换人双方。请在「回合逻辑」中选择换出的前排和换入的候补。")
                 if skill_idx == 2 and is_order_change and replace_ptr < len(replace_members):
                     # 换人服第 3 技能 = 换人（Chaldea 0-based: skill=2）
                     front_slot, sub_slot = replace_members[replace_ptr]
@@ -276,7 +310,7 @@ def convert_chaldea_actions_to_battle_plan(
                                                target_enemy=enemy_target)
                     cur_masters.append(master)
                     cur_sequence.append(master)
-            elif isinstance(svt_idx, int) and 0 <= svt_idx <= 2:
+            elif is_slot(svt_idx, 0, 2):
                 svt_idx = map_slot(svt_idx)
                 servant = ServantSkillAction(
                     servant_slot=svt_idx + 1,
@@ -311,6 +345,8 @@ def convert_chaldea_actions_to_battle_plan(
                 for atk in attacks:
                     if not isinstance(atk, dict):
                         continue
+                    if is_extra and atk.get("isTD") is not None and type(atk["isTD"]) is not bool:
+                        raise ValueError("无法判断出卡类型。请在「出卡顺序」中重新选择普通卡或宝具。")
                     any_servant = atk.get("anyServant", False)
                     if type(any_servant) is not bool:
                         mfaalog.warning("[chaldea_converter] 跳过无法读取从者选择的出卡意图。请在「出卡顺序」中重新设置这张卡。")
@@ -360,10 +396,32 @@ def convert_chaldea_actions_to_battle_plan(
                                 "[chaldea_converter] 忽略不支持的面卡色种: "
                                 f"cardType={atk.get('cardType')!r}, svt={svt_pos}"
                             )
-            _flush()
+            extras = []
+            if children:
+                child_actors = actors.fork()
+                for i, child in enumerate(children):
+                    try:
+                        child_actions = extra_turn_actions(child)
+                        child_turn, = _convert_actions(child_actions, child.get("delegate"), mystic_code_id,
+                                                       occupied, laplace_slots, child_actors)
+                        extras.append(child_turn)
+                    except ValueError as exc:
+                        raise ValueError(f"第{len(turns) + 1}回合的额外回合 {i + 1}：{exc}") from exc
+            _flush(tuple(extras))
 
     # 末尾未结算的技能 -> 补最后一回合
     if cur_sequence or cur_skills or cur_masters or cur_np or cur_order_change is not None:
         _flush()
 
-    return BattlePlan(turns=tuple(turns), special_choices=parse_special_skill_choices(delegate)) if turns else None
+    if is_extra:
+        if replace_ptr != len(replace_members):
+            raise ValueError("存在没有对应御主技能的换人设置。请在「回合逻辑」中核对御主礼装和换人技能。")
+        turn = turns[0]
+        cards = actions[-1].get("attacks")
+        # 换人技能转换为御主技能和换人两个步骤。不能将读取失败的配置当成空回合。
+        if len(turn.skill_sequence) != len(actions) - 1 + replace_ptr:
+            raise ValueError("攻击前有无法执行的动作。请在「回合逻辑」中核对技能和退场标记，保存后重试。")
+        if cards is not None and (not isinstance(cards, list) or len(cards) > 3
+                                  or len(cards) != len(turn.card_sequence)):
+            raise ValueError("出卡顺序无法完整读取。请在「出卡顺序」中重新设置最多三张卡，保存后重试。")
+    return tuple(turns)

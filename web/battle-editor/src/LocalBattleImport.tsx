@@ -3,9 +3,10 @@ import {AlertTriangle,ArrowLeft,FileJson,FolderOpen,LoaderCircle,RefreshCw,Searc
 import {api} from './api';
 import {Modal} from './EditorModal';
 import type {Json} from './model';
+import {turnCountText} from './turnSummary';
 
 export type LocalBattleRecord={name:string;data:Json;hash:string;path:string};
-type BattleListItem={name:string;title?:string;turnCount?:number;modifiedAt?:string;error?:string};
+type BattleListItem={name:string;title?:string;turnCount?:number;extraTurnCount?:number;modifiedAt?:string;error?:string};
 type LocalBattleImportProps={
  battleDirectory?:string;
  busy?:boolean;
@@ -88,7 +89,7 @@ export function LocalBattleImport({battleDirectory,busy=false,onBack,onClose,onI
    <div className="local-battle-results">
     {filtered.length>0?<ul className="local-battle-list">{filtered.map(item=><li className={`local-battle-item ${item.error?'damaged':''}`} key={item.name}>
      <FileJson size={24} className="local-battle-file-icon" aria-hidden="true"/>
-     <div className="local-battle-file-info"><h3>{item.title||item.name}</h3><code>{item.name}</code><div className="local-battle-file-meta"><span>{Number.isFinite(item.turnCount)?`${item.turnCount} 回合`:'回合未记录'}</span><time dateTime={item.modifiedAt}>{modifiedTime(item.modifiedAt)}</time></div>{item.error&&<p className="local-battle-damaged"><AlertTriangle size={13} aria-hidden="true"/>无法导入：{item.error}</p>}</div>
+     <div className="local-battle-file-info"><h3>{item.title||item.name}</h3><code>{item.name}</code><div className="local-battle-file-meta"><span>{Number.isFinite(item.turnCount)?turnCountText(item.turnCount!,item.extraTurnCount):'回合未记录'}</span><time dateTime={item.modifiedAt}>{modifiedTime(item.modifiedAt)}</time></div>{item.error&&<p className="local-battle-damaged"><AlertTriangle size={13} aria-hidden="true"/>无法导入：{item.error}</p>}</div>
      <button type="button" className="button primary local-battle-import-button" disabled={blocked||!!item.error} title={item.error?'请先修复该文件后刷新列表':undefined} aria-label={`导入 ${item.name} 为独立草稿`} onClick={()=>void importBattle(item)}>{importing===item.name?<LoaderCircle size={15} className="local-import-spinner"/>:<Upload size={15}/>}<span>{importing===item.name?'正在导入…':'导入草稿'}</span></button>
     </li>)}</ul>:!loading&&loaded?<div className="local-battle-empty"><FolderOpen size={32} aria-hidden="true"/><strong>{items.length?'没有匹配的方案':'当前目录还没有 JSON 方案'}</strong><p>{items.length?'试试其他队名或文件名。':'可返回导入页，上传其他目录中的 Chaldea JSON。'}</p>{items.length>0&&<button type="button" className="text-button" onClick={()=>setQuery('')}>清空搜索</button>}</div>:null}
    </div>
