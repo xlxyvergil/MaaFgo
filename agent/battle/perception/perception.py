@@ -57,7 +57,7 @@ def build(
         # together. Keep the injected legacy recognizer usable for callers that
         # explicitly request the portrait-only path.
         if owner_recognizer is None:
-            recognizer = composed_recognizer or ComposedCardRecognizer.default()
+            recognizer = composed_recognizer or ComposedCardRecognizer.for_context(context)
             roster = frontline_servant_ids if frontline_servant_ids is not None else (None, None, None)
             if callable(getattr(recognizer, "detect_all", None)):
                 if any(candidate_servant_ids or ()) and not all(roster):
@@ -175,6 +175,25 @@ def read_enemy_target(context, img, state: BattleState, slot: int) -> BattleStat
     return replace(state, enemies=_detect_enemies(context, img, slots=(slot,)))
 
 
+def observe_enemy_target(context, img, slot: int, min_scene_confidence: float) -> BattleState:
+    """选敌轮询只接受可信的主界面。换人菜单下可能仍能看到攻击钮。"""
+    unknown = BattleState(Scene.UNKNOWN, Confidence(0.0), (), (), ())
+    if img is None:
+        return unknown
+    main = _reco(context, config.SCENE_NODES["main_battle"], img)
+    if not (main and main.hit):
+        return unknown
+    score = getattr(getattr(main, "best_result", None), "score", None)
+    confidence = Confidence(float(score or 0.0), "scene")
+    if not confidence.passes(min_scene_confidence):
+        return unknown
+    for node in (config.SCENE_NODES["command_selection"], config.ORDER_CHANGE_CLOSE_NODE):
+        overlay = _reco(context, node, img)
+        if overlay and overlay.hit:
+            return unknown
+    return BattleState(Scene.MAIN_BATTLE, confidence, (), (), _detect_enemies(context, img, slots=(slot,)))
+
+
 def _command_servants(frontline_ids, cards, np_cards):
     """Expose current identities for fill decisions without reading skill CD.
 
@@ -241,18 +260,44 @@ def is_complete_command_hand(state: BattleState) -> bool:
                for card in state.cards)
 
 
-def detect_scene(context, img, *, check_order_change: bool = True) -> Scene:
+def supports_local_victory(context) -> bool:
+    """仅普通全屏「下一步」可用局部模板。羁绊守卫等覆盖必须保留原识别条件。"""
+    getter = getattr(context, "get_node_data", None)
+    if not callable(getter):
+        return False
+    params = []
+    for name in (config.SCENE_NODES["victory"], config.LOCAL_VICTORY_NODE):
+        node = getter(name)
+        if not isinstance(node, dict) or not node.get("enabled", True) or node.get("inverse"):
+            return False
+        recognition = node.get("recognition") or {}
+        if not isinstance(recognition, dict) or recognition.get("type") != "TemplateMatch":
+            return False
+        param = recognition.get("param")
+        if not isinstance(param, dict) or not param.get("template"):
+            return False
+        params.append(param.copy())
+    full, local = params
+    # 除搜索范围外，模板、阈值和匹配方式必须一致。
+    return (full.pop("roi", [0, 0, 0, 0]) == [0, 0, 0, 0]
+            and local.pop("roi", None) is not None and full == local)
+
+
+def detect_scene(context, img, *, check_order_change: bool = True, local_victory: bool = False) -> Scene:
     """轻量版：只检测场景，不做卡牌/技能/敌人等完整感知。用于轮询等待。"""
-    scene, _ = _detect_scene(context, img, check_order_change=check_order_change)
+    scene, _ = _detect_scene(context, img, check_order_change=check_order_change, local_victory=local_victory)
     return scene
 
 
-def _detect_scene(context, img, *, check_order_change: bool = True) -> Tuple[Scene, float]:
+def _detect_scene(context, img, *, check_order_change: bool = True,
+                  local_victory: bool = False) -> Tuple[Scene, float]:
     # 命中哪个场景节点就是哪个；都不命中 -> UNKNOWN
     for scene_key, node in config.SCENE_NODES.items():
         # 仅用于明确不等待换人的轮询；完整感知/首次接管保留换人识别。
         if scene_key == "order_change" and not check_order_change:
             continue
+        if scene_key == "victory" and local_victory:
+            node = config.LOCAL_VICTORY_NODE
         r = _reco(context, node, img)
         if r and r.hit:
             score = getattr(getattr(r, "best_result", None), "score", 1.0) or 1.0

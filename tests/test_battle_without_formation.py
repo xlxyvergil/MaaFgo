@@ -5,6 +5,7 @@ import sys
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import Mock, call, patch
+from weakref import ref
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
@@ -19,6 +20,7 @@ from battle.core.validator import skip_unusable_servant_skills, validate_main_ac
 from battle.execution import coords
 from battle.perception import config, perception
 from battle.perception.frontline import FrontlineIdentity
+from battle.perception.status_catalog import StatusCatalogRecognizer
 from battle.runtime.runtime import (AutoBattleRuntime, STARTUP_FRONTLINE_PLAN_MISMATCH,
                                     STARTUP_FRONTLINE_UNCONFIRMED)
 
@@ -461,6 +463,55 @@ class WithoutFormationTests(unittest.TestCase):
         self.assertEqual(catalog.return_value.detect.call_args_list,
                          [call(image, slots=(1, 2)) for image in images[1:]])
         rt.controller.post_click.assert_not_called()
+
+    @patch("battle.runtime.runtime.time.sleep")
+    @patch("battle.runtime.runtime.is_android", return_value=True)
+    @patch("battle.perception.status_catalog.is_android", return_value=True)
+    def test_android_startup_reuses_catalog_only_within_one_retry_sequence(self, _catalog_android, _android, _sleep):
+        rt = runtime(roster=("100100", "704000", None, None, None, None))
+        images = [NS(ndim=3, number=i) for i in range(4)]
+        rt.controller.post_screencap.return_value.wait.return_value.get.side_effect = images[1:3]
+        state = perception.build(rt.ctx, images[0], enemy_slots=())
+        reports = Mock(side_effect=(catalog_report(), catalog_report((1, "100100")),
+                                    catalog_report((2, "704000")), catalog_report((1, "304700"))))
+        matchers = []
+
+        def detect(matcher, image, *, slots):
+            matchers.append(ref(matcher))
+            return reports(image, slots=slots)
+
+        slots = ((1,), (1, 2), (2,), (1,))
+        with patch.object(perception, "occupied_frontline_slots", side_effect=slots), \
+                patch.object(StatusCatalogRecognizer, "_load_index", return_value=((), {}, (), {})) as load, \
+                patch.object(StatusCatalogRecognizer, "detect", detect):
+            rt._identify_unmatched_startup_frontline(state, images[0], read_skill_cooldowns=True)
+            load.assert_called_once()
+            self.assertEqual(rt._last_seen_frontline_ids, (None, "704000", None))
+            self.assertTrue(all(matcher() is None for matcher in matchers))
+            rt._identify_unmatched_startup_frontline(state, images[3], read_skill_cooldowns=True)
+            self.assertEqual(load.call_count, 2)
+        self.assertEqual(reports.call_args_list,
+                         [call(image, slots=occupied) for image, occupied in zip(images, slots)])
+        self.assertEqual(rt._last_seen_frontline_ids, ("304700", None, None))
+
+    @patch("battle.runtime.runtime.time.sleep")
+    @patch("battle.runtime.runtime.is_android", return_value=True)
+    @patch.object(perception, "occupied_frontline_slots", side_effect=((), (1,), (1,)))
+    @patch("battle.runtime.runtime.StatusCatalogRecognizer")
+    def test_android_startup_waits_for_slots_and_retries_failed_catalog_load(self, catalog, _slots, _android, _sleep):
+        rt = runtime(plan=BattlePlan((TurnPlan(),)), roster=("100100", None, None, None, None, None))
+        rt.servant_recognizer = NS(detect=Mock(return_value=()))
+        images = [NS(ndim=3, number=i) for i in range(4)]
+        rt.controller.post_screencap.return_value.wait.return_value.get.side_effect = images
+        matcher = NS(detect=Mock(return_value=catalog_report((1, "100100"))))
+        catalog.side_effect = (ValueError("catalog unavailable"), matcher)
+
+        rt._observe(settle_main=True)
+
+        self.assertEqual(catalog.call_count, 2)
+        matcher.detect.assert_called_once_with(images[-1], slots=(1,))
+        self.assertEqual(rt._startup_frontline_failure, "")
+        self.assertIs(rt._observation_image, images[-1])
 
     @patch("battle.runtime.runtime.time.sleep")
     @patch.object(perception, "occupied_frontline_slots", return_value=(1,))

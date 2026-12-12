@@ -8,7 +8,7 @@ from maa.custom_action import CustomAction
 from maa.tasker import Tasker
 
 from test_main_story_framework import FrameworkResources, ScreenController
-from battle.perception.perception import _detect_enemies
+from battle.perception.perception import _detect_enemies, observe_enemy_target
 
 
 FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
@@ -20,14 +20,17 @@ class BattleEnemyTargetsFrameworkTests(FrameworkResources, unittest.TestCase):
         self.assertIsNotNone(image, relative)
         return image
 
-    def targets(self, server, image, *, slots=None):
+    def targets(self, server, image, *, slots=None, poll_slot=None):
         controller = ScreenController(image)
         self.assertTrue(controller.post_connection().wait().succeeded)
         enemies = []
 
         class Probe(CustomAction):
             def run(self, context, argv):
-                enemies.extend(_detect_enemies(context, image, slots=slots))
+                if poll_slot is None:
+                    enemies.extend(_detect_enemies(context, image, slots=slots))
+                else:
+                    enemies.extend(observe_enemy_target(context, image, poll_slot, .95).enemies)
                 return True
 
         resource = self.resource(server)
@@ -55,6 +58,19 @@ class BattleEnemyTargetsFrameworkTests(FrameworkResources, unittest.TestCase):
     def test_cn_regular_crest_keeps_its_blue_selection(self):
         image = self.fixture("battle_preset_fallback_cn/main_after_cancel.png")
         self.assertEqual(self.targets("cn", image), [(3, True)])
+        self.assertEqual(self.targets("cn", image, poll_slot=3), [(3, True)])
+
+    def test_light_poll_requires_main_button_and_is_blocked_by_swap_menu(self):
+        image = self.fixture("battle_preset_fallback_cn/main_after_cancel.png")
+        image[:165, :750] = self.fixture("battle_enemy_targets/jp_ex1_r.png")
+        self.assertEqual(self.targets("jp", image, poll_slot=8), [(8, True)])
+        hidden = image.copy()
+        hidden[508:562, 1058:1210] = 0
+        self.assertEqual(self.targets("jp", hidden, poll_slot=8), [])
+        close = self.fixture(FIXTURES.parents[1] / "assets/resource/base/image/battle/skill/御主换人关闭.png")
+        height, width = close.shape[:2]
+        image[102:102 + height, 1188:1188 + width] = close
+        self.assertEqual(self.targets("jp", image, poll_slot=8), [])
 
     def test_jp_six_enemy_hud_keeps_both_rows_and_the_selected_position(self):
         image = self.fixture("battle_enemy_targets/jp_bone_shattering_slot_5.png")

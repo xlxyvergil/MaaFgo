@@ -309,6 +309,16 @@ class OpeningHandRuntimeTests(unittest.TestCase):
             clear.return_value = False
             self.assertFalse(runtime._opening_hand_preview_matches(state, OPENING))
 
+    def test_preview_uses_loaded_card_region(self):
+        runtime, _ = runtime_for([])
+        runtime._observation_image = object()
+        for loaded, region in (("cn", "CN"), ("base", "JP"), (None, "auto")):
+            runtime.ctx.get_node_data = lambda name: {"attach": {"loaded_resource_package": loaded}}
+            with self.subTest(loaded=loaded), patch.object(OpeningPreviewRecognizer, "default") as recognizer:
+                recognizer.return_value.detect.return_value = ()
+                self.assertFalse(runtime._opening_hand_preview_matches(main(), OPENING))
+                recognizer.assert_called_once_with(region)
+
     def test_intentionally_empty_initial_slots_are_distinct_from_a_member_departure(self):
         runtime, _ = runtime_for([])
         solo = ("605300", None, None, None, None, None)

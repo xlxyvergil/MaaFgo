@@ -14,6 +14,7 @@ import math
 import time
 from collections import Counter
 from dataclasses import dataclass, replace
+from functools import cache
 
 from ..core.decider import Decider, RuleDecider
 from ..core.special_skills import SPECIAL_SKILL_GROUPS, TD, SpecialSkillChoiceError, SpecialSkillChoices
@@ -35,7 +36,7 @@ from ..core.validator import (
 from ..execution.executor import Executor
 from ..data.servant_identity import canonical_servant_id, servant_name, servant_skill_has_no_target
 from ..perception import perception
-from ..perception.config import FRONTLINE_SLOTS, MIN_CARD_CONFIDENCE, MIN_NP_CONFIDENCE
+from ..perception.config import FRONTLINE_SLOTS, MIN_CARD_CONFIDENCE, MIN_NP_CONFIDENCE, card_region
 from ..perception.frontline import FrontlineIdentity
 from ..perception.status_catalog import StatusCatalogRecognizer
 import mfaalog
@@ -72,6 +73,7 @@ _SPECIAL_SKILL_GROUP_BY_ROOT = {group.root: group for group in SPECIAL_SKILL_GRO
 
 _TERMINAL_OR_MAIN = (Scene.MAIN_BATTLE, Scene.VICTORY, Scene.DEFEAT)
 _KNOWN_SCENES = (Scene.MAIN_BATTLE, Scene.COMMAND_SELECTION, Scene.ORDER_CHANGE, Scene.VICTORY, Scene.DEFEAT)
+_SWAP_SKILL_RETURN_SCENES = (Scene.ORDER_CHANGE, Scene.MAIN_BATTLE)
 
 
 def _enemy_name(slot: int) -> str:
@@ -539,7 +541,7 @@ class AutoBattleRuntime:
         from cv2 import error as ImageRecognitionError
 
         try:
-            cards = OpeningPreviewRecognizer.default().detect(image, roster)
+            cards = OpeningPreviewRecognizer.default(card_region(self.ctx)).detect(image, roster)
             if len(cards) != 5 or any(card.color in (None, CardColor.UNKNOWN) for card in cards):
                 return False
             observed = Counter(card.color for card in cards
@@ -741,6 +743,11 @@ class AutoBattleRuntime:
         return self.controller.post_screencap().wait().get(), None
 
     def _identify_unmatched_startup_frontline(self, state, image, read_skill_cooldowns):
+        # 安卓端没有进程级头像索引。仅在这轮开局重试中复用模板，每帧重新定位、匹配。
+        @cache
+        def startup_catalog():
+            return StatusCatalogRecognizer()
+
         original_image = image
         main_confirmed = True
         slots, matches = (), {}
@@ -755,7 +762,7 @@ class AutoBattleRuntime:
                 if not main_confirmed:
                     continue
             slots = perception.occupied_frontline_slots(self.ctx, image)
-            matches = self._match_frontline_catalog(image, slots=slots) if slots else {}
+            matches = self._match_frontline_catalog(image, slots=slots, get_catalog=startup_catalog) if slots else {}
             mfaalog.diagnostic(f"[战斗内头像] 开局全库识别第 {attempt + 1} 次，在场位置={slots}，已识别位置={tuple(matches)}")
             if slots and all(slot in matches for slot in slots):
                 break
@@ -902,11 +909,11 @@ class AutoBattleRuntime:
         return None
 
     @staticmethod
-    def _match_frontline_catalog(image, *, slots=None) -> dict[int, FrontlineIdentity]:
+    def _match_frontline_catalog(image, *, slots=None, get_catalog=None) -> dict[int, FrontlineIdentity]:
         try:
             if not hasattr(image, "to_numpy") and getattr(image, "ndim", None) != 3:
                 return {}
-            matcher = StatusCatalogRecognizer()
+            matcher = get_catalog() if get_catalog is not None else StatusCatalogRecognizer()
             report = matcher.detect(image) if slots is None else matcher.detect(image, slots=slots)
             mfaalog.diagnostic(
                 f"[战斗内头像] 识别前排位置 {slots or (1, 2, 3)}，匹配耗时 {report.elapsed_seconds:.2f}s"
@@ -1077,13 +1084,30 @@ class AutoBattleRuntime:
             selected_face_slots.add(slot)
         return replace(action, picks=tuple(picks[:3]))
 
+    def _observe_enemy_target(self, slot: int) -> BattleState:
+        # 阶段策略需同步职阶与生存状态。未核验的候选阵容也依赖完整观察更新在场身份。
+        candidates = self.candidate_servant_ids or self.roster_servant_ids
+        if self._reads_cooldowns_after_observation or (
+                any(candidates) and not self._use_positional_skills and not self._uses_planned_frontline()):
+            return self._observe(enemy_slots=(slot,))
+
+        self._scene_confirmation = None
+        self._skill_frontline_observation = (None, None)
+        image = self.controller.post_screencap().wait().get()
+        self._observation_image = image
+        state = perception.observe_enemy_target(self.ctx, image, slot, self.profile.min_scene_confidence)
+        if state.scene is Scene.MAIN_BATTLE:
+            # 后续特殊技能如需确认施法者，可在同帧只查对应头像。
+            self._skill_frontline_observation = (None, image)
+        return state
+
     def _wait_until_enemy_targeted(self, slot: int, timeout_s: float = platform_timeout(3.0, 20.0)) -> bool:
         """点击敌人后确认职介框蓝色选中态已经出现。"""
         deadline = time.monotonic() + timeout_s
         while time.monotonic() < deadline:
             if self.ctx.tasker.stopping:
                 return False
-            state = self._observe(enemy_slots=(slot,))
+            state = self._observe_enemy_target(slot)
             if self.ctx.tasker.stopping:
                 return False
             enemy = next((e for e in state.enemies if e.slot == slot and e.alive), None)
@@ -1116,7 +1140,7 @@ class AutoBattleRuntime:
         while time.monotonic() < deadline:
             if self.ctx.tasker.stopping:
                 return False
-            state = self._observe(enemy_slots=(slot,))
+            state = self._observe_enemy_target(slot)
             if self.ctx.tasker.stopping:
                 return False
             if (state.scene is Scene.MAIN_BATTLE
@@ -1184,6 +1208,7 @@ class AutoBattleRuntime:
             slot.status == "unknown" and slot.reason == DEFERRED_FORMATION_SLOT_REASON
             for slot in initial_formation.slots[3:]
         ))
+        confirmed_swap_index = None
         for index, step in enumerate(sequence):
             if isinstance(step, RetireAction):
                 if not self._execute_retirement(step):
@@ -1237,11 +1262,15 @@ class AutoBattleRuntime:
                     "cast_master_skill",
                     lambda: self.executor.cast_master_skill(sk.skill_index),
                     sk.target_ally,
-                    (Scene.ORDER_CHANGE, Scene.MAIN_BATTLE) if next_is_swap else (Scene.MAIN_BATTLE,),
+                    _SWAP_SKILL_RETURN_SCENES if next_is_swap else (Scene.MAIN_BATTLE,),
                     _MASTER_SKILL_RETURN_TIMEOUT_S if next_is_swap else _SKILL_ANIM_TIMEOUT_S,
                     skill=sk,
                 ):
                     return False
+                # 技能等待也可能只看到主界面。只有明确看到换人菜单，才能交给紧邻的换人步骤。
+                if next_is_swap and self._scene_confirmation and self._scene_confirmation[0] is Scene.ORDER_CHANGE:
+                    confirmed_swap_index = index + 1
+                    self._scene_confirmation = None
                 continue
 
             if not isinstance(step, OrderChangeAction):
@@ -1271,10 +1300,11 @@ class AutoBattleRuntime:
                     mfaalog.error("[自动战斗] 换人的候补位置没有确认的从者，无法执行换人。请检查方案中的换人位置。")
                     return False
             mfaalog.info(f"[AutoBattle] order_change(starting={oc.starting_member_idx}, sub={oc.sub_member_idx})")
-            # 换人技能已由前面的 master_skills 触发（御主换人服技能）
-            # 等待换人界面出现
-            if not self._wait_until((Scene.ORDER_CHANGE,), _ORDER_CHANGE_OPEN_TIMEOUT_S):
+            if index != confirmed_swap_index and not self._wait_until(
+                    (Scene.ORDER_CHANGE,), _ORDER_CHANGE_OPEN_TIMEOUT_S):
                 mfaalog.info("[AutoBattle] failed to see order change screen!")
+                return False
+            if self.ctx.tasker.stopping:
                 return False
             # 在换人界面选择首发成员和候补成员
             self._mark_action("order_change")
@@ -1755,6 +1785,7 @@ class AutoBattleRuntime:
         # 明确的剧情仍由剧情分支处理，战后页面在羁绊检查完成后交回结算流水线。
         result = self._wait_until(_TERMINAL_OR_MAIN, _ANIMATION_TIMEOUT_S,
                                   tap_close=not preserve_bond_page, handle_story=True,
+                                  local_victory=not preserve_bond_page and perception.supports_local_victory(self.ctx),
                                   retry_download=True,
                                   command_selection_timeout_s=3.0)
         mfaalog.diagnostic(f"[AutoBattle] _wait_turn_settled() result={result}")
@@ -1807,6 +1838,7 @@ class AutoBattleRuntime:
     def _wait_until(self, scenes, timeout_s: float, tap_close: bool = False,
                     handle_story: bool = False,
                     retry_download: bool = False,
+                    local_victory: bool = False,
                     command_selection_timeout_s: float | None = None,
                     check_skill_overlays: bool = False) -> bool:
         mfaalog.diagnostic(f"[AutoBattle] _wait_until() scenes={[s.name for s in scenes]} timeout={timeout_s}s")
@@ -1821,6 +1853,7 @@ class AutoBattleRuntime:
         check_entry_tutorial = getattr(self, "_entry_tutorial_pending", False) and (
             scenes is _KNOWN_SCENES or waiting_for_cards)
         reopen_cards = False
+        local_misses = 0
         while time.monotonic() < deadline:
             if self.ctx.tasker.stopping:
                 mfaalog.info("[AutoBattle] _wait_until() detected stop signal, aborting wait")
@@ -1834,8 +1867,14 @@ class AutoBattleRuntime:
                 time.sleep(0.5)
                 continue
             # 换人只由明确的换人技能等待触发；普通出卡/技能返回不轮询大范围 OCR。
-            scene = (perception.detect_scene(self.ctx, img) if Scene.ORDER_CHANGE in scenes
-                     else perception.detect_scene(self.ctx, img, check_order_change=False))
+            # 普通出卡后优先查右下角。连续两次未识别到场景或接近超时时，全屏查找异位按钮。
+            local_only = local_victory and local_misses < 2 and time.monotonic() + 1.5 < deadline
+            if local_only:
+                scene = perception.detect_scene(self.ctx, img, check_order_change=False, local_victory=True)
+            else:
+                scene = (perception.detect_scene(self.ctx, img) if Scene.ORDER_CHANGE in scenes
+                         else perception.detect_scene(self.ctx, img, check_order_change=False))
+            local_misses = local_misses + 1 if local_only and scene is Scene.UNKNOWN else 0
             if reopen_cards and scene is Scene.MAIN_BATTLE:
                 # 教程可能挡住第一次攻击点击，前进后在战斗主界面重新点攻击。
                 if self.ctx.tasker.stopping or not self.executor.open_command_cards():
@@ -1849,7 +1888,7 @@ class AutoBattleRuntime:
                     if overlay and overlay.hit:
                         mfaalog.diagnostic("[AutoBattle] Attack and a skill overlay matched on the same frame")
                         return False
-                if scene in (Scene.MAIN_BATTLE, Scene.COMMAND_SELECTION):
+                if scene in (Scene.MAIN_BATTLE, Scene.COMMAND_SELECTION) or scenes == _SWAP_SKILL_RETURN_SCENES:
                     self._scene_confirmation = (scene, time.monotonic())
                 if scene is Scene.MAIN_BATTLE:
                     self._skill_frontline_observation = (None, img)
@@ -1916,8 +1955,8 @@ class AutoBattleRuntime:
                         return True
                 else:
                     map_since = None
-            # 默认点击右上角推进奖励等界面；实际剧情由前面的分支按开关处理。
-            if tap_close and not story_seen:
+            # 仅查过局部时暂不盲点，避免漏过异位的「下一步」。剧情由前面的分支处理。
+            if tap_close and not story_seen and not local_only:
                 self.executor.tap_top_right_close()
             time.sleep(0.5)
         mfaalog.info(f"[AutoBattle] _wait_until() timed out")
