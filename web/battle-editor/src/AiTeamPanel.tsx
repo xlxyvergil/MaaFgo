@@ -167,7 +167,9 @@ export function AiTeamPanel({open,onClose,catalog,data,costLimit,disabled,onOpen
   try{setStatus(readAiTeamStatus(await api('/ai-team/status')));setStatusError('');}
   catch(cause){setStatusError(message(cause,'无法读取 AI 组队状态，请检查本地服务后点击“重试”。'));}
  },[]);
- useEffect(()=>{void loadStatus();return()=>stream.current?.abort();},[loadStatus]);
+ useEffect(()=>{if(open)void loadStatus();},[open,loadStatus]);
+ // Closing the drawer keeps the conversation running. Abort only on unmount.
+ useEffect(()=>()=>stream.current?.abort(),[]);
 
  // Paging and re-ranking reuse the constraints the page was ranked with; a fresh manual search starts from the editor's COST.
  const search=useCallback(async(questKey:string,offset=0,constraints:Constraints={require:[],exclude:[],costLimit})=>{
@@ -268,7 +270,7 @@ export function AiTeamPanel({open,onClose,catalog,data,costLimit,disabled,onOpen
     </Fragment>)}
     {state.questChoice&&state.quests.length>0&&<li className="ai-team-quest-choices" aria-label="请选择关卡">{state.quests.map(item=><button key={item.key} type="button" className={`button ${state.questKey===item.key?'primary':''}`} disabled={waiting} onClick={()=>void send(`就打 ${item.name}（key: ${item.key}）`)}><MapPin size={14}/>{item.name}{item.detail&&<small>{item.detail}</small>}</button>)}</li>}
    </ol>:<>
-    {status&&<div className="hint"><AlertTriangle size={15}/><span>{status.model.problem??'请在 MXU 设置 → AI 组队配置模型'}。保存设置后重新打开工坊即可对话。现在也可以按关卡查找分享队伍。</span></div>}
+    {status&&<div className="hint"><AlertTriangle size={15}/><span>{status.model.problem??'请在 MXU 设置 → AI 组队配置模型'}<br/>保存设置后，关闭并重新打开「AI 组队」即可对话。现在也可以按关卡查找分享队伍。</span></div>}
     {questResults&&<ol className="ai-team-quest-choices">{questResults.length?questResults.map(item=><li key={item.key}><button type="button" className={`button ${state.questKey===item.key?'primary':''}`} disabled={busy} onClick={()=>void search(item.key)}><MapPin size={14}/>{item.name}{item.detail&&<small>{item.detail}</small>}</button></li>):<li className="muted">没有找到这个关卡，换个说法试试，例如从者名加“幕间”。</li>}</ol>}
    </>}
    {state.error&&<div className="error-banner" role="alert"><AlertTriangle size={18}/><span>{state.error}</span></div>}

@@ -14,6 +14,7 @@ test('the AI team empty state and chat input use the BB copy',()=>{
  assert.ok(source.includes('前辈，告诉 BB 主输出是谁，或者直接指定前排吧♪'));
  assert.ok(source.includes('先看预览，点「应用」才会写进工坊。'));
  assert.ok(source.includes('MXU 设置 → AI 组队'));
+ assert.ok(source.includes('关闭并重新打开「AI 组队」即可对话'));
  assert.ok(!source.includes('大模型战斗'));
  assert.ok(source.includes('placeholder="跟 BB 说说要打哪关，或者直接描述编队和回合"'));
 });
