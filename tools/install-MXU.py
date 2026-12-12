@@ -90,6 +90,10 @@ def validate_editor_bundle(root, *, packaged=False):
         "agent/battle_editor/share_image.py",
         "agent/battle_editor/chaldea_image.py",
         "agent/battle_editor/common_teams.py",
+        "agent/battle_editor/ai_team/http.py", "agent/battle_editor/ai_team/chat.py",
+        "agent/battle_editor/ai_team/chat_tools.py", "agent/battle_editor/ai_team/settings.py",
+        "agent/battle_editor/ai_team/openai_compat.py", "agent/battle_editor/ai_team/mxu_secret.py",
+        "docs/AI组队使用说明.md",
         "agent/battle_editor/bbc_import.py", "agent/chaldea/bbc_importer.py", "agent/chaldea/bbc_special_skills.py", "agent/chaldea/servant_types.py",
         "agent/custom/battle_editor_action.py", "agent/custom/bond_matcher.py",
         "agent/chaldea/servant_aliases.py", "agent/battle/card_composer.py",
@@ -102,6 +106,8 @@ def validate_editor_bundle(root, *, packaged=False):
                      "agent/custom/bond_completion_costs.json"):
         document(root / relative)
     catalog = document(data / "catalog.json")
+    document(data / "ai_team_planner.json")
+    document((root if packaged else root / "assets") / "options/AI组队.json")
     mystic_codes = document(root / "agent/custom/mystic_code_data.json")
     records = mystic_codes.get("mysticCodes")
     if mystic_codes.get("schemaVersion") != 1 or not isinstance(records, list) or not records:
@@ -315,10 +321,9 @@ def install_chores():
     if announcement.exists():
         shutil.copy2(announcement, install_path)
 
-    editor_doc = working_dir / "docs" / "HTML编队与战斗逻辑工具使用说明.md"
-    if editor_doc.is_file():
-        (install_path / "docs").mkdir(parents=True, exist_ok=True)
-        shutil.copy2(editor_doc, install_path / "docs" / editor_doc.name)
+    (install_path / "docs").mkdir(parents=True, exist_ok=True)
+    for name in ("HTML编队与战斗逻辑工具使用说明.md", "AI组队使用说明.md"):
+        shutil.copy2(working_dir / "docs" / name, install_path / "docs" / name)
 
 
 def install_agent():

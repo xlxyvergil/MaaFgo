@@ -44,6 +44,10 @@ class MxuPackagingTests(unittest.TestCase):
             "agent/battle_editor/share_image.py",
             "agent/battle_editor/chaldea_image.py",
             "agent/battle_editor/common_teams.py",
+            "agent/battle_editor/ai_team/http.py", "agent/battle_editor/ai_team/chat.py",
+            "agent/battle_editor/ai_team/chat_tools.py", "agent/battle_editor/ai_team/settings.py",
+            "agent/battle_editor/ai_team/openai_compat.py", "agent/battle_editor/ai_team/mxu_secret.py",
+            "docs/AI组队使用说明.md",
             "agent/battle_editor/bbc_import.py", "agent/chaldea/bbc_importer.py", "agent/chaldea/bbc_special_skills.py", "agent/chaldea/servant_types.py",
             "agent/custom/battle_editor_action.py", "agent/custom/bond_matcher.py",
             "agent/chaldea/servant_aliases.py", "agent/battle/card_composer.py",
@@ -59,6 +63,8 @@ class MxuPackagingTests(unittest.TestCase):
         self.document("assets/interface.json", {"version": "source-version", "agent": {}})
         self.document("assets/tasks/编队与战斗编辑器.json", {"task": []})
         self.document("assets/options/编队与战斗编辑器.json", {"option": {}})
+        self.document("assets/options/AI组队.json", {"option": {}})
+        self.document("agent/battle_editor/data/ai_team_planner.json", {})
         self.write("agent/battle_editor/data/ui/media/formation.webp", b"webp-fixture")
         self.write("agent/battle_editor/data/media/skill/skill.png", b"skill-fixture")
         self.write("assets/resource/base/image/CommandCards/_composition/shared/frame.png", b"np-fixture")
@@ -122,6 +128,9 @@ class MxuPackagingTests(unittest.TestCase):
         self.assertTrue((self.output / "打开编队编辑器.cmd").is_file())
         self.assertTrue((self.output / "tasks/编队与战斗编辑器.json").is_file())
         self.assertTrue((self.output / "options/编队与战斗编辑器.json").is_file())
+        for relative in ("options/AI组队.json", "docs/AI组队使用说明.md",
+                         "agent/battle_editor/data/ai_team_planner.json", "agent/battle_editor/ai_team/chat.py"):
+            self.assertTrue((self.output / relative).is_file(), relative)
         self.assertTrue((self.output / "agent/battle_editor/common_teams.py").is_file())
         self.assertTrue((self.output / "agent/battle/data/chaldea_roster.py").is_file())
         self.assertTrue((self.output / "agent/battle_editor/data/grand_quests.json").is_file())
@@ -159,6 +168,8 @@ class MxuPackagingTests(unittest.TestCase):
 
     def test_missing_offline_metadata_and_runtime_modules_are_rejected(self):
         for relative in ("agent/battle_editor/data/catalog.json", "agent/battle_editor/data/np_cards.json",
+                         "assets/options/AI组队.json", "agent/battle_editor/ai_team/chat.py",
+                         "agent/battle_editor/data/ai_team_planner.json",
                          "agent/support_ce.py",
                          "agent/battle/card_composer.py", "agent/custom/bond_matcher.py",
                          "agent/battle_editor/screenshot_import.py", "agent/battle/perception/formation_candidates.py",
