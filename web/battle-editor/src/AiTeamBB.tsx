@@ -1,7 +1,7 @@
 import {Fragment,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
 import {Bot} from 'lucide-react';
-import {FOU_FIGURE,WAITING_LINES,parseReply,revealReply} from './aiTeamFun';
+import {WAITING_LINES,parseReply,revealReply} from './aiTeamFun';
 import type {Inline} from './aiTeamFun';
 import type {Servant} from './model';
 
@@ -63,13 +63,13 @@ export function BBAvatar({bb}:{bb:Servant|undefined}){
  return <span className="ai-team-avatar" aria-hidden="true">{bb?.image&&!failed?<img src={bb.image} alt="" onError={()=>setFailed(true)}/>:<Bot size={16}/>}</span>;
 }
 
-/** Fou hops along while the model works; the rotating line keeps saying that work is in progress. */
 export function Thinking(){
- const [tick,setTick]=useState(0),[fou,setFou]=useState(true);
+ const [tick,setTick]=useState(0);
  useEffect(()=>{const timer=window.setInterval(()=>setTick(value=>value+1),2600);return()=>window.clearInterval(timer);},[]);
  return <li className="ai-team-thinking" role="status">
   <div className="ai-team-fou-track" aria-hidden="true">
-   <span className="ai-team-fou-runner">{fou?<img className="ai-team-fou" src={FOU_FIGURE} alt="" draggable={false} onError={()=>setFou(false)}/>:<span className="ai-team-fou-dot"/>}</span>
+   <span className="ai-team-loading">LOADING</span>
+   <span className="ai-team-fou"/>
   </div>
   <span className="ai-team-thinking-line">{WAITING_LINES[tick%WAITING_LINES.length]}</span>
  </li>;

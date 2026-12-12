@@ -19,9 +19,6 @@ export function revealReply(text:string,offset:number,elapsedMs:number,credit:nu
  return {offset,credit};
 }
 
-/** Fou's story figure from the game's resources, served by the Atlas Academy mirror at runtime (not bundled). */
-export const FOU_FIGURE='https://static.atlasacademy.io/JP/CharaFigure/98002000/98002000_merged.png';
-
 /** Shown while the model is working. Each line still says that work is in progress. */
 export const WAITING_LINES=[
  '芙芙正在全力奔跑…',

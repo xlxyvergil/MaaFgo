@@ -89,16 +89,15 @@
 .ai-team-step.saved{color:var(--success)}
 .ai-team-step.saved svg{flex-shrink:0}
 
-.ai-team-thinking{display:flex;flex-direction:column;gap:2px;margin-left:38px}
-.ai-team-fou-track{position:relative;height:112px;overflow:hidden;border-bottom:1px dashed var(--gold-light)}
-:root[data-theme=dark] .ai-team-fou-track{border-bottom-color:var(--line-bright)}
-.ai-team-fou-runner{position:absolute;bottom:2px;left:0;display:block;width:90px;height:100px;animation:ai-team-run 5.2s linear infinite}
-/* The story figure has wide transparent margins: scale it so the body fills the 90×100 runner box. */
-.ai-team-fou{position:absolute;left:-53px;top:-7px;display:block;width:187px;height:auto;animation:ai-team-hop .52s ease-in-out infinite;transform-origin:50% 90%;user-select:none;pointer-events:none}
-.ai-team-fou-dot{position:absolute;bottom:10px;left:30px;width:10px;height:10px;border-radius:50%;background:var(--gold);animation:ai-team-hop .52s ease-in-out infinite}
-.ai-team-thinking-line{color:var(--muted);font-size:12px}
-@keyframes ai-team-run{from{transform:translateX(calc(min(460px,100vw) - 60px))}to{transform:translateX(-90px)}}
-@keyframes ai-team-hop{0%,100%{transform:translateY(0) rotate(0)}45%{transform:translateY(-11px) rotate(-6deg)}70%{transform:translateY(-4px) rotate(-2deg)}}
+.ai-team-thinking{display:flex;flex-direction:column;gap:7px;margin-left:38px;padding:10px 18px;border-radius:8px;background:linear-gradient(105deg,#16344c,#091729);color:#fff}
+.ai-team-fou-track{display:flex;align-items:flex-end;justify-content:space-between;padding-right:8px;border-bottom:2px solid currentColor}
+.ai-team-loading{font:500 18px/1.35 "Segoe UI",sans-serif;letter-spacing:.08em}
+.ai-team-loading::after{content:"...";display:inline-block;vertical-align:bottom;overflow:hidden;font-family:monospace;letter-spacing:normal;animation:ai-team-dots 4s steps(4,jump-none) infinite}
+/* LOADING uses four adjacent 128px frames, each held for 500ms, including both endpoints. */
+.ai-team-fou{width:64px;aspect-ratio:1;background:url('./assets/fou-loading.png') 0 0/400% 100% no-repeat;animation:ai-team-fou-run 2s steps(4,jump-none) infinite}
+.ai-team-thinking-line{color:#c6dcec;font-size:12px}
+@keyframes ai-team-fou-run{to{background-position-x:100%}}
+@keyframes ai-team-dots{from{width:0}to{width:3ch}}
 @keyframes ai-team-pulse{0%,100%{opacity:1}50%{opacity:.25}}
 
 .ai-team-welcome{display:flex;flex-direction:column;gap:10px}
@@ -108,8 +107,7 @@
 
 
 @media(prefers-reduced-motion:reduce){
- .ai-team-fou-runner{animation:none;left:auto;right:12px}
- .ai-team-fou,.ai-team-fou-dot,.ai-team-step.current .diamond,.ai-team-reply[aria-busy=true] :last-child::after{animation:none}
+ .ai-team-fou,.ai-team-loading::after,.ai-team-step.current .diamond,.ai-team-reply[aria-busy=true] :last-child::after{animation:none}
 }
 .ai-team-choice{margin-left:38px;border:1px solid var(--line);border-radius:6px;background:var(--surface-2);padding:12px}
 .ai-team-choice>h3{margin:0 0 8px;font-size:13px;font-weight:600;color:var(--text);line-height:1.5}
