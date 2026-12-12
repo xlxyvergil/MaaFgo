@@ -118,7 +118,7 @@ class ReferenceShiftTests(unittest.TestCase):
         action._swipe = Mock(side_effect=lambda *args: setattr(context.tasker, "stopping", True))
         with patch.object(support.time, "sleep"):
             self.assertFalse(action.run(context, NS(node_name="助战action", custom_action_param="{}")).success)
-        action._ref_shift.assert_called_once()
+        action._ref_shift.assert_called()
         action._match_servant.assert_not_called()
         action._match_ce.assert_not_called()
         action._ensure_skill_view.assert_not_called()

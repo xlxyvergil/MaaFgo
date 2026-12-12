@@ -89,33 +89,35 @@ class CandidateMatchingTests(unittest.TestCase):
 
     def test_normal_second_candidate_matches_and_stops_before_third(self):
         self.select_candidates("普通助战-礼装", "满破", ["A.png", "B.png", "C.png"])
-        self.action._match_ce.side_effect = [False, True]
+        self.action._match_ce.side_effect = lambda _image, _dir, _x, _y, name, *_: name == "B.png"
         self.assertTrue(self.run_search().success)
-        self.assertEqual([call.args[-3] for call in self.action._match_ce.call_args_list], ["A.png", "B.png"])
+        # 两帧是同一屏, 每个候选各判一次; 这里按调用顺序去重核对。
+        self.assertEqual(list(dict.fromkeys(call.args[-3] for call in self.action._match_ce.call_args_list)),
+                         ["A.png", "B.png"])
         self.assertEqual(self.action._tap.call_args.args[-2:], (50, 50))
 
     def test_all_candidates_miss_does_not_select_entry(self):
         self.select_candidates("普通助战-礼装", "满破", ["A.png", "B.png"])
         self.assertFalse(self.run_search().success)
-        self.assertEqual(self.action._match_ce.call_count, 2)
+        self.assertEqual(self.action._match_ce.call_count, 4)   # 两个候选 × 两帧各判一次
         self.action._tap.assert_not_called()
 
     def test_grand_each_slot_needs_a_match_and_keeps_its_own_status(self):
         self.select_candidates("冠位助战-1号礼装", "满破", ["A.png", "B.png"])
         self.select_candidates("冠位助战-2号礼装", "非满破", ["C.png", "D.png"])
         self.context.attach["礼装状态"] = "非满破"  # 模拟第二格覆盖旧的共用状态。
-        self.action._match_ce.side_effect = [False, True, False, True]
+        self.action._match_ce.side_effect = lambda _image, _dir, _x, _y, name, *_: name in ("B.png", "D.png")
         self.assertTrue(self.run_search(grand=True).success)
-        self.assertEqual([call.args[-3:] for call in self.action._match_ce.call_args_list], [
+        self.assertEqual(list(dict.fromkeys(call.args[-3:] for call in self.action._match_ce.call_args_list)), [
             (name, support.CE_ANCHOR_GRAND[slot], status)
             for slot, status, names in ((0, "满破", ["A.png", "B.png"]), (1, "非满破", ["C.png", "D.png"]))
             for name in names])
-        self.action._match_bond.assert_called_once()
+        self.assertEqual(self.action._match_bond.call_count, 2)   # 两帧各判一次
 
     def test_grand_first_slot_matching_does_not_replace_second_slot_requirement(self):
         self.select_candidates("冠位助战-1号礼装", "满破", ["A.png"])
         self.select_candidates("冠位助战-2号礼装", "满破", ["B.png", "C.png"])
-        self.action._match_ce.side_effect = [True, False, False]
+        self.action._match_ce.side_effect = lambda _image, _dir, _x, _y, name, *_: name == "A.png"
         self.assertFalse(self.run_search(grand=True).success)
         self.action._match_bond.assert_not_called()
         self.action._tap.assert_not_called()

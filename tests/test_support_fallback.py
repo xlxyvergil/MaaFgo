@@ -79,7 +79,7 @@ class SupportFallbackTests(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def search(self, context, match=None, *, chaldea=False, page_fingerprints=None,
-               active_tabs=None, swipe_results=None):
+               active_tabs=None, swipe_results=None, shot_sequence=None):
         action = SupportAction()
         attach = context.get_node_data("助战action")["attach"]
         reads_skills = chaldea or any(attach.get(f"skill_passive_{i}", 0) for i in range(1, 6))
@@ -100,6 +100,10 @@ class SupportFallbackTests(unittest.TestCase):
         action._ensure_skill_view = Mock(side_effect=lambda *args: args[-1])
         action._match_servant = Mock(side_effect=match or (lambda *args: False))
         tab_probe = nullcontext()
+        if shot_sequence is not None:
+            # 按顺序提供每一帧截图，框由帧自带，用于验证复核帧的合并规则。
+            action._shot_base.side_effect = list(shot_sequence)
+            detector.detect = lambda image: image.boxes
         if page_fingerprints is not None:
             tabs = active_tabs if active_tabs is not None else [CLASS_TABS["MIX"]] * len(page_fingerprints)
             screens = [NS(fingerprint=value, tab=tab)
@@ -265,8 +269,14 @@ class SupportFallbackTests(unittest.TestCase):
 
     def test_matching_npc_still_uses_normal_support_selection(self):
         ctx = self.npc_search_context(budget=2)
-        matches = iter((False, False, True))
-        result, action = self.search(ctx, lambda *args: next(matches), page_fingerprints=((1, 2),) * 3)
+        calls = 0
+
+        def match(*_args):
+            nonlocal calls
+            calls += 1
+            return calls >= 5   # 第三次识别(每帧判一次)才命中
+
+        result, action = self.search(ctx, match, page_fingerprints=((1, 2),) * 4)
         self.assertTrue(result.success)
         self.assertEqual(ctx.entries, [])
         self.assertEqual(action._tap.call_args.args[-2:], (50, 50))
@@ -280,7 +290,7 @@ class SupportFallbackTests(unittest.TestCase):
         self.assertFalse(result.success)
         self.assertEqual(ctx.refreshes, 1)
         self.assertEqual(action._swipe.call_count, 15)
-        self.assertEqual(action._match_servant.call_count, 16)
+        self.assertEqual(action._match_servant.call_count, 32)   # 16 次识别 × 两帧各判一次
 
     def test_chaldea_extended_budget_can_match_below_the_old_refresh_limit(self):
         ctx = self.chaldea_context(enabled=False)
@@ -290,7 +300,7 @@ class SupportFallbackTests(unittest.TestCase):
         def match(*args):
             nonlocal matches
             matches += 1
-            return matches >= 45
+            return matches >= 90   # 每次识别判两帧, 第 45 次识别命中
 
         with patch("support_action.fetch_share_data", return_value=(self.chaldea_share(), None, None)), \
              patch("support_action.os.path.isfile", return_value=True):
@@ -306,8 +316,31 @@ class SupportFallbackTests(unittest.TestCase):
         self.assertTrue(result.success)
         self.assertEqual(ctx.refreshes, 2)
         self.assertEqual(action._swipe.call_count, 6)
-        # 每轮三次滑动，初始列表及两轮刷新后均另查顶部。
-        self.assertEqual(action._match_servant.call_count, 9)
+        # 每轮三次滑动，初始列表及两轮刷新后均另查顶部；每次识别判两帧。
+        self.assertEqual(action._match_servant.call_count, 18)
+
+    def test_entries_are_matched_when_either_of_the_two_frames_matches(self):
+        # 两帧各判一次取并集: 无论漏检发生在首帧还是复核帧，命中都要落到点击上。
+        found = NS(fingerprint=None, boxes=[(0, 180, 100, 280, .99)])
+        missed = NS(fingerprint=None, boxes=[])
+        for shots in ((found, missed), (missed, found)):
+            with self.subTest(sequence=[bool(frame.boxes) for frame in shots]):
+                ctx = Context(enabled=False)
+                result, action = self.search(ctx, lambda *args: True, shot_sequence=shots)
+                self.assertTrue(result.success)
+                self.assertEqual(action._tap.call_args.args[-2:], (50, 230))
+
+    def test_entries_are_not_clicked_when_neither_frame_matches(self):
+        ctx = Context(enabled=False)
+        ctx.attach["max_swipes_before_refresh"] = 1
+        ctx.fail_entry = "助战刷新"
+        box = (0, 180, 100, 280, .99)
+        shots = tuple(NS(fingerprint=None, boxes=[box]) for _ in range(4))
+        result, action = self.search(ctx, lambda *args: False, shot_sequence=shots)
+        self.assertFalse(result.success)
+        self.assertEqual(ctx.entries, ["助战刷新"])
+        self.assertEqual(action._tap.call_count, 3)   # 只有开头的职介页签，没有点条目
+        self.assertEqual(action._match_servant.call_count, 4)   # 两次识别 × 两帧各判一次
 
     def test_invalid_budget_stops_before_device_access(self):
         ctx = Context(enabled=False)
@@ -329,7 +362,7 @@ class SupportFallbackTests(unittest.TestCase):
                 fetch.assert_called_once_with("test-share")
                 self.assertTrue(result.success)
                 self.assertEqual(ctx.refreshes, 5)
-                self.assertEqual(action._match_servant.call_count, 18)
+                self.assertEqual(action._match_servant.call_count, 36)   # 每次识别判两帧
                 self.assertEqual(ctx.entries[-1], "助战兜底-选择首个助战")
                 self.assertTrue(sessions.support_fallback(ctx.root, ctx.token))
 
@@ -357,7 +390,7 @@ class SupportFallbackTests(unittest.TestCase):
                 if plan_level is None:
                     match_fen.assert_not_called()
                 else:
-                    self.assertEqual(match_fen.call_count, 1)
+                    self.assertEqual(match_fen.call_count, 2)   # 两帧各判一次
                     self.assertEqual(match_fen.call_args.args[-2:], (plan_level, None))
 
     def test_custom_support_uses_maa_star_map_levels(self):
@@ -366,7 +399,7 @@ class SupportFallbackTests(unittest.TestCase):
         with patch.object(SupportAction, "_match_fen", return_value=True) as match_fen:
             result, _ = self.search(ctx, lambda *args: True)
         self.assertTrue(result.success)
-        self.assertEqual(match_fen.call_count, 1)
+        self.assertEqual(match_fen.call_count, 2)   # 两帧各判一次
         self.assertEqual(match_fen.call_args.args[-2:], (62, 16))
 
     def test_chaldea_default_disabled_does_not_fallback(self):
@@ -463,8 +496,8 @@ class SupportFallbackTests(unittest.TestCase):
         self.assertTrue(result.success)
         self.assertEqual(ctx.refreshes, 5)
         self.assertEqual(ctx.entries[-1], "助战兜底-选择首个助战")
-        # 初始列表和5次刷新后的列表都检查顶部及两次滑动。
-        self.assertEqual(action._match_servant.call_count, 18)
+        # 初始列表和5次刷新后的列表都检查顶部及两次滑动；每次识别判两帧。
+        self.assertEqual(action._match_servant.call_count, 36)
         self.assertTrue(sessions.support_fallback(ctx.root, ctx.token))
         self.assertIsNone(sessions.read(ctx.root, ctx.token)[0])
 

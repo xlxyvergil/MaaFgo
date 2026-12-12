@@ -163,7 +163,7 @@ class InstalledSupportCERuntimeTests(unittest.TestCase):
         groups = [{"slot": 1, "candidates": [self.spec(eid) for eid in self.ids]}]
         result, action = self.search(frame, groups)
         self.assertTrue(result.success)
-        self.assertEqual([call.args[4] for call in action._match_ce.call_args_list],
+        self.assertEqual(list(dict.fromkeys(call.args[4] for call in action._match_ce.call_args_list)),
                          [f"support-ce:{eid}" for eid in self.ids])
         self.assertEqual(action._ce_ids, {f"support-ce:{eid}": eid for eid in self.ids})
 

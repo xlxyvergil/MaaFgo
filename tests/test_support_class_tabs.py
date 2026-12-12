@@ -84,7 +84,8 @@ class SupportClassTabActionTests(unittest.TestCase):
         controller = self.context.tasker.controller
         self.assertEqual(self.action._tap.call_args_list,
                          [call(controller, 698, 130)] * 3 + [call(controller, 50, 230)])
-        self.action._match_servant.assert_called_once()
+        # 每次识别对两帧各判一次。
+        self.assertEqual(self.action._match_servant.call_count, 2)
         self.assertEqual(self.action._match_np.call_args.args[-1], 1)
         self.assertEqual(self.action._match_level.call_args.args[-1], 1)
         self.action._ensure_skill_view.assert_not_called()
@@ -97,7 +98,7 @@ class SupportClassTabActionTests(unittest.TestCase):
             self.assertTrue(self.run_search(chaldea=True).success)
         self.assertEqual(self.action._tap.call_args_list[:3],
                          [call(self.context.tasker.controller, 698, 130)] * 3)
-        self.action._match_servant.assert_called_once()
+        self.assertEqual(self.action._match_servant.call_count, 2)
         self.assertEqual(self.action._check_active_skills.call_args.args[-1], [10] * 3)
         self.assertEqual(self.action._match_np.call_args.args[-1], 5)
         self.assertEqual(self.action._match_level.call_args.args[-1], 100)
@@ -106,8 +107,9 @@ class SupportClassTabActionTests(unittest.TestCase):
                          ["active", "passive"])
         self.action._restore_active_skill_view.assert_called_once_with(self.context)
         self.assertEqual(self.action._match_bond.call_args.args[-1], "50np")
-        self.assertEqual(self.action._match_ce.call_count, 2)
-        self.assertEqual([item.args[-2] for item in self.action._match_ce.call_args_list], support.CE_ANCHOR_GRAND)
+        self.assertEqual(self.action._match_ce.call_count, 4)
+        self.assertEqual(list(dict.fromkeys(item.args[-2] for item in self.action._match_ce.call_args_list)),
+                         list(support.CE_ANCHOR_GRAND))
 
     def test_chaldea_without_flag_keeps_extra_class_tab(self):
         self.context.attach.update(chaldea_enabled=True, chaldea_import_source="fixture")
@@ -127,7 +129,7 @@ class SupportClassTabActionTests(unittest.TestCase):
         self.action._check_active_skills.assert_not_called()
         self.action._match_passive.assert_not_called()
         self.action._ensure_skill_view.assert_not_called()
-        self.assertEqual(self.action._match_ce.call_count, 2)
+        self.assertEqual(self.action._match_ce.call_count, 4)
         self.assertEqual(self.action._match_bond.call_args.args[-1], "50np")
 
     def test_custom_any_keeps_current_tab_with_flag(self):
@@ -139,10 +141,11 @@ class SupportClassTabActionTests(unittest.TestCase):
     def test_mix_does_not_accept_wrong_servant_before_matching_entry(self):
         self.context.attach[FLAG] = True
         self.action._get_detector.return_value.detect.return_value.append((0, 200, 100, 300, .99))
-        self.action._match_servant.side_effect = [False, True]
+        self.action._match_servant.side_effect = lambda _image, _dir, _x, y, *_: y == 200
         self.assertTrue(self.run_search().success)
         self.assertEqual(self.action._tap.call_args_list[-1], call(self.context.tasker.controller, 50, 250))
-        self.action._match_np.assert_called_once()
+        # 两个条目 × 两帧各判一次。
+        self.assertEqual(self.action._match_np.call_count, 2)
 
     def test_passive_candidates_share_one_frame_and_keep_list_order(self):
         self.context.attach.update(chaldea_enabled=True, chaldea_import_source="fixture")
@@ -150,34 +153,34 @@ class SupportClassTabActionTests(unittest.TestCase):
         active, passive = object(), object()
         self.action._shot_base.return_value = active
         self.action._ensure_skill_view.side_effect = [active, passive]
-        self.action._match_passive.side_effect = [False, True]
+        self.action._match_passive.side_effect = lambda _image, _x, y, *_: y == 380
         with patch.object(support, "fetch_share_data", return_value=(self.share(), None, None)), \
                 patch.object(support.os.path, "isfile", return_value=True):
             self.assertTrue(self.run_search(chaldea=True).success)
-        self.assertEqual([item.args[:3] for item in self.action._check_active_skills.call_args_list],
+        # 两帧是同一屏, 同一行会被两帧各判一次; 这里按列表顺序去重核对。
+        self.assertEqual(list(dict.fromkeys(item.args[:3] for item in self.action._check_active_skills.call_args_list)),
                          [(active, 0, 180), (active, 0, 380)])
-        self.assertEqual([item.args[:3] for item in self.action._match_passive.call_args_list],
+        self.assertEqual(list(dict.fromkeys(item.args[:3] for item in self.action._match_passive.call_args_list)),
                          [(passive, 0, 180), (passive, 0, 380)])
         self.action._restore_active_skill_view.assert_called_once_with(self.context)
-        # 首帧和 0.5 秒后的复核帧各截一次，两次检测框相同所以沿用首帧。
+        # 两次截图 + 每帧各判一次。
         self.assertEqual(self.action._shot_base.call_count, 2)
-        self.assertEqual(self.action._match_servant.call_count, 2)
+        self.assertEqual(self.action._match_servant.call_count, 4)
         self.assertEqual(self.action._tap.call_args.args[-2:], (50, 430))
 
     def test_passive_selection_keeps_winning_rows_original_face_evidence(self):
         self.context.attach.update(chaldea_enabled=True, chaldea_import_source="fixture")
         self.action._get_detector.return_value.detect.return_value.append((0, 380, 100, 480, .99))
-        checked_faces = [(0.96, "first.png"), (0.91, "second.png")]
+        evidence = {180: (0.96, "first.png"), 380: (0.91, "second.png")}
 
-        def match(*_):
-            self.action._matched_face_evidence = checked_faces.pop(0)
+        def match(_image, _dir, _x, y, *_):
+            self.action._matched_face_evidence = evidence[y]
             return True
 
         self.action._match_servant.side_effect = match
         with patch.object(support, "fetch_share_data", return_value=(self.share(), None, None)), \
                 patch.object(support.os.path, "isfile", return_value=True):
             self.assertTrue(self.run_search(chaldea=True).success)
-        self.assertFalse(checked_faces)
         self.action._match_passive.assert_called_once()
         self.assertEqual(self.action._matched_face_evidence, (0.96, "first.png"))
         self.assertEqual(self.action._tap.call_args.args[-2:], (50, 230))
