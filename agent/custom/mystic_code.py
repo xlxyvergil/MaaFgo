@@ -70,6 +70,7 @@ class IconMatch:
     center: tuple
     template: str
     primary_score: float | None = None
+    area_resampled: bool = False
 
 
 def _icons(formation, item):
@@ -84,6 +85,12 @@ def _icons(formation, item):
     if not icons:
         raise ValueError(f"resource_missing: 未找到御主礼装 {item['id']} 的识别资源")
     return icons
+
+
+def _icon_scores(region, template, mask):
+    values = cv2.matchTemplate(region, template, cv2.TM_CCOEFF_NORMED, mask=mask)
+    values[~np.isfinite(values)] = -1
+    return values
 
 
 def match_icon(image, icons, scene, *, roi=None, scale=None):
@@ -109,6 +116,7 @@ def match_icon(image, icons, scene, *, roi=None, scale=None):
     region = image[y:y + height, x:x + width]
     best = None
     fallback = None
+    best_area = None
     for path, source in icons:
         # Atlas sprite edges blend with a different background in each screen.
         # Erode at the original size before scaling, retaining interior black
@@ -121,8 +129,10 @@ def match_icon(image, icons, scene, *, roi=None, scale=None):
         inner_mask = (cv2.erode(source_mask, np.ones((7, 7), dtype=np.uint8))
                       if scene == "team" else None)
         source_mask = cv2.erode(source_mask, np.ones((5, 5), dtype=np.uint8))
-        for scale in scales:
-            target_size = (max(1, round(source.shape[1] * scale * sx)), max(1, round(source.shape[0] * scale * sy)))
+        # 相邻比例取整后可能是同一尺寸，避免重复匹配。
+        sizes = dict.fromkeys((max(1, round(source.shape[1] * factor * sx)),
+                               max(1, round(source.shape[0] * factor * sy))) for factor in scales)
+        for target_size in sizes:
             if target_size[0] > region.shape[1] or target_size[1] > region.shape[0]:
                 continue
             scaled = cv2.resize(source[:, :, :3], target_size, interpolation=cv2.INTER_LINEAR)
@@ -133,31 +143,46 @@ def match_icon(image, icons, scene, *, roi=None, scale=None):
                 mask[-max(1, round(16 * sy)):] = 0
             if np.count_nonzero(mask) < 20:
                 continue
-            values = cv2.matchTemplate(region, scaled, cv2.TM_CCOEFF_NORMED, mask=mask)
-            values[~np.isfinite(values)] = -1
+            values = _icon_scores(region, scaled, mask)
             _, score, _, point = cv2.minMaxLoc(values)
             if best is None or score > best.score:
                 best = IconMatch(float(score), (x + point[0] + target_size[0] // 2, y + point[1] + target_size[1] // 2), path)
+            # 编队和列表图标缩小时，决战服的细线在线性采样时容易丢失。
+            # 面积插值沿用 5×5 掩码和列表等级遮挡，不参与 7×7 内区放行。
+            if (scene in ("team", "list") and target_size[0] < source.shape[1]
+                    and target_size[1] < source.shape[0]):
+                area = cv2.resize(source[:, :, :3], target_size, interpolation=cv2.INTER_AREA)
+                area_values = _icon_scores(region, area, mask)
+                _, area_score, _, area_point = cv2.minMaxLoc(area_values)
+                if best_area is None or area_score > best_area.score:
+                    best_area = IconMatch(float(area_score),
+                        (x + area_point[0] + target_size[0] // 2, y + area_point[1] + target_size[1] // 2),
+                        path, area_resampled=True)
             # 小图外缘可能混入按钮底色。仅对原匹配已接近阈值的同一模板、
             # 同一尺寸和同一坐标验证更内侧像素；全面改用7×7会混淆相近黑服。
             if scene == "team" and TEAM_FALLBACK_PRIMARY_MIN <= score < THRESHOLD:
                 inner = cv2.resize(inner_mask, target_size, interpolation=cv2.INTER_NEAREST)
                 if np.count_nonzero(inner) < 20:
                     continue
-                inner_values = cv2.matchTemplate(region, scaled, cv2.TM_CCOEFF_NORMED, mask=inner)
-                inner_values[(~np.isfinite(inner_values)) | (values < TEAM_FALLBACK_PRIMARY_MIN)] = -1
+                inner_values = _icon_scores(region, scaled, inner)
+                inner_values[values < TEAM_FALLBACK_PRIMARY_MIN] = -1
                 _, inner_score, _, inner_point = cv2.minMaxLoc(inner_values)
                 if inner_score >= THRESHOLD and (fallback is None or inner_score > fallback.score):
                     fallback = IconMatch(float(inner_score),
                         (x + inner_point[0] + target_size[0] // 2, y + inner_point[1] + target_size[1] // 2),
                         path, float(values[inner_point[1], inner_point[0]]))
-    return best if best is not None and best.score >= THRESHOLD else fallback or best
+    result = best if best is not None and best.score >= THRESHOLD else fallback or best
+    if best_area is not None and (result is None or best_area.score > result.score):
+        return best_area
+    return result
 
 
 def _match(formation, icons, scene, name):
     result = match_icon(formation._shot(), icons, scene)
     if result is not None:
         detail = f" 内区复核前分数={result.primary_score:.4f}" if result.primary_score is not None else ""
+        if result.area_resampled:
+            detail += " 缩放=面积插值"
         mfaalog.info(f"[御主礼装] {name} scene={scene} 最高分={result.score:.4f} 阈值={THRESHOLD:.2f} 模板={result.template} 坐标={result.center}{detail}")
     return result
 
