@@ -4,19 +4,14 @@
 /** BB's own figure in the bundled catalogue (Moon Cancer, collection No. 220). */
 export const BB_SERVANT_ID=2300200;
 
-const graphemes=new Intl.Segmenter('zh',{granularity:'grapheme'});
+export const graphemes=new Intl.Segmenter('zh',{granularity:'grapheme'});
 
-/** One character per two 60 Hz frames for short bursts. A long buffered answer
- * speeds up in proportion to its backlog instead of queuing seconds per line. */
-export function revealReply(text:string,offset:number,elapsedMs:number,credit:number) {
- credit+=elapsedMs/1000*Math.max(30,(text.length-offset)*2);
- if(credit>=1){
-  for(const {segment} of graphemes.segment(text.slice(offset))){
-   offset+=segment.length;
-   if(--credit<1)break;
-  }
- }
- return {offset,credit};
+/** A 50 ms beat per glyph, with a breath at punctuation. Network backlog
+ * never sets the reading speed, even if the whole answer arrived at once. */
+export function revealReply(text:string,offset:number){
+ const glyph=graphemes.segment(text).containing(offset)!;
+ const beats=/[。！？!?…\n]/u.test(glyph.segment)?3:/[，、：；,:;]/u.test(glyph.segment)?2:1;
+ return {offset:glyph.index+glyph.segment.length,delay:50*beats};
 }
 
 /** Shown while the model is working. Each line still says that work is in progress. */
@@ -73,4 +68,25 @@ export function parseReply(text:string):Block[] {
   else blocks.push({kind:'paragraph',lines:[parseInline(line)]});
  }
  return blocks.filter(block=>block.kind!=='paragraph'||block.lines.length>0);
+}
+
+/** Give each inline run a position in the visible text. Markdown delimiters
+ * don't spend any beats or flash on screen while revealing a buffered reply. */
+export function layoutReply(source:string){
+ let text='';
+ const blocks=parseReply(source).map(block=>{
+  const lines=block.kind==='list'?block.items:block.kind==='heading'?[block.text]:block.lines;
+  const rows=lines.map(line=>{
+   if(text)text+='\n';
+   const start=text.length;
+   const parts=line.map(part=>{
+    const at=text.length;
+    text+=part.text;
+    return {...part,at};
+   });
+   return {start,parts};
+  });
+  return {kind:block.kind,ordered:block.kind==='list'&&block.ordered,rows};
+ });
+ return {text,blocks};
 }

@@ -60,6 +60,7 @@ const needLabel=(need:TrainingNeeds)=>[need.np!==null?`宝${need.np}`:'',need.sk
 
 type TrainingBody={np?:number;skills?:number[]};
 
+const GREETING='前辈，告诉 BB 主输出是谁，或者直接指定前排吧♪ 我可以帮你挑队友、排技能和宝具。先看预览，点「应用」才会写进工坊。';
 const SUGGESTIONS=['打狂冠位战，用摩根 + 水 C 呆 + 助战水 C 呆，剩下的位置按羁绊最大化配','梅林强不强？','帮我找 90++ 的 3T 周回队'];
 
 /** The service keeps the three skills together, so a skill confirmation asks for all three explicit levels. */
@@ -260,7 +261,7 @@ export function AiTeamPanel({open,onClose,catalog,data,costLimit,disabled,onOpen
    {statusError&&<div className="error-banner" role="alert"><AlertTriangle size={18}/><span>{statusError}</span><button className="text-button" onClick={()=>void loadStatus()}>重试</button></div>}
    {chat?<ol className="ai-team-messages" ref={thread}>
     {!state.messages.length&&<li className="ai-team-welcome">
-     <div className="ai-team-turn assistant"><BBAvatar bb={bb}/><div className="ai-team-bubble assistant"><p>前辈，告诉 BB 主输出是谁，或者直接指定前排吧♪ 我可以帮你挑队友、排技能和宝具。先看预览，点「应用」才会写进工坊。</p></div></div>
+     <div className="ai-team-turn assistant"><BBAvatar bb={bb}/><div className="ai-team-bubble assistant" data-greeting={GREETING}><ReplyText animate={open} text={GREETING}/></div></div>
      <div className="ai-team-suggestions" aria-label="试试这样问">{SUGGESTIONS.map(text=><button key={text} type="button" className="ai-team-suggestion" disabled={disabled} onClick={()=>suggest(text)}>{text}</button>)}</div>
     </li>}
     {messages.map((item,index)=><Fragment key={item.role==='assistant'&&index===messages.length-1?'answer-'+lastUser:index}>

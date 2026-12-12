@@ -1,17 +1,34 @@
-import {Fragment,useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {Fragment,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
 import {Bot} from 'lucide-react';
-import {WAITING_LINES,parseReply,revealReply} from './aiTeamFun';
+import {WAITING_LINES,graphemes,layoutReply,revealReply} from './aiTeamFun';
 import type {Inline} from './aiTeamFun';
 import type {Servant} from './model';
 
-const inline=(parts:Inline[]):ReactNode=>parts.map((part,index)=>part.kind==='strong'?<strong key={index}>{part.text}</strong>:part.kind==='code'?<code key={index}>{part.text}</code>:<Fragment key={index}>{part.text}</Fragment>);
-const lines=(rows:Inline[][]):ReactNode=>rows.map((row,index)=><Fragment key={index}>{index>0&&<br/>}{inline(row)}</Fragment>);
+// Keep only the four fading glyphs (200 ms) in spans. Completed lines stay plain text.
+function ink(text:string){
+ const glyphs=graphemes.segment(text),tail:ReactNode[]=[];
+ let end=text.length;
+ while(end&&tail.length<4){
+  const {index,segment}=glyphs.containing(end-1)!;
+  tail.unshift(<span className="ai-team-ink" key={index}>{segment}</span>);
+  end=index;
+ }
+ return <>{text.slice(0,end)}{tail}</>;
+}
+
+function inline(parts:(Inline&{at:number})[],offset:number,typing:boolean){
+ return parts.map(({text,at,kind})=>{
+  if(at>=offset)return null;
+  const content=typing&&offset<=at+text.length?ink(text.slice(0,offset-at)):text;
+  return kind==='strong'?<strong key={at}>{content}</strong>:kind==='code'?<code key={at}>{content}</code>:<Fragment key={at}>{content}</Fragment>;
+ });
+}
 
 /** Keep one animation clock when several network chunks arrive between paints. */
 function useReplyText(text:string,animate:boolean){
- const [shown,setShown]=useState('');
- const cursor=useRef({text:'',offset:0,frame:0});
+ const [shown,setShown]=useState(0);
+ const cursor=useRef({text:'',offset:0,frame:0,due:0});
  useLayoutEffect(()=>{
   const state=cursor.current;
   state.text=text;
@@ -19,18 +36,16 @@ function useReplyText(text:string,animate:boolean){
    cancelAnimationFrame(state.frame);
    state.frame=0;
    state.offset=text.length;
-   setShown(text);
+   setShown(text.length);
    return;
   }
-  if(state.frame||state.offset===text.length)return;
-  let last=performance.now(),credit=1;
+  if(state.frame||state.offset>=text.length)return;
   const paint=(now:number)=>{
-   const next=revealReply(state.text,state.offset,Math.max(0,now-last),credit);
-   last=now;
-   credit=next.credit;
-   if(state.offset!==next.offset){
+   if(now>=state.due&&state.offset<state.text.length){
+    const next=revealReply(state.text,state.offset);
     state.offset=next.offset;
-    setShown(state.text.slice(0,state.offset));
+    state.due=now+next.delay;
+    setShown(state.offset);
    }
    state.frame=state.offset<state.text.length?requestAnimationFrame(paint):0;
   };
@@ -40,21 +55,27 @@ function useReplyText(text:string,animate:boolean){
   const state=cursor.current;
   return ()=>{cancelAnimationFrame(state.frame);state.frame=0;};
  },[]);
- return animate?shown:text;
+ return animate?shown:text.length;
 }
 
 /** Renders the reply as React nodes. No HTML from the model is ever injected. */
-export function ReplyText({text,animate,streaming,children}:{text:string;animate:boolean;streaming:boolean;children:ReactNode}){
- const shown=useReplyText(text,animate);
- const typing=streaming||shown!==text;
- return <><div className="ai-team-reply" aria-busy={typing}>{parseReply(shown).map((block,index)=>{
-  switch(block.kind){
-   case 'heading':return <p key={index} className="ai-team-reply-heading">{inline(block.text)}</p>;
-   case 'quote':return <blockquote key={index}>{lines(block.lines)}</blockquote>;
-   case 'list':{const List=block.ordered?'ol':'ul';return <List key={index}>{block.items.map((item,itemIndex)=><li key={itemIndex}>{inline(item)}</li>)}</List>;}
-   default:return <p key={index}>{lines(block.lines)}</p>;
-  }
- })}</div>{!typing&&children}</>;
+export function ReplyText({text,animate,streaming,children}:{text:string;animate:boolean;streaming?:boolean;children?:ReactNode}){
+ const {text:plain,blocks}=useMemo(()=>layoutReply(text),[text]);
+ const [skip,setSkip]=useState(false);
+ const offset=useReplyText(plain,animate&&!skip);
+ const typing=streaming||offset<plain.length;
+ return <><div className="ai-team-reply" aria-busy={typing}>{blocks.map(({kind,ordered,rows},index)=>{
+  if(rows[0].start>=offset)return null;
+  const list=kind==='list';
+  const Tag=list?(ordered?'ol':'ul'):kind==='quote'?'blockquote':'p';
+  return <Tag key={index} className={kind==='heading'?'ai-team-reply-heading':undefined}>{rows.map(({parts,start},row)=>{
+   if(start>=offset)return null;
+   const content=inline(parts,offset,typing);
+   return list?<li key={start}>{content}</li>:<Fragment key={start}>{row>0&&<br/>}{content}</Fragment>;
+  })}</Tag>;
+ })}</div>
+ {typing&&streaming===false&&<button type="button" className="text-button ai-team-skip" onClick={()=>setSkip(true)}>显示全文</button>}
+ {!typing&&children}</>;
 }
 
 /** BB's face from the local catalogue; falls back to the generic bot icon. */
@@ -67,10 +88,10 @@ export function Thinking(){
  const [tick,setTick]=useState(0);
  useEffect(()=>{const timer=window.setInterval(()=>setTick(value=>value+1),2600);return()=>window.clearInterval(timer);},[]);
  return <li className="ai-team-thinking" role="status">
-  <div className="ai-team-fou-track" aria-hidden="true">
-   <span className="ai-team-loading">LOADING</span>
-   <span className="ai-team-fou"/>
+  <span className="ai-team-fou" aria-hidden="true"/>
+  <div className="ai-team-wait">
+   <span className="ai-team-loading" aria-hidden="true">LOADING</span>
+   <span className="ai-team-thinking-line">{WAITING_LINES[tick%WAITING_LINES.length]}</span>
   </div>
-  <span className="ai-team-thinking-line">{WAITING_LINES[tick%WAITING_LINES.length]}</span>
  </li>;
 }

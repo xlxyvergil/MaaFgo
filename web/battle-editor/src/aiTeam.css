@@ -67,8 +67,9 @@
 .ai-team-bubble.user{border-radius:8px 2px 8px 8px}
 .ai-team-reply{display:flex;flex-direction:column;gap:6px;overflow-wrap:anywhere}
 .ai-team-reply p{white-space:normal}
-.ai-team-reply[aria-busy=true]>:last-child:not(ol,ul)::after,.ai-team-reply[aria-busy=true]>:last-child>li:last-child::after{content:"";display:inline-block;vertical-align:middle;width:.48em;height:.48em;margin-left:.28em;border-radius:50%;background:var(--purple);animation:ai-reply-pulse 1s ease-in-out infinite alternate}
-@keyframes ai-reply-pulse{to{opacity:.3}}
+.ai-team-ink{animation:ai-team-ink .2s ease-out both}
+@keyframes ai-team-ink{from{opacity:0}to{opacity:1}}
+.ai-team-bubble .ai-team-skip{padding:0;margin-top:4px;font-size:11px;color:var(--purple)}
 .ai-team-reply ul,.ai-team-reply ol{margin:0;padding-inline-start:18px;display:flex;flex-direction:column;gap:2px}
 .ai-team-reply li::marker{color:var(--gold)}
 .ai-team-reply strong{font-weight:600;color:var(--text)}
@@ -89,25 +90,30 @@
 .ai-team-step.saved{color:var(--success)}
 .ai-team-step.saved svg{flex-shrink:0}
 
-.ai-team-thinking{display:flex;flex-direction:column;gap:7px;margin-left:38px;padding:10px 18px;border-radius:8px;background:linear-gradient(105deg,#16344c,#091729);color:#fff}
-.ai-team-fou-track{display:flex;align-items:flex-end;justify-content:space-between;padding-right:8px;border-bottom:2px solid currentColor}
-.ai-team-loading{font:500 18px/1.35 "Segoe UI",sans-serif;letter-spacing:.08em}
+.ai-team-thinking{display:flex;align-items:center;gap:12px;margin-left:38px}
+.ai-team-wait{display:flex;flex-direction:column;gap:3px}
+.ai-team-loading{font:600 10px/1.4 "Segoe UI",sans-serif;letter-spacing:.18em;color:var(--purple)}
 .ai-team-loading::after{content:"...";display:inline-block;vertical-align:bottom;overflow:hidden;font-family:monospace;letter-spacing:normal;animation:ai-team-dots 4s steps(4,jump-none) infinite}
 /* LOADING uses four adjacent 128px frames, each held for 500ms, including both endpoints. */
-.ai-team-fou{width:64px;aspect-ratio:1;background:url('./assets/fou-loading.png') 0 0/400% 100% no-repeat;animation:ai-team-fou-run 2s steps(4,jump-none) infinite}
-.ai-team-thinking-line{color:#c6dcec;font-size:12px}
-@keyframes ai-team-fou-run{to{background-position-x:100%}}
+.ai-team-fou{flex:0 0 56px;aspect-ratio:1;background:var(--purple);mask:url('./assets/fou-loading.png') 0 0/400% 100% no-repeat;animation:ai-team-fou-run 2s steps(4,jump-none) infinite}
+:root[data-theme=dark] .ai-team-fou{background:#fff}
+.ai-team-thinking-line{color:var(--muted);font-size:12px}
+@keyframes ai-team-fou-run{to{mask-position:100% 0}}
 @keyframes ai-team-dots{from{width:0}to{width:3ch}}
 @keyframes ai-team-pulse{0%,100%{opacity:1}50%{opacity:.25}}
 
 .ai-team-welcome{display:flex;flex-direction:column;gap:10px}
+/* Reserve the greeting's wrapped height so the suggested prompts stay under the pointer. */
+.ai-team-welcome .ai-team-bubble{display:grid}
+.ai-team-welcome .ai-team-bubble::before{content:attr(data-greeting);visibility:hidden;grid-area:1/1}
+.ai-team-welcome .ai-team-reply{grid-area:1/1}
 .ai-team-suggestions{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-left:38px}
 .ai-team-suggestion{max-width:100%;text-align:left;padding:5px 10px;border:1px solid var(--line-bright);border-radius:14px;background:var(--surface);color:var(--purple);font-size:12px;line-height:1.5;cursor:pointer}
 .ai-team-suggestion:hover:not(:disabled){border-color:var(--gold);background:var(--purple-bg)}
 
 
 @media(prefers-reduced-motion:reduce){
- .ai-team-fou,.ai-team-loading::after,.ai-team-step.current .diamond,.ai-team-reply[aria-busy=true] :last-child::after{animation:none}
+ .ai-team-fou,.ai-team-loading::after,.ai-team-step.current .diamond,.ai-team-ink{animation:none}
 }
 .ai-team-choice{margin-left:38px;border:1px solid var(--line);border-radius:6px;background:var(--surface-2);padding:12px}
 .ai-team-choice>h3{margin:0 0 8px;font-size:13px;font-weight:600;color:var(--text);line-height:1.5}

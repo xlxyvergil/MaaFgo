@@ -1,24 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseInline,parseReply,revealReply} from './aiTeamFun';
+import {layoutReply,parseInline,parseReply,revealReply} from './aiTeamFun';
 
-test('progressive text reveals whole graphemes and carries the fractional frame budget',()=>{
+test('each beat reveals exactly one complete grapheme',()=>{
  const text='前👩‍💻e\u0301辈';
- const first=revealReply(text,0,0,1);
+ const first=revealReply(text,0);
  assert.equal(text.slice(0,first.offset),'前');
- const waiting=revealReply(text,first.offset,20,0);
- assert.equal(waiting.offset,first.offset);
- const second=revealReply(text,waiting.offset,20,waiting.credit);
+ const second=revealReply(text,first.offset);
  assert.equal(text.slice(0,second.offset),'前👩‍💻');
- assert.equal(text.slice(0,revealReply(text,second.offset,0,1).offset),'前👩‍💻e\u0301');
- assert.equal(revealReply(text,0,1000,0).offset,text.length);
+ assert.equal(text.slice(0,revealReply(text,second.offset).offset),'前👩‍💻e\u0301');
 });
 
-test('a batched long answer advances faster but still has intermediate frames',()=>{
- const long='摩根'.repeat(300);
- const progress=revealReply(long,0,100,0);
- assert.ok(progress.offset>revealReply('短一些的回答',0,100,0).offset);
- assert.ok(progress.offset<long.length);
+test('a full answer and individual deltas advance at the same pace, with pauses at punctuation',()=>{
+ const beat=revealReply('摩',0);
+ assert.deepEqual(revealReply('摩根'.repeat(300),0),beat);
+ assert.ok(revealReply('，',0).delay>beat.delay);
+ assert.ok(revealReply('。',0).delay>revealReply('，',0).delay);
+ assert.equal(revealReply('\n',0).delay,revealReply('。',0).delay);
+});
+
+test('reply positions count visible glyphs and line breaks without Markdown markers',()=>{
+ const {text,blocks}=layoutReply('### 推荐\n\n1. **摩根**开技能\n2. `水 C 呆`\n> 好！');
+ assert.equal(text,'推荐\n摩根开技能\n水 C 呆\n好！');
+ assert.deepEqual(blocks[1].rows[0].parts.map(p=>p.at),[3,5]);
+ assert.equal(blocks[1].rows[1].start,text.indexOf('水'));
+ assert.equal(blocks[2].rows[0].start,text.indexOf('好'));
 });
 
 test('replies keep paragraphs, lists, headings, quotes, bold and code without HTML',()=>{
