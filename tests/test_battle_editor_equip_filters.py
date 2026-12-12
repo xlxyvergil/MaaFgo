@@ -115,6 +115,23 @@ class EquipFilterCompilerTests(unittest.TestCase):
         records = [row for row in result["effects"] if "bond" in row["tags"]]
         self.assertEqual([(row["value"], row["conditional"]) for row in records], [(1, False), (3, True)])
         self.assertIn("作为助战", records[1]["condition"])
+        self.assertEqual(records[1]["bondScope"], "助战时")
+
+    def test_bond_target_uses_curated_traits_and_independent_atlas_rates(self):
+        def bonus(rate):
+            return function("servantFriendshipUp", svals=[{"RateCount": rate}],
+                            script={"overwriteTvals": [[{"name": "alignmentLawful"}, {"name": "alignmentGood"}]]})
+
+        data = equip(skill(1, [bonus(40)]), skill(2, [bonus(200)], limit=4, status=99))
+        curated = [{"id": "9400340", "bond": {"target": "lawful_good", "bonus": 20}}]
+        facts = builder.compile_index(curated, [data])["equips"]["9400340"]
+        for basis, rate in (("base", 4), ("mlb", 20)):
+            effect, = facts[basis]["effects"]
+            self.assertTrue(effect["conditional"])
+            self.assertEqual((effect["bondScope"], effect["value"]), ("秩序且善", rate))
+            self.assertEqual(effect["displayCondition"], "仅限秩序且善")
+            self.assertIn("overwriteTvals", effect["condition"])
+        self.assertNotIn("bondScope", builder.compile_equip(data)["base"]["effects"][0])
 
     def test_star_amounts_are_plain_integers_and_unknowns_are_not_zero(self):
         result = builder.compile_equip(equip(skill(1, [function("addState", 8, "regainStar"), function("gainStar", 20)])))["base"]
@@ -236,6 +253,7 @@ class BundledEquipFilterTests(unittest.TestCase):
             self.assertEqual((effect["tags"], effect["value"]), (["bond"], value))
             self.assertTrue(effect["conditional"])
             self.assertIn("classBerserker", effect["condition"])
+            self.assertEqual(effect["bondScope"], "狂阶")
         self.assertNotIn("heal", index["equips"]["9400480"]["base"]["tags"])
         self.assertIn("guts", index["equips"]["9400410"]["base"]["tags"])
 

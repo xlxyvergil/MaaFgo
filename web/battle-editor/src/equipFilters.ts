@@ -4,12 +4,12 @@ export type EquipEffectBasis='base'|'mlb';
 export type EquipStatType='atk'|'hp'|'mixed'|'none'|'unknown';
 export interface EquipFilterOption {id:string;label:string;group?:string}
 export interface EquipFilterCatalog {schemaVersion:1;kinds:EquipFilterOption[];sources:EquipFilterOption[];effects:EquipFilterOption[];version?:unknown}
-export interface EquipEffect {tags:string[];description:string;conditional:boolean;target:string;condition?:string;value?:number|null;unit?:string}
+export interface EquipEffect {tags:string[];description:string;conditional:boolean;target:string;condition?:string;displayCondition?:string;bondScope?:string;value?:number|null;unit?:string}
 export interface EquipEffectSet {tags:string[];initialNp:number|null;effects:EquipEffect[];details?:string[]}
 export interface EquipFilterMetadata {kind:string;kindLabel:string;source:string;sourceLabel:string;bondOwner?:number;atkMax:number|null;hpMax:number|null;statType:EquipStatType;base:EquipEffectSet;mlb:EquipEffectSet}
 export interface EquipAdvancedFilters {effects:string[];effectMode:'all'|'any';basis:EquipEffectBasis;includeConditional:boolean;initialNpMin?:number;initialNpMax?:number;statType:''|EquipStatType;costMin?:number;costMax?:number}
 export interface EquipAdvancedMatch {matches:boolean;conditionalOnly:boolean;matchedEffects:string[];unknown:string[]}
-export interface EquipEffectSummary {known:boolean;initialNp:number|null;labels:string[];conditionalLabels:string[];lines:{text:string;conditional:boolean;target:string;condition?:string}[];statLabel:string;text:string}
+export interface EquipEffectSummary {known:boolean;initialNp:number|null;labels:string[];conditionalLabels:string[];lines:{text:string;conditional:boolean;target:string;condition?:string}[];statLabel:string;bondLines:string[];otherText:string;text:string}
 export const EQUIP_SORT_OPTIONS=[{key:'id',label:'ID'},{key:'collectionNo',label:'图鉴编号'},{key:'rarity',label:'星级'},{key:'cost',label:'COST'}] as const;
 export type EquipSortKey=typeof EQUIP_SORT_OPTIONS[number]['key'];
 const statLabels:Record<EquipStatType,string>={atk:'纯 ATK',hp:'纯 HP',mixed:'ATK / HP 混合',none:'无属性',unknown:'属性未知'};
@@ -18,12 +18,12 @@ const amount=(value:unknown):value is number=>typeof value==='number'&&Number.is
 const strings=(value:unknown):string[]=>Array.isArray(value)?[...new Set(value.filter((item):item is string=>typeof item==='string'&&item.length>0&&item.length<=100&&item===item.trim()))]:[];
 const rangeKeys=['initialNpMin','initialNpMax','costMin','costMax'] as const;
 
-export function newEquipAdvancedFilters():EquipAdvancedFilters {return {effects:[],effectMode:'all',basis:'base',includeConditional:false,statType:''};}
+export function newEquipAdvancedFilters():EquipAdvancedFilters {return {effects:[],effectMode:'all',basis:'base',includeConditional:true,statType:''};}
 /** An unloaded catalog retains selections; a loaded index can discard obsolete tags. */
 export function normalizeEquipAdvancedFilters(value:unknown,catalog?:Catalog):EquipAdvancedFilters {
  const defaults=newEquipAdvancedFilters();if(!record(value))return defaults;
  const available=catalog?.equipFilters?.schemaVersion===1?catalog.equipFilters.effects.map(row=>row.id):undefined;
- const filters:EquipAdvancedFilters={effects:strings(value.effects).filter(id=>available===undefined||available.includes(id)),effectMode:value.effectMode==='any'?'any':'all',basis:value.basis==='mlb'?'mlb':'base',includeConditional:value.includeConditional===true,statType:typeof value.statType==='string'&&Object.hasOwn(statLabels,value.statType)?value.statType as EquipStatType:''};
+ const filters:EquipAdvancedFilters={effects:strings(value.effects).filter(id=>available===undefined||available.includes(id)),effectMode:value.effectMode==='any'?'any':'all',basis:value.basis==='mlb'?'mlb':'base',includeConditional:typeof value.includeConditional==='boolean'?value.includeConditional:defaults.includeConditional,statType:typeof value.statType==='string'&&Object.hasOwn(statLabels,value.statType)?value.statType as EquipStatType:''};
  for(const key of rangeKeys)if(amount(value[key])&&value[key]<=1_000_000)filters[key]=value[key];
  // Keep contradictory ranges visible as an empty result, instead of silently swapping them.
  return filters;
@@ -47,7 +47,7 @@ function inRange(value:unknown,minimum:number|undefined,maximum:number|undefined
  if(!amount(value)){unknown.push(name);return false;}
  return (minimum===undefined||value>=minimum)&&(maximum===undefined||value<=maximum);
 }
-/** Conditional tags are opt-in; conditional charge never enters the initial-NP threshold. */
+/** The conditional toggle affects tags only, never the initial-NP threshold. */
 export function matchEquipAdvanced(equip:Equip,filters:EquipAdvancedFilters):EquipAdvancedMatch {
  const info=view(equip,filters.basis),unconditional=new Set(strings(info?.tags)),conditional=new Set((info?.effects??[]).filter(effect=>effect.conditional===true).flatMap(effect=>strings(effect.tags)));
  const available=new Set([...unconditional,...(filters.includeConditional?conditional:[])]),matchedEffects=filters.effects.filter(id=>available.has(id)),unknown:string[]=[];
@@ -61,18 +61,43 @@ export function matchEquipAdvanced(equip:Equip,filters:EquipAdvancedFilters):Equ
  const conditionalOnly=matches&&matchedEffects.length>0&&(filters.effectMode==='any'?!matchedEffects.some(id=>unconditional.has(id)):matchedEffects.some(id=>!unconditional.has(id)));
  return {matches,conditionalOnly,matchedEffects,unknown};
 }
+function conditionalBondLines(info:EquipEffectSet,equip:Equip,basis:EquipEffectBasis):string[] {
+ const bonuses=info.effects.filter(effect=>effect.tags.includes('bond'));
+ if(bonuses.some(effect=>effect.unit!=='%'||!amount(effect.value)||(effect.conditional&&!effect.bondScope)))return [];
+ const support=bonuses.some(effect=>effect.condition==='作为助战时');
+ const parts=bonuses.map(effect=>{
+  const scope=effect.conditional?effect.bondScope:support?'自用':'全队';
+  return `${scope}羁绊+${effect.value}%`;
+ });
+ if(support)return [parts.join(' / ')];
+ // On single-effect cards show both rates, with the selected basis first.
+ if(info.effects.length===1){
+  const other=view(equip,basis==='base'?'mlb':'base')?.effects.find(effect=>effect.conditional&&effect.tags.includes('bond')&&effect.bondScope===bonuses[0].bondScope);
+  if(other?.unit==='%'&&amount(other.value)&&other.value!==bonuses[0].value)parts.push(`（${basis==='base'?'满破':'未满破'}+${other.value}%）`);
+ }
+ return parts;
+}
+
 /** Summaries expose unknown facts, target and conditions instead of inventing zero values. */
 export function equipEffectSummary(equip:Equip,basis:EquipEffectBasis='base',catalog?:Catalog):EquipEffectSummary {
  const info=view(equip,basis),labelsById=new Map(catalog?.equipFilters?.effects.map(effect=>[effect.id,effect.label])??[]);
  const label=(id:string)=>labelsById.get(id)??id;
  const tags=strings(info?.tags),conditional=[...new Set((info?.effects??[]).filter(effect=>effect.conditional===true).flatMap(effect=>strings(effect.tags)))];
  const labels=tags.map(label),conditionalLabels=conditional.map(label),initialNp=amount(info?.initialNp)?info.initialNp:null;
- const lines=(info?.effects??[]).filter(effect=>typeof effect.description==='string'&&effect.description.trim()).map(effect=>({text:effect.description,conditional:effect.conditional===true,target:typeof effect.target==='string'?effect.target:'unknown',...(typeof effect.condition==='string'&&effect.condition?{condition:effect.condition}:{})}));
+ const lines=(info?.effects??[]).filter(effect=>typeof effect.description==='string'&&effect.description.trim()).map(effect=>{
+  const condition=effect.displayCondition||effect.condition;
+  return {text:effect.description,conditional:effect.conditional===true,target:typeof effect.target==='string'?effect.target:'unknown',...(typeof condition==='string'&&condition?{condition}:{})};
+ });
  const statLabel=equip.filters?.statType?statLabels[equip.filters.statType]??statLabels.unknown:statLabels.unknown;
- const compact=(id:string,conditional:boolean)=>info?.effects.find(effect=>effect.conditional===conditional&&effect.tags.includes(id)&&amount(effect.value)&&typeof effect.description==='string'&&effect.description.trim())?.description??label(id);
- const summaryLabels=[...new Set(tags.filter(id=>id!=='npStart').map(id=>compact(id,false)))];
- const parts=[...(initialNp===null?['初始 NP 未知']:initialNp>0?[`初始 NP ${initialNp}%`]:[]),...summaryLabels,...(conditionalLabels.length?[`条件效果：${conditionalLabels.join('、')}`]:[])];
- if(!parts.length)parts.push(lines.length?'效果详见说明':'初始 NP 0%');
- const text=!info?'效果资料未收录':parts.join(' · ');
- return {known:!!info,initialNp,labels,conditionalLabels,lines,statLabel,text};
+ const compact=(id:string)=>info?.effects.find(effect=>effect.conditional===false&&effect.tags.includes(id)&&amount(effect.value)&&typeof effect.description==='string'&&effect.description.trim())?.description??label(id);
+ const bondLines=info&&conditional.includes('bond')?conditionalBondLines(info,equip,basis):[];
+ const remaining=(id:string)=>!bondLines.length||id!=='bond';
+ const summaryLabels=[...new Set(tags.filter(id=>id!=='npStart'&&remaining(id)).map(compact))];
+ const conditionalSummary=conditional.filter(remaining).map(label);
+ const parts=[...(initialNp===null?['初始 NP 未知']:initialNp>0?[`初始 NP ${initialNp}%`]:[]),...summaryLabels];
+ if(conditionalSummary.length)parts.push(`条件效果：${conditionalSummary.join('、')}`);
+ if(!parts.length&&!bondLines.length)parts.push(lines.length?'效果详见说明':'初始 NP 0%');
+ const otherText=!info?'效果资料未收录':parts.join(' · ');
+ const text=[bondLines.join(info?.effects.length===1?'':' · '),otherText].filter(Boolean).join(' · ');
+ return {known:!!info,initialNp,labels,conditionalLabels,lines,statLabel,bondLines,otherText,text};
 }

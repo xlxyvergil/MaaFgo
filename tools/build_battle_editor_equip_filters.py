@@ -24,6 +24,13 @@ TARGETS = {"self": "自身", "ptAll": "己方全体", "ptFull": "己方全队", 
            "ptOther": "其他己方从者", "enemy": "敌方单体", "enemyAll": "敌方全体",
            "ptAllWithoutSelf": "除自身外的己方全体"}
 CARD_TRAITS = {"cardArts": "arts", "cardBuster": "buster", "cardQuick": "quick"}
+BOND_TARGETS = {
+    "saber_class": "剑阶", "archer_class": "弓阶", "lancer_class": "枪阶", "rider_class": "骑阶",
+    "caster_class": "术阶", "assassin_class": "杀阶", "berserker_class": "狂阶",
+    "beast_species": "兽科从者", "living_human": "活在当下的人类", "has_sprite": "拥有灵衣之人",
+    "lawful_good": "秩序且善", "lawful_female": "秩序且女性", "star_or_evil": "星之力或恶",
+    "chaotic_seven": "混沌且七骑士", "neutral": "中立", "fsn": "FSN 从者",
+}
 BUFF_TAGS = {
     "regainNp": ("npTurn", 100, "%"), "upDropnp": ("npGain", 10, "%"),
     "upDamagedropnp": ("npOnHit", 10, "%"), "upNpdamage": ("npDamage", 10, "%"),
@@ -259,7 +266,30 @@ def effect_records(equip, skill, binding, number, function, nested, *, level=1, 
     return records
 
 
-def compile_equip(equip, nested=None):
+def annotate_bond_effect(record, skill, bond_target):
+    """Use the curated target for compound traits, never its MLB-only bonus."""
+    condition = record["condition"]
+    if condition == "作为助战时":
+        record["bondScope"] = "助战时"
+    elif condition.startswith("限定活动 "):
+        detail = skill.get("detail") or ""
+        scope = "活动限定"
+        if "メインクエストおよびレイドクエスト" in detail:
+            scope = "活动主线及团战"
+            record["condition"] += "，仅限主线及团战"
+        if "マシュ・キリエライト(シールダー)装備時のみ" in detail:
+            scope += "·盾阶玛修装备时"
+            record["condition"] += "，仅限盾阶玛修装备"
+        if "サポート時は無効" in detail:
+            record["condition"] += "，助战无效"
+        target = "全队" if record["target"] == "己方全队" else record["target"]
+        record["bondScope"] = f"{scope}·{target}"
+    elif bond_target and "；" not in condition and condition.startswith(("对象特性：", "函数条件 ")):
+        record["bondScope"] = bond_target
+        record["displayCondition"] = f"仅限{bond_target}"
+
+
+def compile_equip(equip, nested=None, *, bond_target=None):
     result = source_facts(equip)
     for basis, mlb in (("base", False), ("mlb", True)):
         records, details = [], []
@@ -268,7 +298,10 @@ def compile_equip(equip, nested=None):
             if skill.get("detail"):
                 details.append(skill["detail"])
             for function in skill.get("functions", []):
-                records.extend(effect_records(equip, skill, binding, number, function, nested or {}))
+                for record in effect_records(equip, skill, binding, number, function, nested or {}):
+                    if record["conditional"] and "bond" in record["tags"]:
+                        annotate_bond_effect(record, skill, bond_target)
+                    records.append(record)
         records = list({json.dumps(row, ensure_ascii=False, sort_keys=True): row for row in records}.values())
         tags = list(dict.fromkeys(tag for row in records if not row["conditional"] for tag in row["tags"]))
         initial_rows = [row for row in records if not row["conditional"] and "npStart" in row["tags"]]
@@ -283,12 +316,13 @@ def compile_equip(equip, nested=None):
 
 def compile_index(curated, exports, nested=None, version=None):
     by_id = {int(row["id"]): row for row in exports}
-    selected = [int(row["id"]) for row in curated]
+    selected = {int(row["id"]): BOND_TARGETS.get((row.get("bond") or {}).get("target")) for row in curated}
     missing = sorted(set(selected) - by_id.keys())
     if missing:
         raise ValueError(f"Atlas 缺少已收录礼装：{missing}")
     return {"schemaVersion": _DEFS.SCHEMA_VERSION, "region": "JP", "version": version or {},
-            "equips": {str(eid): compile_equip(by_id[eid], nested) for eid in selected}}
+            "equips": {str(eid): compile_equip(by_id[eid], nested, bond_target=target)
+                       for eid, target in selected.items()}}
 
 
 def category_overrides(curated, exports):

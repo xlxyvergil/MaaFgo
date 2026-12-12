@@ -29,6 +29,8 @@
 .equip-active-filters>button{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line-bright);border-radius:4px;background:var(--surface-2);color:var(--purple);padding:4px 7px;line-height:1.6}
 .catalog-equip-meta{display:flex;flex-wrap:wrap;gap:3px 6px;align-items:center}
 .catalog-card .equip-effect-summary{font-size:11px;line-height:1.7;color:var(--purple);white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-top:4px}
+.catalog-card .equip-bond-summary{display:flex;flex-wrap:wrap;overflow-wrap:anywhere;font-weight:500}
+.equip-bond-summary>span{text-wrap:pretty}
 .catalog-card .equip-filter-unknown{color:var(--muted)}
 .catalog-card .equip-condition-note{display:block;color:var(--warning);font-size:10px;line-height:1.7;margin-top:3px}
 .equip-summary-details{white-space:pre-line;font-size:11px;line-height:1.8}
