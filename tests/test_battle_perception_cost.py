@@ -41,8 +41,16 @@ class PerceptionCostTests(unittest.TestCase):
     def test_normal_decision_keeps_all_enemies(self):
         ctx = Mock()
         ctx.run_recognition.side_effect = lambda name, image: NS(
-            hit=name != config.DOUBLE_ROW_ENEMY_GAUGE_NODE, best_result=NS(score=.99))
+            hit=name in {"战斗_敌人1", "战斗_敌人2", "战斗_敌人3"}, best_result=NS(score=.99))
         self.assertEqual([e.slot for e in perception._detect_enemies(ctx, object())], [1, 2, 3])
+
+    def test_ex1_target_check_reads_only_the_requested_part(self):
+        ctx = Mock()
+        ctx.run_recognition.return_value = NS(hit=True, best_result=NS(score=.95))
+        found = perception._detect_enemies(ctx, object(), slots=(9,))
+        self.assertEqual([(e.slot, e.targeted) for e in found], [(9, True)])
+        self.assertEqual([c.args[0] for c in ctx.run_recognition.call_args_list],
+                         ["战斗_奥尔加玛丽职阶", "战斗_奥尔加玛丽本体", "战斗_奥尔加玛丽本体_选中"])
 
     def test_order_change_remains_default_and_precedes_background_main(self):
         ctx = Mock()

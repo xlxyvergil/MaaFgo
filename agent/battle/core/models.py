@@ -16,7 +16,10 @@ from .enums import CardColor, PrimitiveKind, Scene
 
 SCHEMA_VERSION = 2
 # 按血条排列从左到右编号：单排或第二排 1..3，第一排 4..6。
-ENEMY_SLOTS = (1, 2, 3, 4, 5, 6)
+REGULAR_ENEMY_SLOTS = (1, 2, 3, 4, 5, 6)
+# 戴冠战 EX1 地属性按游戏中的部位名编号，画面右侧为 L，左侧为 R。
+OLGA_TARGETS = {7: "奥尔加玛丽角L", 8: "奥尔加玛丽角R", 9: "奥尔加玛丽本体"}
+ENEMY_SLOTS = (*REGULAR_ENEMY_SLOTS, *OLGA_TARGETS)
 
 
 def is_slot(value: object, low: int, high: int) -> bool:

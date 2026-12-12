@@ -19,8 +19,8 @@ from typing import List, Optional, Sequence, Tuple
 import mfaalog
 
 from ..core.enums import CardColor, Scene
-from ..core.models import (ENEMY_SLOTS, BattleState, CommandCard, Confidence, EnemyState,
-                           NpCard, ServantState, SkillState)
+from ..core.models import (OLGA_TARGETS, REGULAR_ENEMY_SLOTS, BattleState, CommandCard,
+                           Confidence, EnemyState, NpCard, ServantState, SkillState)
 from ..data.servant_identity import canonical_servant_id, servant_has_attack_np
 from . import config
 from .card_owner import CommandCardOwnerRecognizer
@@ -380,18 +380,34 @@ def _detect_np(context, img, servant_slot: int, owner=None) -> Optional[NpCard]:
 
 
 def _detect_enemies(context, img, *, slots: Sequence[int] | None = None) -> Tuple[EnemyState, ...]:
+    out: List[EnemyState] = []
+    # 常规点名不检查特殊阵型。确认职阶后只读指定部位，不把已消失的角映射到其他血条。
+    if slots is None or any(slot in OLGA_TARGETS for slot in slots):
+        crest = _reco(context, "战斗_奥尔加玛丽职阶", img)
+        if crest and crest.hit:
+            for slot, name in OLGA_TARGETS.items():
+                if slots is not None and slot not in slots:
+                    continue
+                gauge = _reco(context, f"战斗_{name}", img)
+                if gauge and gauge.hit:
+                    target = _reco(context, f"战斗_{name}_选中", img)
+                    out.append(EnemyState(slot, True, bool(target and target.hit),
+                                          Confidence(gauge.best_result.score, "hud")))
+            return tuple(out)
+        if slots is not None and all(slot in OLGA_TARGETS for slot in slots):
+            return ()
+
     # 即使只复核一个目标，也从整个敌方 HUD 确认阵型，避免双排空位误用单排坐标。
     gauges = _reco(context, config.DOUBLE_ROW_ENEMY_GAUGE_NODE, img)
     double_row_scores = {}
     if gauges and gauges.hit:
         for match in gauges.filtered_results:
             mx, my, _, _ = match.box
-            for slot, (x, y) in zip(ENEMY_SLOTS, config.DOUBLE_ROW_ENEMY_GAUGE_POINTS):
+            for slot, (x, y) in zip(REGULAR_ENEMY_SLOTS, config.DOUBLE_ROW_ENEMY_GAUGE_POINTS):
                 if abs(mx - x) <= 5 and abs(my - y) <= 5:
                     double_row_scores[slot] = max(double_row_scores.get(slot, 0.0), match.score)
-    out: List[EnemyState] = []
     if double_row_scores:
-        for slot in ENEMY_SLOTS:
+        for slot in REGULAR_ENEMY_SLOTS:
             if slot not in double_row_scores or (slots is not None and slot not in slots):
                 continue
             target = _reco(context, config.DOUBLE_ROW_ENEMY_TARGET_NODE.format(slot=slot), img)

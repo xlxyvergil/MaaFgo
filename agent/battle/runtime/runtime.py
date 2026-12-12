@@ -22,7 +22,7 @@ from .formation_session import restriction_settings
 from .special_skills import DEFAULT_NP_MENU_ROOTS, NP_IDENTITY_GUARD, SpecialSkillDispatcher
 from ..core.enums import CardColor, PrimitiveKind, Scene
 from ..core.models import (ActorBinding, BattlePlan, BattleState, CardPick, Confidence, InitialFormation,
-                           MasterSkillAction, OrderChangeAction, RetireAction,
+                           MasterSkillAction, OLGA_TARGETS, OrderChangeAction, RetireAction,
                            ServantSkillAction, VERIFIED_FORMATION_SOURCE,
                            CONTINUOUS_FORMATION_SOURCE, DEFERRED_FORMATION_SLOT_REASON,
                            is_enemy_slot, is_slot)
@@ -72,6 +72,10 @@ _SPECIAL_SKILL_GROUP_BY_ROOT = {group.root: group for group in SPECIAL_SKILL_GRO
 
 _TERMINAL_OR_MAIN = (Scene.MAIN_BATTLE, Scene.VICTORY, Scene.DEFEAT)
 _KNOWN_SCENES = (Scene.MAIN_BATTLE, Scene.COMMAND_SELECTION, Scene.ORDER_CHANGE, Scene.VICTORY, Scene.DEFEAT)
+
+
+def _enemy_name(slot: int) -> str:
+    return OLGA_TARGETS.get(slot, f"敌人{slot}")
 
 
 def _np_glare_slots(state: BattleState) -> tuple[int, ...]:
@@ -298,7 +302,7 @@ class AutoBattleRuntime:
                     )
                     if enemy is None:
                         mfaalog.warning(
-                            f"[自动战斗] 未确认敌方{action.target_enemy}号目标，本次不点击切换，继续当前战斗。"
+                            f"[自动战斗] 未确认{_enemy_name(action.target_enemy)}，本次不点击切换，继续当前战斗。"
                         )
                         enemy = None
 
@@ -315,11 +319,11 @@ class AutoBattleRuntime:
                         self._mark_action("select_enemy")
                         if not self.executor.select_enemy(enemy.slot, double_row=enemy.double_row):
                             mfaalog.warning(
-                                f"[自动战斗] 点击敌人{action.target_enemy}未成功，沿用游戏当前目标继续执行。"
+                                f"[自动战斗] 点击{_enemy_name(action.target_enemy)}未成功，沿用游戏当前目标继续执行。"
                             )
                         elif not self._wait_until_enemy_targeted(action.target_enemy):
                             mfaalog.warning(
-                                f"[自动战斗] 未能确认敌人{action.target_enemy}已选中，沿用游戏当前目标继续执行。"
+                                f"[自动战斗] 未能确认{_enemy_name(action.target_enemy)}已选中，沿用游戏当前目标继续执行。"
                             )
 
                 if not self._execute_skills(action):
@@ -1124,19 +1128,19 @@ class AutoBattleRuntime:
                         return True
                     self._mark_action(label)
                     if not self.executor.select_enemy(slot, double_row=enemy.double_row):
-                        return skip_target(f"点击敌人{slot}未成功")
+                        return skip_target(f"点击{_enemy_name(slot)}未成功")
                     confirmed = self._wait_until_enemy_targeted(slot)
                     if confirmed:
                         return not self.ctx.tasker.stopping
-                    return skip_target(f"未能确认敌人{slot}已选中")
+                    return skip_target(f"未能确认{_enemy_name(slot)}已选中")
                 # 前一个伤害/即死技能可能已经击倒目标。主界面已稳定时，
                 # 不再等待该位置重新出现，也不因此跳过后续技能或攻击。
                 if enemy is None:
-                    return skip_target(f"未识别到敌人{slot}，可能已被击倒或尚未识别到")
-                return skip_target(f"敌人{slot}的识别结果可信度不足，无法确认目标")
+                    return skip_target(f"未识别到{_enemy_name(slot)}，可能已被击倒或尚未识别到")
+                return skip_target(f"{_enemy_name(slot)}的识别结果可信度不足，无法确认目标")
             # 主界面模板在技能动画收尾可能仅弱命中（如0.82）；有界等强帧。
             time.sleep(0.5)
-        return skip_target(f"等待战斗主界面超时，未能选择敌人{slot}")
+        return skip_target(f"等待战斗主界面超时，未能选择{_enemy_name(slot)}")
 
     def _execute_skills(self, action) -> bool:
         plan = getattr(self.decider, "plan", None)
@@ -1163,11 +1167,11 @@ class AutoBattleRuntime:
             for step in sequence:
                 if isinstance(step, ServantSkillAction):
                     target = f"->从者{step.target_ally}" if step.target_ally else ""
-                    target += f"->敌人{step.target_enemy}" if step.target_enemy else ""
+                    target += f"->{_enemy_name(step.target_enemy)}" if step.target_enemy else ""
                     parts.append(f"从者{step.servant_slot}技能{step.skill_index}{target}")
                 elif isinstance(step, MasterSkillAction):
                     target = f"->从者{step.target_ally}" if step.target_ally else ""
-                    target += f"->敌人{step.target_enemy}" if step.target_enemy else ""
+                    target += f"->{_enemy_name(step.target_enemy)}" if step.target_enemy else ""
                     parts.append(f"御主技能{step.skill_index}{target}")
                 elif isinstance(step, OrderChangeAction):
                     parts.append(f"换人: {step.starting_member_idx}↔{step.sub_member_idx}")

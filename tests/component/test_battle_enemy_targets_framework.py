@@ -61,6 +61,22 @@ class BattleEnemyTargetsFrameworkTests(FrameworkResources, unittest.TestCase):
         self.assertEqual(self.targets("jp", image),
                          [(slot, slot == 5) for slot in range(1, 7)])
         self.assertEqual(self.targets("jp", image, slots=(2, 5)), [(2, False), (5, True)])
+        self.assertEqual(self.targets("jp", image, slots=(7, 8, 9)), [])
+
+    def test_jp_ex1_distinguishes_horns_by_in_game_letters_and_boss(self):
+        for name in ("l", "r", "boss"):
+            with self.subTest(name=name):
+                image = self.fixture(f"battle_enemy_targets/jp_ex1_{name}.png")
+                self.assertEqual(self.targets("jp", image),
+                                 [(7, name == "l"), (8, name == "r"), (9, name == "boss")])
+
+    def test_jp_ex1_missing_horn_does_not_redirect_to_the_other_horn(self):
+        image = self.fixture("battle_enemy_targets/jp_ex1_l.png")
+        image[110:, :200] = 0
+        self.assertEqual(self.targets("jp", image, slots=(7,)), [(7, True)])
+        self.assertEqual(self.targets("jp", image, slots=(8,)), [])
+        image[110:, 550:] = 0
+        self.assertEqual(self.targets("jp", image), [(9, False)])
 
     def test_jp_wounded_enemy_keeps_its_double_row_position_when_alone(self):
         image = self.fixture("battle_enemy_targets/jp_bone_shattering_slot_5.png")

@@ -86,7 +86,7 @@ test('share attack sequence retains an automatic hole before NP and precise colo
 
 test('share rows show both enemy rows without renumbering Chaldea actions',()=>{
  const data=team();
- const targets=[5,4,3,2,1,0];
+ const targets=[5,4,3,2,1,0,6,7,8];
  data.actions=targets.flatMap(enemyTarget=>[
   {type:'skill',svt:null,skill:0,options:{enemyTarget}},
   {type:'attack',attacks:[],options:{enemyTarget}},
@@ -96,6 +96,8 @@ test('share rows show both enemy rows without renumbering Chaldea actions',()=>{
  assert.deepEqual(rows,[
   ['第一排左','第一排左'],['第一排中','第一排中'],['第一排右','第一排右'],
   ['第二排左','第二排左'],['第二排中','第二排中'],['第二排右','第二排右'],
+  ['奥尔加玛丽角L','奥尔加玛丽角L'],['奥尔加玛丽角R','奥尔加玛丽角R'],
+  ['奥尔加玛丽本体','奥尔加玛丽本体'],
  ]);
  assert.deepEqual(data,before);
 });
