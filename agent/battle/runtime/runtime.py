@@ -139,6 +139,8 @@ class AutoBattleRuntime:
         self._initial_servant_ids = self.roster_servant_ids
         self._member_order = list(range(6))
         self._retired_instances = set()
+        # 固定回合只依赖本场核验过的前排。排除特殊技能则必须掌握整队身份。
+        self._verified_frontline = self._formation_issue(3) is None
         self._special_skill_servant_ids, self._special_skill_scope_reason = self._special_skill_roster()
         self.servant_recognizer = None
         self._startup_frontline_pending = True
@@ -164,12 +166,16 @@ class AutoBattleRuntime:
         """只有实际执行固定计划时跳过 CD；计划外及策略等待仍读取真实状态。"""
         return getattr(self, "_opening_hand_pending", False) or not self._has_active_plan()
 
-    def _uses_planned_frontline(self) -> bool:
-        """只在本场已核验编队的普通固定回合内沿用跟踪的站位。"""
-        return (getattr(self, "_special_skill_scope_reason", "") == "complete_actual_formation"
+    def _tracks_planned_frontline(self) -> bool:
+        return (getattr(self, "_verified_frontline", False)
                 and not self._use_positional_skills
                 and not self._reads_cooldowns_after_observation
                 and not self._should_read_skill_cooldowns())
+
+    def _uses_planned_frontline(self) -> bool:
+        """换人和退场按已确认的顺序跟踪。现场证据缺失或冲突时，恢复头像识别。"""
+        return (self._tracks_planned_frontline()
+                and self.roster_servant_ids[:3] == self._semantic_roster()[:3])
 
     def run(self) -> BattleResult:
         scope = getattr(self, "_special_skill_servant_ids", None)
@@ -255,13 +261,19 @@ class AutoBattleRuntime:
                         opening_preview_started = True
                         continue
                 mfaalog.info("[AutoBattle] MAIN_BATTLE -> deciding skills...")
-                action = self.decider.decide(state, turn_index=plan_turn)
+                requested = self.decider.decide(state, turn_index=plan_turn)
+                action, skipped_skills = skip_unusable_servant_skills(requested, state, self.profile)
+                if skipped_skills and self._tracks_planned_frontline():
+                    recovered = self._recover_planned_casters(state, requested, action)
+                    if recovered is None:
+                        reason = "stopped" if self.ctx.tasker.stopping else "skill_execution_failed"
+                        return BattleResult.fail(reason, turns)
+                    if recovered is not state:
+                        state = recovered
+                        action, skipped_skills = skip_unusable_servant_skills(requested, state, self.profile)
                 if is_enemy_slot(action.target_enemy) and not state.enemies:
                     state = perception.read_enemy_target(self.ctx, self._observation_image, state,
                                                          action.target_enemy)
-                action, skipped_skills = skip_unusable_servant_skills(
-                    action, state, self.profile
-                )
                 for reason in skipped_skills:
                     mfaalog.info(f"[AutoBattle] servant skill skipped: {reason}")
                 verdict = validate_main_action(action, state, self.profile)
@@ -672,7 +684,7 @@ class AutoBattleRuntime:
         self._observation_image = img
         if result.scene is Scene.MAIN_BATTLE and use_planned_frontline:
             if self._startup_frontline_pending:
-                mfaalog.info("[AutoBattle] 固定回合沿用本场已核验的编队站位")
+                mfaalog.info("[AutoBattle] 固定回合沿用本场已核验的前排站位")
                 self._startup_frontline_pending = False
             self._last_seen_frontline_ids = frontline
         elif result.scene is Scene.MAIN_BATTLE:
@@ -839,6 +851,51 @@ class AutoBattleRuntime:
         except Exception as exc:
             mfaalog.diagnostic(f"[战斗内头像] 未能确认身份，按位置继续战斗：{exc}")
             return {}
+
+    def _recover_planned_casters(self, state, requested, filtered) -> BattleState | None:
+        """只补查本应在场却因缺少身份被过滤的施法者，换人后的技能由入场流程核验。"""
+        removed = Counter(requested.servant_skills) - Counter(filtered.servant_skills)
+        present = {s.slot for s in state.servants}
+        roster = self._semantic_roster()
+        missing = [sk for sk in removed
+                   if sk.servant_slot not in present and roster[sk.servant_slot - 1]]
+        if not missing:
+            return state
+
+        expected = {sk.servant_slot: canonical_servant_id(roster[sk.servant_slot - 1]) for sk in missing}
+        for _ in range(_FRONTLINE_RECOVERY_LIMIT):
+            if self.ctx.tasker.stopping:
+                return None
+            time.sleep(_STARTUP_FRONTLINE_RETRY_S)
+            if self.ctx.tasker.stopping:
+                return None
+            image = self.controller.post_screencap().wait().get()
+            if image is None or perception.detect_scene(self.ctx, image) is not Scene.MAIN_BATTLE:
+                continue
+            if self.servant_recognizer is None:
+                self.servant_recognizer = perception.FrontlineServantRecognizer.from_context(self.ctx)
+            matches = self.servant_recognizer.detect(image, self.candidate_servant_ids, slots=tuple(expected))
+            if self.ctx.tasker.stopping:
+                return None
+            confirmed = {m.slot: m for m in matches if m.slot in expected
+                         and expected[m.slot] is not None
+                         and canonical_servant_id(m.servant_id) == expected[m.slot]
+                         and m.confidence.passes(self.profile.min_skill_confidence)}
+            if confirmed.keys() != expected.keys():
+                continue
+            recovered = self._apply_frontline_matches(state, image, confirmed, read_skill_cooldowns=False)
+            if expected.keys() <= {s.slot for s in recovered.servants}:
+                self._observation_image = image
+                self._skill_frontline_observation = (recovered, None)
+                self._update_frontline(recovered.servants)
+                self._last_seen_frontline_ids = tuple(expected.get(slot, old)
+                                                      for slot, old in enumerate(self._last_seen_frontline_ids, 1))
+                return recovered
+        if not self.ctx.tasker.stopping:
+            skills = "、".join(f"前排第{sk.servant_slot}位的技能{sk.skill_index}" for sk in missing)
+            mfaalog.error(f"[自动战斗] 未能确认施法者，{skills}未执行，无法继续当前方案。"
+                         "请核对游戏中的前排站位和方案中的换人、退场安排。")
+        return None
 
     @staticmethod
     def _match_frontline_catalog(image, *, slots=None) -> dict[int, FrontlineIdentity]:
@@ -1200,7 +1257,7 @@ class AutoBattleRuntime:
                 mfaalog.error("[AutoBattle] 已退场从者不能再次换入；未点击换人")
                 return False
             planned_incoming = None
-            if deferred_plan_reserves or self._uses_planned_frontline():
+            if deferred_plan_reserves or self._tracks_planned_frontline():
                 # 未采集的其他候补不影响本次换人。预期身份取自计划跟踪的实例，
                 # 仍须在战斗画面看到该从者入场后才更新当前阵容。
                 incoming_id = (self._initial_servant_ids[incoming_instance]
@@ -1410,24 +1467,33 @@ class AutoBattleRuntime:
     # 命中这些分支 = 需要选目标，从 action 参数指定槽位（通过 pipeline_override 控制）
     _SKILL_TARGET_BRANCH = "战斗_技能目标子屏"
 
-    def _special_skill_roster(self) -> tuple[frozenset[str] | None, str]:
-        """只有本场完整实际快照能证明从者不在队内；空位不等于未知。"""
+    def _formation_issue(self, count: int) -> str | None:
+        """检查本场编队前 count 个位置，已确认的空位有效，方案补值不能代替实际核验。"""
         initial = self.initial_formation
         if initial is None:
-            return None, "no_actual_formation"
+            return "no_actual_formation"
         if self.initial_formation_reused:
-            return None, "formation_not_reconfirmed_this_battle"
+            return "formation_not_reconfirmed_this_battle"
         if (initial.source not in ("formation_confirmation", VERIFIED_FORMATION_SOURCE)
                 or initial.calibration_id in ("", "unverified")):
-            return None, "formation_not_calibrated"
-        if any(slot.status not in {"identified", "empty"} for slot in initial.slots):
-            return None, "formation_contains_unknown"
-        actual = tuple(canonical_servant_id(slot.servant_id) for slot in initial.slots)
-        merged = tuple(canonical_servant_id(sid) for sid in self.roster_servant_ids)
-        if actual != merged or any(slot.status == "identified" and sid is None
-                                   for slot, sid in zip(initial.slots, actual)):
-            return None, "formation_roster_conflict"
-        return frozenset(sid for sid in actual if sid is not None), "complete_actual_formation"
+            return "formation_not_calibrated"
+        slots = initial.slots[:count]
+        if any(slot.status == "unknown" for slot in slots):
+            return "formation_contains_unknown"
+        for slot, merged in zip(slots, self._initial_servant_ids):
+            actual = canonical_servant_id(slot.servant_id)
+            if actual != canonical_servant_id(merged) or (slot.status == "identified" and actual is None):
+                return "formation_roster_conflict"
+        return None
+
+    def _special_skill_roster(self) -> tuple[frozenset[str] | None, str]:
+        """只有本场完整实际快照能证明从者不在队内。"""
+        issue = self._formation_issue(6)
+        if issue:
+            return None, issue
+        ids = frozenset(sid for raw in self._initial_servant_ids
+                        if (sid := canonical_servant_id(raw)) is not None)
+        return ids, "complete_actual_formation"
 
     def _matches_skill_actor(self, slot: int, expected_id: str) -> bool:
         """用最近一次主界面视觉证据核对施法槽位。"""

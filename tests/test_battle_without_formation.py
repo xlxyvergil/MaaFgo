@@ -12,8 +12,8 @@ sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 from battle.core.decider import RuleDecider
 from battle.core.enums import CardColor, PrimitiveKind, Scene
 from battle.core.models import (ActorBinding, BattleAction, BattlePlan, Confidence, FormationSlot, InitialFormation,
-                                OrderChangeAction, PlannedCard, ServantSkillAction, TurnPlan, VERIFIED_FORMATION_SOURCE,
-                                DEFERRED_FORMATION_SLOT_REASON)
+                                OrderChangeAction, PlannedCard, RetireAction, ServantSkillAction, TurnPlan,
+                                VERIFIED_FORMATION_SOURCE, DEFERRED_FORMATION_SLOT_REASON)
 from battle.core.policy import BattlePolicy, CardPolicy, NativeCardStrategy, SkillPolicy, StrategyProfile
 from battle.core.validator import skip_unusable_servant_skills, validate_main_action
 from battle.execution import coords
@@ -164,16 +164,18 @@ class WithoutFormationTests(unittest.TestCase):
             source=VERIFIED_FORMATION_SOURCE, calibration_id="test-calibration",
         )
         rt = runtime(initial_formation=initial, plan=BattlePlan((TurnPlan(np_order=(1,)),)))
-        first, second, third = tuple(FrontlineIdentity(i, sid, Confidence(.99))
-                                     for i, sid in enumerate(frontline, 1))
+        first = FrontlineIdentity(1, frontline[0], Confidence(.99))
+        third = FrontlineIdentity(3, frontline[2], Confidence(.99))
         newcomer = FrontlineIdentity(2, "501900", Confidence(.99))
-        rt.servant_recognizer = NS(detect=Mock(side_effect=[(first, second, third), (first, third)]))
+        rt.servant_recognizer = NS(detect=Mock(return_value=(first, third)))
         with patch.object(perception, "occupied_frontline_slots", return_value=()), \
                 patch.object(rt, "_match_frontline_catalog", return_value={2: newcomer}) as recover:
             rt._observe(settle_main=True)
+            rt.servant_recognizer.detect.assert_not_called()
             recover.assert_not_called()
             rt._turn_index = 1
             rt._observe(settle_main=True)
+        rt.servant_recognizer.detect.assert_called_once()
         self.assertTrue(rt._should_read_skill_cooldowns())
         self.assertEqual(recover.call_args.kwargs["slots"], (2,))
         self.assertEqual(rt.roster_servant_ids[:3], ("504400", "501900", "504500"))
@@ -611,6 +613,71 @@ class VerifiedFormationPlanTests(unittest.TestCase):
                 rt.servant_recognizer.detect.assert_called()
                 self.assertEqual(tuple(servant.servant_id for servant in state.servants),
                                  ("501900", "505300", "504400"))
+
+    @patch("battle.runtime.runtime.time.sleep")
+    def test_missing_planned_caster_is_rechecked_before_any_input(self, _sleep):
+        # A previous forced check lost slot 2. The plan still requires that actor.
+        turn = TurnPlan(servant_skills=(self.skill,), skill_sequence=(self.skill,), np_order=(1,))
+        for outcome in ("recovered", "wrong_member", "low_confidence", "stopped"):
+            with self.subTest(outcome=outcome):
+                rt = runtime(plan=BattlePlan((turn,)), initial_formation=self.formation)
+                rt.roster_servant_ids = (self.roster[0], None, *self.roster[2:])
+                rt.executor = Mock()
+                rt._execute_skill_cast = Mock(side_effect=lambda _label, cast, *_args, **_kwargs: cast())
+                rt.ctx.run_recognition.side_effect = lambda node, _: NS(
+                    hit=node == ("战斗_胜利" if rt.executor.open_command_cards.called else "战斗_主界面"),
+                    best_result=NS(score=.99))
+                retries = []
+
+                def detect(_image, _candidates, *, slots=None):
+                    if slots is None:
+                        return tuple(FrontlineIdentity(i, self.roster[i - 1], Confidence(.99)) for i in (1, 3))
+                    self.assertEqual(slots, (2,))
+                    self.assertEqual(rt.executor.mock_calls, [])
+                    retries.append(slots)
+                    if outcome == "stopped":
+                        rt.ctx.tasker.stopping = True
+                    if len(retries) == 1:
+                        return ()
+                    sid = self.roster[3] if outcome == "wrong_member" else self.roster[1]
+                    confidence = .1 if outcome == "low_confidence" else .99
+                    return (FrontlineIdentity(2, sid, Confidence(confidence)),)
+
+                rt.servant_recognizer = NS(detect=Mock(side_effect=detect))
+                with patch("battle.runtime.runtime.mfaalog.error") as error:
+                    result = rt.run()
+                if outcome == "recovered":
+                    self.assertTrue(result.ok)
+                    self.assertEqual(rt.roster_servant_ids, self.roster)
+                    rt.executor.cast_servant_skill.assert_called_once_with(2, 1)
+                    rt.executor.open_command_cards.assert_called_once_with()
+                elif outcome == "stopped":
+                    self.assertEqual(result.reason, "stopped")
+                    self.assertEqual(rt.executor.mock_calls, [])
+                    error.assert_not_called()
+                else:
+                    self.assertEqual(result.reason, "skill_execution_failed")
+                    self.assertEqual(rt.executor.mock_calls, [])
+                    self.assertIn("前排第2位的技能1", error.call_args.args[0])
+                self.assertEqual(len(retries), 1 if outcome == "stopped" else 2)
+
+    def test_retirement_forces_observation_and_only_reuses_confirmed_new_frontline(self):
+        departure = RetireAction(1, ActorBinding(0, self.roster[0]))
+        plan = BattlePlan((TurnPlan(skill_sequence=(departure,)),))
+        for second in (self.roster[1], None, self.roster[4]):
+            with self.subTest(second=second):
+                rt = runtime(plan=plan, initial_formation=self.formation)
+                rt._wait_order_change_settled = Mock(return_value=True)
+                self.assertTrue(rt._uses_planned_frontline())
+                observed = (self.roster[3], second, self.roster[2])
+                portraits = tuple(FrontlineIdentity(i, sid, Confidence(.99))
+                                  for i, sid in enumerate(observed, 1) if sid)
+                recognizer = NS(detect=Mock(return_value=portraits))
+                with patch.object(perception.FrontlineServantRecognizer, "from_context", return_value=recognizer):
+                    self.assertTrue(rt._execute_retirement(departure))
+                recognizer.detect.assert_called_once()
+                self.assertEqual(rt.roster_servant_ids[:3], observed)
+                self.assertEqual(rt._uses_planned_frontline(), second == self.roster[1])
 
     def test_planned_swap_confirms_only_incoming_slot_before_committing(self):
         swap = OrderChangeAction(1, 4)

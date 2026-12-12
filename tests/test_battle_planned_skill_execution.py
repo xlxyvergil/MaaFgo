@@ -1,4 +1,5 @@
 """Fixed-turn casts accelerate only when safe and keep modal checks at the Attack gate."""
+from dataclasses import replace
 import json
 from pathlib import Path
 import sys
@@ -18,6 +19,8 @@ from battle.core.models import (
     VERIFIED_FORMATION_SOURCE,
 )
 from battle.core.policy import StrategyProfile
+from battle.core.validator import skip_unusable_servant_skills
+from battle.perception.frontline import FrontlineIdentity
 from battle.runtime.runtime import AutoBattleRuntime
 from battle.runtime.special_skills import NP_IDENTITY_GUARD, UNKNOWN_MENU
 
@@ -60,6 +63,24 @@ def execute(runtime, skill, cast, *, scenes=(Scene.MAIN_BATTLE,)):
         "cast_master_skill" if isinstance(skill, MasterSkillAction) else "cast_servant_skill",
         cast, skill.target_ally, scenes, 10, skill=skill,
     )
+
+
+def partial_formation(source=VERIFIED_FORMATION_SOURCE):
+    roster = ("704700", "1100300", "504500", "500800", None, None)
+    return InitialFormation(
+        tuple(FormationSlot(slot, "identified", sid) if sid else
+              FormationSlot(slot, "unknown", is_support=False, reason=DEFERRED_FORMATION_SLOT_REASON)
+              for slot, sid in enumerate(roster, 1)),
+        task_id=1, session_id="deferred", revision=2, captured_at="test",
+        captured_battle=2, source=source, calibration_id="chaldea-final-check-v1",
+    )
+
+
+def observe_full_frontline(runtime):
+    with patch("battle.runtime.runtime.perception._detect_scene", return_value=(Scene.MAIN_BATTLE, .99)), \
+            patch("battle.runtime.runtime.perception.occupied_frontline_slots", return_value=(1, 2, 3)), \
+            patch("battle.runtime.runtime.time.sleep"):
+        return runtime._observe(settle_main=True)
 
 
 class PlannedSkillExecutionTests(unittest.TestCase):
@@ -143,13 +164,75 @@ class PlannedSkillExecutionTests(unittest.TestCase):
                 self.assertEqual(tasks, expected_tasks)
                 self.assertEqual(runtime._run_special_skill_pipeline.call_count, 0 if confirmed else 1)
 
-    def test_partial_formation_confirms_planned_incoming_member_before_updating(self):
-        roster = ("704700", "1100300", "504500", "500800", None, None)
-        slots = tuple(
-            FormationSlot(slot, "identified", sid) if sid else
-            FormationSlot(slot, "unknown", is_support=False, reason=DEFERRED_FORMATION_SLOT_REASON)
-            for slot, sid in enumerate(roster, 1)
+    def test_verified_frontline_keeps_planned_skill_without_portrait_scan_with_deferred_reserves(self):
+        formation = partial_formation()
+        skill = ServantSkillAction(2, 1, actor=ActorBinding(1, "1100300"))
+        turn = TurnPlan(servant_skills=(skill,), skill_sequence=(skill,), np_order=(1,))
+        runtime = AutoBattleRuntime(
+            NS(tasker=NS(stopping=False)), Mock(), RuleDecider(plan=BattlePlan((turn,))),
+            StrategyProfile(), initial_formation=formation, formation_battle=2,
         )
+        # Simulate the middle portrait being obscured on every frame.
+        runtime.servant_recognizer = Mock()
+        runtime.servant_recognizer.detect.return_value = (
+            FrontlineIdentity(1, "704700", Confidence(.99)),
+            FrontlineIdentity(2, None, Confidence(0)),
+            FrontlineIdentity(3, "504500", Confidence(.99)),
+        )
+        runtime._execute_skill_cast = Mock(return_value=True)
+        state = observe_full_frontline(runtime)
+        action, skipped = skip_unusable_servant_skills(runtime.decider.decide(state), state, runtime.profile)
+
+        self.assertEqual(skipped, ())
+        self.assertEqual(action.skill_sequence, (skill,))
+        self.assertTrue(runtime._execute_skills(action))
+        runtime._execute_skill_cast.assert_called_once()
+        self.assertEqual(runtime._execute_skill_cast.call_args.kwargs["skill"], skill)
+        runtime.servant_recognizer.detect.assert_not_called()
+        self.assertIsNone(runtime._special_skill_servant_ids)
+
+    def test_only_current_verified_frontline_in_fixed_turn_bypasses_portrait_scan(self):
+        verified = partial_formation()
+        plan = BattlePlan((TurnPlan(np_order=(1,)),))
+        roster = tuple(slot.servant_id for slot in verified.slots)
+        unknown = (*verified.slots[:1], FormationSlot(2, "unknown"), *verified.slots[2:])
+        conflicting = (*verified.slots[:1], FormationSlot(2, "identified", "100100"), *verified.slots[2:])
+        for formation, active in (
+            (verified, None),
+            (replace(verified, source=CONTINUOUS_FORMATION_SOURCE), plan),
+            (replace(verified, captured_battle=1), plan),
+            (replace(verified, calibration_id="unverified"), plan),
+            (replace(verified, slots=unknown), plan),
+            (replace(verified, slots=conflicting), plan),
+        ):
+            with self.subTest(formation=formation, active=active):
+                runtime = AutoBattleRuntime(
+                    NS(tasker=NS(stopping=False)), Mock(), RuleDecider(plan=active),
+                    StrategyProfile(), initial_formation=formation, formation_battle=2,
+                    roster_servant_ids=roster,
+                )
+                self.assertFalse(runtime._uses_planned_frontline())
+
+    def test_live_frontline_conflict_restores_portrait_scan(self):
+        plan = BattlePlan((TurnPlan(np_order=(1,)),))
+        runtime = AutoBattleRuntime(
+            NS(tasker=NS(stopping=False)), Mock(), RuleDecider(plan=plan),
+            StrategyProfile(), initial_formation=partial_formation(), formation_battle=2,
+        )
+        roster = runtime.roster_servant_ids
+        self.assertTrue(runtime._uses_planned_frontline())
+        runtime.roster_servant_ids = (roster[0], None, *roster[2:])
+        runtime.servant_recognizer = Mock()
+        runtime.servant_recognizer.detect.return_value = tuple(
+            FrontlineIdentity(slot, sid, Confidence(.99)) for slot, sid in enumerate(roster[:3], 1)
+        )
+        state = observe_full_frontline(runtime)
+
+        self.assertTrue(runtime.servant_recognizer.detect.called)
+        self.assertEqual(tuple(s.servant_id for s in state.servants), roster[:3])
+        self.assertTrue(runtime._uses_planned_frontline())
+
+    def test_partial_formation_confirms_planned_incoming_member_before_updating(self):
         swap, skill = OrderChangeAction(3, 4), ServantSkillAction(3, 1, actor=ActorBinding(3, "500800"))
         turn = TurnPlan(servant_skills=(skill,), order_change=swap, skill_sequence=(swap, skill))
         action = BattleAction(None, (), (skill,), order_change=swap, skill_sequence=(swap, skill))
@@ -157,10 +240,8 @@ class PlannedSkillExecutionTests(unittest.TestCase):
         for source in (VERIFIED_FORMATION_SOURCE, CONTINUOUS_FORMATION_SOURCE):
             for detected_id in ("500800", "504500"):
                 with self.subTest(source=source, detected_id=detected_id):
-                    formation = InitialFormation(
-                        slots, task_id=1, session_id="deferred", revision=2, captured_at="test",
-                        captured_battle=2, source=source, calibration_id="chaldea-final-check-v1",
-                    )
+                    formation = partial_formation(source)
+                    roster = tuple(slot.servant_id for slot in formation.slots)
                     frame = object()
                     controller = Mock()
                     controller.post_screencap.return_value.wait.return_value.get.return_value = frame
@@ -186,18 +267,21 @@ class PlannedSkillExecutionTests(unittest.TestCase):
                             patch("battle.runtime.runtime.time.sleep"):
                         self.assertEqual(runtime._execute_skills(action), confirmed)
 
-                    self.assertFalse(runtime._uses_planned_frontline())
                     self.assertIsNone(runtime._special_skill_servant_ids)
                     runtime.executor.order_change.assert_called_once_with(3, 4)
-                    runtime.servant_recognizer.detect.assert_called_once_with(frame, roster, slots=(3,))
                     if confirmed:
                         self.assertEqual(runtime.roster_servant_ids, (*roster[:2], roster[3], roster[2], None, None))
                         self.assertEqual(runtime._member_order, [0, 1, 3, 2, 4, 5])
                         runtime._execute_skill_cast.assert_called_once()
+                        self.assertEqual(runtime._uses_planned_frontline(), source == VERIFIED_FORMATION_SOURCE)
+                        if source == VERIFIED_FORMATION_SOURCE:
+                            state = observe_full_frontline(runtime)
+                            self.assertEqual(tuple(s.servant_id for s in state.servants), (*roster[:2], roster[3]))
                     else:
                         self.assertEqual(runtime.roster_servant_ids, previous)
                         self.assertEqual(runtime._member_order, list(range(6)))
                         runtime._execute_skill_cast.assert_not_called()
+                    runtime.servant_recognizer.detect.assert_called_once_with(frame, roster, slots=(3,))
 
     def test_fast_wait_timeout_rechecks_overlay_without_recasting_or_repeating_acceleration(self):
         for branch in (NO_OVERLAY, ACCELERATION):
