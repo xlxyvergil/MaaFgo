@@ -87,7 +87,7 @@
         },
         {
           "name": "bbc",
-          "label": "BBC 单场战斗",
+          "label": "外置BBC战斗",
           "option": [
             "team_config",
             "apple_type",

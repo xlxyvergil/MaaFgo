@@ -20,10 +20,11 @@ from battle.runtime.runtime import AutoBattleRuntime
 
 PLAN = BattlePlan((TurnPlan(servant_skills=(ServantSkillAction(1, 1),)),))
 ROSTER = ("300500", "605300", "504500", None, None, None)
-COOLDOWN_NODES = {
+SERVANT_CD_NODES = {
     config.SERVANT_SKILL_CD_NODE.format(servant_slot=slot, skill_index=index)
     for slot in (1, 2, 3) for index in (1, 2, 3)
-} | {config.MASTER_SKILL_CD_NODE.format(skill_index=index) for index in (1, 2, 3)}
+}
+COOLDOWN_NODES = SERVANT_CD_NODES | {config.MASTER_SKILL_CD_NODE.format(skill_index=index) for index in (1, 2, 3)}
 
 
 def runtime(plan=PLAN, *, known_roster=False):
@@ -83,9 +84,10 @@ class PlannedCooldownTests(unittest.TestCase):
                 run = runtime(plan)
                 run._turn_index = turn
                 state = run._observe()
-                self.assertEqual({call.args[0] for call in cooldown_calls(run)}, COOLDOWN_NODES)
+                self.assertCountEqual([call.args[0] for call in cooldown_calls(run)], SERVANT_CD_NODES)
                 self.assertFalse(state.servants[0].skills[0].available)
-                self.assertFalse(state.master_skills[0].available)
+                self.assertIsNone(state.master_skills[0].available)
+                self.assertIn("master_skill[1].available", state.unknown_fields)
                 action = run.decider.decide(state, turn_index=turn)
                 self.assertNotIn(ServantSkillAction(1, 1, target_ally=1), action.servant_skills)
                 self.assertIn(ServantSkillAction(1, 2, target_ally=1), action.servant_skills)
@@ -111,7 +113,7 @@ class PlannedCooldownTests(unittest.TestCase):
         run._turn_index = 1
         state = run._observe()
         calls = cooldown_calls(run)
-        self.assertEqual(len(calls), 12)
+        self.assertEqual(len(calls), 9)
         self.assertTrue(all(call.args[1] is not planned_frame for call in calls))
         self.assertFalse(state.servants[0].skills[0].available)
 

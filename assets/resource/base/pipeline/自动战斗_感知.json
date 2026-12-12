@@ -821,6 +821,58 @@
         "action": {"type": "Click", "param": {"target": [542, 31, 1, 1]}},
         "post_delay": 0
     },
+    "战斗_奥尔加玛丽职阶": {
+        "recognition": {"type": "TemplateMatch", "param": {
+            "roi": [15, 20, 51, 50], "template": "battle/奥尔加玛丽职阶.png", "threshold": 0.85
+        }}
+    },
+    "战斗_奥尔加玛丽本体": {
+        "recognition": {"type": "TemplateMatch", "param": {
+            "roi": [693, 33, 18, 23], "template": "battle/奥尔加玛丽血条右端.png", "threshold": 0.82
+        }}
+    },
+    "战斗_奥尔加玛丽本体_选中": {
+        "doc": "本体的选中标记在职阶框上尖，左尖易受蓝色背景干扰。",
+        "recognition": {"type": "ColorMatch", "param": {
+            "roi": [28, 1, 26, 16], "method": 40,
+            "lower": [95, 115, 190], "upper": [115, 255, 255], "count": 100
+        }}
+    },
+    "战斗_选择奥尔加玛丽本体": {
+        "action": {"type": "Click", "param": {"target": [327, 45, 1, 1]}},
+        "post_delay": 0
+    },
+    "战斗_奥尔加玛丽角L": {
+        "doc": "日服戴冠战 EX1 地属性实测。按敌方名称，グランホーンL 在画面右侧，グランホーンR 在左侧。分别识别各自血条右端固定边框，选中时血条左端出现蓝色菱形。",
+        "recognition": {"type": "TemplateMatch", "param": {
+            "roi": [723, 134, 18, 23], "template": "battle/奥尔加玛丽血条右端.png", "threshold": 0.82
+        }}
+    },
+    "战斗_奥尔加玛丽角R": {
+        "recognition": {"type": "TemplateMatch", "param": {
+            "roi": [169, 134, 18, 23], "template": "battle/奥尔加玛丽血条右端.png", "threshold": 0.82
+        }}
+    },
+    "战斗_奥尔加玛丽角L_选中": {
+        "recognition": {"type": "ColorMatch", "param": {
+            "roi": [565, 138, 16, 16], "method": 40,
+            "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 170
+        }}
+    },
+    "战斗_奥尔加玛丽角R_选中": {
+        "recognition": {"type": "ColorMatch", "param": {
+            "roi": [11, 138, 16, 16], "method": 40,
+            "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 170
+        }}
+    },
+    "战斗_选择奥尔加玛丽角L": {
+        "action": {"type": "Click", "param": {"target": [654, 146, 1, 1]}},
+        "post_delay": 0
+    },
+    "战斗_选择奥尔加玛丽角R": {
+        "action": {"type": "Click", "param": {"target": [105, 147, 1, 1]}},
+        "post_delay": 0
+    },
     "战斗_未知弹窗": {},
     "战斗_胜利": {
         "recognition": {

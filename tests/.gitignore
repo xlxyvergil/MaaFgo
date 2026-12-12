@@ -34,6 +34,9 @@
 # Cropped six-enemy battle HUD for slot and target recognition.
 !fixtures/battle_enemy_targets/
 !fixtures/battle_enemy_targets/jp_bone_shattering_slot_5.png
+!fixtures/battle_enemy_targets/jp_ex1_l.png
+!fixtures/battle_enemy_targets/jp_ex1_r.png
+!fixtures/battle_enemy_targets/jp_ex1_boss.png
 # Anonymous strengthening-list and resource-download-error regressions.
 !fixtures/strengthening/
 !fixtures/strengthening/cn_list.png

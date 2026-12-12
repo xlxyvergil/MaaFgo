@@ -25,6 +25,7 @@ from pathlib import Path
 import re
 from threading import RLock
 from typing import Iterable, Mapping
+from weakref import ref
 
 import cv2
 import numpy as np
@@ -51,6 +52,20 @@ class ComposedCard:
     @property
     def bgr(self) -> np.ndarray:
         return np.ascontiguousarray(self.bgra[:, :, :3])
+
+    @property
+    def nbytes(self) -> int:
+        return self.bgra.nbytes + self.mask.nbytes
+
+
+@dataclass(frozen=True)
+class _ScaledLayer:
+    source: ref
+    pixels: np.ndarray
+
+    @property
+    def nbytes(self) -> int:
+        return self.pixels.nbytes
 
 
 def default_asset_roots() -> tuple[Path, ...]:
@@ -130,18 +145,40 @@ class CommandCardComposer:
             self.region_roots[region] = tuple(Path(p).resolve() for p in values)
         self.cache_size = cache_size
         self.cache_bytes = cache_bytes
-        self._cache: OrderedDict[tuple, ComposedCard] = OrderedDict()
+        # One LRU byte budget covers decoded PNGs, resized layers and final cards.
+        self._cache: OrderedDict[tuple, ComposedCard | np.ndarray | _ScaledLayer] = OrderedDict()
+        self._card_count = 0
         self._cache_used = 0
         self._lock = RLock()
 
     def clear_cache(self) -> None:
         with self._lock:
             self._cache.clear()
+            self._card_count = 0
             self._cache_used = 0
 
     def cache_info(self) -> dict[str, int]:
+        """Number of completed cards and total bytes including intermediate layers."""
         with self._lock:
-            return {'entries': len(self._cache), 'bytes': self._cache_used}
+            return {'entries': self._card_count, 'bytes': self._cache_used}
+
+    def _remember(self, key: tuple, value: ComposedCard | np.ndarray | _ScaledLayer) -> None:
+        if not self.cache_size or value.nbytes > self.cache_bytes:
+            return
+        previous = self._cache.pop(key, None)
+        if previous is not None:
+            self._cache_used -= previous.nbytes
+            if isinstance(previous, ComposedCard):
+                self._card_count -= 1
+        self._cache[key] = value
+        self._cache_used += value.nbytes
+        if isinstance(value, ComposedCard):
+            self._card_count += 1
+        while self._card_count > self.cache_size or self._cache_used > self.cache_bytes:
+            _, removed = self._cache.popitem(last=False)
+            self._cache_used -= removed.nbytes
+            if isinstance(removed, ComposedCard):
+                self._card_count -= 1
 
     def _read(self, relative: str, *, expected: tuple[int, int], region: str = 'JP', localized_only: bool = False) -> np.ndarray:
         roots = self.region_roots.get(region, ())
@@ -149,16 +186,46 @@ class CommandCardComposer:
             roots += self.roots
         for root in roots:
             path = root / relative
-            if not path.is_file():
-                continue
-            data = np.fromfile(path, dtype=np.uint8)
-            image = cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
-            if image is None or image.ndim != 3 or image.shape[2] != 4:
-                raise ValueError(f'Composition asset must decode as BGRA: {path}')
-            if (image.shape[1], image.shape[0]) != expected:
-                raise ValueError(f'Composition asset has unexpected size, expected {expected}: {path}')
-            return image
-        raise FileNotFoundError(f'Command-card composition asset missing: {relative}; region={region}; roots={roots}. Localized text never falls back to a different language.')
+            if path.is_file():
+                break
+        else:
+            raise FileNotFoundError(f'Command-card composition asset missing: {relative}; region={region}; roots={roots}. Localized text never falls back to a different language.')
+
+        # Resolve regional overrides first; shared base portraits can serve both languages.
+        key = (path, expected)
+        if key in self._cache:
+            self._cache.move_to_end(key)
+            return self._cache[key]
+        data = np.fromfile(path, dtype=np.uint8)
+        image = cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
+        if image is None or image.ndim != 3 or image.shape[2] != 4:
+            raise ValueError(f'Composition asset must decode as BGRA: {path}')
+        if (image.shape[1], image.shape[0]) != expected:
+            raise ValueError(f'Composition asset has unexpected size, expected {expected}: {path}')
+        image.flags.writeable = False
+        self._remember(key, image)
+        return image
+
+    def _scaled_layer(self, source: np.ndarray, size: tuple[int, int], name_row: int | None,
+                      region: str, relative: str) -> np.ndarray:
+        # Editor and tool subclasses supply their own images via _read. Reuse only immutable
+        # sources, checking identity even if Python reuses an evicted array's id.
+        key = (id(source), size, name_row)
+        cached = self._cache.get(key)
+        if cached is not None and cached.source() is source:
+            self._cache.move_to_end(key)
+            return cached.pixels
+        image = source
+        if name_row is not None:
+            image = image[name_row * 128:(name_row + 1) * 128]
+            if cv2.countNonZero(np.where(image[:, :, 3] >= 128, 255, 0).astype(np.uint8)) < 32:
+                name = relative.removeprefix('_composition/np/')
+                raise ValueError(f'Empty NP name row {name_row} for {region}/{name}; no name substitution is allowed')
+        layer = _premultiplied(image, *size)
+        layer.flags.writeable = False
+        if not source.flags.writeable:
+            self._remember(key, _ScaledLayer(ref(source), layer))
+        return layer
 
     @staticmethod
     def _copy(card: ComposedCard) -> ComposedCard:
@@ -208,13 +275,7 @@ class CommandCardComposer:
                 self._cache.move_to_end(key)
                 return self._copy(self._cache[key])
             card = self._render(sid, variant, color, card_type, region, name_file, np_name_row, height)
-            used = card.bgra.nbytes + card.mask.nbytes
-            if self.cache_size and used <= self.cache_bytes:
-                self._cache[key] = card
-                self._cache_used += used
-                while len(self._cache) > self.cache_size or self._cache_used > self.cache_bytes:
-                    _, removed = self._cache.popitem(last=False)
-                    self._cache_used -= removed.bgra.nbytes + removed.mask.nbytes
+            self._remember(key, card)
             return self._copy(card)
 
     def _render(self, sid: str, variant: str, color: str, card_type: str, region: str | None, name_file: str, row: int, height: int) -> ComposedCard:
@@ -225,35 +286,32 @@ class CommandCardComposer:
         # is restored in source preparation, not by stretching at runtime.
         shared = '_composition/shared/'
 
-        def add(image: np.ndarray, size: tuple[float, float], position: tuple[float, float], *, bottom: bool = False):
+        def add(relative: str, expected: tuple[int, int], size: tuple[float, float],
+                position: tuple[float, float], *, localized_only: bool = False, name_row: int | None = None):
             w, h = size
             x, y = position
-            layer = _premultiplied(image, max(1, round(w * scale)), max(1, round(h * scale)))
+            image = self._read(relative, expected=expected, region=region, localized_only=localized_only)
+            size_px = max(1, round(w * scale)), max(1, round(h * scale))
+            layer = self._scaled_layer(image, size_px, name_row, region, relative)
             left = round((128 + x - w / 2) * scale)
-            top = round((120 - y - (h if bottom else h / 2)) * scale)
+            top = round((120 - y - (h if name_row is not None else h / 2)) * scale)
             if left < 0 or top < 0 or left + layer.shape[1] > canvas.shape[1] or top + layer.shape[0] > canvas.shape[0]:
                 raise ValueError('Composition layer exceeds canvas; unsupported layout')
             target = canvas[top:top + layer.shape[0], left:left + layer.shape[1]]
             target[:] = layer + target * (1.0 - layer[:, :, 3:4])
 
         bg_name = f'card_bg_np{color}' if card_type == 'np' else f'card_bg_{color}'
-        background = self._read(shared + bg_name + '.png', expected=(140, 177) if card_type == 'np' else (133, 170), region=region)
-        add(background, (133, 170), (0, 0))
-        portrait = self._read(f'{sid}/card_servant_{variant}.png', expected=(256, 256), region=region)
-        add(portrait, (191, 191), (0, 6))
-        icon = self._read(shared + f'card_icon_{color}.png', expected=(185, 133), region=region)
-        add(icon, (186, 134), (4, -42))
+        add(shared + bg_name + '.png', (140, 177) if card_type == 'np' else (133, 170), (133, 170), (0, 0))
+        add(f'{sid}/card_servant_{variant}.png', (256, 256), (191, 191), (0, 6))
+        add(shared + f'card_icon_{color}.png', (185, 133), (186, 134), (4, -42))
         if card_type == 'face':
-            label = self._read(shared + f'card_txt_{color}.png', expected=(150, 73), region=region, localized_only=region == 'CN')
             # CN retains the saved UISprite dimensions; JP uses the separately
             # screenshot-verified native-size label profile.
-            add(label, (126, 66) if region == 'CN' else (150, 73), (4, -46.997))
+            add(shared + f'card_txt_{color}.png', (150, 73), (126, 66) if region == 'CN' else (150, 73),
+                (4, -46.997), localized_only=region == 'CN')
         else:
-            names = self._read(f'_composition/np/{sid}/{name_file}', expected=(256, 256), region=region, localized_only=region != 'JP')
-            label = names[row * 128:(row + 1) * 128]
-            if cv2.countNonZero(np.where(label[:, :, 3] >= 128, 255, 0).astype(np.uint8)) < 32:
-                raise ValueError(f'Empty NP name row {row} for {region}/{sid}/{name_file}; no name substitution is allowed')
-            add(label, (179, 89), (0, -79.2), bottom=True)
+            add(f'_composition/np/{sid}/{name_file}', (256, 256), (179, 89), (0, -79.2),
+                localized_only=region != 'JP', name_row=row)
         alpha = canvas[:, :, 3:4]
         colors = np.divide(canvas[:, :, :3], alpha, out=np.zeros_like(canvas[:, :, :3]), where=alpha > 0)
         rgba = np.concatenate((colors, alpha), axis=2)

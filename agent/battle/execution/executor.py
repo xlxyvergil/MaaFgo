@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 from . import coords
+from ..core.models import OLGA_TARGETS
 
 import time
 from platform_waits import is_android
@@ -52,10 +53,11 @@ class Executor:
         return bool(detail and detail.status.succeeded and not self.ctx.tasker.stopping)
 
     def select_enemy(self, slot: int, *, double_row: bool = False) -> bool:
-        if double_row:
+        if slot in OLGA_TARGETS or double_row:
             if self.ctx.tasker.stopping:
                 return False
-            detail = self.ctx.run_task(f"战斗_双排选择敌人{slot}")
+            entry = f"战斗_选择{OLGA_TARGETS[slot]}" if slot in OLGA_TARGETS else f"战斗_双排选择敌人{slot}"
+            detail = self.ctx.run_task(entry)
             return bool(detail and detail.status.succeeded and not self.ctx.tasker.stopping)
         self._click(coords.ENEMY_POINT[slot])
         return True

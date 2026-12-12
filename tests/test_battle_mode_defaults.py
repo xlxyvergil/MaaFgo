@@ -22,6 +22,7 @@ class BattleModeDefaultTests(unittest.TestCase):
                 self.assertEqual(option.get("default_case"), "native", key)
                 self.assertEqual(option.get("default", "native"), "native", key)
                 self.assertEqual(cases["native"]["label"], "原生自动战斗（推荐）", key)
+                self.assertEqual(cases["bbc"]["label"], "外置BBC战斗", key)
         self.assertTrue({"battle_mode", "主线-战斗方式", "Free-战斗方式"} <= found)
 
     def test_shared_and_main_story_branches_keep_backend_keys_and_routing(self):

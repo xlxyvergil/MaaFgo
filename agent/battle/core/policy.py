@@ -85,6 +85,13 @@ class SkillPolicy:
     # 是否使用御主技能（默认 False：只使用英灵技能）
     use_master_skills: bool = False
 
+    def allows_auto_skill(self, slot: int, index: int, selected: int) -> bool:
+        """感知与自动施法按相同顺序筛选。仅已选中的可用技能占用回合额度。"""
+        return (self.auto_servant_skills
+                and (not self.servant_slots or slot in self.servant_slots)
+                and index not in self.skip_skill_indexes
+                and (self.max_skills_per_turn <= 0 or selected < self.max_skills_per_turn))
+
 
 @dataclass(frozen=True)
 class BattlePolicy:

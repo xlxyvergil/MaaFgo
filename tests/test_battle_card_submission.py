@@ -26,6 +26,35 @@ class CardSubmissionTests(unittest.TestCase):
         runtime._handle_post_attack_story = Mock(return_value=None)
         return runtime
 
+    def test_ordinary_victory_checks_corner_then_periodically_falls_back_before_blind_clicks(self):
+        victory = {"recognition": {"type": "TemplateMatch", "param": {
+            "template": ["battle/下一步.png"], "threshold": [.8], "roi": [0, 0, 0, 0]}}}
+        corner, full = "战斗_战利品下一步", "战斗_胜利"
+        local = {"recognition": {"type": "TemplateMatch", "param": {
+            "template": ["battle/下一步.png"], "threshold": [.8], "roi": [900, 570, 380, 150]}}}
+        for hit, expected in ((corner, [corner]), (full, [corner, corner, full]),
+                              ("战斗_任务完成", [corner]), ("战斗_失败", [corner])):
+            with self.subTest(hit=hit), patch("battle.runtime.runtime.time.sleep"):
+                runtime = self.runtime()
+                runtime.ctx.get_node_data = {full: victory, corner: local}.get
+                runtime.ctx.run_recognition.side_effect = lambda node, _: NS(hit=node == hit)
+                self.assertTrue(runtime._wait_turn_settled())
+                calls = [c.args[0] for c in runtime.ctx.run_recognition.call_args_list]
+                self.assertEqual([node for node in calls if node in (corner, full)], expected)
+                runtime.executor.tap_top_right_close.assert_not_called()
+
+    def test_bond_or_custom_victory_cannot_be_bypassed_by_a_next_button(self):
+        for guard, kind in ((True, "TemplateMatch"), (False, "Or")):
+            runtime = self.runtime()
+            runtime.ctx.get_node_data = lambda name: (
+                {"enabled": guard} if name == "结算-羁绊满停止" else
+                {"recognition": {"type": kind, "param": {"template": "battle/下一步.png", "threshold": .8}}})
+            runtime.ctx.run_recognition.side_effect = lambda name, _: NS(hit=name == "战斗_胜利")
+            self.assertTrue(runtime._wait_turn_settled())
+            calls = [c.args[0] for c in runtime.ctx.run_recognition.call_args_list]
+            self.assertNotIn("战斗_战利品下一步", calls)
+            self.assertIn("战斗_胜利", calls)
+
     def wait(self, frames, *, run=False, stop_on_frame=None, bond_guard=False):
         runtime = self.runtime()
         runtime.ctx.get_node_data = lambda name: {"enabled": bond_guard} if name == "结算-羁绊满停止" else {}

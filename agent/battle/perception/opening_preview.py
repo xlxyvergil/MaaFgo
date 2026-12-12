@@ -267,8 +267,8 @@ class OpeningPreviewRecognizer:
 
     @classmethod
     @lru_cache(maxsize=1)
-    def default(cls) -> OpeningPreviewRecognizer:
-        return cls()
+    def default(cls, region: str = "auto") -> OpeningPreviewRecognizer:
+        return cls(region)
 
     def _colors(self, frame: np.ndarray) -> tuple[str | None, tuple[_ColorMatch, ...]]:
         cn = _cn_colors(frame) if self.region != "JP" else ()

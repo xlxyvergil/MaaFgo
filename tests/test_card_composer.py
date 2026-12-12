@@ -230,6 +230,41 @@ class ComposerTests(unittest.TestCase):
         composer.compose(100, 'arts')
         self.assertEqual(composer.cache_info()['entries'], 0)
 
+    def test_reuses_png_and_resized_layers_across_cards_and_regions(self):
+        with patch.object(cv2, 'imdecode', wraps=cv2.imdecode) as decode, \
+                patch('agent.battle.card_composer._premultiplied', wraps=_premultiplied) as resize:
+            self.composer.compose(100, 'arts')
+            self.composer.compose(100, 'arts', portrait_variant=11)
+            self.assertEqual((decode.call_count, resize.call_count), (5, 5))
+            # CN overrides three layers but uses the same base portrait.
+            self.composer.compose(100, 'arts', region='CN')
+            self.assertEqual((decode.call_count, resize.call_count), (8, 8))
+            self.composer.compose(100, 'arts', viewport=(1920, 1080))
+            self.assertEqual((decode.call_count, resize.call_count), (8, 12))
+            self.composer.clear_cache()
+            self.composer.compose(100, 'arts')
+            self.assertEqual((decode.call_count, resize.call_count), (12, 16))
+
+    def test_layer_cache_respects_disabled_cache(self):
+        for kwargs in ({'cache_size': 0}, {'cache_bytes': 0}):
+            composer = CommandCardComposer(self.root, **kwargs)
+            with patch.object(cv2, 'imdecode', wraps=cv2.imdecode) as decode:
+                composer.compose(100, 'arts')
+                composer.compose(100, 'arts')
+                self.assertEqual(decode.call_count, 8)
+                self.assertEqual(composer.cache_info(), {'entries': 0, 'bytes': 0})
+
+    def test_layers_and_cards_share_the_same_byte_budget(self):
+        reference = CommandCardComposer(self.root, cache_size=0)
+        bounded = CommandCardComposer(self.root, cache_bytes=1024 * 1024)
+        for color in ('arts', 'buster', 'quick', 'arts'):
+            cached = bounded.compose(100, color)
+            uncached = reference.compose(100, color)
+            np.testing.assert_array_equal(cached.bgra, uncached.bgra)
+            np.testing.assert_array_equal(cached.mask, uncached.mask)
+            self.assertLessEqual(bounded.cache_info()['bytes'], bounded.cache_bytes)
+            self.assertGreater(bounded.cache_info()['bytes'], cached.nbytes)
+
     def test_corrupt_asset_reports_error(self):
         (self.root / '100/card_servant_1.png').write_bytes(b'bad png')
         with self.assertRaisesRegex(ValueError, 'BGRA'):

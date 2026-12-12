@@ -2059,6 +2059,7 @@ class ExpballRuntimeTests(unittest.TestCase):
                 action._network_check = runner.wait_network
                 action._in_servant_select, action._tap = Mock(return_value=False), Mock()
                 action._match, action._read_level = Mock(), Mock(return_value=1)
+                action._scaled_template, action._shot = Mock(), Mock()
                 action._tpl = lambda name: name
                 servant = {"id": "100", "name": "BB", "images": ["f_1000.png"]}
                 if stage == "after_filter":
@@ -2078,6 +2079,8 @@ class ExpballRuntimeTests(unittest.TestCase):
                             action._levelup_loop(90)
                 action._tap.assert_not_called()
                 action._match.assert_not_called()
+                action._scaled_template.assert_not_called()
+                action._shot.assert_not_called()
                 action._read_level.assert_not_called()
                 action._controller.post_click.assert_not_called()
                 action._controller.post_swipe.assert_not_called()
@@ -2425,6 +2428,7 @@ class ExpballRuntimeTests(unittest.TestCase):
                 action._candidate_locator = Mock(return_value=(0.89 if outcome == "low_score" else 0.95,
                                                               120, 248, "Pipeline:候选"))
                 action._match = Mock()
+                action._scaled_template, action._shot = Mock(), Mock()
                 action._in_levelup = Mock(return_value=True)
                 action._verify_selected = Mock(side_effect=runtime.ExpballFailure("已选从者名称未确认")
                                                if outcome == "wrong_name" else None)
@@ -2436,6 +2440,8 @@ class ExpballRuntimeTests(unittest.TestCase):
                     else:
                         self.assertEqual(action._find_servant(servant), outcome == "verified")
                 action._match.assert_not_called()
+                action._scaled_template.assert_not_called()
+                action._shot.assert_not_called()
                 if outcome == "low_score":
                     self.assertEqual(action._candidate_locator.call_count, 6)
                     self.assertEqual(action._controller.post_swipe.call_count, 6)
@@ -2556,7 +2562,8 @@ class ExpballRuntimeTests(unittest.TestCase):
                                         post_swipe=Mock(return_value=NS(wait=Mock())))
                 action._tpl = lambda name: name
                 action._px = action._py = lambda position: position
-                action._match = Mock(return_value=(0.60, 120, 248))
+                action._scaled_template, action._shot = Mock(), Mock()
+                action._match_in_frame = Mock(return_value=(0.60, 120, 248))
                 action._in_levelup = Mock(return_value=True)
                 if restricted:
                     action._face_threshold, action._face_roi = 0.90, (60, 160, 960, 560)
@@ -2565,11 +2572,12 @@ class ExpballRuntimeTests(unittest.TestCase):
                         patch.object(servant_runtime.time, "sleep"), \
                         patch.object(servant_runtime, "MAX_FIND_SERVANT_ROUND", 1):
                     self.assertEqual(action._find_servant(servant), not restricted)
-                if restricted:
-                    action._match.assert_called_once_with("servant_face/f_1000.png", threshold=0.0,
-                                                        roi=(60, 160, 960, 560))
-                else:
-                    action._match.assert_called_once_with("servant_face/f_1000.png", threshold=0.0)
+                action._scaled_template.assert_called_once_with("servant_face/f_1000.png")
+                action._shot.assert_called_once_with()
+                action._match_in_frame.assert_called_once_with(
+                    action._shot.return_value, action._scaled_template.return_value,
+                    roi=(60, 160, 960, 560) if restricted else None, threshold=0.0,
+                )
                 self.assertEqual(action._context.tasks, [])
                 if restricted:
                     action._controller.post_click.assert_not_called()
@@ -2592,7 +2600,8 @@ class ExpballRuntimeTests(unittest.TestCase):
                 action._tpl = lambda name: name
                 action._in_levelup = Mock(return_value=True)
                 action._read_level = Mock(return_value=1)
-                action._match = Mock(return_value=(0.95, 120, 248))
+                action._scaled_template, action._shot = Mock(), Mock()
+                action._match_in_frame = Mock(return_value=(0.95, 120, 248))
 
                 def run_task(entry, pipeline_override=None):
                     # The first network wait sees a clear screen. The next
@@ -2614,12 +2623,18 @@ class ExpballRuntimeTests(unittest.TestCase):
                 action._controller.post_swipe.assert_not_called()
                 if stage == "after_face_click":
                     click.assert_called_once_with(120, 248)
-                    action._match.assert_called_once_with("servant_face/f_1000.png", threshold=0.0,
-                                                        roi=(60, 160, 960, 560))
+                    action._scaled_template.assert_called_once_with("servant_face/f_1000.png")
+                    action._shot.assert_called_once_with()
+                    action._match_in_frame.assert_called_once_with(
+                        action._shot.return_value, action._scaled_template.return_value,
+                        roi=(60, 160, 960, 560), threshold=0.0,
+                    )
                     self.assertEqual([entry for entry, _ in c.tasks], ["搓丸子网络-等待恢复"] * 2)
                 else:
                     click.assert_not_called()
-                    action._match.assert_not_called()
+                    action._scaled_template.assert_not_called()
+                    action._shot.assert_not_called()
+                    action._match_in_frame.assert_not_called()
                     action._read_level.assert_called_once_with()
                     self.assertEqual([entry for entry, _ in c.tasks],
                                      ["搓丸子网络-等待恢复", "强化从者-强化一次"])

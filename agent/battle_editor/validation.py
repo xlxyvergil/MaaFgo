@@ -510,7 +510,7 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
         options = options or {}
         integer(options, "playerTarget", path + ".options", 0, 2, **loc)
         enemy_target = options.get("enemyTarget")
-        if enemy_target is not None and (type(enemy_target) is not int or not 0 <= enemy_target <= 5):
+        if enemy_target is not None and (type(enemy_target) is not int or not 0 <= enemy_target <= 8):
             error(path + ".options.enemyTarget", "invalid_integer",
                   "无法读取该动作的敌方目标位置。请在编队与战斗编辑器中重新选择敌方目标，保存后重新导入方案。", **loc)
         for key in ("random", "threshold"):

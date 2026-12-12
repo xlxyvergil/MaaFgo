@@ -95,6 +95,23 @@ class SkillEnemyTargetTests(unittest.TestCase):
         self.assertEqual(turn.target_enemy, 4)
         self.assertEqual(turn.skill_sequence, (*turn.servant_skills, *turn.master_skills))
 
+    def test_ex1_targets_for_servant_master_and_attack(self):
+        turn = convert_chaldea_actions_to_battle_plan([
+            {"type": "skill", "svt": 0, "skill": 0, "options": {"enemyTarget": 7}},
+            {"type": "skill", "svt": None, "skill": 0, "options": {"enemyTarget": 6}},
+            {"type": "attack", "attacks": [], "options": {"enemyTarget": 8}},
+        ]).turns[0]
+        self.assertEqual(turn.servant_skills[0].target_enemy, 8)
+        self.assertEqual(turn.master_skills[0].target_enemy, 7)
+        self.assertEqual(turn.target_enemy, 9)
+        runtime = self.runtime(selected=9)
+        runtime._observe.side_effect = lambda **_: state(enemies=tuple(
+            EnemyState(i, True, i == runtime.selected, Confidence(1.0)) for i in (7, 8, 9)
+        ))
+        self.assertTrue(runtime._execute_skills(action_for(turn.skill_sequence, target=turn.target_enemy)))
+        self.assertEqual(runtime.events, [("enemy", 8), ("servant", 1, 1), ("enemy", 7),
+                                          ("master", 1), ("enemy", 9)])
+
     def test_chaldea_swap_master_target_is_retained_next_to_paired_swap(self):
         turn = convert_chaldea_actions_to_battle_plan([
             {"type": "skill", "svt": None, "skill": 2, "options": {"enemyTarget": 0}},
@@ -111,7 +128,7 @@ class SkillEnemyTargetTests(unittest.TestCase):
         self.assertEqual([s.target_enemy for s in turn.skill_sequence], [1, 2, 3])
 
     def test_invalid_chaldea_enemy_values_do_not_become_valid_targets(self):
-        for value in (True, False, -1, 6, 1.0, "1", [], {}, None):
+        for value in (True, False, -1, 9, 1.0, "1", [], {}, None):
             with self.subTest(value=value):
                 turn = convert_chaldea_actions_to_battle_plan([
                     {"type": "skill", "svt": 0, "skill": 0, "options": {"enemyTarget": value}},
@@ -141,7 +158,7 @@ class SkillEnemyTargetTests(unittest.TestCase):
             self.assertEqual(turn.servant_skills[0].target_enemy, target)
             self.assertEqual(turn.master_skills[0].target_enemy, target)
             self.assertEqual(turn.target_enemy, target)
-        for target in (True, False, 0, 7, -1, "1", 1.0):
+        for target in (True, False, 0, 10, -1, "1", 1.0):
             turn = _parse_plan({"plan": {"turns": [{
                 "servant_skills": [{"servant_slot": 1, "skill_index": 2, "target_enemy": target}],
                 "master_skills": [{"skill_index": 3, "target_enemy": target}],
@@ -166,7 +183,7 @@ class SkillEnemyTargetTests(unittest.TestCase):
     def test_validator_rejects_structurally_invalid_skill_enemy_targets(self):
         for kind in (lambda target: ServantSkillAction(1, 1, target_enemy=target),
                      lambda target: MasterSkillAction(1, target_enemy=target)):
-            for target in (True, False, 0, 7, -1, "1", 1.0):
+            for target in (True, False, 0, 10, -1, "1", 1.0):
                 self.assertEqual(validate_main_action(action_for([kind(target)]), state(), StrategyProfile()).reason,
                                  "invalid_skill_enemy_target")
 
@@ -179,7 +196,7 @@ class SkillEnemyTargetTests(unittest.TestCase):
         absent = validate_main_action(action, state(), profile)
         self.assertEqual(absent.reason, "invalid_enemy_target")
         self.assertFalse(absent.fatal)
-        malformed = validate_main_action(replace(action, target_enemy=7), observed, profile)
+        malformed = validate_main_action(replace(action, target_enemy=10), observed, profile)
         self.assertEqual(malformed.reason, "invalid_enemy_target")
         self.assertTrue(malformed.fatal)
 
@@ -236,7 +253,7 @@ class SkillEnemyTargetTests(unittest.TestCase):
                     self.assertIn("沿用游戏当前目标继续执行", warning.call_args.args[0])
 
     def test_invalid_target_rejected_without_observe_or_cast(self):
-        for target in (True, False, 0, 7, -1, "1", 1.0):
+        for target in (True, False, 0, 10, -1, "1", 1.0):
             runtime = self.runtime()
             self.assertFalse(runtime._execute_skills(action_for([MasterSkillAction(1, target_enemy=target)])))
             runtime._observe.assert_not_called();runtime._execute_skill_cast.assert_not_called()

@@ -204,14 +204,17 @@ class PlanFallbackEntryTests(unittest.TestCase):
 
 class PlanFallbackRuntimeTests(unittest.TestCase):
     def runtime(self, plan):
+        # 自动回合确认前排后才读 CD。1 技能冷却、2 技能可用、3 技能不参与自动施放。
+        policy = BattlePolicy(skill=SkillPolicy(skip_skill_indexes=(3,)))
         context = NS(tasker=NS(stopping=False),
-                     run_recognition=Mock(return_value=None),
+                     run_recognition=Mock(side_effect=lambda name, _: NS(
+                         hit=name == "战斗_从者1技能1_CD", best_result=NS(score=.99))),
                      run_task=Mock(return_value=NS(status=NS(succeeded=True))))
         capture = Mock()
         capture.wait.return_value = capture
         capture.get.return_value = object()
         controller = NS(post_screencap=Mock(return_value=capture))
-        return AutoBattleRuntime(context, controller, RuleDecider(plan=plan), StrategyProfile())
+        return AutoBattleRuntime(context, controller, RuleDecider(policy, plan=plan), StrategyProfile(), policy)
 
     def test_skill_patch_only_applies_during_real_plan_turns_and_preserves_cd_afterward(self):
         observed = main_state()
@@ -221,14 +224,17 @@ class PlanFallbackRuntimeTests(unittest.TestCase):
                 for turn in (0, 1, 2, 8):
                     with self.subTest(plan=plan, turn=turn):
                         runtime._turn_index = turn
+                        runtime.ctx.run_recognition.reset_mock()
                         result = runtime._observe()
                         if plan is not None and turn < len(plan.turns):
+                            runtime.ctx.run_recognition.assert_not_called()
                             self.assertEqual([s.available for s in result.servants[0].skills], [True] * 3)
                             self.assertEqual([s.available for s in result.master_skills], [True] * 3)
                         else:
-                            self.assertIs(result, observed)
+                            self.assertEqual([c.args[0] for c in runtime.ctx.run_recognition.call_args_list],
+                                             ['战斗_从者1技能1_CD', '战斗_从者1技能2_CD'])
                             self.assertEqual([s.available for s in result.servants[0].skills], [False, True, None])
-                            self.assertEqual([s.available for s in result.master_skills], [False, True, None])
+                            self.assertEqual([s.available for s in result.master_skills], [None] * 3)
         self.assertEqual([s.available for s in observed.servants[0].skills], [False, True, None])
 
     def test_master_skill_policy_bypass_stops_at_plan_boundary(self):

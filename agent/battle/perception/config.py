@@ -27,6 +27,8 @@ SCENE_NODES = {
     "victory": "战斗_胜利",
     "defeat": "战斗_失败",
 }
+LOCAL_VICTORY_NODE = "战斗_战利品下一步"
+ORDER_CHANGE_CLOSE_NODE = "战斗_换人界面关闭按钮"
 
 # 技能特殊覆盖层（弹窗/目标选择/专属技能流程）的识别已下沉到
 # assets/resource/base/pipeline/自动战斗_特殊技能.json，由 runtime 按需 run_task 驱动，
@@ -67,3 +69,16 @@ MIN_NP_CONFIDENCE = 0.80
 
 FRONTLINE_SLOTS = (1, 2, 3)
 SINGLE_ROW_ENEMY_SLOTS = (1, 2, 3)
+
+
+def card_region(context) -> str:
+    """完整选卡与开局缩略卡均以实际加载层为准。旧包缺少标记时保留双服识别。"""
+    getter = getattr(context, "get_node_data", None)
+    node = getter("资源包配置") if callable(getter) else None
+    attach = node.get("attach") if isinstance(node, dict) else None
+    loaded = attach.get("loaded_resource_package") if isinstance(attach, dict) else None
+    if loaded == "cn":
+        return "CN"
+    if loaded == "base":
+        return "JP"
+    return "auto"
