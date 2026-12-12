@@ -81,6 +81,35 @@ def runner(frames=(), config=None):
 
 
 class RoutingTests(unittest.TestCase):
+    def test_chapter_title_retries_unreadable_frame_and_caches_only_for_this_run(self):
+        r, ctx = runner()
+        title = "主线-黄金树海标题"
+        target = "主线-地图NEXT"
+        marker = "主线-地图NEXT标记"
+        overrides = []
+        recognize = ctx.run_recognition
+
+        def record(name, image, override=None):
+            if name in (target, marker):
+                overrides.append(override)
+            return recognize(name, image)
+
+        with patch.object(ctx, "run_recognition", side_effect=record):
+            r.map_target(set())
+            r.map_target({title, target})
+            r.reset_restriction_state()
+            r.map_target({target})
+            r.reco(marker, {marker})
+        self.assertEqual(ctx.recognitions.count(title), 2)
+        self.assertEqual(overrides, [None] + [{"主线-配置": {"attach": {"mictlan": True}}}] * 3)
+        StoryRunner(ctx).map_target({target})
+        self.assertEqual(ctx.recognitions.count(title), 3)
+
+    def test_jp_map_skips_chinese_chapter_title(self):
+        r, ctx = runner(config={"server": "jp"})
+        r.map_target({"主线-地图NEXT"})
+        self.assertEqual(ctx.recognitions, ["主线-地图NEXT"])
+
     def test_panel_has_priority_even_with_visible_map_target(self):
         r, c = runner([PANEL | MAP | {NEXT, "主线-地图NEXT"}])
         self.assertIsNotNone(r.locate())

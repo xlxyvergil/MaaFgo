@@ -98,6 +98,8 @@ class StoryRunner:
         self.controller = self.tasker.controller
         self.clock, self.sleep = clock, sleep
         self.config = (context.get_node_data("主线-配置") or {}).get("attach", {})
+        # 自动推主线只在当前章节推进，换任务时由新的 runner 重新确认。
+        self._mictlan = None if self.config.get("server") == "cn" else False
         self.limit = int(self.config.get("quest_limit", 10))
         self.mode = self.config.get("battle_mode", "native")
         self.timeout = int(self.config.get("transition_timeout", 120))
@@ -281,7 +283,12 @@ class StoryRunner:
         data = self.ctx.get_node_data(name)
         if data and not data.get("enabled", True):
             return None
-        result = self.ctx.run_recognition(name, image)
+        if self._mictlan and name in ("主线-地图NEXT", "主线-地图NEXT标记"):
+            result = self.ctx.run_recognition(name, image, {
+                "主线-配置": {"attach": {"mictlan": True}},
+            })
+        else:
+            result = self.ctx.run_recognition(name, image)
         return result if result and result.hit else None
 
     def action(self, name, result=None, override=None):
@@ -314,9 +321,24 @@ class StoryRunner:
         return bool(self.reco("主线-地图菜单", image) and self.reco("主线-地图控件", image))
 
     def map_target(self, image):
-        for node in ("主线-地图NEXT", "主线-地图提亚马特"):
-            if result := self.reco(node, image):
-                return node, result
+        if self._mictlan is None:
+            title = self.ctx.run_recognition("主线-黄金树海标题", image)
+            if title and title.hit:
+                self._mictlan = True
+            elif title and any(item.get("score", 0) >= 0.9 and len(item.get("text", "")) >= 4
+                               for item in (getattr(title, "raw_detail", None) or {}).get("all", [])):
+                # 标题淡入或读不到文字时不缓存否定结论。
+                self._mictlan = False
+        if result := self.reco("主线-地图NEXT", image):
+            best = (getattr(result, "raw_detail", None) or {}).get("best") or {}
+            if (best.get("detail") or {}).get("needs_layer_switch"):
+                node = "主线-米克特兰切换任务楼层"
+                if layer := self.reco(node, image):
+                    return node, layer
+                raise StoryStopped("米克特兰的“下一个”距离太远，未找到右侧的任务楼层标记。请切到目标所在楼层，打开关卡列表后重试。")
+            return "主线-地图NEXT", result
+        if result := self.reco("主线-地图提亚马特", image):
+            return "主线-地图提亚马特", result
         return None
 
     def map_target_opened(self, image):
@@ -525,6 +547,7 @@ class StoryRunner:
         """返回列表中的 NEXT；已在编队页时返回 None，继续当前关卡。"""
         swipes = iter(self.map_swipe_nodes())
         empty_panels = 0
+        switched_layer = False
         deadline = self.clock() + self.timeout
         recovered = False
         while True:
@@ -556,6 +579,12 @@ class StoryRunner:
             if self.on_map(image):
                 if target := self.map_target(image):
                     map_node, result = target
+                    if map_node == "主线-米克特兰切换任务楼层":
+                        if switched_layer:
+                            raise StoryStopped("切换楼层后“下一个”仍在远处，无法打开关卡列表。请手动切到目标所在楼层，打开关卡列表后重试。")
+                        self.action(map_node, result)
+                        switched_layer = True
+                        continue  # 切层后重新确认地图和目标，丢弃旧坐标。
                     self.open_panel(result, map_node)
                     deadline = self.clock() + self.timeout
                     continue
