@@ -258,8 +258,9 @@ class PlanFallbackRuntimeTests(unittest.TestCase):
         runtime._wait_turn_settled = Mock(return_value=True)
         runtime._post_attack_returned_to_map = False
         runtime.executor = NS(open_command_cards=Mock(return_value=True))
-        with patch('battle.runtime.runtime.perception.detect_scene', side_effect=[s.scene for s in observed]), \
-             patch('battle.runtime.runtime.perception.build', side_effect=observed), \
+        with patch('battle.runtime.runtime.perception._detect_scene',
+                   side_effect=[(s.scene, s.scene_confidence.value) for s in observed]), \
+             patch('battle.runtime.runtime.perception.build', side_effect=observed[:-1]), \
              patch('battle.runtime.runtime.time.sleep'):
             result = runtime.run()
         self.assertTrue(result.ok)

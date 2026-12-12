@@ -294,8 +294,15 @@ def supports_local_victory(context) -> bool:
             and local.pop("roi", None) is not None and full == local)
 
 
-def detect_scene(context, img, *, check_order_change: bool = True, local_victory: bool = False) -> Scene:
-    """轻量版：只检测场景，不做卡牌/技能/敌人等完整感知。用于轮询等待。"""
+def detect_scene(context, img, *, check_order_change: bool = True, local_victory: bool = False,
+                 only: tuple[Scene, ...] | None = None) -> Scene:
+    """操作后的定向等待按传入顺序查指定节点。未指定范围时保留完整场景判断。"""
+    if only is not None:
+        for scene in only:
+            result = _reco(context, config.SCENE_NODES[scene.value], img)
+            if result and result.hit:
+                return scene
+        return Scene.UNKNOWN
     scene, _ = _detect_scene(context, img, check_order_change=check_order_change, local_victory=local_victory)
     return scene
 

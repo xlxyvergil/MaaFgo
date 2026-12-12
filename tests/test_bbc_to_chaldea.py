@@ -114,7 +114,7 @@ class BbcToChaldeaTest(unittest.TestCase):
         runtime.battle_policy = SimpleNamespace(skill=SimpleNamespace(use_master_skills=True))
         calls = []
         runtime._execute_skill_cast = lambda label, *_args, **_kwargs: calls.append(label) or True
-        runtime._wait_until = lambda *_args: True
+        runtime._wait_until = lambda scenes, _timeout, *, skill_wait: skill_wait and scenes == (Scene.ORDER_CHANGE,)
         runtime._wait_order_change_settled = lambda **_kwargs: True
         runtime._mark_action = lambda label: calls.append(label)
         runtime.executor = SimpleNamespace(order_change=lambda *_args: True)
