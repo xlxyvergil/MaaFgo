@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "agent/custom"))
 from test_formation_framework import MemoryController
 from bond_stop_action import _settings, CONFIG_NODE
+from battle.perception.perception import supports_local_victory
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -57,6 +58,8 @@ class BondResultEntryTests(unittest.TestCase):
                     self_outer.assertTrue(context.override_pipeline({"战斗_胜利": overrides[mode]}))
                     node = context.get_node_data("战斗_胜利")
                     self_outer.assertEqual(node["recognition"]["type"], "Or" if mode == "Yes" else "TemplateMatch")
+                    self_outer.assertEqual(supports_local_victory(context), mode == "No")
+                    self_outer.assertFalse(context.run_recognition("战斗_战利品下一步", old_frame).hit)
                     result = context.run_recognition("战斗_胜利", old_frame)
                     report.setdefault("switches", []).append((mode, bool(result and result.hit)))
                     self_outer.assertEqual(bool(result and result.hit), expected)

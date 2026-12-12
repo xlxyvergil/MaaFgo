@@ -21,15 +21,20 @@ function cleanName(value:string):string {
 
 const reservedName=(value:string):boolean=>/^(?:CON|PRN|AUX|NUL|COM[0-9¹²³]|LPT[0-9¹²³])$/iu.test(value.split('.')[0]);
 
+/** Show only the editable part, leaving the actual file identity intact. */
+export function battleFileStem(value:string):string {
+ return value.replace(/\.json\s*$/iu,'');
+}
+
 /** A Battle filename is a basename, never an uploaded file's original path. */
 export function canonicalBattleFileName(value:string):string {
- if(typeof value!=='string')throw new Error('请填写 JSON 文件名。');
+ if(typeof value!=='string'||!value.trim())throw new Error('请填写文件名。');
  const trimmed=value.trim();
- if(!trimmed||trimmed.startsWith('.')||trimmed.endsWith('.'))throw new Error('文件名不能为空、以点开头或以点结尾。');
- if(/[<>:"/\\|?*\u0000-\u001f]/u.test(trimmed))throw new Error('文件名包含路径或 Windows 非法字符。');
+ if(trimmed.startsWith('.')||trimmed.endsWith('.'))throw new Error('请去掉文件名开头或结尾的点。');
+ if(/[<>:"/\\|?*\u0000-\u001f]/u.test(trimmed))throw new Error('文件名含有 Windows 不支持的字符。请只填写名称，去掉路径和特殊符号。');
  const name=/\.json$/iu.test(trimmed)?trimmed:trimmed+'.json';
- if(name.length>160)throw new Error('JSON 文件名不能超过 160 个字符。');
- if(reservedName(name))throw new Error('文件名不能使用 Windows 保留名称。');
+ if(name.length>160)throw new Error('文件名过长，请缩短到 155 个字符以内。');
+ if(reservedName(name))throw new Error('这是 Windows 保留的文件名，请换一个名称。');
  return name;
 }
 
@@ -45,7 +50,7 @@ function inheritedName(value:unknown,fromFile:boolean):string|null {
  // arbitrary metadata, or turn them into a different overwrite target.
  if(fromFile&&(/[\\/]/u.test(original)||/^[a-z]:/iu.test(original)))return null;
  const extension=/\.json$/iu.test(original)?original.slice(-5):'.json';
- let stem=(/\.json$/iu.test(original)?original.slice(0,-5):original)
+ let stem=battleFileStem(original)
   .replace(/[<>:"/\\|?*]|\p{Cc}/gu,'-').replace(/^[\s.]+|[\s.]+$/gu,'');
  if(!stem||(!fromFile&&stem==='未命名方案'))return null;
  if(reservedName(stem))stem='方案_'+stem;
@@ -86,18 +91,8 @@ function frontName(data:Json,catalog:Catalog,index:number):string {
 /** Suggest a basename only; provenance remains separate from the Chaldea tree. */
 export function suggestBattleFileName(data:Json,catalog:Catalog,source:NamingSource,
  existingNames:readonly string[],makeSuffix:()=>string):string {
+ const titleName=inheritedName(data.team?.name,false);
+ if(titleName)return availableBattleFileName(titleName,existingNames,makeSuffix);
  const stem=`${restoreNamingSource(source)}_${[0,1,2].map(index=>frontName(data,catalog,index)).join('_')}`;
- const occupied=new Set(existingNames.filter(name=>typeof name==='string').map(name=>name.toLowerCase()));
- const candidate=(suffix:string)=>`${truncate(stem,160-5-suffix.length)}${suffix}.json`;
- const base=candidate('');
- if(!occupied.has(base.toLowerCase()))return base;
- // Only a collision consumes randomness, once per suggestion; arbitrary factory
- // output cannot introduce a path, an extension, or an unbounded suffix.
- const suffix=String(makeSuffix()).toLowerCase().replace(/[^0-9a-f]/g,'').slice(0,6).padEnd(6,'0');
- let ordinal=1;
- while(true){
-  const name=candidate(`_${suffix}${ordinal===1?'':`_${ordinal}`}`);
-  if(!occupied.has(name.toLowerCase()))return name;
-  ordinal++;
- }
+ return availableBattleFileName(stem+'.json',existingNames,makeSuffix);
 }

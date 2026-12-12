@@ -175,9 +175,10 @@ class ValidationTests(unittest.TestCase):
         data["actions"] = [
             {"type": "skill", "svt": 0, "skill": 0, "options": {"enemyTarget": 2}},
             {"type": "skill", "svt": 0, "skill": 0, "options": {"enemyTarget": 5}},
-            {"type": "skill", "skill": 1, "options": {"enemyTarget": 4}},
+            {"type": "skill", "svt": 0, "skill": 1, "options": {"enemyTarget": 6}},
+            {"type": "skill", "skill": 1, "options": {"enemyTarget": 8}},
             {"type": "skill", "skill": 1},
-            {"type": "attack", "attacks": [], "options": {"enemyTarget": 3}},
+            {"type": "attack", "attacks": [], "options": {"enemyTarget": 7}},
         ]
         original = copy.deepcopy(data)
         report = validate_battle(data)
@@ -219,7 +220,7 @@ class ValidationTests(unittest.TestCase):
         for modify, code in (
             (lambda d: d["actions"].append({"type": "wait", "opaque": {"a": 1}}), "unsupported_action"),
             (lambda d: d.update(delegate={"actWeightSelections": [1]}), "unsupported_delegate"),
-            (lambda d: d["actions"][0].update(options={"enemyTarget": 6}), "invalid_integer"),
+            (lambda d: d["actions"][0].update(options={"enemyTarget": 9}), "invalid_integer"),
             (lambda d: d["actions"][0].update(attacks=[{"svt": 0, "card": 0, "cardType": 5}]), "unsupported_card_color"),
             (lambda d: d["actions"][0].update(attacks=[{"svt": 0, "cardType": 1}]), "invalid_deck_index"),
             (lambda d: d["actions"].insert(0, {"type": "skill", "svt": 3, "skill": 0}), "invalid_front_slot"),

@@ -23,6 +23,7 @@ from ..card_composer import CommandCardComposer
 from ..core.enums import CardColor
 from ..core.models import Confidence
 from ..data.servant_identity import servant_template_ids
+from .config import card_region
 
 
 _COLORS = {'arts': CardColor.ARTS, 'buster': CardColor.BUSTER, 'quick': CardColor.QUICK}
@@ -140,8 +141,14 @@ class ComposedCardRecognizer:
 
     @classmethod
     @lru_cache(maxsize=1)
-    def default(cls) -> 'ComposedCardRecognizer':
-        return cls()
+    def default(cls, region='auto') -> 'ComposedCardRecognizer':
+        # Keep only the active resource layer's template bank across frames.
+        return cls(region=region)
+
+    @classmethod
+    def for_context(cls, context) -> 'ComposedCardRecognizer':
+        region = card_region(context)
+        return cls.default() if region == 'auto' else cls.default(region)
 
     def _read_metadata(self):
         path = self.root / 'agent/battle_editor/data/np_cards.json'

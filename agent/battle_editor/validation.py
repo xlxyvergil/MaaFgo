@@ -11,17 +11,20 @@ from typing import Any
 from .special_choices import match_special_skill
 try:  # Both packaged ``battle_editor`` and repository ``agent.battle_editor``.
     from ..battle.core.advanced_strategy import default_advanced_strategy, validate_advanced_strategy
+    from ..battle.data.extra_turns import extra_turn_actions, extra_turns_of
     from ..battle.data.chaldea_roster import (
         SUPPORT_STAR_MAP_FIELDS, is_empty_member, is_star_map_level, laplace_team_order,
     )
 except ImportError:
     from battle.core.advanced_strategy import default_advanced_strategy, validate_advanced_strategy
+    from battle.data.extra_turns import extra_turn_actions, extra_turns_of
     from battle.data.chaldea_roster import (
         SUPPORT_STAR_MAP_FIELDS, is_empty_member, is_star_map_level, laplace_team_order,
     )
 
 ORDER_CHANGE_IDS = {20, 210, 440}
 MAX_VALIDATION_ISSUES = 200
+MAX_ACTIONS = 5000
 CARD_TYPES = {1: "arts", 2: "buster", 3: "quick", "1": "arts", "2": "buster", "3": "quick", "arts": "arts", "buster": "buster", "quick": "quick"}
 DEFAULTS = {
     "newBattle": {"team": {"name": "未命名方案", "onFieldSvts": [None, None, None], "backupSvts": [None, None, None], "mysticCode": {"mysticCodeId": 210, "level": 10}}, "actions": [], "maaAdvancedStrategy": default_advanced_strategy()},
@@ -69,7 +72,7 @@ def _has_support_filter(member: dict) -> bool:
 def validate_battle(data: Any, catalog: dict | None = None) -> dict:
     """Return an actionable report, preserving every field and JSON value supplied."""
     issues: list[dict] = []
-    summary = {"turns": 0, "actions": 0, "skills": 0, "masterSkills": 0, "orderChanges": 0, "retirements": 0, "noblePhantasms": 0, "cards": 0, "servants": 0}
+    summary = {"turns": 0, "extraTurns": 0, "actions": 0, "skills": 0, "masterSkills": 0, "orderChanges": 0, "retirements": 0, "noblePhantasms": 0, "cards": 0, "servants": 0}
 
     def issue(severity, path, code, message, **location):
         if len(issues) < MAX_VALIDATION_ISSUES:
@@ -345,52 +348,6 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
             mystic_id = mystic.get("mysticCodeId")
             unknown(mystic, {"mysticCodeId", "level"}, "team.mysticCode")
 
-    delegate = data.get("delegate")
-    swaps = []
-    if delegate is not None:
-        if not isinstance(delegate, dict):
-            error("delegate", "invalid_object", "delegate 必须是对象或 null")
-        else:
-            known = {"actWeightSelections", "skillActSelectSelections", "tdTypeChanges", "ptRandomIndexes", "canActivateDecisions", "damageSelections", "replaceMemberIndexes"}
-            unknown(delegate, known, "delegate")
-            for key in ("tdTypeChanges", "skillActSelectSelections"):
-                values = delegate.get(key)
-                if values is None:
-                    continue
-                if not isinstance(values, list):
-                    error("delegate." + key, "invalid_array", "特殊选项必须是数组或 null")
-                    continue
-                allowed = (1, 2, 3) if key == "tdTypeChanges" else (0, 1, 2)
-                for index, value in enumerate(values):
-                    if key == "tdTypeChanges" and isinstance(value, str):
-                        value = {"arts": 1, "buster": 2, "quick": 3}.get(value)
-                    if type(value) is not int or value not in allowed:
-                        error(f"delegate.{key}[{index}]", "invalid_special_choice",
-                              f"无法对应游戏选项；支持 {allowed}，不支持模拟器的空选择")
-            for key in known - {"replaceMemberIndexes", "tdTypeChanges", "skillActSelectSelections"}:
-                if delegate.get(key) is not None and not isinstance(delegate[key], list):
-                    error("delegate." + key, "invalid_array", "特殊选项必须是数组或 null")
-                elif delegate.get(key):
-                    # Chaldea uses -1 to skip random ActSet effects in simulation;
-                    # this is not a game dialog choice or an execution instruction.
-                    if key == "actWeightSelections" and all(type(value) is int and value == -1 for value in delegate[key]):
-                        warning("delegate." + key, "simulation_random_skip", "Chaldea 中跳过了随机效果的模拟；游戏内仍按实际随机结果生效，请核对方案是否依赖这些效果")
-                    else:
-                        error("delegate." + key, "unsupported_delegate", "方案指定了当前不支持的模拟选择，无法直接执行。请在 Chaldea 中取消对应的模拟选择，重新导出并导入；当前内容仍可保存草稿或下载保真副本")
-            raw_swaps = delegate.get("replaceMemberIndexes")
-            if raw_swaps is not None and not isinstance(raw_swaps, list):
-                error("delegate.replaceMemberIndexes", "invalid_array", "换人配置必须是数组")
-            elif isinstance(raw_swaps, list):
-                for si, swap in enumerate(raw_swaps):
-                    path = f"delegate.replaceMemberIndexes[{si}]"
-                    if not isinstance(swap, list) or len(swap) != 2 or any(type(v) is not int for v in swap) or not 0 <= swap[0] <= 2 or not 0 <= swap[1] <= 5:
-                        error(path, "invalid_swap", "换人为 [前排0–2, 候补0–2]；兼容历史绝对候补3–5")
-                        swaps.append(None)
-                    else:
-                        swaps.append((swap[0], swap[1] + 3 if swap[1] <= 2 else swap[1]))
-                        if swap[1] >= 3:
-                            warning(path, "legacy_swap", "保留历史绝对候补索引；新建方案使用相对候补 0–2")
-
     mystic_rows = (catalog or {}).get("mysticCodes", [])
     mystic_meta = next((row for row in mystic_rows if row.get("id") == mystic_id), {}) if isinstance(mystic_rows, list) else {}
 
@@ -418,7 +375,7 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
     if not isinstance(actions, list):
         error("actions", "invalid_actions", "actions 必须是数组")
         return result()
-    if len(actions) > 5000:
+    if len(actions) > MAX_ACTIONS:
         error("actions", "too_many_actions", "动作超过 5000 条，请拆分方案")
         return result()
     summary["actions"] = len(actions)
@@ -429,286 +386,365 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
         starting, backup = laplace_order
         members = ([members[index] for index in starting] + [None] * (3 - len(starting))
                    + [members[index] for index in backup] + [None] * (3 - len(backup)))
-    swap_pointer = 0
     initial_members = tuple(members)
-    member_order = list(range(6))
-    retired = set()
-    special_pointers = {"tdTypeChanges": 0, "skillActSelectSelections": 0}
-    ambiguous_special_fields = set()
 
-    def canonical_id(sid):
-        meta = by_id.get(sid, {}) if type(sid) is int else {}
-        return meta.get("id", sid)
+    def validate_children(children, path, loc, members, member_order, retired):
+        # 主线不假设额外回合一定发生。只复制一次，依次检查同一分支的换人和退场。
+        for index, child in enumerate(children):
+            child_path = f"{path}.maaExtraTurns[{index}]"
+            label = f"第{summary['turns'] + 1}回合的额外回合 {index + 1}"
+            try:
+                child_actions = extra_turn_actions(child)
+            except ValueError as exc:
+                error(child_path, "invalid_extra_turn", f"{label}：{exc}", **loc)
+                continue
+            if summary["actions"] + len(child_actions) > MAX_ACTIONS:
+                error(child_path, "too_many_actions", "主回合和额外回合的动作合计超过 5000 条，请拆分方案。", **loc)
+                return
+            summary["actions"] += len(child_actions)
+            unknown(child, {"actions", "delegate"}, child_path, **loc)
+            previous_order = member_order.copy()
+            validate_sequence(child_actions, child.get("delegate"), members, member_order, retired, child_path + ".")
+            if previous_order != member_order and loc["actionIndex"] + 1 < len(actions):
+                warning(child_path, "extra_turn_roster_change",
+                        f"{label}会改变阵容。后续主回合按跳过额外回合时的阵容预览，"
+                        "请核对换人或退场后的技能、宝具和选卡位置。", **loc)
 
-    def check_actor(raw, slot, path, loc, required=False):
-        if raw is None and not required:
-            return True
-        if (not isinstance(raw, dict) or type(raw.get("initialSlot")) is not int
-                or not 0 <= raw["initialSlot"] <= 5 or type(raw.get("svtId")) is not int
-                or raw["svtId"] <= 0):
-            error(path + ".actor", "invalid_actor_binding", "从者实例需要初始槽位 initialSlot 0–5 和正整数 svtId", **loc)
-            return False
-        unknown(raw, {"initialSlot", "svtId"}, path + ".actor", **loc)
-        initial = raw["initialSlot"]
-        if initial in retired:
-            error(path + ".actor", "retired_actor", "该从者已经退场，不能继续使用其技能或出卡；请删除原动作或为递补者重新添加。", **loc)
-            return False
-        if member_order[slot] != initial:
-            error(path + ".actor", "actor_position_mismatch", "动作仍绑定原从者，当前槽位已由其他成员占用；请为当前从者重新添加动作。", **loc)
-            return False
-        member = initial_members[initial]
-        if not _identified_member(member) or canonical_id(raw["svtId"]) != canonical_id(member["svtId"]):
-            error(path + ".actor", "actor_identity_mismatch", "动作绑定身份与初始编队不一致，请重新添加该动作。", **loc)
-            return False
-        return True
-
-    def check_special_choice(member, skill, path, loc):
-        sid = member.get("svtId") if isinstance(member, dict) else None
-        group, applicable = match_special_skill(member, skill, by_id.get(sid, {}))
-        if group is None or not isinstance(delegate, dict):
-            return
-        field = group["field"]
-        values = delegate.get(field)
-        # Missing/null/empty queues retain the native menu's existing default.
-        if not isinstance(values, list) or not values:
-            return
-        if applicable is not True:
-            ambiguous_special_fields.add(field)
-            error(path + ".skill", "special_choice_variant_unresolved",
-                  "此技能的强化版本没有已确认的选项菜单，但方案配置了同类特殊选择队列；"
-                  "当前执行器无法安全跳过该动作，请选择支持菜单的强化技能，或移除该类队列。", **loc)
-            return
-        if field in ambiguous_special_fields:
-            return
-        index = special_pointers[field]
-        special_pointers[field] += 1
-        if index >= len(values):
-            error("delegate." + field, "special_choice_exhausted",
-                  f"特殊选择队列已耗尽：此动作为 {field} 的第 {index + 1} 次选择，请补齐选项。", **loc)
-            return
-        value = values[index]
-        if field == "tdTypeChanges" and isinstance(value, str):
-            value = {"arts": 1, "buster": 2, "quick": 3}.get(value)
-        if type(value) is int and value not in [option["value"] for option in group["options"]]:
-            error(f"delegate.{field}[{index}]", "special_choice_out_of_range",
-                  "该选择值不在当前技能的菜单中，请重新选择该动作的技能效果。", **loc)
-
-    trailing_skill = False
-    trailing_skill_start = None
-    no_np_turns: list[tuple[int, int, str]] = []
-    for ai, action in enumerate(actions):
-        path, loc = f"actions[{ai}]", {"actionIndex": ai}
-        if not isinstance(action, dict):
-            error(path, "invalid_action", "动作必须是对象", **loc)
-            continue
-        unknown(action, {"type", "svt", "skill", "attacks", "options", "actor"}, path, **loc)
-        kind = action.get("type")
-        options = action.get("options")
-        if options is not None and not isinstance(options, dict):
-            error(path + ".options", "invalid_object", "动作 options 必须是对象或 null", **loc)
-            options = {}
-        options = options or {}
-        integer(options, "playerTarget", path + ".options", 0, 2, **loc)
-        enemy_target = options.get("enemyTarget")
-        if enemy_target is not None and (type(enemy_target) is not int or not 0 <= enemy_target <= 5):
-            error(path + ".options.enemyTarget", "invalid_integer",
-                  "无法读取该动作的敌方目标位置。请在编队与战斗编辑器中重新选择敌方目标，保存后重新导入方案。", **loc)
-        for key in ("random", "threshold"):
-            if options.get(key) is not None and type(options[key]) not in (int, float):
-                error(path + ".options." + key, "invalid_number", f"{key} 必须是数值或 null", **loc)
-        unknown(options, {"playerTarget", "enemyTarget", "random", "threshold"}, path + ".options", **loc)
-        if kind == "skill":
-            if not trailing_skill:
-                trailing_skill_start = ai
-            trailing_skill = True
-            skill, svt = action.get("skill"), action.get("svt")
-            if type(skill) is not int or not 0 <= skill <= 2:
-                error(path + ".skill", "invalid_skill", "技能索引必须是 0–2", **loc)
-            if svt is not None and (type(svt) is not int or not 0 <= svt <= 2):
-                error(path + ".svt", "invalid_front_slot", "技能执行者必须是当前前排 0–2，御主技能省略 svt", **loc)
-            elif svt is not None:
-                summary["skills"] += 1
-                check_actor(action.get("actor"), svt, path, loc)
-                if not members[svt]:
-                    error(path + ".svt", "empty_actor", "该动作时点的前排槽位为空", **loc)
-                elif not _identified_member(members[svt]):
-                    error(path + ".svt", "unspecified_support_actor", "该动作时点的助战未指定从者，不能安排从者技能；请先在编队中选择从者。", **loc)
-                elif requires_target(members[svt], skill) and options.get("playerTarget") is None:
-                    error(path + ".options.playerTarget", "required_ally_target", "该技能的已知元数据要求选择我方目标", **loc)
-                check_special_choice(members[svt], skill, path, loc)
+    def validate_sequence(actions, delegate, members, member_order, retired, prefix=""):
+        swaps = []
+        if delegate is not None:
+            if not isinstance(delegate, dict):
+                error(prefix + "delegate", "invalid_object", "delegate 必须是对象或 null")
             else:
-                summary["masterSkills"] += 1
-                if not mystic_id:
-                    error(path + ".svt", "missing_mystic_code", "御主技能需要明确选择御主礼装", **loc)
-                if requires_target(None, skill, master=True) and options.get("playerTarget") is None:
-                    error(path + ".options.playerTarget", "required_ally_target", "该御主技能的已知元数据要求选择我方目标", **loc)
-                if skill == 2 and type(mystic_id) is int and mystic_id in ORDER_CHANGE_IDS:
-                    if swap_pointer >= len(swaps):
-                        error(path, "missing_swap", "换人服技能 3 缺少对应的换人配置", **loc)
-                    else:
-                        swap = swaps[swap_pointer]
-                        swap_pointer += 1
-                        if swap:
-                            front, back = swap
-                            if member_order[back] in retired:
-                                error(path, "retired_swap", "已退场的从者不能通过换人重新入场", **loc)
-                                continue
-                            if not members[front] or not members[back]:
-                                error(path, "empty_swap", "换人双方必须在此动作时点都有从者", **loc)
-                            members[front], members[back] = members[back], members[front]
-                            member_order[front], member_order[back] = member_order[back], member_order[front]
-                            summary["orderChanges"] += 1
-            target = options.get("playerTarget")
-            if laplace_order is None and type(target) is int and 0 <= target <= 2 and not members[target]:
-                error(path + ".options.playerTarget", "empty_target", "该动作时点的我方目标槽位为空", **loc)
-        elif kind == "retire":
-            svt = action.get("svt")
-            if type(svt) is not int or not 0 <= svt <= 2:
-                error(path + ".svt", "invalid_front_slot", "退场者必须是当前前排 0–2", **loc)
-                continue
-            if not check_actor(action.get("actor"), svt, path, loc, required=True):
-                continue
-            if not _identified_member(members[svt]):
-                error(path, "empty_retirement_actor", "退场标记需要明确的当前前排从者", **loc)
-                continue
-            incoming = next((i for i in range(3, 6) if members[i] and member_order[i] not in retired), None)
-            if incoming is None:
-                error(path, "no_retirement_replacement", "退场后没有存活候补可以递补，请先配置候补从者。", **loc)
-                continue
-            if not _identified_member(members[incoming]):
-                error(path, "unknown_retirement_replacement", "递补者未指定从者，无法确认自然退场完成，请先指定候补身份。", **loc)
-            elif canonical_id(members[incoming]["svtId"]) == canonical_id(members[svt]["svtId"]):
-                error(path, "ambiguous_retirement_replacement", "退场者与递补者为同名从者，当前识别无法安全确认递补，暂不支持此退场标记。", **loc)
-            outgoing, outgoing_member = member_order[svt], members[svt]
-            member_order[svt], members[svt] = member_order.pop(incoming), members.pop(incoming)
-            member_order.append(outgoing)
-            members.append(outgoing_member)
-            retired.add(outgoing)
-            summary["retirements"] += 1
-            if not trailing_skill:
-                trailing_skill_start = ai
-            trailing_skill = True
-        elif kind == "attack":
-            summary["turns"] += 1
-            trailing_skill = False
-            trailing_skill_start = None
-            attacks = action.get("attacks")
-            if attacks is None:
-                attacks = []
-            if not isinstance(attacks, list):
-                error(path + ".attacks", "invalid_cards", "attacks 必须是数组或 null", **loc)
-                continue
-            if summary["turns"] <= 3 and not any(
-                isinstance(card, dict) and card.get("isTD") is True
-                and card.get("isAuto") is not True for card in attacks
-            ):
-                no_np_turns.append((summary["turns"], ai, path + ".attacks"))
-            if len(attacks) > 3:
-                error(path + ".attacks", "too_many_cards", "当前执行器每回合最多支持三张出卡意图", **loc)
-            seen_np = set()
-            seen_cards = set()
-            for ci, card in enumerate(attacks):
-                cp = f"{path}.attacks[{ci}]"
-                if not isinstance(card, dict):
-                    error(cp, "invalid_card", "出卡意图必须是对象", **loc)
-                    continue
-                unknown(card, {"svt", "card", "isTD", "critical", "cardType", "isAuto", "actor", "anyServant"}, cp, **loc)
-                if "isAuto" in card and type(card["isAuto"]) is not bool:
-                    error(cp + ".isAuto", "invalid_boolean", "isAuto 必须是布尔值", **loc)
-                    continue
-                if type(card.get("anyServant", False)) is not bool:
-                    error(cp + ".anyServant", "invalid_boolean", "这张卡的从者选择无法读取。请在「出卡顺序」中重新选择从者和卡片类型。", **loc)
-                    continue
-                if card.get("isAuto") is True:
-                    if card.get("anyServant") is True:
-                        error(cp, "conflicting_any_servant_card", "该出卡位同时设为「任意从者」和默认补牌。请在「出卡顺序」中重新添加任意从者的卡，或留空交给默认选卡。", **loc)
-                    elif any(key in card for key in ("svt", "card", "isTD", "cardType", "critical")):
-                        error(cp, "conflicting_auto_card", "默认普通卡占位不能同时指定 svt、card、isTD、cardType 或 critical", **loc)
-                    else:
-                        summary["cards"] += 1
-                    continue
-                if card.get("anyServant") is True:
-                    is_np = card.get("isTD")
-                    if any(key in card for key in ("svt", "actor", "card", "critical")):
-                        error(cp, "conflicting_any_servant_card", "「任意从者」的卡仍带有指定从者、牌组索引或暴击配置。请在「出卡顺序」中重新设置这张卡。", **loc)
-                    elif type(is_np) is not bool:
-                        error(cp + ".isTD", "invalid_boolean", "这张「任意从者」的卡无法确定类型。请在「出卡顺序」中重新选择宝具、红卡、蓝卡或绿卡。", **loc)
-                    elif is_np:
-                        if "cardType" in card:
-                            error(cp + ".cardType", "conflicting_any_servant_card", "这张「任意从者」的宝具同时指定了普通卡颜色。请在「出卡顺序」中重新选择宝具。", **loc)
+                known = {"actWeightSelections", "skillActSelectSelections", "tdTypeChanges", "ptRandomIndexes", "canActivateDecisions", "damageSelections", "replaceMemberIndexes"}
+                unknown(delegate, known, prefix + "delegate")
+                for key in ("tdTypeChanges", "skillActSelectSelections"):
+                    values = delegate.get(key)
+                    if values is None:
+                        continue
+                    if not isinstance(values, list):
+                        error(prefix + "delegate." + key, "invalid_array", "特殊选项必须是数组或 null")
+                        continue
+                    allowed = (1, 2, 3) if key == "tdTypeChanges" else (0, 1, 2)
+                    for index, value in enumerate(values):
+                        if key == "tdTypeChanges" and isinstance(value, str):
+                            value = {"arts": 1, "buster": 2, "quick": 3}.get(value)
+                        if type(value) is not int or value not in allowed:
+                            error(f"{prefix}delegate.{key}[{index}]", "invalid_special_choice",
+                                  f"无法对应游戏选项；支持 {allowed}，不支持模拟器的空选择")
+                for key in known - {"replaceMemberIndexes", "tdTypeChanges", "skillActSelectSelections"}:
+                    if delegate.get(key) is not None and not isinstance(delegate[key], list):
+                        error(prefix + "delegate." + key, "invalid_array", "特殊选项必须是数组或 null")
+                    elif delegate.get(key):
+                        # Chaldea uses -1 to skip random ActSet effects in simulation;
+                        # this is not a game dialog choice or an execution instruction.
+                        if key == "actWeightSelections" and all(type(value) is int and value == -1 for value in delegate[key]):
+                            warning(prefix + "delegate." + key, "simulation_random_skip", "Chaldea 中跳过了随机效果的模拟；游戏内仍按实际随机结果生效，请核对方案是否依赖这些效果")
                         else:
-                            summary["noblePhantasms"] += 1
-                    elif card_color(card.get("cardType")) is None:
-                        error(cp + ".cardType", "unsupported_card_color", "这张「任意从者」的普通卡颜色无法读取。请在「出卡顺序」中重新选择红卡、蓝卡或绿卡。", **loc)
+                            error(prefix + "delegate." + key, "unsupported_delegate", "方案指定了当前不支持的模拟选择，无法直接执行。请在 Chaldea 中取消对应的模拟选择，重新导出并导入；当前内容仍可保存草稿或下载保真副本")
+                raw_swaps = delegate.get("replaceMemberIndexes")
+                if raw_swaps is not None and not isinstance(raw_swaps, list):
+                    error(prefix + "delegate.replaceMemberIndexes", "invalid_array", "换人配置必须是数组")
+                elif isinstance(raw_swaps, list):
+                    for si, swap in enumerate(raw_swaps):
+                        path = f"{prefix}delegate.replaceMemberIndexes[{si}]"
+                        if not isinstance(swap, list) or len(swap) != 2 or any(type(v) is not int for v in swap) or not 0 <= swap[0] <= 2 or not 0 <= swap[1] <= 5:
+                            error(path, "invalid_swap", "换人为 [前排0–2, 候补0–2]；兼容历史绝对候补3–5")
+                            swaps.append(None)
+                        else:
+                            swaps.append((swap[0], swap[1] + 3 if swap[1] <= 2 else swap[1]))
+                            if swap[1] >= 3:
+                                warning(path, "legacy_swap", "保留历史绝对候补索引；新建方案使用相对候补 0–2")
+
+        swap_pointer = 0
+        special_pointers = {"tdTypeChanges": 0, "skillActSelectSelections": 0}
+        ambiguous_special_fields = set()
+
+        def canonical_id(sid):
+            meta = by_id.get(sid, {}) if type(sid) is int else {}
+            return meta.get("id", sid)
+
+        def check_actor(raw, slot, path, loc, required=False):
+            if raw is None and not required:
+                return True
+            if (not isinstance(raw, dict) or type(raw.get("initialSlot")) is not int
+                    or not 0 <= raw["initialSlot"] <= 5 or type(raw.get("svtId")) is not int
+                    or raw["svtId"] <= 0):
+                error(path + ".actor", "invalid_actor_binding", "从者实例需要初始槽位 initialSlot 0–5 和正整数 svtId", **loc)
+                return False
+            unknown(raw, {"initialSlot", "svtId"}, path + ".actor", **loc)
+            initial = raw["initialSlot"]
+            if initial in retired:
+                error(path + ".actor", "retired_actor", "该从者已经退场，不能继续使用其技能或出卡；请删除原动作或为递补者重新添加。", **loc)
+                return False
+            if member_order[slot] != initial:
+                error(path + ".actor", "actor_position_mismatch", "动作仍绑定原从者，当前槽位已由其他成员占用；请为当前从者重新添加动作。", **loc)
+                return False
+            member = initial_members[initial]
+            if not _identified_member(member) or canonical_id(raw["svtId"]) != canonical_id(member["svtId"]):
+                error(path + ".actor", "actor_identity_mismatch", "动作绑定身份与初始编队不一致，请重新添加该动作。", **loc)
+                return False
+            return True
+
+        def check_special_choice(member, skill, path, loc):
+            sid = member.get("svtId") if isinstance(member, dict) else None
+            group, applicable = match_special_skill(member, skill, by_id.get(sid, {}))
+            if group is None or not isinstance(delegate, dict):
+                return
+            field = group["field"]
+            values = delegate.get(field)
+            # Missing/null/empty queues retain the native menu's existing default.
+            if not isinstance(values, list) or not values:
+                return
+            if applicable is not True:
+                ambiguous_special_fields.add(field)
+                error(path + ".skill", "special_choice_variant_unresolved",
+                      "此技能的强化版本没有已确认的选项菜单，但方案配置了同类特殊选择队列；"
+                      "当前执行器无法安全跳过该动作，请选择支持菜单的强化技能，或移除该类队列。", **loc)
+                return
+            if field in ambiguous_special_fields:
+                return
+            index = special_pointers[field]
+            special_pointers[field] += 1
+            if index >= len(values):
+                error(prefix + "delegate." + field, "special_choice_exhausted",
+                      f"特殊选择队列已耗尽：此动作为 {field} 的第 {index + 1} 次选择，请补齐选项。", **loc)
+                return
+            value = values[index]
+            if field == "tdTypeChanges" and isinstance(value, str):
+                value = {"arts": 1, "buster": 2, "quick": 3}.get(value)
+            if type(value) is int and value not in [option["value"] for option in group["options"]]:
+                error(f"{prefix}delegate.{field}[{index}]", "special_choice_out_of_range",
+                      "该选择值不在当前技能的菜单中，请重新选择该动作的技能效果。", **loc)
+
+        trailing_skill = False
+        trailing_skill_start = None
+        no_np_turns: list[tuple[int, int, str]] = []
+        for ai, action in enumerate(actions):
+            path, loc = f"{prefix}actions[{ai}]", {"actionIndex": ai}
+            if not isinstance(action, dict):
+                error(path, "invalid_action", "动作必须是对象", **loc)
+                continue
+            unknown(action, {"type", "svt", "skill", "attacks", "options", "actor", "maaExtraTurns"}, path, **loc)
+            if "maaExtraTurns" in action:
+                try:
+                    children = extra_turns_of(action, is_extra=bool(prefix))
+                except ValueError as exc:
+                    error(path + ".maaExtraTurns", "invalid_extra_turns", str(exc), **loc)
+                else:
+                    if children:
+                        validate_children(children, path, loc, members.copy(), member_order.copy(), retired.copy())
+            kind = action.get("type")
+            options = action.get("options")
+            if options is not None and not isinstance(options, dict):
+                error(path + ".options", "invalid_object", "动作 options 必须是对象或 null", **loc)
+                options = {}
+            options = options or {}
+            integer(options, "playerTarget", path + ".options", 0, 2, **loc)
+            enemy_target = options.get("enemyTarget")
+            if enemy_target is not None and (type(enemy_target) is not int or not 0 <= enemy_target <= 8):
+                error(path + ".options.enemyTarget", "invalid_integer",
+                      "无法读取该动作的敌方目标位置。请在编队与战斗编辑器中重新选择敌方目标，保存后重新导入方案。", **loc)
+            for key in ("random", "threshold"):
+                if options.get(key) is not None and type(options[key]) not in (int, float):
+                    error(path + ".options." + key, "invalid_number", f"{key} 必须是数值或 null", **loc)
+            unknown(options, {"playerTarget", "enemyTarget", "random", "threshold"}, path + ".options", **loc)
+            if kind == "skill":
+                if not trailing_skill:
+                    trailing_skill_start = ai
+                trailing_skill = True
+                skill, svt = action.get("skill"), action.get("svt")
+                if type(skill) is not int or not 0 <= skill <= 2:
+                    error(path + ".skill", "invalid_skill", "技能索引必须是 0–2", **loc)
+                if svt is not None and (type(svt) is not int or not 0 <= svt <= 2):
+                    error(path + ".svt", "invalid_front_slot", "技能执行者必须是当前前排 0–2，御主技能省略 svt", **loc)
+                elif svt is not None:
+                    summary["skills"] += 1
+                    check_actor(action.get("actor"), svt, path, loc)
+                    if not members[svt]:
+                        error(path + ".svt", "empty_actor", "该动作时点的前排槽位为空", **loc)
+                    elif not _identified_member(members[svt]):
+                        error(path + ".svt", "unspecified_support_actor", "该动作时点的助战未指定从者，不能安排从者技能；请先在编队中选择从者。", **loc)
+                    elif requires_target(members[svt], skill) and options.get("playerTarget") is None:
+                        error(path + ".options.playerTarget", "required_ally_target", "该技能的已知元数据要求选择我方目标", **loc)
+                    check_special_choice(members[svt], skill, path, loc)
+                else:
+                    summary["masterSkills"] += 1
+                    if not mystic_id:
+                        error(path + ".svt", "missing_mystic_code", "御主技能需要明确选择御主礼装", **loc)
+                    if requires_target(None, skill, master=True) and options.get("playerTarget") is None:
+                        error(path + ".options.playerTarget", "required_ally_target", "该御主技能的已知元数据要求选择我方目标", **loc)
+                    if skill == 2 and type(mystic_id) is int and mystic_id in ORDER_CHANGE_IDS:
+                        if swap_pointer >= len(swaps):
+                            error(path, "missing_swap", "换人服技能 3 缺少对应的换人配置", **loc)
+                        else:
+                            swap = swaps[swap_pointer]
+                            swap_pointer += 1
+                            if swap:
+                                front, back = swap
+                                if member_order[back] in retired:
+                                    error(path, "retired_swap", "已退场的从者不能通过换人重新入场", **loc)
+                                    continue
+                                if not members[front] or not members[back]:
+                                    error(path, "empty_swap", "换人双方必须在此动作时点都有从者", **loc)
+                                members[front], members[back] = members[back], members[front]
+                                member_order[front], member_order[back] = member_order[back], member_order[front]
+                                summary["orderChanges"] += 1
+                target = options.get("playerTarget")
+                if laplace_order is None and type(target) is int and 0 <= target <= 2 and not members[target]:
+                    error(path + ".options.playerTarget", "empty_target", "该动作时点的我方目标槽位为空", **loc)
+            elif kind == "retire":
+                svt = action.get("svt")
+                if type(svt) is not int or not 0 <= svt <= 2:
+                    error(path + ".svt", "invalid_front_slot", "退场者必须是当前前排 0–2", **loc)
+                    continue
+                if not check_actor(action.get("actor"), svt, path, loc, required=True):
+                    continue
+                if not _identified_member(members[svt]):
+                    error(path, "empty_retirement_actor", "退场标记需要明确的当前前排从者", **loc)
+                    continue
+                incoming = next((i for i in range(3, 6) if members[i] and member_order[i] not in retired), None)
+                if incoming is None:
+                    error(path, "no_retirement_replacement", "退场后没有存活候补可以递补，请先配置候补从者。", **loc)
+                    continue
+                if not _identified_member(members[incoming]):
+                    error(path, "unknown_retirement_replacement", "递补者未指定从者，无法确认自然退场完成，请先指定候补身份。", **loc)
+                elif canonical_id(members[incoming]["svtId"]) == canonical_id(members[svt]["svtId"]):
+                    error(path, "ambiguous_retirement_replacement", "退场者与递补者为同名从者，当前识别无法安全确认递补，暂不支持此退场标记。", **loc)
+                outgoing, outgoing_member = member_order[svt], members[svt]
+                member_order[svt], members[svt] = member_order.pop(incoming), members.pop(incoming)
+                member_order.append(outgoing)
+                members.append(outgoing_member)
+                retired.add(outgoing)
+                summary["retirements"] += 1
+                if not trailing_skill:
+                    trailing_skill_start = ai
+                trailing_skill = True
+            elif kind == "attack":
+                summary["extraTurns" if prefix else "turns"] += 1
+                trailing_skill = False
+                trailing_skill_start = None
+                attacks = action.get("attacks")
+                if attacks is None:
+                    attacks = []
+                if not isinstance(attacks, list):
+                    error(path + ".attacks", "invalid_cards", "attacks 必须是数组或 null", **loc)
+                    continue
+                if not prefix and summary["turns"] <= 3 and not any(
+                    isinstance(card, dict) and card.get("isTD") is True
+                    and card.get("isAuto") is not True for card in attacks
+                ):
+                    no_np_turns.append((summary["turns"], ai, path + ".attacks"))
+                if len(attacks) > 3:
+                    error(path + ".attacks", "too_many_cards", "当前执行器每回合最多支持三张出卡意图", **loc)
+                seen_np = set()
+                seen_cards = set()
+                for ci, card in enumerate(attacks):
+                    cp = f"{path}.attacks[{ci}]"
+                    if not isinstance(card, dict):
+                        error(cp, "invalid_card", "出卡意图必须是对象", **loc)
+                        continue
+                    unknown(card, {"svt", "card", "isTD", "critical", "cardType", "isAuto", "actor", "anyServant"}, cp, **loc)
+                    if "isAuto" in card and type(card["isAuto"]) is not bool:
+                        error(cp + ".isAuto", "invalid_boolean", "isAuto 必须是布尔值", **loc)
+                        continue
+                    if type(card.get("anyServant", False)) is not bool:
+                        error(cp + ".anyServant", "invalid_boolean", "这张卡的从者选择无法读取。请在「出卡顺序」中重新选择从者和卡片类型。", **loc)
+                        continue
+                    if card.get("isAuto") is True:
+                        if card.get("anyServant") is True:
+                            error(cp, "conflicting_any_servant_card", "该出卡位同时设为「任意从者」和默认补牌。请在「出卡顺序」中重新添加任意从者的卡，或留空交给默认选卡。", **loc)
+                        elif any(key in card for key in ("svt", "card", "isTD", "cardType", "critical")):
+                            error(cp, "conflicting_auto_card", "默认普通卡占位不能同时指定 svt、card、isTD、cardType 或 critical", **loc)
+                        else:
+                            summary["cards"] += 1
+                        continue
+                    if card.get("anyServant") is True:
+                        is_np = card.get("isTD")
+                        if any(key in card for key in ("svt", "actor", "card", "critical")):
+                            error(cp, "conflicting_any_servant_card", "「任意从者」的卡仍带有指定从者、牌组索引或暴击配置。请在「出卡顺序」中重新设置这张卡。", **loc)
+                        elif type(is_np) is not bool:
+                            error(cp + ".isTD", "invalid_boolean", "这张「任意从者」的卡无法确定类型。请在「出卡顺序」中重新选择宝具、红卡、蓝卡或绿卡。", **loc)
+                        elif is_np:
+                            if "cardType" in card:
+                                error(cp + ".cardType", "conflicting_any_servant_card", "这张「任意从者」的宝具同时指定了普通卡颜色。请在「出卡顺序」中重新选择宝具。", **loc)
+                            else:
+                                summary["noblePhantasms"] += 1
+                        elif card_color(card.get("cardType")) is None:
+                            error(cp + ".cardType", "unsupported_card_color", "这张「任意从者」的普通卡颜色无法读取。请在「出卡顺序」中重新选择红卡、蓝卡或绿卡。", **loc)
+                        else:
+                            summary["cards"] += 1
+                        continue
+                    svt = card.get("svt")
+                    boolean(card, "isTD", cp, **loc)
+                    boolean(card, "critical", cp, **loc)
+                    if type(svt) is not int or not 0 <= svt <= 2:
+                        error(cp + ".svt", "invalid_front_slot", "出卡必须指向当前前排 0–2", **loc)
+                    elif not members[svt]:
+                        error(cp + ".svt", "empty_actor", "出卡时的前排槽位为空", **loc)
+                    elif not _identified_member(members[svt]):
+                        error(cp + ".svt", "unspecified_support_actor", "出卡时的助战未指定从者，不能安排宝具或指定普通卡；请先在编队中选择从者。", **loc)
+                    if type(svt) is int and 0 <= svt <= 2:
+                        check_actor(card.get("actor"), svt, cp, loc)
+                    if card.get("isTD") is True:
+                        summary["noblePhantasms"] += 1
+                        if type(svt) is int:
+                            if svt in seen_np:
+                                error(cp, "duplicate_np", "同一回合不能重复指定同一槽位的宝具", **loc)
+                            seen_np.add(svt)
+                        if card.get("card") is not None and (type(card["card"]) is not int or card["card"] != -1):
+                            error(cp + ".card", "invalid_np_card", "标准宝具 card 为 -1", **loc)
+                        elif card.get("card") is None:
+                            warning(cp + ".card", "legacy_np_card", "保留历史缺省宝具索引；新建宝具应写 card: -1", **loc)
                     else:
                         summary["cards"] += 1
-                    continue
-                svt = card.get("svt")
-                boolean(card, "isTD", cp, **loc)
-                boolean(card, "critical", cp, **loc)
-                if type(svt) is not int or not 0 <= svt <= 2:
-                    error(cp + ".svt", "invalid_front_slot", "出卡必须指向当前前排 0–2", **loc)
-                elif not members[svt]:
-                    error(cp + ".svt", "empty_actor", "出卡时的前排槽位为空", **loc)
-                elif not _identified_member(members[svt]):
-                    error(cp + ".svt", "unspecified_support_actor", "出卡时的助战未指定从者，不能安排宝具或指定普通卡；请先在编队中选择从者。", **loc)
-                if type(svt) is int and 0 <= svt <= 2:
-                    check_actor(card.get("actor"), svt, cp, loc)
-                if card.get("isTD") is True:
-                    summary["noblePhantasms"] += 1
-                    if type(svt) is int:
-                        if svt in seen_np:
-                            error(cp, "duplicate_np", "同一回合不能重复指定同一槽位的宝具", **loc)
-                        seen_np.add(svt)
-                    if card.get("card") is not None and (type(card["card"]) is not int or card["card"] != -1):
-                        error(cp + ".card", "invalid_np_card", "标准宝具 card 为 -1", **loc)
-                    elif card.get("card") is None:
-                        warning(cp + ".card", "legacy_np_card", "保留历史缺省宝具索引；新建宝具应写 card: -1", **loc)
-                else:
-                    summary["cards"] += 1
-                    index = card.get("card")
-                    if type(index) is not int or not 0 <= index <= 4:
-                        error(cp + ".card", "invalid_deck_index", "面卡 card 必须是从者五张牌组的索引 0–4，不能用屏幕位置代替", **loc)
-                    elif type(svt) is int and 0 <= svt <= 2:
-                        card_key = (svt, index)
-                        if card_key in seen_cards:
-                            error(cp + ".card", "duplicate_deck_card", "同一攻击组不能重复指定同一从者牌组中的同一张面卡", **loc)
-                        seen_cards.add(card_key)
-                    color = card_color(card.get("cardType"))
-                    if color is None:
-                        error(cp + ".cardType", "unsupported_card_color", "当前执行器只支持 Arts=1、Buster=2、Quick=3 及历史对应字符串", **loc)
-                    if type(svt) is int and 0 <= svt <= 2 and members[svt]:
-                        member_id = members[svt].get("svtId")
-                        meta = by_id.get(member_id, {}) if type(member_id) is int else {}
-                        deck = meta.get("cards")
-                        if isinstance(deck, list) and len(deck) == 5 and type(index) is int and 0 <= index <= 4 and color and card_color(deck[index]) != color:
-                            warning(cp + ".card", "card_deck_mismatch", "记录的面卡颜色与基础牌组不同，可能由技能改色；请核对当回合游戏状态。当前执行器按指定角色和目标颜色选卡", **loc)
-                        elif not isinstance(deck, list) or len(deck) != 5:
-                            warning(cp + ".card", "unknown_deck", "本地缺少该从者完整牌组，保留导入索引但无法核验色卡对应；新建面卡需补齐目录数据", **loc)
-                if card.get("critical"):
-                    warning(cp + ".critical", "critical_simulation_only", "暴击为模拟记录，当前实战无法保证暴击", **loc)
-        else:
-            error(path + ".type", "unsupported_action", f"当前执行器不支持动作 {kind!r}；保留原值，可存草稿或下载保真副本", **loc)
-    if swap_pointer < len(swaps):
-        error("delegate.replaceMemberIndexes", "unused_swap", "存在没有对应换人服技能 3 的换人配置，请检查御主礼装和动作")
-    if isinstance(delegate, dict):
-        for field, consumed in special_pointers.items():
-            values = delegate.get(field)
-            if isinstance(values, list) and len(values) > consumed and field not in ambiguous_special_fields:
-                warning("delegate." + field, "unused_special_choices",
-                        f"还有 {len(values) - consumed} 个特殊选择未能对应到已知技能动作；原值保留，请核对强化版本与动作顺序。")
-    if trailing_skill:
-        warning("actions", "trailing_skills", "末尾技能没有攻击边界，当前转换器将补一个回合并使用默认出卡")
-        summary["turns"] += 1
-        if summary["turns"] <= 3 and trailing_skill_start is not None:
-            no_np_turns.append((summary["turns"], trailing_skill_start, f"actions[{trailing_skill_start}]"))
-    if summary["turns"] >= 2:
-        for turn_number, action_index, path in no_np_turns:
-            warning(path, "early_turn_no_np",
-                    f"第{turn_number}回合未安排宝具，将按配置或默认策略出普通卡。请确认是否符合预期；此提醒不影响保存。",
-                    actionIndex=action_index)
-    if not actions:
-        warning("actions", "default_battle", "方案没有固定回合，实战使用当前默认战斗策略")
+                        index = card.get("card")
+                        if type(index) is not int or not 0 <= index <= 4:
+                            error(cp + ".card", "invalid_deck_index", "面卡 card 必须是从者五张牌组的索引 0–4，不能用屏幕位置代替", **loc)
+                        elif type(svt) is int and 0 <= svt <= 2:
+                            card_key = (svt, index)
+                            if card_key in seen_cards:
+                                error(cp + ".card", "duplicate_deck_card", "同一攻击组不能重复指定同一从者牌组中的同一张面卡", **loc)
+                            seen_cards.add(card_key)
+                        color = card_color(card.get("cardType"))
+                        if color is None:
+                            error(cp + ".cardType", "unsupported_card_color", "当前执行器只支持 Arts=1、Buster=2、Quick=3 及历史对应字符串", **loc)
+                        if type(svt) is int and 0 <= svt <= 2 and members[svt]:
+                            member_id = members[svt].get("svtId")
+                            meta = by_id.get(member_id, {}) if type(member_id) is int else {}
+                            deck = meta.get("cards")
+                            if isinstance(deck, list) and len(deck) == 5 and type(index) is int and 0 <= index <= 4 and color and card_color(deck[index]) != color:
+                                warning(cp + ".card", "card_deck_mismatch", "记录的面卡颜色与基础牌组不同，可能由技能改色；请核对当回合游戏状态。当前执行器按指定角色和目标颜色选卡", **loc)
+                            elif not isinstance(deck, list) or len(deck) != 5:
+                                warning(cp + ".card", "unknown_deck", "本地缺少该从者完整牌组，保留导入索引但无法核验色卡对应；新建面卡需补齐目录数据", **loc)
+                    if card.get("critical"):
+                        warning(cp + ".critical", "critical_simulation_only", "暴击为模拟记录，当前实战无法保证暴击", **loc)
+            else:
+                error(path + ".type", "unsupported_action", f"当前执行器不支持动作 {kind!r}；保留原值，可存草稿或下载保真副本", **loc)
+        if swap_pointer < len(swaps):
+            error(prefix + "delegate.replaceMemberIndexes", "unused_swap", "存在没有对应换人服技能 3 的换人配置，请检查御主礼装和动作")
+        if isinstance(delegate, dict):
+            for field, consumed in special_pointers.items():
+                values = delegate.get(field)
+                if isinstance(values, list) and len(values) > consumed and field not in ambiguous_special_fields:
+                    warning(prefix + "delegate." + field, "unused_special_choices",
+                            f"还有 {len(values) - consumed} 个特殊选择未能对应到已知技能动作；原值保留，请核对强化版本与动作顺序。")
+        if prefix:
+            return  # 额外回合有明确攻击边界，不计入主线的宝具提醒。
+        if trailing_skill:
+            warning("actions", "trailing_skills", "末尾技能没有攻击边界，当前转换器将补一个回合并使用默认出卡")
+            summary["turns"] += 1
+            if summary["turns"] <= 3 and trailing_skill_start is not None:
+                no_np_turns.append((summary["turns"], trailing_skill_start, f"actions[{trailing_skill_start}]"))
+        if summary["turns"] >= 2:
+            for turn_number, action_index, path in no_np_turns:
+                warning(path, "early_turn_no_np",
+                        f"第{turn_number}回合未安排宝具，将按配置或默认策略出普通卡。请确认是否符合预期；此提醒不影响保存。",
+                        actionIndex=action_index)
+        if not actions:
+            warning("actions", "default_battle", "方案没有固定回合，实战使用当前默认战斗策略")
+
+    validate_sequence(actions, data.get("delegate"), members, list(range(6)), set())
     return result()
 
 

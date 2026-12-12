@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -45,16 +47,35 @@ def environment():
     return sdk, ndk, problems
 
 
+def validate_agent_assets(apk: zipfile.ZipFile):
+    # bundle.zip 是 Python 运行环境，实际运行的代码和技能表由外壳打进 pi.zip。
+    manifest = ROOT / "Android/out/resource-sha256.json"
+    hashes = json.loads(manifest.read_text(encoding="utf-8-sig"))
+    expected = {path: digest for path, digest in hashes.items() if path.startswith("agent/")}
+    for path in ("agent/battle/data/untargeted_servant_skills.json", "agent/battle/data/servant_identity.py",
+                 "agent/battle/runtime/runtime.py", "agent/custom/auto_battle_repeat_action.py"):
+        if path not in expected:
+            raise RuntimeError(f"安卓资源清单缺少 {path}，请检查 tools/prepare_android.py 的生成结果")
+    with apk.open("assets/pi.zip") as stream, zipfile.ZipFile(stream) as pi:
+        for entry in pi.infolist():
+            if entry.is_dir() or not entry.filename.startswith("agent/"):
+                continue
+            if expected.pop(entry.filename, None) != hashlib.sha256(pi.read(entry)).hexdigest():
+                raise RuntimeError(f"APK 中的 {entry.filename} 与本次生成的资源不一致，请检查 Gradle 资源同步")
+    if expected:
+        raise RuntimeError(f"APK 的 assets/pi.zip 缺少 {sorted(expected)}，请检查 Android/profile.yaml 的收录范围")
+
+
 def validate_apk(apk: Path, abi="arm64-v8a"):
     with zipfile.ZipFile(apk) as zf:
         names = set(zf.namelist())
         required = [f"lib/{abi}/" + name for name in (
             "libMaaFramework.so", "libMaaAgentServer.so", "libonnxruntime.so", "libc++_shared.so")]
-        required += ["assets/agent/bundle.zip", "assets/agent/agent-runtime.json"]
+        required += ["assets/agent/bundle.zip", "assets/agent/agent-runtime.json", "assets/pi.zip"]
         missing = [name for name in required if name not in names]
         if missing:
             raise RuntimeError(f"APK 缺少必要文件: {missing}")
-        import io
+        validate_agent_assets(zf)
         with zipfile.ZipFile(io.BytesIO(zf.read("assets/agent/bundle.zip"))) as bundle:
             for name in (f"{abi}/bin/python3", f"{abi}/site-packages/cv2.so"):
                 if name not in bundle.namelist():

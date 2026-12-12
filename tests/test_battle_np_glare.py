@@ -105,6 +105,23 @@ class NpGlareRecognitionTests(unittest.TestCase):
 
 
 class NpGlareRetryTests(unittest.TestCase):
+    def test_extra_face_only_plan_can_ignore_np_glare_but_planned_np_cannot(self):
+        for uses_np in (False, True):
+            child = TurnPlan(np_order=(2,) if uses_np else ())
+            runtime = runtime_for([object(), object(), object()], plan=BattlePlan((TurnPlan(extra_turns=(child,)),)))
+            runtime._confirm_wave = Mock(return_value=(1, 3))
+            runtime._resolve_wave(0, Scene.MAIN_BATTLE)
+            runtime._extra.pending = True
+            runtime._resolve_wave(0, Scene.MAIN_BATTLE)
+            cards = tuple(CommandCard(i, CardColor.BUSTER, 1, Confidence(.99)) for i in range(1, 6))
+            with patch("battle.runtime.runtime.perception.build", return_value=state(unknown=GLARE, cards=cards)):
+                if uses_np:
+                    with self.assertRaisesRegex(RuntimeError, "np_glare_unresolved"):
+                        runtime._observe()
+                else:
+                    observed = runtime._observe()
+                    self.assertEqual(len(runtime._decide(observed).picks), 3)
+
     def test_persistent_glare_stops_a_fixed_plan_after_three_frames(self):
         plan = BattlePlan((TurnPlan(np_order=(2,)),))
         runtime = runtime_for([object(), object(), object()], plan=plan)

@@ -1,14 +1,17 @@
 import {ServantFormPicker} from './ServantFormPicker';
 import {setServantForm} from './servantForms';
 import type {ServantForm} from './servantForms';
-import {useCallback,useEffect,useId,useMemo,useRef,useState} from 'react';
+import {useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
 import {Swords,Users,Layers,CheckCheck,Save,Undo2,Redo2,Plus,Search,ChevronDown,ChevronUp,ArrowLeft,ArrowRight,ArrowUp,ArrowDown,Copy,Trash2,X,Upload,Download,FileJson,Sun,Moon,ExternalLink,FolderOpen,AlertTriangle,CheckCircle2,ArrowLeftRight,GripVertical,Link as LinkIcon,RefreshCw,Settings2,Shield,Shirt,Heart,Play,Power,Clipboard,Info,BookOpen,Image as ImageIcon,Sparkles} from 'lucide-react';
 import {api,session,ApiError,apiSupportCE} from './api';
 import {LatestCatalogRequest} from './catalogRefresh';
 import {SupportCEInstall} from './SupportCEInstall';
 import {SupportCEInstallDialog} from './SupportCEInstallDialog';
-import {clone,newBattle,assertEditable,members,setMember,turnsOf,writeTurns,rosterAt,canChange,isSwap,titleOf,colorName,colorClass,colorOf,makeCard,move,actionTitle,remapSlots,skillAt,servantFor,replaceServant,swapMembers,filterCatalog,appendSkillAt,appendSkillEntry,appendNPEntry,newServantAdvancedFilters,matchServantAdvanced,npFilterSummary,isRetire,retirementInfoAt,actionMemberAt,bindEntryActor,bindCardActor} from './model';
+import {clone,allPlanActions,newBattle,assertEditable,members,setMember,turnsOf,writeTurns,rosterAt,canChange,isSwap,titleOf,colorName,colorClass,colorOf,makeCard,move,actionTitle,remapSlots,skillAt,servantFor,replaceServant,swapMembers,filterCatalog,appendSkillAt,appendSkillEntry,appendNPEntry,newServantAdvancedFilters,matchServantAdvanced,npFilterSummary,isRetire,retirementInfoAt,actionMemberAt,bindEntryActor,bindCardActor} from './model';
+import {editExtraTurn,editTurnList,extraTurnsOf,locateExtraTurn,projectExtraTurn} from './extraTurns';
+import type {TurnEdit,TurnPosition} from './extraTurns';
+import {TurnSidebar} from './TurnSidebar';
 import type {Json,Catalog,Servant,Equip,Mystic,Entry,Turn} from './model';
 import {actionRosterAt,actionSlotLayout,resolveActionActor,resolveAllyTarget} from './actionRoster';
 import {PartyCard,SkillIcon} from './PartyCard';
@@ -78,6 +81,28 @@ const encode=(value:any)=>JSON.stringify(value);
 const time=(date:any)=>date?new Date(typeof date==='number'&&date<1e12?date*1000:date).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'}):'—';
 const uid=()=>crypto.randomUUID?.()??`${Date.now()}-${Math.random().toString(16).slice(2)}`;
 
+function AddExtraTurnButton({afterExtra,onAdd}:{afterExtra:boolean;onAdd:()=>void}) {
+ const helpId=useId();
+ const [open,setOpen]=useState(false);
+ useEffect(()=>{
+  if(!open)return;
+  const dismiss=(event:KeyboardEvent)=>{if(event.key==='Escape')setOpen(false);};
+  window.addEventListener('keydown',dismiss);
+  return ()=>window.removeEventListener('keydown',dismiss);
+ },[open]);
+ return <span className="extra-turn-help" onPointerEnter={e=>{if(e.pointerType!=='touch')setOpen(true);}} onPointerLeave={()=>setOpen(false)}>
+  <button type="button" className="button add-extra-turn" aria-describedby={helpId}
+   onFocus={e=>{if(e.currentTarget.matches(':focus-visible'))setOpen(true);}} onBlur={()=>setOpen(false)}
+   onClick={()=>{setOpen(false);onAdd();}}><Plus size={16}/>添加额外回合</button>
+  <span className="extra-turn-tip" id={helpId} role="tooltip" hidden={!open}>
+   <strong>本轮还有敌人时，用额外回合补刀</strong>
+   额外回合按顺序执行，留空时只出普通卡。<br/>
+   换轮后跳过剩余的额外回合，执行下一主回合。
+   {afterExtra&&<small>点击可在当前额外回合后插入一个同级回合。</small>}
+  </span>
+ </span>;
+}
+
 function Avatar({item,size='normal'}:{item?:{image?:string|null;name?:string;id?:number};size?:string}){const [failed,setFailed]=useState(false);useEffect(()=>setFailed(false),[item?.image]);return <div className={`avatar ${size}`} aria-label={item?.name}>{item?.image&&!failed?<img src={item.image} alt={item.name??''} loading="lazy" onError={()=>setFailed(true)}/>:<span>{item?.name?.slice(0,1)||'◇'}</span>}</div>;}
 function CatalogRarity({rarity}:{rarity?:number}) {
  const known=typeof rarity==='number'&&Number.isInteger(rarity)&&rarity>=0&&rarity<=5,label=known?`${rarity}星`:'星级未知';
@@ -133,7 +158,7 @@ function DownloadButton({data,name,raw}:{data:Json;name:string;raw?:string}){ret
 export default function App(){
  const [strategyFormError,setStrategyFormError]=useState('');
  const [data,setData]=useState<Json>(newBattle),[catalog,setCatalog]=useState<Catalog>(emptyCatalog),[cap,setCap]=useState<Json>({}),[status,setStatus]=useState<'loading'|'ready'|'offline'>('loading');
- const [history,setHistory]=useState<Json[]>([]),[future,setFuture]=useState<Json[]>([]),[tab,setTab]=useState<'team'|'turns'|'check'>('team'),[slot,setSlot]=useState(0),[turn,setTurn]=useState(0),[action,setAction]=useState<number|null>(null);
+ const [history,setHistory]=useState<Json[]>([]),[future,setFuture]=useState<Json[]>([]),[tab,setTab]=useState<'team'|'turns'|'check'>('team'),[slot,setSlot]=useState(0),[turn,setTurn]=useState(0),[extra,setExtra]=useState<number|null>(null),[action,setAction]=useState<number|null>(null);
  const [theme,setTheme]=useState(()=>localStorage.getItem('maafgo-editor-theme-v2')||'light'),[source,setSource]=useState<{name:string;hash:string;path:string}|null>(null),[saved,setSaved]=useState(()=>encode(newBattle())),[draftStatus,setDraftStatus]=useState('草稿准备中'),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[aiOpen,setAiOpen]=useState(false);
  const [namingSource,setNamingSource]=useState<NamingSource>('local');
  const [preferredFileName,setPreferredFileName]=useState<string|null>(null),[pendingSave,setPendingSave]=useState<PreparedBattleSave|null>(null);
@@ -198,8 +223,13 @@ export default function App(){
  const dirty=encode(data)!==saved;const turns=useMemo(()=>turnsOf(data,catalog),[data,catalog]),roster=members(data),selectedMember=roster[slot];const servantById=useMemo(()=>new Map(catalog.servants.flatMap(s=>[[s.id,s] as const,...(s.aliases??[]).map(alias=>[Number(alias),s] as const)])),[catalog]);
  const selectedHasIdentity=hasServantIdentity(selectedMember),selectedUnspecifiedSupport=isUnspecifiedSupport(selectedMember);
  const selectedHasStarMap=hasSupportStarMapRequirement(selectedMember);
- const activeTurnIndex=Math.min(turn,Math.max(0,turns.length-1));
- const selectedTurn=turns[activeTurnIndex],turnEntries=selectedTurn?.entries??[];
+ const parentIndex=Math.min(turn,Math.max(0,turns.length-1));
+ const extras=extraTurnsOf(turns[parentIndex]);
+ const extraIndex=parentIndex===turn&&extra!==null&&extras[extra]?extra:null;
+ const activeTurnIndex=parentIndex+(extraIndex===null?0:extraIndex+1);
+ const activeData=useMemo(()=>extraIndex===null?data:projectExtraTurn(data,parentIndex,extraIndex,catalog),[data,parentIndex,extraIndex,catalog]);
+ const activeTurns=useMemo(()=>activeData===data?turns:turnsOf(activeData,catalog),[activeData,data,turns,catalog]);
+ const selectedTurn=activeTurns[activeTurnIndex],turnEntries=selectedTurn?.entries??[];
  const attackIndex=turnEntries.findIndex(entry=>entry.raw?.type==='attack');
  // Browsing an unconfigured turn keeps the attack out of the saved plan.
  const pendingAttack=attackIndex<0?emptyAttackEntry((turnEntries.at(-1)?.index??-1)+1):null;
@@ -235,10 +265,13 @@ export default function App(){
   return()=>{catalogRequests.current.invalidate();catalogRefreshId.current++;setCatalogRefreshing(false);};
  },[selector,status,refreshCatalog]);
  useEffect(()=>{if(status!=='ready')return;const timer=setInterval(()=>{api('/heartbeat','POST',{}).catch(()=>{setStatus('offline');setDraftStatus('服务断开 · 编辑内容仍保留在页面');});},25000);return()=>clearInterval(timer);},[status]);
- const flushDraft=useCallback(()=>{if(status!=='ready')return Promise.resolve(false);const snapshot=clone(current.current);const editorState={tab,slot,turn,action,namingSource,preferredFileName,newTeamFirstSupport};const record=draft.current;setDraftStatus('正在保存草稿…');draftChain.current=draftChain.current.then(async()=>{try{const r=await api(`/drafts/${record.id}`,'PUT',{data:snapshot,editorState,revision:record.revision,sourceName:source?.name??null,sourceHash:source?.hash??null});record.revision=r.revision;if(draft.current===record)setDraftStatus(`草稿已保存 ${time(r.savedAt||new Date().toISOString())}`);return true;}catch(e){if(draft.current===record)setDraftStatus('草稿保存失败');setError((e as Error).message);return false;}});return draftChain.current;},[status,tab,slot,turn,action,source,namingSource,preferredFileName,newTeamFirstSupport]);
+ const flushDraft=useCallback(()=>{if(status!=='ready')return Promise.resolve(false);const snapshot=clone(current.current);const editorState={tab,slot,turn,extra,action,namingSource,preferredFileName,newTeamFirstSupport};const record=draft.current;setDraftStatus('正在保存草稿…');draftChain.current=draftChain.current.then(async()=>{try{const r=await api(`/drafts/${record.id}`,'PUT',{data:snapshot,editorState,revision:record.revision,sourceName:source?.name??null,sourceHash:source?.hash??null});record.revision=r.revision;if(draft.current===record)setDraftStatus(`草稿已保存 ${time(r.savedAt||new Date().toISOString())}`);return true;}catch(e){if(draft.current===record)setDraftStatus('草稿保存失败');setError((e as Error).message);return false;}});return draftChain.current;},[status,tab,slot,turn,extra,action,source,namingSource,preferredFileName,newTeamFirstSupport]);
  useEffect(()=>{if(status!=='ready')return;setDraftStatus('草稿同步中…');clearTimeout(draftTimer.current);draftTimer.current=setTimeout(()=>void flushDraft(),1000);return()=>clearTimeout(draftTimer.current);},[data,status,flushDraft]);
  useEffect(()=>{const handler=(e:BeforeUnloadEvent)=>{if(dirty){e.preventDefault();e.returnValue='';}};window.addEventListener('beforeunload',handler);return()=>window.removeEventListener('beforeunload',handler);},[dirty]);
- const install=async(next:Json,origin?:BattleSource|null,original?:string,nextNamingSource:NamingSource='local',useNewTeamFirstSupport=false,inheritedName?:string|null)=>{if(saving.current){setError('正在保存方案，请等待保存完成后再切换。');return false;}assertEditable(next);clearTimeout(draftTimer.current);const switchingFrom=current.current;const synced=await flushDraft();if(saving.current){setError('正在保存方案，请等待保存完成后再切换。');return false;}if(current.current!==switchingFrom){setError("等待草稿期间内容再次发生更改，已保留当前方案；请重新选择要打开的方案。");return false;}if(!synced&&dirty){setError('当前修改尚未成功保存为草稿，已保留当前方案并取消切换。请恢复服务后重试，或先下载保真 JSON 备份。');return false;}draft.current={id:uid(),revision:0};current.current=next;setData(next);setHistory([]);setFuture([]);setSource(origin??null);setPreferredFileName(origin?.name??importedBattleFileName(next,inheritedName));setPendingSave(null);setNamingSource(nextNamingSource);setNewTeamFirstSupport(useNewTeamFirstSupport);setSaved(origin||encode(next)===encode(newBattle())?encode(next):'');setRawOriginal(original??null);setValidation(null);setTurn(0);setAction(null);setSlot(0);setModal(null);return true;};
+ const install=async(next:Json,origin?:BattleSource|null,original?:string,nextNamingSource:NamingSource='local',useNewTeamFirstSupport=false,inheritedName?:string|null)=>{if(saving.current){setError('正在保存方案，请等待保存完成后再切换。');return false;}assertEditable(next);clearTimeout(draftTimer.current);const switchingFrom=current.current;const synced=await flushDraft();if(saving.current){setError('正在保存方案，请等待保存完成后再切换。');return false;}if(current.current!==switchingFrom){setError("等待草稿期间内容再次发生更改，已保留当前方案；请重新选择要打开的方案。");return false;}if(!synced&&dirty){setError('当前修改尚未成功保存为草稿，已保留当前方案并取消切换。请恢复服务后重试，或先下载保真 JSON 备份。');return false;}draft.current={id:uid(),revision:0};current.current=next;setData(next);setHistory([]);setFuture([]);setSource(origin??null);
+  // A restored draft with no preferred filename still follows edits to its title.
+  setPreferredFileName(origin?.name??(inheritedName===null?null:importedBattleFileName(next,inheritedName)));
+  setPendingSave(null);setNamingSource(nextNamingSource);setNewTeamFirstSupport(useNewTeamFirstSupport);setSaved(origin||encode(next)===encode(newBattle())?encode(next):'');setRawOriginal(original??null);setValidation(null);setTurn(0);setExtra(null);setAction(null);setSlot(0);setModal(null);return true;};
  const openAiTeam=async(teamId:number,substitution:Substitution|null)=>{try{const r=await api('/import','POST',{source:`https://link.chaldea.center/laplace/share?id=${teamId}`});if(r.teamId!==teamId)throw new Error('Chaldea 返回的队伍与所选队伍不一致，已保留当前方案。请重新查询后再打开。');if(!await installImported(r.data,null,undefined,'chaldea',false,undefined,r.validation))return false;if(substitution)apply(d=>{d.team=substituteMember(d,substitution,catalog).team;});setTab('team');setNotice(substitution?`Chaldea 队伍 #${teamId} 已导入草稿，第 ${substitution.slot+1} 位已换成 ${servantFor(catalog,substitution.svtId)?.name??`从者 #${substitution.svtId}`}。原剧本按原从者编写，请在“回合逻辑”复核涉及该位置的动作；按 Ctrl+Z 可只撤销这次换人。`:`Chaldea 队伍 #${teamId} 已导入草稿，请在“检查与保存”核对后保存方案。`);return true;}catch(e){setError((e as Error).message);return false;}};
  const installImported=async(next:Json,origin?:BattleSource|null,original?:string,nextNamingSource:NamingSource='local',useNewTeamFirstSupport=false,inheritedName?:string|null,checked?:Json|null)=>{
   const imported=prepareImportedBattle(next);
@@ -250,6 +283,13 @@ export default function App(){
  };
  const openBattle=async(name:string)=>{setBusy(true);try{const r=await api(`/battles/${encodeURIComponent(name)}`);if(await install(r.data,battleSourceRecord(r)))setNotice(`已打开 ${r.name}`);}catch(e){setError((e as Error).message);}finally{setBusy(false);}};
  const validate=useCallback(async()=>{const snapshot=current.current;const r=await api('/validate','POST',{data:snapshot});if(current.current===snapshot)setValidation(r);return r;},[]);
+ // A streamed reply can finish before React has rendered the new selection.
+ const revealAiMember=useRef(false);
+ useLayoutEffect(()=>{
+  if(!revealAiMember.current)return;
+  revealAiMember.current=false;
+  document.querySelector('.fgo-member-card.selected')?.scrollIntoView({block:'nearest',inline:'nearest'});
+ },[data]);
  // Only a completed reply or an explicit lineup confirmation can create an undo entry.
  const applyAiPlan=(plan:Plan,before:Json,confirmed:boolean):PlanOutcome=>{
   if(current.current!==before||saving.current)return 'stale';
@@ -261,12 +301,12 @@ export default function App(){
   apply(result.draft);
   if(current.current===before)return 'incomplete';
   const firstTurn=plan.turns.reduce((first,item)=>Math.min(first,item.turn),Infinity);
-  if(firstTurn<=turnsOf(current.current,catalog).length){setTurn(firstTurn-1);setAction(0);}
+  if(firstTurn<=turnsOf(current.current,catalog).length){setTurn(firstTurn-1);setExtra(null);setAction(0);}
   if(confirmed)setAiOpen(false);
   if(confirmed||target.slot!==null||plan.mysticCodeId!==null){
    setTab('team');
    if(target.slot!==null)setSlot(target.slot);
-   requestAnimationFrame(()=>document.querySelector('.fgo-member-card.selected')?.scrollIntoView({block:'nearest',inline:'nearest'}));
+   revealAiMember.current=true;
   }else setTab('turns');
   void validate().catch(cause=>setError((cause as Error).message));
   return confirmed?'applied':'updated';
@@ -330,7 +370,22 @@ export default function App(){
  const editMember=(mutator:(m:Json)=>void)=>apply(d=>{const m=members(d)[slot];if(m){mutator(m);setMember(d,slot,m);}});
  const clearMemberEquip=(index:number,key:string)=>{partyDrag.cancel();apply(d=>{const member=members(d)[index];if(member){clearEquipRequirement(member,key);setMember(d,index,member);}});};
  const clearMemberRequirement=(index:number)=>{if(!members(current.current)[index])return;partyDrag.cancel();equipDrag.cancel();apply(d=>setMember(d,index,null));setNotice(`已清空槽位 ${index+1}。${(current.current.actions??[]).length?'请在回合页核对已有战斗动作。':'可按 Ctrl+Z 撤销。'}`);};
- const changeTurns=(fn:(t:Turn[],d:Json)=>void)=>apply(d=>{const t=clone(turnsOf(d,catalog));fn(t,d);writeTurns(d,t,catalog);});
+ const selectTurn=({parent,extra}:TurnPosition)=>{setTurn(parent);setExtra(extra);setAction(null);};
+ const editList=(operation:TurnEdit)=>{
+  const previous=current.current;
+  let target:TurnPosition|null=null;
+  apply(d=>{
+   const list=clone(turnsOf(d,catalog));
+   target=editTurnList(list,operation);
+   if(target)writeTurns(d,list,catalog);
+  });
+  if(target&&current.current!==previous)selectTurn(target);
+ };
+ const applyToTurn=(mutate:(d:Json)=>void)=>apply(d=>{
+  if(extraIndex===null)mutate(d);
+  else editExtraTurn(d,parentIndex,extraIndex,catalog,mutate);
+ });
+ const changeTurns=(fn:(t:Turn[],d:Json)=>void)=>applyToTurn(d=>{const t=clone(turnsOf(d,catalog));fn(t,d);writeTurns(d,t,catalog);});
  const editQueuedCards=(index:number,editCards:(attack:Json)=>void)=>{
   changeTurns(t=>{
    const attack=t[activeTurnIndex]?.entries[index]?.raw;
@@ -339,7 +394,7 @@ export default function App(){
   });
   setAction(null);
  };
- const editEntry=(fn:(entry:Entry,d:Json)=>void)=>apply(d=>{
+ const editEntry=(fn:(entry:Entry,d:Json)=>void)=>applyToTurn(d=>{
   const t=clone(turnsOf(d,catalog)),active=t[activeTurnIndex],stored=active?.entries[activeActionIndex];
   const entry=stored??clone(selectedEntry),wasSwap=isSwap(d,entry.raw);
   fn(entry,d);
@@ -352,24 +407,17 @@ export default function App(){
   }
   writeTurns(d,t,catalog);
  });
- const addTurn=()=>{
-  changeTurns(t=>{
-   const last=t.at(-1);
-   if(last&&last.entries.at(-1)?.raw?.type!=='attack')last.entries.push(emptyAttackEntry((last.entries.at(-1)?.index??-1)+1));
-   t.push({entries:[emptyAttackEntry(0)]});
-  });
-  setTurn(turns.length);setAction(null);setTab('turns');
- };
- const appendStageEntry=(entry:Entry):StageCommit|null=>{const previous=current.current;try{let at=0;apply(d=>{at=appendSkillEntry(d,activeTurnIndex,entry,catalog);});setTurn(activeTurnIndex);setAction(at);return previous===current.current?null:{previous,next:current.current,turnIndex:activeTurnIndex};}catch(e){setError((e as Error).message);return null;}};
- const appendStageNP=(svt:number):StageCommit|null=>{const previous=current.current;try{apply(d=>appendNPEntry(d,activeTurnIndex,svt,catalog));setTurn(activeTurnIndex);setAction(null);return previous===current.current?null:{previous,next:current.current,turnIndex:activeTurnIndex};}catch(e){setError((e as Error).message);return null;}};
+ const appendStageEntry=(entry:Entry):StageCommit|null=>{const previous=current.current;try{let at=0;applyToTurn(d=>{at=appendSkillEntry(d,activeTurnIndex,entry,catalog);});setAction(at);return previous===current.current?null:{previous,next:current.current,turnIndex:activeTurnIndex};}catch(e){setError((e as Error).message);return null;}};
+ const appendStageNP=(svt:number):StageCommit|null=>{const previous=current.current;try{applyToTurn(d=>appendNPEntry(d,activeTurnIndex,svt,catalog));setAction(null);return previous===current.current?null:{previous,next:current.current,turnIndex:activeTurnIndex};}catch(e){setError((e as Error).message);return null;}};
  const inspectAction=(index:number)=>{setAction(editableEntries[index]?.raw?.type==='attack'?null:index);requestAnimationFrame(()=>{const el=document.getElementById('battle-action-inspector') as HTMLDetailsElement|null;if(el){el.open=true;el.scrollIntoView({behavior:'smooth',block:'start'});}});};
- const selectCatalogItem=(item:Servant|Equip|Mystic,form?:ServantForm)=>{if(!selector)return;const s=selector;try{apply(d=>{if(s.type==='servant'&&s.purpose==='preferred-attacker'){patchAdvancedStrategy(d,{preferredAttacker:String(item.id)});}else if(s.type==='servant'&&s.purpose==='opening-hand'){patchAdvancedStrategy(d,{openingHand:{servantId:String(item.id)}});}else if(s.type==='servant'){const old=members(d)[s.slot??0];const next=replaceServant(old,item.id,catalog,newTeamMemberDefaults(d,s.slot??0,newTeamFirstSupport,cap.defaults?.servant??newServantDefaults()));if(form){setServantForm(next,item as Servant,form.key);if(old&&(d.actions??[]).length)setNotice(`已切换为${form.label}。请在“回合逻辑”中核对已有技能目标与宝具安排。`);}setMember(d,s.slot??0,next);if(old&&(servantFor(catalog,old.svtId)?.id??old.svtId)!==item.id)setNotice('已更换从者：等级与礼装保留，原从者的灵基、技能及宝具变体已重置。');}else if(s.type==='equip'){if((s.candidate??0)===0)setMemberEquipRequirement(d,s.slot??0,s.equip??'equip1',item.id,newTeamFirstSupport,s.createSupport);else{const member=members(d)[s.slot??0];if(!member)throw new Error('请先选择从者或助战。');setEquipCandidate(member,s.equip??'equip1',s.candidate!,item.id);}}else{d.team??={};d.team.mysticCode={...d.team.mysticCode,mysticCodeId:item.id};if((d.actions??[]).some((a:any)=>a?.type==='skill'&&a.svt==null))setNotice('御主服已更换。已有御主技能与换人索引完整保留，请逐项检查技能含义及换人步骤。');}});setSelector(null);}catch(error){setError((error as Error).message);}};
+ const selectCatalogItem=(item:Servant|Equip|Mystic,form?:ServantForm)=>{if(!selector)return;const s=selector;try{apply(d=>{if(s.type==='servant'&&s.purpose==='preferred-attacker'){patchAdvancedStrategy(d,{preferredAttacker:String(item.id)});}else if(s.type==='servant'&&s.purpose==='opening-hand'){patchAdvancedStrategy(d,{openingHand:{servantId:String(item.id)}});}else if(s.type==='servant'){const old=members(d)[s.slot??0];const next=replaceServant(old,item.id,catalog,newTeamMemberDefaults(d,s.slot??0,newTeamFirstSupport,cap.defaults?.servant??newServantDefaults()));if(form){setServantForm(next,item as Servant,form.key);if(old&&(d.actions??[]).length)setNotice(`已切换为${form.label}。请在“回合逻辑”中核对已有技能目标与宝具安排。`);}setMember(d,s.slot??0,next);if(old&&(servantFor(catalog,old.svtId)?.id??old.svtId)!==item.id)setNotice('已更换从者：等级与礼装保留，原从者的灵基、技能及宝具变体已重置。');}else if(s.type==='equip'){if((s.candidate??0)===0)setMemberEquipRequirement(d,s.slot??0,s.equip??'equip1',item.id,newTeamFirstSupport,s.createSupport);else{const member=members(d)[s.slot??0];if(!member)throw new Error('请先选择从者或助战。');setEquipCandidate(member,s.equip??'equip1',s.candidate!,item.id);}}else{d.team??={};d.team.mysticCode={...d.team.mysticCode,mysticCodeId:item.id};if(allPlanActions(d).some((a:any)=>a?.type==='skill'&&a.svt==null))setNotice('御主服已更换。已有御主技能与换人索引完整保留，请逐项检查技能含义及换人步骤。');}});setSelector(null);}catch(error){setError((error as Error).message);}};
  const importFile=async(file:File)=>{try{const text=await file.text();const parsed=JSON.parse(text);if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw new Error('文件顶层需要是 Chaldea 分享对象。');if(!await installImported(parsed,null,text,'local',false,file.name))return;setNotice('JSON 已导入草稿；原文件尚未覆盖。');}catch(e){setError(`导入失败：${(e as Error).message}`);} };
  const copyText=async(text:string)=>{try{await navigator.clipboard.writeText(text);setNotice('已复制到剪贴板');}catch{setError('浏览器未允许复制。请选中文本后按 Ctrl+C。');}};
- const locate=(issue:Json)=>{if(issue.code==='party_cost_over_limit'){setModal('cost');return;}setModal(null);if(String(issue.path).startsWith('maaAdvancedStrategy')){setTab('turns');requestAnimationFrame(()=>{const panel=document.getElementById('global-advanced-strategy');panel?.setAttribute('open','');panel?.scrollIntoView({block:'center',behavior:'smooth'});});return;}if(issue.slot!=null){setSlot(Number(issue.slot));setTab('team');return;}if(issue.actionIndex!=null){let offset=0;for(let i=0;i<turns.length;i++){if(issue.actionIndex<offset+turns[i].entries.length){setTurn(i);setAction(issue.actionIndex-offset);setTab('turns');return;}offset+=turns[i].entries.length;}}const m=String(issue.path).match(/(?:onFieldSvts|backupSvts)\[?(\d)/);if(m){setSlot(Number(m[1])+(String(issue.path).includes('backup')?3:0));setTab('team');}else if(issue.path==='team'||String(issue.path).startsWith('team.'))setTab('team');else{setRaw(JSON.stringify(data,null,2));setModal('json');}};
- const safeRemap=(data.actions??[]).every((a:any)=>['skill','attack'].includes(a?.type)&&!isSwap(data,a))&&slot<3&&swapTarget<3;
+ const locate=(issue:Json)=>{if(issue.code==='party_cost_over_limit'){setModal('cost');return;}setModal(null);if(String(issue.path).startsWith('maaAdvancedStrategy')){setTab('turns');requestAnimationFrame(()=>{const panel=document.getElementById('global-advanced-strategy');panel?.setAttribute('open','');panel?.scrollIntoView({block:'center',behavior:'smooth'});});return;}const child=locateExtraTurn(turns,String(issue.path));if(child){selectTurn(child);setAction(child.action);setTab('turns');return;}if(issue.slot!=null){setSlot(Number(issue.slot));setTab('team');return;}if(issue.actionIndex!=null){let offset=0;for(let i=0;i<turns.length;i++){if(issue.actionIndex<offset+turns[i].entries.length){selectTurn({parent:i,extra:null});setAction(issue.actionIndex-offset);setTab('turns');return;}offset+=turns[i].entries.length;}}const m=String(issue.path).match(/(?:onFieldSvts|backupSvts)\[?(\d)/);if(m){setSlot(Number(m[1])+(String(issue.path).includes('backup')?3:0));setTab('team');}else if(issue.path==='team'||String(issue.path).startsWith('team.'))setTab('team');else{setRaw(JSON.stringify(data,null,2));setModal('json');}};
+ const planActions=allPlanActions(data);
+ const safeRemap=planActions.every((a:any)=>['skill','attack'].includes(a?.type)&&!isSwap(data,a))&&slot<3&&swapTarget<3;
  const actionSlot=actionSlotLayout(data).partySlots.indexOf(slot);
- const usedActions=actionSlot<0?[]:(data.actions??[]).filter((a:any)=>a?.svt===actionSlot||(Array.isArray(a?.attacks)&&a.attacks.some((c:any)=>c?.svt===actionSlot)));
+ const usedActions=actionSlot<0?[]:planActions.filter((a:any)=>a?.svt===actionSlot||(Array.isArray(a?.attacks)&&a.attacks.some((c:any)=>c?.svt===actionSlot)));
 
  return <div className="app-shell">
   <header className="topbar"><button className="brand" onClick={()=>{setModal('library');void loadLibrary().catch(e=>setError(e.message));}} aria-label="打开方案库"><span className="brand-mark"><Swords size={24}/></span><span>MaaFGO <strong>战斗工坊</strong><small>PARTY & BATTLE EDITOR</small></span></button><div className="document-heading"><div className="document-title"><span className="purple-dot"/><input aria-label="方案名称" value={data.team?.name??''} placeholder="未命名方案" onChange={e=>apply(d=>{d.team??={};d.team.name=e.target.value;})}/>{dirty&&<Chip className="amber">未保存</Chip>}</div><span className="document-subtitle">{source?.name??preferredFileName??'新建方案 · 尚未保存到 Battle'}<i>·</i>{draftStatus}</span></div><div className="top-actions"><button className="icon" onClick={undo} disabled={!history.length} title="撤销 Ctrl+Z" aria-label="撤销"><Undo2 size={18}/></button><button className="icon" onClick={redo} disabled={!future.length} title="重做 Ctrl+Shift+Z" aria-label="重做"><Redo2 size={18}/></button><span className="divider"/><button className="icon" onClick={()=>setTheme(theme==='dark'?'light':'dark')} title="切换浅色 / 深色" aria-label="切换主题">{theme==='dark'?<Sun size={18}/>:<Moon size={18}/>}</button><button className="button subtle" aria-label="导入" onClick={()=>setModal('import')}><Upload size={16}/><span>导入</span></button><button className="button primary" disabled={busy||status!=='ready'} onClick={()=>void requestSave()}><Save size={16}/>保存方案</button></div></header>
@@ -390,11 +438,20 @@ export default function App(){
      {selectedHasIdentity&&<details className="advanced"><summary>变体与原始属性</summary><div className="field-row"><NumberField label="宝具 ID" value={selectedMember.tdId} onChange={v=>editMember(m=>updateValue(m,'tdId',v))}/><NumberField label="变身参数" value={selectedMember.transformVal} onChange={v=>editMember(m=>updateValue(m,'transformVal',v))}/></div><label className="field"><span>技能 ID（JSON 数组）</span><input key={`${slot}-${selectedMember.svtId}-${encode(selectedMember.skillIds)}-skillIds`} defaultValue={selectedMember.skillIds?JSON.stringify(selectedMember.skillIds):''} placeholder="未指定" onBlur={e=>{if(!e.target.value){if(selectedMember.skillIds!==undefined)editMember(m=>delete m.skillIds);return;}try{const value=JSON.parse(e.target.value);if(!Array.isArray(value))throw new Error('需要数组');if(encode(value)!==encode(selectedMember.skillIds))editMember(m=>m.skillIds=value);}catch{setError('技能 ID 必须是 JSON 数组。');}}}/></label><small>其余未识别属性保持原样，可在原始 JSON 中查看或编辑。</small></details>}
     </div></>:<div className="detail-empty"><Users size={36}/><h3>为这个位置选择从者</h3><p>可选择指定从者，也可按礼装或星图等级筛选好友助战。</p><button className="button" disabled={roster.some(isSupportMember)} onClick={()=>setSelector({type:'equip',slot,equip:'equip1',createSupport:true})}>设为助战（仅要求礼装）</button><button className="button" disabled={roster.some(isSupportMember)} onClick={()=>setModal('star-map-support')}>设为助战（按星图筛选）</button><button className="button primary" onClick={()=>setSelector({type:'servant',slot})}><Plus size={16}/>选择从者</button></div>}</aside></div>}
 
-   {tab==='turns'&&<div className="battle-layout"><aside className="turn-sidebar"><div className="panel-heading"><div><span className="eyebrow">BATTLE PLAN</span><h2>回合列表 <span>{turns.length}</span></h2></div><button className="icon" aria-label="新增回合" onClick={addTurn}><Plus size={20}/></button></div><div className="turn-list">{turns.map((t,i)=><div draggable onDragStart={e=>e.dataTransfer.setData('text/plain',`turn:${i}`)} onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();const value=e.dataTransfer.getData('text/plain');if(value.startsWith('turn:')){const from=Number(value.split(':')[1]);changeTurns(ts=>{const next=move(ts,from,i);ts.splice(0,ts.length,...next);});setTurn(i);setAction(null);}}} className={`turn-card ${activeTurnIndex===i?'active':''}`} key={i}><button className="turn-select" aria-current={activeTurnIndex===i?'step':undefined} onClick={()=>{setTurn(i);setAction(null);}}><span className="turn-node">{String(i+1).padStart(2,'0')}</span><span><b>第 {i+1} 回合</b><small>{t.entries.filter(e=>e.raw?.type==='skill').length} 次技能 · {t.entries.find(e=>e.raw?.type==='attack')?.raw.attacks?.filter((card:Json)=>!isAutoAttackCard(card)).length??0} 张出卡</small></span></button><div className="turn-tools"><button className="icon" aria-label={`上移第 ${i+1} 回合`} disabled={i===0} onClick={()=>{changeTurns(ts=>{const next=move(ts,i,i-1);ts.splice(0,ts.length,...next);});setTurn(i-1);setAction(null);}}><ChevronUp size={14}/></button><button className="icon" aria-label={`下移第 ${i+1} 回合`} disabled={i===turns.length-1} onClick={()=>{changeTurns(ts=>{const next=move(ts,i,i+1);ts.splice(0,ts.length,...next);});setTurn(i+1);setAction(null);}}><ChevronDown size={14}/></button><button className="icon" aria-label={`复制第 ${i+1} 回合`} onClick={()=>{changeTurns(ts=>ts.splice(i+1,0,clone(ts[i])));setTurn(i+1);setAction(null);}}><Copy size={13}/></button><button className="icon danger" aria-label={`删除第 ${i+1} 回合`} onClick={()=>{changeTurns(ts=>ts.splice(i,1));setTurn(Math.max(0,Math.min(i,turns.length-2)));setAction(null);}}><Trash2 size={13}/></button></div></div>)}</div><button className="add-turn" onClick={addTurn}><Plus size={17}/>添加回合</button><div className="sidebar-foot"><Info size={15}/><p>每次攻击结束一个回合。脚本结束后，恢复原生默认战斗策略。</p></div></aside>
-    <section className="timeline-main fgo-battle-main"><div className="section-heading"><div><span className="eyebrow">BATTLE COMMAND</span><h1>第 {activeTurnIndex+1} 回合 <span>从技能到出卡，按序安排</span></h1></div>{!selectedTurn&&<button className="button" onClick={addTurn}><Plus size={16}/>创建回合</button>}</div>
-     <Hint>{!selectedTurn?'可直接安排普通卡、宝具或技能。未配置回合时使用通用自动战斗。':selectedEmptyTurn?'这是一个空回合：仅按通用规则选择普通指令卡，不释放技能或宝具。':'此回合仅执行已安排的技能与宝具，其他出卡位置按普通卡补齐。'}已配置的回合执行完毕后恢复通用自动战斗。</Hint>
-     <BattleStage data={data} catalog={catalog} turnIndex={activeTurnIndex} npCardPreview={cap.npCardPreview} cardPreviewRegion={cardPreviewRegion} onCardPreviewRegion={setCardPreviewRegion} onAppend={appendStageEntry} onNP={appendStageNP} onMystic={()=>setSelector({type:'mystic'})} onLevel={level=>apply(d=>{d.team??={};d.team.mysticCode??={};updateValue(d.team.mysticCode,'level',level);})} onError={setError}/>
-     <ActionQueue data={data} catalog={catalog} npCardPreview={cap.npCardPreview} cardPreviewRegion={cardPreviewRegion}
+   {tab==='turns'&&<div className="battle-layout"><TurnSidebar turns={turns} active={{parent:parentIndex,extra:extraIndex}} onSelect={selectTurn} onEdit={editList}/>
+    <section className="timeline-main fgo-battle-main">
+     <div className="section-heading turn-heading"><div>
+      <span className="eyebrow">BATTLE COMMAND</span>
+      <div className="turn-heading-row">
+       <h1>第 {parentIndex+1} 回合{extraIndex===null?<span>从技能到出卡，按序安排</span>:` · 额外回合 ${extraIndex+1}`}</h1>
+       {selectedTurn?<AddExtraTurnButton afterExtra={extraIndex!==null} onAdd={()=>editList({kind:'addExtra',at:{parent:parentIndex,extra:extraIndex}})}/>
+        :<button className="button" onClick={()=>editList({kind:'add'})}><Plus size={16}/>创建回合</button>}
+      </div>
+     </div></div>
+     <Hint>{!selectedTurn?'可直接安排普通卡、宝具或技能。未配置回合时使用通用自动战斗。':selectedEmptyTurn?'本回合只出普通指令卡，不释放技能或宝具。':'本回合仅执行已安排的技能与宝具，其余位置用普通卡补齐。'}
+      {extras.length>0?'未换轮时依次执行额外回合，用完后只出普通卡。换轮后跳过剩余额外回合。':'已配置的回合执行完毕后恢复通用自动战斗。'}</Hint>
+     <BattleStage data={activeData} snapshot={data} phaseLabel={extraIndex===null?undefined:`TURN ${parentIndex+1}.${extraIndex+1}`} catalog={catalog} turnIndex={activeTurnIndex} npCardPreview={cap.npCardPreview} cardPreviewRegion={cardPreviewRegion} onCardPreviewRegion={setCardPreviewRegion} onAppend={appendStageEntry} onNP={appendStageNP} onMystic={()=>setSelector({type:'mystic'})} onLevel={level=>apply(d=>{d.team??={};d.team.mysticCode??={};updateValue(d.team.mysticCode,'level',level);})} onError={setError}/>
+     <ActionQueue data={activeData} catalog={catalog} npCardPreview={cap.npCardPreview} cardPreviewRegion={cardPreviewRegion}
       entries={editableEntries} selected={activeActionIndex} onSelect={inspectAction}
       onRemoveCard={(entryIndex,cardIndex)=>editQueuedCards(entryIndex,attack=>removeAttackCard(attack,cardIndex))}
       onSwapCards={(entryIndex,from,to)=>editQueuedCards(entryIndex,attack=>swapAttackCardPositions(attack,from,to))}
@@ -404,8 +461,8 @@ export default function App(){
      {selectedTurn&&pendingAttack&&<button className="button full" onClick={()=>changeTurns(ts=>ts[activeTurnIndex].entries.push(pendingAttack))}><Swords size={16}/>添加攻击组 / 结束回合</button>}
     </section><aside className="detail-panel action-detail battle-advanced-panel">
      <details open key={`action-${draft.current.id}`} className="battle-action-inspector" id="battle-action-inspector">
-      <summary><Settings2 size={18}/><span>动作属性与高级出卡</span><small>{actionTitle(selectedEntry,data,catalog)}</small></summary>
-      <ActionEditor entry={selectedEntry} turnIndex={activeTurnIndex} data={data} catalog={catalog} npCardPreview={cap.npCardPreview} cardPreviewRegion={cardPreviewRegion} edit={editEntry} error={setError}/>
+      <summary><Settings2 size={18}/><span>动作属性与高级出卡</span><small>{actionTitle(selectedEntry,activeData,catalog)}</small></summary>
+      <ActionEditor scope={`${parentIndex}:${extraIndex}`} entry={selectedEntry} turnIndex={activeTurnIndex} data={activeData} catalog={catalog} npCardPreview={cap.npCardPreview} cardPreviewRegion={cardPreviewRegion} edit={editEntry} error={setError}/>
      </details>
      <AdvancedStrategy key={draft.current.id} data={data} catalog={catalog} onChooseServant={()=>setSelector({type:'servant',purpose:'preferred-attacker'})} onChooseOpeningServant={()=>setSelector({type:'servant',purpose:'opening-hand'})} onChange={patch=>apply(d=>patchAdvancedStrategy(d,patch))} onError={setError} onValidityChange={setStrategyFormError}/>
     </aside></div>}
@@ -438,7 +495,7 @@ export default function App(){
   {modal==='share-export'&&<ShareImageExport data={data} catalog={catalog} region={cardPreviewRegion} npCardPreview={cap.npCardPreview} costLimit={costLimit} onClose={()=>setModal(null)}/>}
   {modal==='json'&&<Modal title="原始 JSON · 保真编辑" wide onClose={()=>setModal(null)}><div className="modal-content"><Hint>直接修改完整 Chaldea 对象。未知字段、缺省与 null 不会自动转换；应用后可撤销，正式保存仍需能力检查。</Hint><textarea className="json-editor" spellCheck={false} value={raw} onChange={e=>setRaw(e.target.value)} aria-label="原始 Chaldea JSON"/><div className="modal-bottom"><DownloadButton data={data} name={source?.name??titleOf(data)}/><button className="button primary" onClick={()=>{try{const value=JSON.parse(raw);assertEditable(value);if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('顶层必须是 JSON 对象');apply(d=>{for(const key of Object.keys(d))delete d[key];Object.assign(d,value);});setNewTeamFirstSupport(false);setModal(null);setNotice('原始 JSON 更改已应用，可撤销。');}catch(e){setError(`JSON 无法应用：${(e as Error).message}`);}}}><CheckCheck size={17}/>应用 JSON 更改</button></div></div></Modal>}
   {modal==='swap'&&<Modal title="交换 / 移动编队槽位" onClose={()=>setModal(null)}><div className="modal-content"><p>将槽位 <b>{slot+1}</b> 与下方槽位交换。选择空槽即可移动。</p><label className="field"><span>目标槽位</span><select value={swapTarget} onChange={e=>setSwapTarget(Number(e.target.value))}>{roster.map((m,i)=><option value={i} disabled={i===slot} key={i}>{i+1} · {servantById.get(m?.svtId)?.name??(m?`#${m.svtId}`:'空槽')}</option>)}</select></label><Hint>已有 {usedActions.length} 个动作直接引用当前槽位。默认保留脚本的槽位指向，交换后执行者会随阵容改变，请在回合页逐项检查。</Hint><div className="impact-list">{usedActions.slice(0,5).map((a:any,i:number)=><code key={i}>{a.type==='attack'?'攻击出卡引用':`技能 ${Number(a.skill)+1}`} → 槽位 {slot+1}</code>)}</div><div className="modal-bottom"><button className="button" disabled={!safeRemap} title={!safeRemap?'有未知动作、换人或前后排交换时无法可靠重映射':undefined} onClick={()=>{try{apply(d=>remapSlots(d,slot,swapTarget));setModal(null);setSlot(swapTarget);}catch(e){setError((e as Error).message);}}}>按角色重映射</button><button className="button primary" onClick={()=>{exchangeSlots(slot,swapTarget);setModal(null);}}>交换并保留槽位指向</button></div>{!safeRemap&&<small className="muted">存在换人、未知动作或前后排交叉时，角色重映射不可用。</small>}</div></Modal>}
-  {modal==='drafts'&&<Modal title="恢复编辑草稿" wide onClose={()=>setModal(null)}><div className="modal-content"><Hint>每个编辑窗口使用独立草稿，恢复会创建新的编辑会话。草稿尚未进入正式 Battle 目录。</Hint><div className="draft-list">{drafts.map(d=><div className="library-item" key={d.id}><div className="library-info"><h3>{d.title||d.data?.team?.name||d.sourceName||'未命名草稿'}</h3><span>{time(d.savedAt)} · 来源 {d.sourceName||'新建'} · 版本 {d.revision}</span></div><button className="button" onClick={async()=>{try{const r=await api(`/drafts/${encodeURIComponent(d.id)}`);if(!await install(r.data,null,undefined,restoreNamingSource(r.editorState?.namingSource),restoreNewTeamFirstSupport(r.editorState?.newTeamFirstSupport,r.sourceName),r.editorState?.preferredFileName))return;setTab(r.editorState?.tab==='turns'?'turns':r.editorState?.tab==='check'?'check':'team');setSlot(Math.max(0,Math.min(5,Number(r.editorState?.slot)||0)));setTurn(Math.max(0,Math.trunc(Number(r.editorState?.turn)||0)));setAction(Number.isInteger(r.editorState?.action)&&r.editorState.action>=0?r.editorState.action:null);setSource(battleSourceRecord({name:r.sourceName,hash:r.sourceHash,path:`${cap.battleDirectory}/${r.sourceName}`}));setNotice('草稿已恢复。请检查后保存为正式方案。');}catch(e){setError((e as Error).message);}}}>恢复草稿</button></div>)}{!drafts.length&&<div className="large-empty"><BookOpen size={32}/><h3>暂无可恢复草稿</h3></div>}</div></div></Modal>}
+  {modal==='drafts'&&<Modal title="恢复编辑草稿" wide onClose={()=>setModal(null)}><div className="modal-content"><Hint>每个编辑窗口使用独立草稿，恢复会创建新的编辑会话。草稿尚未进入正式 Battle 目录。</Hint><div className="draft-list">{drafts.map(d=><div className="library-item" key={d.id}><div className="library-info"><h3>{d.title||d.data?.team?.name||d.sourceName||'未命名草稿'}</h3><span>{time(d.savedAt)} · 来源 {d.sourceName||'新建'} · 版本 {d.revision}</span></div><button className="button" onClick={async()=>{try{const r=await api(`/drafts/${encodeURIComponent(d.id)}`);if(!await install(r.data,null,undefined,restoreNamingSource(r.editorState?.namingSource),restoreNewTeamFirstSupport(r.editorState?.newTeamFirstSupport,r.sourceName),r.editorState?.preferredFileName))return;setTab(r.editorState?.tab==='turns'?'turns':r.editorState?.tab==='check'?'check':'team');setSlot(Math.max(0,Math.min(5,Number(r.editorState?.slot)||0)));setTurn(Math.max(0,Math.trunc(Number(r.editorState?.turn)||0)));setExtra(Number.isInteger(r.editorState?.extra)&&r.editorState.extra>=0?r.editorState.extra:null);setAction(Number.isInteger(r.editorState?.action)&&r.editorState.action>=0?r.editorState.action:null);setSource(battleSourceRecord({name:r.sourceName,hash:r.sourceHash,path:`${cap.battleDirectory}/${r.sourceName}`}));setNotice('草稿已恢复。请检查后保存为正式方案。');}catch(e){setError((e as Error).message);}}}>恢复草稿</button></div>)}{!drafts.length&&<div className="large-empty"><BookOpen size={32}/><h3>暂无可恢复草稿</h3></div>}</div></div></Modal>}
   <input type="file" accept=".json,application/json" ref={fileInput} className="visually-hidden" onChange={e=>{const file=e.target.files?.[0];if(file)void importFile(file);e.target.value='';}}/>
  </div>;
 }
@@ -465,7 +522,7 @@ function Selector({type,catalog,identityOnly=false,servantTitle,supportRequireme
  const withoutCommon=type==='equip'&&common?selectableEquips(catalog,{...searchFilters,common:false},supportRequirement,supportOnly,excludedIds).length:0;
  useEffect(()=>setPage(0),[query,classKey,rarity,owned,ownedActive,common,advanced,sortKey,direction,equipKind,equipSource,equipAdvanced,equipSortKey,supportOnly,supportRequirement]);
  useEffect(()=>{if(type==='servant')saveServantSelectorPreferences({version:1,classKey,rarity,sortKey,direction});},[type,classKey,rarity,sortKey,direction]);
- useEffect(()=>{if(type==='equip')saveEquipSelectorPreferences({version:2,rarity,common,owned,kind:equipKind,source:equipSource,advanced:equipAdvanced,sortKey:equipSortKey,direction});},[type,rarity,common,owned,equipKind,equipSource,equipAdvanced,equipSortKey,direction]);
+ useEffect(()=>{if(type==='equip')saveEquipSelectorPreferences({version:equipRemembered.version,rarity,common,owned,kind:equipKind,source:equipSource,advanced:equipAdvanced,sortKey:equipSortKey,direction});},[type,equipRemembered.version,rarity,common,owned,equipKind,equipSource,equipAdvanced,equipSortKey,direction]);
  useEffect(()=>{if(type!=='equip'||!catalog.equipFilters)return;if(equipKind&&!catalog.equipFilters.kinds.some(option=>option.id===equipKind))setEquipKind('');if(equipSource&&!catalog.equipFilters.sources.some(option=>option.id===equipSource))setEquipSource('');const normalized=normalizeEquipAdvancedFilters(equipAdvanced,catalog);if(JSON.stringify(normalized)!==JSON.stringify(equipAdvanced))setEquipAdvanced(normalized);},[type,catalog.equipFilters]);
  useEffect(()=>{if(type==='servant'&&catalog.servants.length&&classKey&&!catalog.servants.some(s=>s.classKey===classKey))setClassKey('');},[type,catalog.servants,classKey]);
  const pageSize=60,shown=filtered.slice(page*pageSize,(page+1)*pageSize);
@@ -532,7 +589,7 @@ function emptyAttackEntry(index:number):Entry {
  return {raw:{type:'attack',attacks:[]},index};
 }
 
-function ActionEditor({entry,data,catalog,edit,error,npCardPreview,cardPreviewRegion,turnIndex}:{entry:Entry;data:Json;catalog:Catalog;npCardPreview?:CardPreviewConfig;cardPreviewRegion:string;turnIndex:number;edit:(fn:(e:Entry,d:Json)=>void)=>void;error:(message:string)=>void}){
+function ActionEditor({scope,entry,data,catalog,edit,error,npCardPreview,cardPreviewRegion,turnIndex}:{scope:string;entry:Entry;data:Json;catalog:Catalog;npCardPreview?:CardPreviewConfig;cardPreviewRegion:string;turnIndex:number;edit:(fn:(e:Entry,d:Json)=>void)=>void;error:(message:string)=>void}){
  const a=entry.raw,roster=rosterAt(data,entry.index),front=roster.slice(0,3),[cardSvt,setCardSvt]=useState<number|'any'>(0),[cardType,setCardType]=useState('np');const svt=(m:any)=>servantFor(catalog,m?.svtId);const swap=isSwap(data,a);
  const battleSlots=actionSlotLayout(data).battleSlots,position=(i:number)=>(battleSlots[i]??i)+1;
  const boundActor=actionMemberAt(data,entry.index,a),actorIssue=a?.type==='skill'&&a.svt!=null?resolveActionActor(actionRosterAt(data,entry.index),a).issue:undefined;
@@ -540,7 +597,7 @@ function ActionEditor({entry,data,catalog,edit,error,npCardPreview,cardPreviewRe
  const [specialOpen,setSpecialOpen]=useState(false);
  const specialGroup=a?.type==='skill'&&a.svt!=null?specialSkillChoiceFor(boundActor,svt(boundActor),a.skill,catalog):undefined;
  const specialLabel=specialSkillChoiceLabel(entry,catalog);
- useEffect(()=>setSpecialOpen(false),[entry.index,a.svt,a.skill]);
+ useEffect(()=>setSpecialOpen(false),[scope,entry.index,a.svt,a.skill]);
  const anyServant=cardSvt==='any',cardMember=anyServant?undefined:front[cardSvt];
  const deckCards=svt(cardMember)?.cards??[],cardOrderKey=JSON.stringify(a?.attacks??[]);
  const canChooseCard=anyServant||hasServantIdentity(cardMember);
@@ -554,7 +611,7 @@ function ActionEditor({entry,data,catalog,edit,error,npCardPreview,cardPreviewRe
  },[data,entry.index,cardSvt,cardEdit]);
  const cardControlDrag=useRef(false);
  const clearCardEdit=()=>{setCardEdit(null);setExplicitIndex(null);setAdvancedCards(false);};
- useEffect(()=>{setCardEdit(null);setExplicitIndex(null);setAdvancedCards(false);},[entry.index,cardOrderKey]);
+ useEffect(()=>{setCardEdit(null);setExplicitIndex(null);setAdvancedCards(false);},[scope,entry.index,cardOrderKey]);
  const openCardEdit=(card:Json,index:number)=>{
   const wildcard=isAnyServantAttackCard(card);
   setCardSvt(wildcard?'any':card.svt);

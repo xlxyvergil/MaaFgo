@@ -125,6 +125,19 @@ test('after a swap the incoming servant is addressed by its new front slot',()=>
  assert.deepEqual(data.delegate.replaceMemberIndexes,[[0,1]]);
 });
 
+test('writing the main turn keeps its extra turns and their local swap choices',()=>{
+ const extras=[{actions:[{type:'skill',svt:null,skill:2},{type:'attack',attacks:[]}],delegate:{replaceMemberIndexes:[[0,1]]}}];
+ for(const mode of ['replace','append'] as const){
+  const data=fixture();
+  data.actions=[{type:'attack',attacks:[{svt:0}],maaExtraTurns:structuredClone(extras)}];
+  const result=compilePlan(data,plan({turns:[{turn:1,mode,actions:[{kind:'np',actor:2}]}]}),catalog);
+  assert.deepEqual(result.failed,[]);
+  const attack=data.actions.at(-1);
+  assert.deepEqual(attack.attacks.map((card:Json)=>card.svt),mode==='replace'?[1]:[0,1]);
+  assert.deepEqual(attack.maaExtraTurns,extras);
+ }
+});
+
 test('a described turn replaces only that turn; later turns and gaps are kept',()=>{
  const data=fixture();
  compilePlan(data,plan({turns:[{turn:1,actions:[{kind:'np',actor:11}]},{turn:2,actions:[{kind:'np',actor:22}]},{turn:3,actions:[{kind:'np',actor:33}]}]}),catalog);

@@ -7,9 +7,15 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import sys
 from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parents[1]
+# 只导入纯数据规则，避免构建时初始化 Chaldea 的网络与日志模块。
+sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/chaldea")]
+from battle.data.servant_identity import UNTARGETED_SKILLS_FILE, collect_untargeted_servant_skills
+from servant_aliases import build_servant_lookup
+
 OUTPUT = ROOT / "Android" / "assets"
 DESKTOP_SCREENCAP_DIR = "debug/screencap/"
 ANDROID_SCREENCAP_DIR = "log/screencap/"
@@ -147,6 +153,21 @@ def copy_agent(source: Path, target: Path):
         return shutil.ignore_patterns(*patterns)(folder, names)
     # chaldea/bbc_formatter.py 是公共包的纯 Python 依赖，不能按文件名前缀全局剔除。
     shutil.copytree(source, target, ignore=ignore)
+    # 仅随战斗模块附带施法所需的规范 ID 和技能号，不复制桌面编辑器目录。
+    data = target / "battle/data"
+    if (data / "servant_identity.py").is_file():
+        catalog = read_json(source / "battle_editor/data/catalog.json")
+        lookup = build_servant_lookup(read_json(source / "custom/servant_list.json")["servants"])
+        skills = collect_untargeted_servant_skills(catalog, lookup)
+        if not skills:
+            raise ValueError("未能从编队编辑器的从者目录生成无目标技能清单，请检查 catalog.json 中的技能资料。")
+        # 运行时遇到非法槽位会放弃整张表，构建时就定位到对应的从者。
+        for sid, num in skills:
+            if type(num) is not int or not 1 <= num <= 3:
+                raise ValueError(f"从者 {sid} 的技能序号 {num!r} 不在 1～3 内，请检查 catalog.json 的技能资料。")
+        (data / UNTARGETED_SKILLS_FILE).write_text(
+            json.dumps(sorted(skills), separators=(",", ":")), encoding="utf-8"
+        )
 
 
 def load_interface(assets: Path) -> dict:

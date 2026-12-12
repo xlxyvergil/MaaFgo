@@ -17,7 +17,15 @@ export function EquipCatalogCard({equip,catalog,basis,conditionalOnly,onSelect,o
  const details=summary.lines.map(line=>`${line.conditional?'[条件] ':''}${line.text}${line.condition?`（${line.condition}）`:''}`).join('\n');
  return <article className="catalog-card equip-result-card">
   <button type="button" className="equip-select-result" aria-label={`选择礼装：${equip.name}`} onClick={onSelect}>
-   <EquipArtwork equip={equip}/><div className="equip-result-copy"><strong title={equip.name}>{equip.name}</strong><small className="catalog-equip-meta">{equip.filters?.kindLabel??'概念礼装'}{equip.filters?.sourceLabel?` · ${equip.filters.sourceLabel}`:''}</small><small className={`equip-effect-summary ${summary.known?'':'equip-filter-unknown'}`} title={details||summary.text}>{summary.text}</small>{conditionalOnly&&<em className="conditional-form-match">仅条件效果匹配</em>}{ownerName&&<small className="equip-owner">{ownerName} · 羁绊礼装</small>}<code>{equip.collectionNo?`No.${equip.collectionNo} · `:''}{equip.id} · COST {equip.cost??'未知'}</code></div>
+   <EquipArtwork equip={equip}/><div className="equip-result-copy">
+    <strong title={equip.name}>{equip.name}</strong>
+    <small className="catalog-equip-meta">{equip.filters?.kindLabel??'概念礼装'}{equip.filters?.sourceLabel?` · ${equip.filters.sourceLabel}`:''}</small>
+    {!!summary.bondLines.length&&<small className="equip-effect-summary equip-bond-summary" title={details}>{summary.bondLines.map((line,index)=><span key={index}>{line}</span>)}</small>}
+    {summary.otherText&&<small className={`equip-effect-summary ${summary.known?'':'equip-filter-unknown'}`} title={details||summary.text}>{summary.otherText}</small>}
+    {conditionalOnly&&<em className="conditional-form-match">仅条件效果匹配</em>}
+    {ownerName&&<small className="equip-owner">{ownerName} · 羁绊礼装</small>}
+    <code>{equip.collectionNo?`No.${equip.collectionNo} · `:''}{equip.id} · COST {equip.cost??'未知'}</code>
+   </div>
   </button><button type="button" className="equip-details-button" aria-label={`查看${equip.name}效果详情`} title="查看完整效果、条件与属性" onClick={onDetails}><Info size={16}/></button>
  </article>;
 }

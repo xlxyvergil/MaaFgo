@@ -6,6 +6,7 @@ import type {CommonTeamEquip,CommonTeamMember} from './commonTeamsModel';
 import {clearEquipRequirement,equipForDisplay,setEquipCandidate,supportsEquipCandidates,updateEquipCandidate} from './equipRequirements';
 import {markSpecialSkillChoicesRebuilt,reconcileSpecialSkillChoices} from './specialSkillChoices';
 import {previewTurn} from './battlePreview';
+import {extraTurnsOf} from './extraTurns';
 import {partyCost,partyCostLimitWarning} from './partyCost';
 
 /** Contract: AT-接口约定-AI组队.md, section R1b. The model names who, what and whom; slot arithmetic stays here. */
@@ -262,7 +263,11 @@ export function compilePlan(data:Json,plan:Plan,catalog:Catalog):PlanResult {
   const beforeActions=data.actions,beforeDelegate=clone(data.delegate);
   const turns=clone(turnsOf(data,catalog)),fresh=()=>({entries:[{raw:{type:'attack',attacks:[]},index:0}]});
   while(turns.length<turn)turns.push(fresh());
-  if(mode!=='append')turns[turn-1]=fresh();
+  if(mode!=='append'){
+   const extras=extraTurnsOf(turns[turn-1]);
+   turns[turn-1]=fresh();
+   if(extras.length)turns[turn-1].entries[0].raw.maaExtraTurns=extras;
+  }
   writeTurns(data,turns,catalog);
   let written=0,attacking=false;
   for(const action of actions){

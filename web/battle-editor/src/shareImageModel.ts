@@ -1,4 +1,5 @@
-import {actionMemberAt,assertEditable,hasServantIdentity,isSwap,memberLabel,members,retirementInfoAt,servantFor,skillAt,turnsOf} from './model';
+import {actionMemberAt,allPlanActions,assertEditable,hasServantIdentity,isSwap,memberLabel,members,retirementInfoAt,servantFor,skillAt} from './model';
+import {summaryRows} from './turnSummary';
 import {actionRosterAt,battleSlotNumber,isRetire,resolveActionActor,resolveAllyTarget} from './actionRoster';
 import type {Catalog,Json} from './model';
 import {equipCandidatesForDisplay} from './equipRequirements';
@@ -24,7 +25,7 @@ export interface ShareCard {person?:SharePerson;label:string;name:string;color:s
 export interface ShareSkill {kind:'skill'|'swap'|'retire'|'unknown';actor:SharePerson;name:string;icon?:string;number:string;level:string;target?:SharePerson;swap?:[SharePerson,SharePerson];enemy:string;detail:string;choice?:string}
 export interface ShareAttack {kind:'attack';cards:ShareCard[];enemy:string}
 export type ShareAction=ShareSkill|ShareAttack;
-export interface ShareTurn {number:number;actions:ShareAction[];implicitEnd:boolean}
+export interface ShareTurn {number:number;extra?:number;actions:ShareAction[];implicitEnd:boolean}
 export interface ShareImageModel {title:string;members:ShareMember[];mystic:{name:string;image?:string|null;level:string;skills:{name:string;icon?:string;number:number}[]};turns:ShareTurn[];actions:number;cost:string;state:string;blocking:number;warnings:number;notices:string[]}
 
 const front=(value:unknown):value is number=>typeof value==='number'&&Number.isInteger(value)&&value>=0&&value<3;
@@ -52,17 +53,18 @@ function assertTextBudget(model:ShareImageModel):void {
 
 /** Project the recorded plan only; no inventory, editor state or unknown local fields are rendered. */
 export function shareImageModel(data:Json,catalog:Catalog,options:{region?:string;cardPreviewConfig?:CardPreviewConfig;validation?:Json;costLimit?:number}={}):ShareImageModel {
- if(Array.isArray(data?.actions)&&data.actions.length>SHARE_IMAGE_MAX_ACTIONS)throw new Error(`方案超过 ${SHARE_IMAGE_MAX_ACTIONS} 条动作，无法放入一张分享图片，请拆分方案后导出；不会截断内容。`);
- if(typeof data?.team?.name==='string'&&data.team.name.length>SHARE_IMAGE_MAX_TEXT)rejectLongText();
- if(Array.isArray(data?.actions)&&data.actions.reduce((count:number,action:Json)=>count+(Array.isArray(action?.attacks)?action.attacks.length:0),0)>SHARE_IMAGE_MAX_ACTIONS*3)throw new Error('方案的出卡记录过多，无法放入一张分享图片，请拆分方案后导出；不会截断内容。');
  assertEditable(data);
+ const actions=allPlanActions(data);
+ if(actions.length>SHARE_IMAGE_MAX_ACTIONS)throw new Error(`方案超过 ${SHARE_IMAGE_MAX_ACTIONS} 条动作，无法放入一张分享图片，请拆分方案后导出；不会截断内容。`);
+ if(typeof data?.team?.name==='string'&&data.team.name.length>SHARE_IMAGE_MAX_TEXT)rejectLongText();
+ if(actions.reduce((count,action)=>count+(Array.isArray(action?.attacks)?action.attacks.length:0),0)>SHARE_IMAGE_MAX_ACTIONS*3)throw new Error('方案的出卡记录过多，无法放入一张分享图片，请拆分方案后导出；不会截断内容。');
  const initial=members(data),mystic=catalog.mysticCodes.find(item=>item.id===data.team?.mysticCode?.mysticCodeId);
  if(initial.some(member=>Array.isArray(member?.appendLvs)&&member.appendLvs.length>SHARE_IMAGE_MAX_TEXT/2))rejectLongText();
  const master:SharePerson={slot:null,name:mystic?.name??'御主礼装未指定',position:'御主',image:mystic?.image,support:'',identified:true};
  const notices=new Set<string>();
  const selectedRegion=cardPreviewRegion(options.region,options.cardPreviewConfig);
  const actionPerson=(member:Json|null,slot:number|null)=>person(member,slot==null?null:battleSlotNumber(data,slot)-1,catalog);
- const turns=turnsOf(data,catalog).map((turn,index):ShareTurn=>({number:index+1,implicitEnd:turn.entries.at(-1)?.raw?.type!=='attack',actions:turn.entries.map(entry=>{
+ const turns=summaryRows(data,catalog).map(({turn,number,extra,data}):ShareTurn=>({number,extra,implicitEnd:turn.entries.at(-1)?.raw?.type!=='attack',actions:turn.entries.map(entry=>{
   const action=entry.raw;
   const roster=actionRosterAt(data,entry.index);
   const lookup=(slot:unknown):SharePerson=>validSlot(slot)?actionPerson(roster[slot].member,slot):{slot:null,name:'目标位置无效',position:'待修正',support:'',identified:false};
@@ -130,7 +132,7 @@ export function shareImageModel(data:Json,catalog:Catalog,options:{region?:strin
    return {...person(member,slot,catalog),className:servant?.className??(member?'职介未指定':''),rarity:servant?.rarity==null?'':servant.rarity===0?'☆ · 0星':'★'.repeat(Math.max(0,Math.min(5,servant.rarity))),details:member?`Lv.${level(member.lv)} · 宝具 ${level(member.tdLv)}`:'',skills:hasServantIdentity(member)?[0,1,2].map(i=>({name:skillAt(member,servant,i)?.name??`技能 ${i+1}`,icon:skillAt(member,servant,i)?.icon,level:level(member.skillLvs?.[i])})):[],append:Array.isArray(member?.appendLvs)&&member.appendLvs.length?`追加 ${member.appendLvs.map(level).join('/')}`:'',grand,equips};
   }),
   mystic:{name:mystic?.name??(data.team?.mysticCode?.mysticCodeId?`御主礼装 #${data.team.mysticCode.mysticCodeId}`:'未指定御主礼装'),image:mystic?.image,level:`Lv.${level(data.team?.mysticCode?.level)}`,skills:(mystic?.skills??[]).map((skill,index)=>({name:isSwap(data,{type:'skill',svt:null,skill:(skill.num??index+1)-1})?'换人':skill.name??`技能 ${index+1}`,icon:skill.icon,number:skill.num??index+1}))},
-  turns,actions:Array.isArray(data.actions)?data.actions.length:0,cost:`${cost.complete?'':'≥'}${cost.knownTotal} / ${limit}${cost.complete?'':'（部分未知）'}`,
+  turns,actions:actions.length,cost:`${cost.complete?'':'≥'}${cost.knownTotal} / ${limit}${cost.complete?'':'（部分未知）'}`,
   state:options.validation?.valid===true&&blocking===0?'通过结构检查':blocking?`草稿 · ${blocking} 项阻断问题`:'草稿 · 尚未确认执行检查',blocking,warnings,notices:[...notices],
  };
  assertTextBudget(model);

@@ -108,6 +108,7 @@ class BbcToChaldeaTest(unittest.TestCase):
         self.assertGreater(len(sequence), swap_index + 1)
 
         runtime = AutoBattleRuntime.__new__(AutoBattleRuntime)
+        runtime.ctx = SimpleNamespace(tasker=SimpleNamespace(stopping=False))
         runtime.decider = SimpleNamespace(plan=plan)
         runtime._turn_index = 0
         runtime.battle_policy = SimpleNamespace(skill=SimpleNamespace(use_master_skills=True))

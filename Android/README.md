@@ -132,6 +132,8 @@ python tools/build_android.py --skip-runtime
 python tools/build_android.py --abi x86_64 --skip-runtime
 ```
 
+上述命令每次都会重新生成安卓资源，包括从编队编辑器的从者目录提取的无目标技能清单。即使使用 `--skip-runtime`，也会核对 APK 内 `assets/pi.zip` 的全部 `agent/` 文件与本次生成的 `Android/out/resource-sha256.json`。缺少技能清单、打入旧代码或文件范围不一致时，构建会停止，原有输出包不会更新。直接运行 Gradle 会跳过这两步，修改战斗代码或技能资料后请使用 `tools/build_android.py`。
+
 正式签名包使用 `python tools/build_android.py --release`，需设置 `KEYSTORE_PATH`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`。tag 构建通过 GitHub Secrets 使用固定正式密钥，签名及验证说明见 [signing/README.md](signing/README.md)。`profile.yaml` 中的 `update.mirrorchyanRid` 固定为 `MaaFgo_exec`，APK 原样上传，不套 ZIP。Windows 上传到 `MaaFgo`，Android ARM64 / x86_64 上传到 `MaaFgo_exec`；更新日志也分别同步两个项目。安卓稳定版上传到 stable，alpha / beta / rc / dev / ci 预发布上传到 beta。
 
 资源开通且上传工作流合入正式仓库后，可手动运行 `mirrorchyan_release.yml`，输入已有 Release 的 tag（如 `v2.0.11`），选择 `platform=android` 补同步 APK，无需重新打 tag，也不会重复上传已发布的 Windows 包。省略 tag 时选择最新稳定版；默认 `platform=all` 同步全部平台。网页能否下载 Android，以该工作流实际上传成功及 Mirror酱接口返回为准；旧版 APK 的更新配置不会随补上传自动改变。

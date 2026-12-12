@@ -5,6 +5,9 @@ export const enemyTargets = [
   {value: 2, label: '第二排左'},
   {value: 1, label: '第二排中'},
   {value: 0, label: '第二排右'},
+  {value: 8, label: '奥尔加玛丽本体'},
+  {value: 6, label: '奥尔加玛丽角L'},
+  {value: 7, label: '奥尔加玛丽角R'},
 ] as const;
 
 export function enemyTargetLabel(value: unknown): string {

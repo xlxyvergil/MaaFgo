@@ -20,6 +20,8 @@ export function EnemyTargetField({label, value, onChange, defaultLabel}: EnemyTa
       {enemyTargets.map(target => <option key={target.value} value={target.value}>{target.label}</option>)}
       {selected === 'unsupported' && <option value="unsupported" disabled>{enemyTargetLabel(value)}</option>}
     </select>
-    <small>单排战斗使用「第二排」对应的左、中、右。</small>
+    <small>{selected === 6 || selected === 7 || selected === 8
+      ? '戴冠战 EX1 地属性按游戏中的角名选择。角 L 在画面右侧，角 R 在画面左侧。'
+      : '单排战斗使用「第二排」对应的左、中、右。'}</small>
   </label>;
 }

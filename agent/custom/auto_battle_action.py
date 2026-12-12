@@ -41,7 +41,7 @@ from battle.core.policy import StrategyProfile
 from battle.data.chaldea_converter import convert_chaldea_actions_to_battle_plan
 from battle.data.chaldea_roster import is_empty_member, laplace_replay_slots
 from battle.data.servant_identity import canonical_servant_id
-from battle.runtime.runtime import (AutoBattleRuntime, BattleResult, STARTUP_FRONTLINE_PLAN_MISMATCH,
+from battle.runtime.runtime import (AutoBattleRuntime, BattleResult, BATTLE_WAVE_UNCONFIRMED, STARTUP_FRONTLINE_PLAN_MISMATCH,
                                     STARTUP_FRONTLINE_UNCONFIRMED)
 from battle.runtime.preset_fallback import recover_for_default_battle
 from battle.runtime.hellish_trial import (HellishTrialDecider, HellishTrialRuntime,
@@ -185,9 +185,9 @@ class AutoBattleAction(CustomAction):
                 initial_formation = None
                 sessions.skip_capture(root, token)
             mfaalog.warning("[auto_battle] 本场阵容有变动，使用高级策略及当前已确认的编队记录")
-        plan = _parse_plan(param)
         chaldea_roster = None
         try:
+            plan = _parse_plan(param)
             strategy_attach = _attached_strategy_settings(context, node_name)
             source_mode = strategy_attach.get("native_battle_strategy_source")
             trial_requested = (battle_attach.get("native_battle_trial_profile")
@@ -200,6 +200,9 @@ class AutoBattleAction(CustomAction):
                     plan, chaldea_roster = _build_plan_and_roster_from_share(share)
                 else:
                     chaldea_roster = _roster_from_share(share)
+            if trial_config is not None and plan and any(turn.extra_turns for turn in plan.turns):
+                raise ValueError("地狱的试炼专用策略按敌人阶段执行，无法同时按战斗轮次执行额外回合。"
+                                 "请在编队编辑器的「回合逻辑」中删除额外回合，另存为试炼方案后重新导入。")
             param = _battle_param_with_attached_config(context, node_name, param, share)
             # Direct Custom invocations without an MXU pointer use the same
             # defaults as all native tasks. Old explicit strategy nodes remain
@@ -283,6 +286,14 @@ class AutoBattleAction(CustomAction):
         elif result.reason == STARTUP_FRONTLINE_UNCONFIRMED and not context.tasker.stopping:
             mfaalog.error("[自动战斗] 多次识别仍未能确认全部前排从者，无法执行导入方案。"
                           "请手动处理当前战斗。若要反馈，请保留战斗截图并使用客户端“导出日志”。")
+        elif result.reason == BATTLE_WAVE_UNCONFIRMED and not context.tasker.stopping:
+            mfaalog.error(f"[额外回合] 已完成 {result.turns} 回合，多次识别仍无法确认右上角的战斗场次（BATTLE），"
+                          "无法判断是否要执行额外回合，已停止自动战斗。请手动完成本场战斗。"
+                          "若再次遇到此问题，请保留战斗截图并使用客户端「导出日志」反馈。")
+        elif result.reason == "max_turns_exceeded" and not context.tasker.stopping:
+            mfaalog.error(f"[自动战斗] 已达到本场回合上限，尚未确认战斗结束，已停止自动战斗。"
+                          f"本次已完成 {result.turns} 回合，开局等牌和额外回合也计入上限。"
+                          "请手动完成本场战斗，下次挑战前可在使用的高级策略中调高「最大战斗回合」。")
         elif not result.ok and not context.tasker.stopping:
             mfaalog.error(
                 f"自动战斗未能完成，已停止本场自动战斗（已完成{result.turns}回合）。"
@@ -318,7 +329,9 @@ def _continue_without_preset(context, controller, runtime, result, profile, *,
     their existing paths. An uncertain card submission reserves one turn of the
     existing budget without claiming that it was a confirmed completed turn.
     """
+    # 额外回合仍在等待换轮。此时丢弃方案会提前消耗后续主回合的技能和宝具。
     if (enabled is not True or not preset_active or result.ok or context.tasker.stopping
+            or getattr(runtime, "playing_extra_turn", False) is True
             or not isinstance(result.reason, str)):
         return result
     reason = result.reason
@@ -706,10 +719,13 @@ def can_defer_unconfigured_reserves(context, snapshot) -> bool:
                 return False
             if plan is None:
                 plan = _build_plan_from_share(share)
-        if not plan or not any(
+        if not plan:
+            return False
+        planned_turns = [turn for parent in plan.turns for turn in (parent, *parent.extra_turns)]
+        if not any(
                 turn.skill_sequence or turn.servant_skills or turn.master_skills or turn.order_change
                 or turn.card_sequence or turn.np_order or turn.target_enemy is not None
-                for turn in plan.turns):
+                for turn in planned_turns):
             return False
         policy_param = _battle_param_with_attached_config(context, node_name, param, share)
         if _parse_battle_policy(policy_param).card.native_strategy.opening_hand.enabled:
@@ -719,7 +735,7 @@ def can_defer_unconfigured_reserves(context, snapshot) -> bool:
 
     # 自然退场按实际候补顺序递补。显式换人仍可使用已确认的候补位置。
     reserves = {slot.slot for slot in snapshot.slots[3:] if slot.status == "identified"}
-    for turn in plan.turns:
+    for turn in planned_turns:
         for step in (*turn.skill_sequence, turn.order_change, *turn.card_sequence):
             if isinstance(step, RetireAction):
                 return False

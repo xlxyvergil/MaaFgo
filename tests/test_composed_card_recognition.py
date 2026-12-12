@@ -187,6 +187,53 @@ class ComposedCardTests(unittest.TestCase):
                 self.assertTrue(result.visual_present)
                 self.assertTrue(result.template.startswith(region + '/'))
 
+    def test_loaded_layer_selects_one_bank_for_face_and_np_even_when_option_disagrees(self):
+        self.addCleanup(ComposedCardRecognizer.default.cache_clear)
+        attach = {}
+        ctx = SimpleNamespace(
+            get_node_data=lambda name: {'attach': attach} if name == '资源包配置' else None,
+            run_recognition=lambda node, _: SimpleNamespace(hit=node == '战斗_选卡场景'),
+        )
+        for loaded, configured, region in (('cn', 'base', 'CN'), ('base', 'cn', 'JP')):
+            with self.subTest(loaded=loaded):
+                attach.update(loaded_resource_package=loaded, resource_package=configured)
+                bank = ComposedCardRecognizer.for_context(ctx)
+                self.assertEqual(bank.regions, (region,))
+                image = canvas()
+                place(image, self.compose(region=region), 1)
+                place(image, self.compose(kind='np', region=region), 2, 'np')
+                state = perception.build(ctx, image, frontline_servant_ids=(None, '105900', None),
+                                         enemy_slots=())
+                self.assertIs(ComposedCardRecognizer.for_context(ctx), bank)
+                self.assertEqual(state.cards[0].owner_slot, 2)
+                self.assertEqual([card.servant_slot for card in state.np_cards], [2])
+                for card in (state.cards[0], state.np_cards[0]):
+                    self.assertTrue(card.owner_template.startswith(region + '/'))
+                for kind in ('face', 'np'):
+                    templates = bank._prepare('105900', kind).templates
+                    self.assertTrue(templates)
+                    self.assertTrue(all(t.name.startswith(region + '/') for t in templates))
+
+    def test_unconfirmed_layer_keeps_dual_region_fallback(self):
+        self.addCleanup(ComposedCardRecognizer.default.cache_clear)
+        auto = ComposedCardRecognizer.for_context(object())
+        self.assertEqual(auto.regions, ('JP', 'CN'))
+        for node in (None, {}, {'attach': None}, {'attach': {'resource_package': 'cn'}},
+                     {'attach': {'loaded_resource_package': 'invalid'}}):
+            with self.subTest(node=node):
+                ctx = SimpleNamespace(get_node_data=lambda _: node)
+                self.assertIs(ComposedCardRecognizer.for_context(ctx), auto)
+
+    def test_cn_missing_localized_np_assets_never_use_available_jp_names(self):
+        recognizer = ComposedCardRecognizer(self.project, region='CN')
+        recognizer._np_manifests.clear()
+        image = canvas()
+        place(image, self.compose(kind='np', region='JP'), 2, 'np')
+        result = recognizer.detect_np(image, (None, '105900', None))[1]
+        self.assertFalse(result.visual_present)
+        self.assertFalse(result.authoritative)
+        self.assertEqual(result.reason, 'candidate_assets_incomplete')
+
     def test_unknown_or_missing_assets_never_claim_authoritative_absence(self):
         image = canvas()
         self.assertTrue(all(not r.authoritative for r in self.recognizer.detect_np(image, (None, None, None))))
