@@ -374,7 +374,7 @@ def _slot(slot: Any) -> dict | None:
     equip_id = equips[0]["id"] if equips[0] else 0
     if not svt_id and not any(equips) and bond_effect == "any":
         return None
-    return {
+    result = {
         "svtId": svt_id,
         "support": slot.get("supportType") in ("friend", "fixed", "npc"),
         "equipId": equip_id,
@@ -382,6 +382,21 @@ def _slot(slot: Any) -> dict | None:
         "equips": equips,
         "bondEffect": bond_effect,
     }
+    # Laplace shares carry training on the member (tdLv and skillLvs).
+    # Omitted levels express no requirement. Do not fill editor defaults here.
+    np_level = slot.get("tdLv")
+    if type(np_level) is int and 1 <= np_level <= 5:
+        result["tdLv"] = np_level
+    skills = slot.get("skillLvs")
+    if isinstance(skills, list):
+        levels = [n if type(n) is int and 1 <= n <= 10 else None for n in skills[:3]]
+        if any(levels):
+            result["skillLvs"] = levels
+    if slot.get("limitCount") is not None:
+        # The editor's Mash forms have different COSTs at different ascensions.
+        limit = slot["limitCount"]
+        result["limitCount"] = limit if type(limit) is int else None
+    return result
 
 
 def _summary(row: Any) -> dict | None:
@@ -462,13 +477,16 @@ def _search_page(quest: dict, sort: str, offset: int) -> tuple[list, int]:
     return list(reversed(rows)), total
 
 
-def search_common_teams(quest_key: str, *, sort: str = "upvotes", offset: int = 0, event_id: str | None = None) -> dict:
-    """Search a grand quest or an event's Free quest."""
+def search_common_teams(quest_key: str, *, sort: str = "upvotes", offset: int = 0,
+                        event_id: str | None = None, resolved_quest: dict | None = None) -> dict:
+    """Search a catalogue entry. AI Team can supply its already resolved local entry."""
     if sort not in ("upvotes", "created"):
         raise CommonTeamsError("common_teams_sort", "不支持所选队伍排序方式，无法查询。请将“队伍排序”改为“高赞优先”或“最新发布”后重试。")
     if type(offset) is not int or not 0 <= offset <= MAX_OFFSET or offset % PAGE_SIZE:
         raise CommonTeamsError("common_teams_offset", "队伍列表页码不正确，无法查询。请重新打开“常用队伍”后重试。")
-    if event_id is None:
+    if resolved_quest is not None:
+        quest = {"id": quest_key, "questIds": resolved_quest["questIds"], "phase": resolved_quest["phase"]}
+    elif event_id is None:
         if not isinstance(quest_key, str):
             raise CommonTeamsError("common_teams_quest", "尚未选择有效的冠位战副本，无法查询队伍。请在“冠位战副本”中重新选择后重试。")
         quest = next((entry for entry in _catalogue()["quests"] if entry["id"] == quest_key), None)

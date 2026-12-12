@@ -81,6 +81,21 @@
                     "title": "默认值",
                     "description": "输入字段的默认值"
                 },
+                "password": {
+                    "type": "boolean",
+                    "description": "MXU v2.10.0 密码输入项，界面掩码显示，配置使用 encryptedValues 存储。"
+                },
+                "model_source": {
+                    "description": "MXU 扩展。引用本项目的接口地址和密码选项，以获取可手填的模型候选。",
+                    "type": "object",
+                    "properties": {
+                        "type": { "const": "openai_models" },
+                        "base_url": { "type": "string", "minLength": 1 },
+                        "api_key": { "type": "string", "minLength": 1 }
+                    },
+                    "required": ["type", "base_url", "api_key"],
+                    "additionalProperties": false
+                },
                 "pipeline_type": {
                     "type": "string",
                     "title": "Pipeline 数据类型",

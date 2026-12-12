@@ -84,6 +84,33 @@ class BondEditorTests(unittest.TestCase):
         self.assertGreater(result['summary']['gain'],0)
         self.assertEqual(files,{str(p):p.read_bytes() for p in self.root.rglob('*') if p.is_file()})
 
+    def test_grand_class_is_optional_and_checks_existing_support_and_candidates(self):
+        for row in self.catalog["servants"]:
+            row["classKey"] = "saber" if row["id"] <= 200 else "caster"
+        data = self.data()
+        planner = self.planner()
+        generic = planner.optimize(data, {})
+        restricted = planner.optimize(data, {}, allowed_classes={"saber"})
+        self.assertGreater(generic["summary"]["addedServants"], restricted["summary"]["addedServants"])
+        self.assertEqual({row["svtId"] for row in self.members(restricted["data"]) if row}, {100, 200})
+        data["team"]["onFieldSvts"][1] = {"svtId": 300, "supportType": "friend"}
+        with self.assertRaisesRegex(EditorError, "第 2 位"):
+            planner.optimize(data, {}, allowed_classes={"saber"})
+
+    def test_owner_bond_card_uses_free_grand_slot_without_disturbing_other_equipment(self):
+        self.catalog["equips"][-1]["filters"] = {"bondOwner": 100}
+        data = self.data()
+        original = data["team"]["onFieldSvts"][0]
+        original.update(grandSvt=True, equip1={"id": 10}, equip3={"id": 30})
+        default = self.planner().optimize(data, {})
+        optimized = self.planner().optimize(data, {}, prefer_owner_bond=True)
+        row = optimized["data"]["team"]["onFieldSvts"][0]
+        self.assertEqual(row, original | {"equip2": {"id": 50}})
+        self.assertEqual(default["data"]["team"]["onFieldSvts"][0], original)
+        self.assertEqual(optimized["summary"]["afterCost"], default["summary"]["afterCost"])
+        original["classBoardData"] = {"grandBondEquipSkillChange": True}
+        self.assertNotIn("equip2", self.planner().optimize(data, {}, prefer_owner_bond=True)["data"]["team"]["onFieldSvts"][0])
+
     def test_only_explicit_front_support_or_guest_adds_four_percent_to_bond_estimate(self):
         planner = self.planner()
         for prefer_full in (False, True):

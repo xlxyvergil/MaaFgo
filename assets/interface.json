@@ -67,6 +67,23 @@
   ],
   "task": [],
   "option": {},
+  "global_option": [
+    "大模型-接口地址",
+    "大模型-API 密钥",
+    "大模型-模型",
+    "大模型-组队思考强度"
+  ],
+  "setting": [
+    {
+      "name": "AI 组队",
+      "option": [
+        "大模型-接口地址",
+        "大模型-API 密钥",
+        "大模型-模型",
+        "大模型-组队思考强度"
+      ]
+    }
+  ],
   "import": [
     "options/资源包类型.json",
     "tasks/preset/default.json",
@@ -207,6 +224,7 @@
     "options/原生自动战斗星图等级.json",
     "options/原生自动战斗是否使用茶壶.json",
     "options/原生自动战斗高级策略.json",
+    "options/AI组队.json",
     "options/原生自动战斗主输出从者.json",
     "options/原生自动战斗开局等牌目标从者.json",
     "options/原生自动战斗羁绊满停止.json",

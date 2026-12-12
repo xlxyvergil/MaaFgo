@@ -1,0 +1,24 @@
+event: conversation
+data: {"conversationId": "6635ce60dc8049819b63f6823811a3bb"}
+
+event: step
+data: {"text": "正在查找关卡并理解本轮需求…"}
+
+event: sent
+data: {"summary": "本轮需求、已确定限制、0 个关卡候选、3 名相关从者"}
+
+event: step
+data: {"text": "正在把明确的编队和回合描述写成方案…"}
+
+event: sent
+data: {"summary": "本轮描述、当前方案身份摘要、1 名从者、0 件礼装、0 件御主礼装候选"}
+
+event: plan
+data: {"mysticCodeId": null, "turns": [{"turn": 1, "actions": [{"kind": "skill", "actor": 500800, "skill": 1, "target": null, "enemy": null}]}], "unresolved": [{"text": "卫宫（“卫宫”对应多个从者：卫宫（弓(archer)，ID 200100）、卫宫〔Assassin〕（杀(assassin)，ID 601500））", "slots": [1], "turn": null}], "team": [{"slot": 2, "svtId": 500800, "support": false, "equipId": null}]}
+
+event: reply
+data: {"text": "已整理 1 个编队位、1 个回合，可先查看预览。 请补充：卫宫（“卫宫”对应多个从者：卫宫（弓(archer)，ID 200100）、卫宫〔Assassin〕（杀(assassin)，ID 601500））", "recommend": [], "substitutions": []}
+
+event: done
+data: {}
+

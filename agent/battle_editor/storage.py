@@ -259,6 +259,13 @@ class BattleStorage:
             result["libraryWarning"] = warning
         return result
 
+    def write_editor_json(self, relative_path: Path, value: Any) -> None:
+        """Persist an editor sidecar with the same atomic write and verification as drafts."""
+        path = within(self.editor_dir / relative_path, self.editor_dir)
+        within(path, self.root)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._atomic(path, encode_json(value))
+
     def _atomic(self, path: Path, raw: bytes, *, create: bool = False) -> None:
         # Temp file is on the target filesystem; neither a crash nor disk full exposes half a JSON.
         fd, temp_name = tempfile.mkstemp(prefix=".editor-", suffix=".tmp", dir=path.parent)

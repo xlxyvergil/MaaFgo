@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hmac
+from importlib.util import find_spec
 import json
 import logging
 import mimetypes
@@ -26,6 +27,10 @@ except ModuleNotFoundError:
     from ..support_ce import MAX_PACK_BYTES, SupportCEError, install_extension
 
 logger = logging.getLogger(__name__)
+
+
+def _has_ai_team():
+    return find_spec(f"{__package__}.ai_team") is not None
 
 
 class EditorHTTPServer(ThreadingHTTPServer):
@@ -56,9 +61,10 @@ class EditorHTTPServer(ThreadingHTTPServer):
         self.started_at = utc_now()
         self.token = secrets.token_urlsafe(32)
         self._catalog = None
-        self._catalog_support_ce_signature = self._support_ce_signature()
+        self._catalog_files = self._catalog_signature()
         self._catalog_lock = threading.Lock()
         self._bond_planning = threading.BoundedSemaphore(1)
+        self.team_checks = {}  # One-shot responses for live workshop previews.
         self._card_renderer = None
         self._card_renderer_lock = threading.Lock()
         self._screenshot_worker = ScreenshotWorker(self.root)
@@ -74,7 +80,7 @@ class EditorHTTPServer(ThreadingHTTPServer):
         return {"service": SERVICE_NAME, "protocolVersion": PROTOCOL_VERSION, "projectId": project_identity(self.root), "pid": os.getpid(), "projectRoot": str(self.root), "mode": self.mode, "ownerPid": self.owner_pid, "ownerCreated": self.owner_created, "startedAt": self.started_at, "idleTimeout": self.idle_timeout, "requiresProjectBinding": self.require_project_binding}
 
     def capabilities(self) -> dict:
-        return {"projectRoot": str(self.root), "battleDirectory": str(self.storage.battle_dir), "mode": self.mode, "idleTimeout": self.idle_timeout, "features": {"formation": True, "skills": True, "masterSkills": True, "orderChange": True, "retirement": True, "mixedCards": True, "enemyTarget": True, "drafts": True, "hashConflicts": True, "backups": True, "conditionalActions": False, "customSkillSelections": True, "applyToCurrentTask": False}, "supportedSpecialSkillFields": ["tdTypeChanges", "skillActSelectSelections"], "defaults": DEFAULTS, "npCardPreview": {"enabled": True, "regions": ["JP", "CN"], "defaultRegion": "JP", "endpoint": "/api/np-card", "faceEndpoint": "/api/command-card"}}
+        return {"projectRoot": str(self.root), "battleDirectory": str(self.storage.battle_dir), "mode": self.mode, "idleTimeout": self.idle_timeout, "features": {"formation": True, "skills": True, "masterSkills": True, "orderChange": True, "retirement": True, "mixedCards": True, "enemyTarget": True, "drafts": True, "hashConflicts": True, "backups": True, "conditionalActions": False, "customSkillSelections": True, "applyToCurrentTask": False, "aiTeam": _has_ai_team()}, "supportedSpecialSkillFields": ["tdTypeChanges", "skillActSelectSelections"], "defaults": DEFAULTS, "npCardPreview": {"enabled": True, "regions": ["JP", "CN"], "defaultRegion": "JP", "endpoint": "/api/np-card", "faceEndpoint": "/api/command-card"}}
 
     def card_preview(self, query: str, *, card_type: str):
         from .np_cards import NpCardRenderer, parse_np_card_query, parse_face_card_query
@@ -90,16 +96,17 @@ class EditorHTTPServer(ThreadingHTTPServer):
         finally:
             self._screenshot_worker.close()
 
-    def _support_ce_signature(self):
-        """Detect optional packs installed outside this HTTP process as well."""
-        directory = self.root / "config/SupportCE"
+    def _catalog_signature(self):
+        """Detect new inventory scans and optional packs installed while the editor is open."""
+        config = self.root / "config"
         signature = []
         # A manual extraction can write its manifest before its PNG files.
         # Directory metadata catches referenced images added or removed later,
         # without scanning the image collection on every catalog request.
-        for relative in ("manifest.json", "满破", "非满破", "list", "team"):
+        support_paths = (config / "SupportCE" / name for name in ("manifest.json", "满破", "非满破", "list", "team"))
+        for path in (*support_paths, config / "Inventory/player_servants.json", config / "Inventory/player_equips.json"):
             try:
-                info = (directory / relative).stat()
+                info = path.stat()
                 signature.append((info.st_mtime_ns, info.st_ctime_ns, info.st_size, info.st_ino))
             except OSError:
                 signature.append(None)
@@ -107,11 +114,11 @@ class EditorHTTPServer(ThreadingHTTPServer):
 
     def catalog(self) -> dict:
         with self._catalog_lock:
-            signature = self._support_ce_signature()
-            if self._catalog is None or signature != self._catalog_support_ce_signature:
+            signature = self._catalog_signature()
+            if self._catalog is None or signature != self._catalog_files:
                 from .catalog import build_catalog
                 self._catalog = build_catalog(self.root)
-                self._catalog_support_ce_signature = signature
+                self._catalog_files = signature
             return self._catalog
 
     def install_support_ce(self, payload):
@@ -170,7 +177,7 @@ class EditorHTTPServer(ThreadingHTTPServer):
             return search_common_teams(quest, event_id=values["eventId"][0], sort=sort, offset=int(offset))
         return search_common_teams(quest, sort=sort, offset=int(offset))
 
-    def optimize_bond(self, data, options):
+    def optimize_bond(self, data, options, *, allowed_classes=None, prefer_owner_bond=False):
         # An isolated, bounded worker keeps CPU-heavy all-catalog planning from
         # blocking heartbeats, shutdown or other editing requests. No Maa/device
         # code is loaded by this adapter and it never writes a battle file.
@@ -184,14 +191,18 @@ from battle_editor.bond_optimizer import BondPlanner
 from battle_editor.storage import EditorError
 try:
     request = json.load(sys.stdin)
-    result = BondPlanner(root).optimize(request.get('data'), request.get('options'))
+    result = BondPlanner(root).optimize(request.get('data'), request.get('options'),
+                                        allowed_classes=request.get('allowedClasses'),
+                                        prefer_owner_bond=request.get('preferOwnerBond', False))
     response = {'ok': True, 'result': result}
 except EditorError as error:
     response = {'ok': False, 'error': {'code': error.code, 'message': error.message, 'status': error.status}}
 print(json.dumps(response, ensure_ascii=False, allow_nan=False))
 '''
         try:
-            kwargs = {'cwd':str(self.root), 'input':json.dumps({'data':data,'options':options},ensure_ascii=False),
+            kwargs = {'cwd':str(self.root), 'input':json.dumps({'data':data,'options':options,
+                      'allowedClasses':sorted(allowed_classes) if allowed_classes is not None else None,
+                      'preferOwnerBond':prefer_owner_bond},ensure_ascii=False),
                       'capture_output':True, 'encoding':'utf-8', 'timeout':45,
                       'env':os.environ | {'PYTHONIOENCODING':'utf-8'}}
             if os.name == 'nt': kwargs['creationflags'] = subprocess.CREATE_NO_WINDOW
@@ -215,9 +226,11 @@ print(json.dumps(response, ensure_ascii=False, allow_nan=False))
             self._stopping.set()
             threading.Thread(target=self.shutdown, name="battle-editor-shutdown", daemon=True).start()
 
+    LIFECYCLE_POLL = 1  # seconds between existing owner/idle checks
+
     def monitor(self):
         """PID and creation time survive Agent restarts without following a reused PID."""
-        while not self._stopping.wait(1):
+        while not self._stopping.wait(self.LIFECYCLE_POLL):
             if self.owner_pid is not None:
                 try:
                     import psutil
@@ -348,12 +361,13 @@ class EditorHandler(BaseHTTPRequestHandler):
     def _headers(self, status, content_type, length, *, cache=False, extra_headers=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(length))
+        if length is not None:
+            self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "private, max-age=60" if cache else "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://static.atlasacademy.io; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
         for name, value in (extra_headers or {}).items():
             self.send_header(name, value)
         self.send_header("Connection", "close")
@@ -540,6 +554,9 @@ class EditorHandler(BaseHTTPRequestHandler):
                     self.wfile.write(preview.png)
             elif method == "GET" and path == "/api/capabilities":
                 self._json(200, self.server.capabilities())
+            elif path.startswith("/api/ai-team/") and _has_ai_team():
+                from .ai_team.http import dispatch
+                dispatch(self, method, path.removeprefix("/api/ai-team/"), urlsplit(self.path).query, body)
             elif method == "GET" and path == "/api/catalog":
                 self._json(200, self.server.catalog())
             elif support_ce_request:

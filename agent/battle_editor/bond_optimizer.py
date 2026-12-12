@@ -190,7 +190,7 @@ class BondPlanner:
             raise EditorError('bond_form_data_missing', '玛修的形态COST资料不完整，无法继续羁绊规划。请更新编队编辑器后重试。')
         return form
 
-    def optimize(self, data, supplied=None):
+    def optimize(self, data, supplied=None, *, allowed_classes=None, prefer_owner_bond=False):
         if not isinstance(supplied, dict) or set(supplied) - set(DEFAULT_OPTIONS):
             raise EditorError('bond_option_invalid', '羁绊选项格式无效')
         options = copy.deepcopy(DEFAULT_OPTIONS) | supplied
@@ -232,6 +232,14 @@ class BondPlanner:
                 or m.get('supportType') not in (None,'none','friend','npc','fixed')) for m in rows):
                 raise EditorError('bond_team_invalid', '已有成员的从者ID或类型无效，请先修正编队')
             roster.extend([*rows, *([None] * (3-len(rows)))])
+        if allowed_classes is not None:
+            for slot, member in enumerate(roster, 1):
+                if not member:
+                    continue
+                sid = _id(member.get('svtId'))
+                public = self.public.get(self.canonical.get(sid, sid), {})
+                if public.get('classKey') not in allowed_classes:
+                    raise EditorError('bond_class_mismatch', f'第 {slot} 位不符合本关职阶限制，或尚未指定可校验的助战从者。')
         supports = [i for i,m in enumerate(roster) if m and m.get('supportType') in ('friend','npc','fixed')]
         if len(supports) > 1:
             raise EditorError('bond_team_invalid', '编队只能包含一个助战槽位')
@@ -262,6 +270,14 @@ class BondPlanner:
         current_cost = 0
         used_ids = set()
         changes = []
+        personal_cards = {}
+        if prefer_owner_bond:
+            for item in self.catalog.get('equips', ()):
+                owner = (item.get('filters') or {}).get('bondOwner')
+                if owner is not None:
+                    personal_cards[item['id']] = self.canonical.get(owner, owner)
+        owned_personal = {owner: eid for eid, owner in personal_cards.items() if eid in self.owned_equips}
+        grand_bond_assignments = []
         def identity(sid): return self.canonical.get(sid, sid)
         def servant(sid, slot):
             record = self.servants.get(sid) or self.servants.get(identity(sid))
@@ -301,6 +317,10 @@ class BondPlanner:
             grand = bool(member.get('grandSvt'))
             board = member.get('classBoardData')
             np50 = isinstance(board, dict) and board.get('grandBondEquipSkillChange') is True
+            if owned_personal and grand and not support and not np50 and not _first_equip(member, 'equip2')[1]:
+                eid = owned_personal.get(identity(sid))
+                if eid is not None:
+                    grand_bond_assignments.append((slot, eid))
             locked = grand or not options['modifyEquips']
             keys = ('equip1','equip2','equip3') if grand else ('equip1',)
             for key in keys:
@@ -339,6 +359,16 @@ class BondPlanner:
         baseline_cost = current_cost
         baseline_score = matcher.team_bond_score(own, original_equips, options['bondBase'],
                                                  front_supports=front_supports)
+        for slot, eid in grand_bond_assignments:
+            inventory = self.owned_equips[eid]
+            mlb = inventory.get('limit_break_known') is True and inventory.get('limit_break') is True
+            member = roster[slot]
+            member['equip2'] = {**(member.get('equip2') or {}), 'id':eid}
+            if inventory.get('limit_break_known') is True:
+                member['equip2']['limitBreak'] = mlb
+            existing = equip(eid, slot, mlb, free=True)
+            if matcher.equip_is_permanent_bond(existing):
+                fixed.append(existing)
 
         # Releasing an ordinary editable CE also clears legacy CE aliases. Other
         # member properties and the complete action tree remain untouched.
@@ -358,7 +388,8 @@ class BondPlanner:
             raise EditorError('bond_cost_exceeded', f'保留编队COST为{current_cost}，已超过上限{options["costLimit"]}，无法继续补齐。请减少已选从者或礼装的COST，或提高弹窗内“队伍COST上限”后重试。')
 
         equip_candidates = [item for eid,item in sorted(self.equips.items())
-                            if eid not in locked_equip_ids and matcher.equip_is_permanent_bond(item) and self._templates(item,'equip')
+                            if eid not in locked_equip_ids and eid not in personal_cards
+                            and matcher.equip_is_permanent_bond(item) and self._templates(item,'equip')
                             and (not options['ownedEquipsOnly'] or eid in self.owned_equips)
                             and (not options['confirmedMlbOnly'] or not _requires_mlb(item)
                                  or (self.owned_equips.get(eid,{}).get('limit_break_known') is True
@@ -368,6 +399,7 @@ class BondPlanner:
         if any(_requires_mlb(e) for e in equip_candidates):
             warnings.append('新增羁绊礼装按满破效果规划，并写入满破要求；库存未知满破状态时需在游戏中确认。')
         candidates = [s for sid,s in self.servants.items() if sid in self.public and s.get('bond')
+                      and (allowed_classes is None or self.public[sid].get('classKey') in allowed_classes)
                       and self._templates(s,'servant')
                       and (not options['ownedServantsOnly'] or any(self.canonical.get(i,i) == sid for i in self.owned_servants))
                       and sid not in {identity(i) for i in excluded}]
