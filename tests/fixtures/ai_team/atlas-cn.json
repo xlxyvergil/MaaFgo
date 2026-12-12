@@ -1,0 +1,753 @@
+{
+  "source": "https://api.atlas.chaldea.center",
+  "captured": "2026-12-10",
+  "selection": "保留所测关卡的真实小节行；地图与从者条目仅保留名称、标志和关卡关联字段。",
+  "responses": {
+    "/export/CN/basic_war.json": [
+      {
+        "id": 100,
+        "name": "特异点F",
+        "longName": "特异点F\n燃烧污染都市 冬木",
+        "flags": [
+          "withMap",
+          "mainScenario"
+        ]
+      },
+      {
+        "id": 101,
+        "name": "第一特异点",
+        "longName": "第一特异点\n邪龙百年战争 奥尔良",
+        "flags": [
+          "withMap",
+          "mainScenario",
+          "isWarIconLeft"
+        ]
+      },
+      {
+        "id": 9033,
+        "name": "远东乖离结界「帝都」",
+        "longName": "远东乖离结界「帝都」",
+        "flags": [
+          "isEvent",
+          "noClearMarkWithComplete"
+        ]
+      }
+    ],
+    "/basic/CN/quest/phase/search?type=friendship": [
+      {
+        "id": 91100101,
+        "name": "战斗的理由",
+        "type": "friendship",
+        "flags": [],
+        "afterClear": "close",
+        "consumeType": "ap",
+        "consume": 10,
+        "spotId": 10001,
+        "spotName": "未确认坐标Ｘ－Ａ",
+        "warId": 100,
+        "warLongName": "特异点F\n燃烧污染都市 冬木",
+        "priority": 689989,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 1,
+        "individuality": [
+          {
+            "id": 2121,
+            "name": "fieldBurning"
+          },
+          {
+            "id": 2392,
+            "name": "fieldCity"
+          }
+        ],
+        "exp": 1910,
+        "bond": 1910,
+        "battleBgId": 10700
+      },
+      {
+        "id": 91100101,
+        "name": "战斗的理由",
+        "type": "friendship",
+        "flags": [],
+        "afterClear": "close",
+        "consumeType": "ap",
+        "consume": 10,
+        "spotId": 10001,
+        "spotName": "未确认坐标Ｘ－Ａ",
+        "warId": 100,
+        "warLongName": "特异点F\n燃烧污染都市 冬木",
+        "priority": 689989,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 2,
+        "individuality": [
+          {
+            "id": 2121,
+            "name": "fieldBurning"
+          },
+          {
+            "id": 2392,
+            "name": "fieldCity"
+          }
+        ],
+        "exp": 1910,
+        "bond": 1910,
+        "battleBgId": 10700
+      },
+      {
+        "id": 91100102,
+        "name": "圣剑觉醒",
+        "type": "friendship",
+        "flags": [],
+        "afterClear": "close",
+        "consumeType": "ap",
+        "consume": 15,
+        "spotId": 99003,
+        "spotName": "幕间物语",
+        "warId": 1003,
+        "warLongName": "幕间物语",
+        "priority": 689988,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 1,
+        "individuality": [
+          {
+            "id": 2038,
+            "name": "fieldSunlight"
+          }
+        ],
+        "exp": 11380,
+        "bond": 11380,
+        "battleBgId": 20700
+      },
+      {
+        "id": 91100102,
+        "name": "圣剑觉醒",
+        "type": "friendship",
+        "flags": [],
+        "afterClear": "close",
+        "consumeType": "ap",
+        "consume": 15,
+        "spotId": 99003,
+        "spotName": "幕间物语",
+        "warId": 1003,
+        "warLongName": "幕间物语",
+        "priority": 689988,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 2,
+        "individuality": [
+          {
+            "id": 2038,
+            "name": "fieldSunlight"
+          }
+        ],
+        "exp": 11380,
+        "bond": 11380,
+        "battleBgId": 20700
+      },
+      {
+        "id": 91100102,
+        "name": "圣剑觉醒",
+        "type": "friendship",
+        "flags": [],
+        "afterClear": "close",
+        "consumeType": "ap",
+        "consume": 15,
+        "spotId": 99003,
+        "spotName": "幕间物语",
+        "warId": 1003,
+        "warLongName": "幕间物语",
+        "priority": 689988,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 3,
+        "individuality": [
+          {
+            "id": 2038,
+            "name": "fieldSunlight"
+          }
+        ],
+        "exp": 11380,
+        "bond": 11380,
+        "battleBgId": 20700
+      },
+      {
+        "id": 91402501,
+        "name": "他",
+        "type": "friendship",
+        "flags": [],
+        "afterClear": "close",
+        "consumeType": "ap",
+        "consume": 17,
+        "spotId": 99003,
+        "spotName": "幕间物语",
+        "warId": 1003,
+        "warLongName": "幕间物语",
+        "priority": 659749,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 1,
+        "individuality": [],
+        "exp": 20380,
+        "bond": 20380,
+        "battleBgId": 35020
+      },
+      {
+        "id": 91402501,
+        "name": "他",
+        "type": "friendship",
+        "flags": [],
+        "afterClear": "close",
+        "consumeType": "ap",
+        "consume": 17,
+        "spotId": 99003,
+        "spotName": "幕间物语",
+        "warId": 1003,
+        "warLongName": "幕间物语",
+        "priority": 659749,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 2,
+        "individuality": [],
+        "exp": 20380,
+        "bond": 20380,
+        "battleBgId": 23500
+      },
+      {
+        "id": 91402501,
+        "name": "他",
+        "type": "friendship",
+        "flags": [],
+        "afterClear": "close",
+        "consumeType": "ap",
+        "consume": 17,
+        "spotId": 99003,
+        "spotName": "幕间物语",
+        "warId": 1003,
+        "warLongName": "幕间物语",
+        "priority": 659749,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 3,
+        "individuality": [],
+        "exp": 20380,
+        "bond": 20380,
+        "battleBgId": 11200
+      },
+      {
+        "id": 91500101,
+        "name": "魔女的沙盒",
+        "type": "friendship",
+        "flags": [],
+        "afterClear": "close",
+        "consumeType": "ap",
+        "consume": 17,
+        "spotId": 99003,
+        "spotName": "幕间物语",
+        "warId": 1003,
+        "warLongName": "幕间物语",
+        "priority": 649989,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 1,
+        "individuality": [
+          {
+            "id": 2038,
+            "name": "fieldSunlight"
+          },
+          {
+            "id": 2392,
+            "name": "fieldCity"
+          }
+        ],
+        "exp": 20380,
+        "bond": 20380,
+        "battleBgId": 20500
+      },
+      {
+        "id": 91500101,
+        "name": "魔女的沙盒",
+        "type": "friendship",
+        "flags": [],
+        "afterClear": "close",
+        "consumeType": "ap",
+        "consume": 17,
+        "spotId": 99003,
+        "spotName": "幕间物语",
+        "warId": 1003,
+        "warLongName": "幕间物语",
+        "priority": 649989,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 2,
+        "individuality": [
+          {
+            "id": 2038,
+            "name": "fieldSunlight"
+          },
+          {
+            "id": 2392,
+            "name": "fieldCity"
+          }
+        ],
+        "exp": 20380,
+        "bond": 20380,
+        "battleBgId": 20500
+      },
+      {
+        "id": 91500101,
+        "name": "魔女的沙盒",
+        "type": "friendship",
+        "flags": [],
+        "afterClear": "close",
+        "consumeType": "ap",
+        "consume": 17,
+        "spotId": 99003,
+        "spotName": "幕间物语",
+        "warId": 1003,
+        "warLongName": "幕间物语",
+        "priority": 649989,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 3,
+        "individuality": [
+          {
+            "id": 2038,
+            "name": "fieldSunlight"
+          },
+          {
+            "id": 2392,
+            "name": "fieldCity"
+          }
+        ],
+        "exp": 20380,
+        "bond": 20380,
+        "battleBgId": 20500
+      },
+      {
+        "id": 91600101,
+        "name": "LEGEND OF THE SAMURAI",
+        "type": "friendship",
+        "flags": [],
+        "afterClear": "close",
+        "consumeType": "ap",
+        "consume": 10,
+        "spotId": 10202,
+        "spotName": "罗马",
+        "warId": 102,
+        "warLongName": "第二特异点\n永续疯狂帝国 七丘之城",
+        "priority": 639989,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 1,
+        "individuality": [
+          {
+            "id": 2038,
+            "name": "fieldSunlight"
+          },
+          {
+            "id": 2392,
+            "name": "fieldCity"
+          }
+        ],
+        "exp": 1910,
+        "bond": 1910,
+        "battleBgId": 20500
+      },
+      {
+        "id": 91600101,
+        "name": "LEGEND OF THE SAMURAI",
+        "type": "friendship",
+        "flags": [],
+        "afterClear": "close",
+        "consumeType": "ap",
+        "consume": 10,
+        "spotId": 10202,
+        "spotName": "罗马",
+        "warId": 102,
+        "warLongName": "第二特异点\n永续疯狂帝国 七丘之城",
+        "priority": 639989,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 2,
+        "individuality": [
+          {
+            "id": 2038,
+            "name": "fieldSunlight"
+          },
+          {
+            "id": 2392,
+            "name": "fieldCity"
+          }
+        ],
+        "exp": 1910,
+        "bond": 1910,
+        "battleBgId": 20500
+      }
+    ],
+    "/basic/CN/quest/phase/search?type=free": [
+      {
+        "id": 93000001,
+        "name": "宅邸残迹",
+        "type": "free",
+        "flags": [
+          "displayLoopmark"
+        ],
+        "afterClear": "repeatLast",
+        "consumeType": "ap",
+        "consume": 3,
+        "spotId": 10001,
+        "spotName": "未确认坐标Ｘ－Ａ",
+        "warId": 100,
+        "warLongName": "特异点F\n燃烧污染都市 冬木",
+        "priority": 499999,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 1,
+        "individuality": [
+          {
+            "id": 2121,
+            "name": "fieldBurning"
+          },
+          {
+            "id": 2392,
+            "name": "fieldCity"
+          }
+        ],
+        "exp": 4,
+        "bond": 4,
+        "battleBgId": 10700
+      },
+      {
+        "id": 93000001,
+        "name": "宅邸残迹",
+        "type": "free",
+        "flags": [
+          "displayLoopmark"
+        ],
+        "afterClear": "repeatLast",
+        "consumeType": "ap",
+        "consume": 3,
+        "spotId": 10001,
+        "spotName": "未确认坐标Ｘ－Ａ",
+        "warId": 100,
+        "warLongName": "特异点F\n燃烧污染都市 冬木",
+        "priority": 499999,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 2,
+        "individuality": [
+          {
+            "id": 2121,
+            "name": "fieldBurning"
+          },
+          {
+            "id": 2392,
+            "name": "fieldCity"
+          }
+        ],
+        "exp": 4,
+        "bond": 4,
+        "battleBgId": 10700
+      },
+      {
+        "id": 93000001,
+        "name": "宅邸残迹",
+        "type": "free",
+        "flags": [
+          "displayLoopmark"
+        ],
+        "afterClear": "repeatLast",
+        "consumeType": "ap",
+        "consume": 3,
+        "spotId": 10001,
+        "spotName": "未确认坐标Ｘ－Ａ",
+        "warId": 100,
+        "warLongName": "特异点F\n燃烧污染都市 冬木",
+        "priority": 499999,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 3,
+        "individuality": [
+          {
+            "id": 2121,
+            "name": "fieldBurning"
+          },
+          {
+            "id": 2392,
+            "name": "fieldCity"
+          }
+        ],
+        "exp": 4,
+        "bond": 4,
+        "battleBgId": 10700
+      },
+      {
+        "id": 93000002,
+        "name": "爆炸中心地",
+        "type": "free",
+        "flags": [
+          "displayLoopmark"
+        ],
+        "afterClear": "repeatLast",
+        "consumeType": "ap",
+        "consume": 4,
+        "spotId": 10002,
+        "spotName": "未确认坐标Ｘ－Ｂ",
+        "warId": 100,
+        "warLongName": "特异点F\n燃烧污染都市 冬木",
+        "priority": 499998,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 1,
+        "individuality": [
+          {
+            "id": 2121,
+            "name": "fieldBurning"
+          },
+          {
+            "id": 2392,
+            "name": "fieldCity"
+          }
+        ],
+        "exp": 14,
+        "bond": 14,
+        "battleBgId": 10700
+      },
+      {
+        "id": 93000002,
+        "name": "爆炸中心地",
+        "type": "free",
+        "flags": [
+          "displayLoopmark"
+        ],
+        "afterClear": "repeatLast",
+        "consumeType": "ap",
+        "consume": 4,
+        "spotId": 10002,
+        "spotName": "未确认坐标Ｘ－Ｂ",
+        "warId": 100,
+        "warLongName": "特异点F\n燃烧污染都市 冬木",
+        "priority": 499998,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 2,
+        "individuality": [
+          {
+            "id": 2121,
+            "name": "fieldBurning"
+          },
+          {
+            "id": 2392,
+            "name": "fieldCity"
+          }
+        ],
+        "exp": 14,
+        "bond": 14,
+        "battleBgId": 10700
+      },
+      {
+        "id": 93000002,
+        "name": "爆炸中心地",
+        "type": "free",
+        "flags": [
+          "displayLoopmark"
+        ],
+        "afterClear": "repeatLast",
+        "consumeType": "ap",
+        "consume": 4,
+        "spotId": 10002,
+        "spotName": "未确认坐标Ｘ－Ｂ",
+        "warId": 100,
+        "warLongName": "特异点F\n燃烧污染都市 冬木",
+        "priority": 499998,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 3,
+        "individuality": [
+          {
+            "id": 2121,
+            "name": "fieldBurning"
+          },
+          {
+            "id": 2392,
+            "name": "fieldCity"
+          }
+        ],
+        "exp": 14,
+        "bond": 14,
+        "battleBgId": 10700
+      },
+      {
+        "id": 93000101,
+        "name": "贞德诞生之地",
+        "type": "free",
+        "flags": [
+          "displayLoopmark"
+        ],
+        "afterClear": "repeatLast",
+        "consumeType": "ap",
+        "consume": 7,
+        "spotId": 10101,
+        "spotName": "栋雷米",
+        "warId": 101,
+        "warLongName": "第一特异点\n邪龙百年战争 奥尔良",
+        "priority": 499991,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 1,
+        "individuality": [
+          {
+            "id": 2038,
+            "name": "fieldSunlight"
+          }
+        ],
+        "exp": 220,
+        "bond": 220,
+        "battleBgId": 20300
+      },
+      {
+        "id": 93000101,
+        "name": "贞德诞生之地",
+        "type": "free",
+        "flags": [
+          "displayLoopmark"
+        ],
+        "afterClear": "repeatLast",
+        "consumeType": "ap",
+        "consume": 7,
+        "spotId": 10101,
+        "spotName": "栋雷米",
+        "warId": 101,
+        "warLongName": "第一特异点\n邪龙百年战争 奥尔良",
+        "priority": 499991,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 2,
+        "individuality": [
+          {
+            "id": 2038,
+            "name": "fieldSunlight"
+          }
+        ],
+        "exp": 220,
+        "bond": 220,
+        "battleBgId": 20300
+      },
+      {
+        "id": 93000101,
+        "name": "贞德诞生之地",
+        "type": "free",
+        "flags": [
+          "displayLoopmark"
+        ],
+        "afterClear": "repeatLast",
+        "consumeType": "ap",
+        "consume": 7,
+        "spotId": 10101,
+        "spotName": "栋雷米",
+        "warId": 101,
+        "warLongName": "第一特异点\n邪龙百年战争 奥尔良",
+        "priority": 499991,
+        "noticeAt": 946656000,
+        "openedAt": 946656000,
+        "closedAt": 2145888000,
+        "phase": 3,
+        "individuality": [
+          {
+            "id": 2038,
+            "name": "fieldSunlight"
+          }
+        ],
+        "exp": 220,
+        "bond": 220,
+        "battleBgId": 20300
+      },
+      {
+        "id": 94024970,
+        "name": "【高难度】 『天魔轰临』",
+        "type": "free",
+        "flags": [
+          "dropFirstTimeOnly"
+        ],
+        "afterClear": "repeatLast",
+        "consumeType": "ap",
+        "consume": 5,
+        "spotId": 903405,
+        "spotName": "圣杯研究所",
+        "warId": 9033,
+        "warLongName": "远东乖离结界「帝都」",
+        "priority": 94024999,
+        "noticeAt": 1564131600,
+        "openedAt": 1564131600,
+        "closedAt": 1564725599,
+        "phase": 1,
+        "individuality": [
+          {
+            "id": 94000075,
+            "name": "unknown"
+          }
+        ],
+        "exp": 38190,
+        "bond": 38190,
+        "battleBgId": 41200
+      }
+    ],
+    "/nice/CN/servant/100100": {
+      "id": 100100,
+      "name": "阿尔托莉雅·潘德拉贡",
+      "relateQuestIds": [
+        91100101,
+        91100102,
+        94026514,
+        94052299
+      ]
+    },
+    "/nice/CN/servant/704000": {
+      "id": 704000,
+      "name": "摩根",
+      "relateQuestIds": []
+    },
+    "/nice/CN/servant/600100": {
+      "id": 600100,
+      "name": "佐佐木小次郎",
+      "relateQuestIds": [
+        91600101,
+        94008001,
+        94026501,
+        94058607
+      ]
+    },
+    "/nice/CN/servant/500100": {
+      "id": 500100,
+      "name": "美狄亚",
+      "relateQuestIds": [
+        91500101,
+        94004101,
+        94147016
+      ]
+    }
+  }
+}

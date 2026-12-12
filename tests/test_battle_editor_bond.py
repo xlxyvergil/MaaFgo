@@ -138,6 +138,48 @@ class BondEditorTests(unittest.TestCase):
         self.assertEqual([(b['targetLabel'], b['percent'], b['conditional']) for b in row['bonuses']],
                          [('秩序的女性', 4, True), ('全体', 2, False)])
 
+    def test_grand_class_is_optional_and_checks_existing_support_and_candidates(self):
+        for row in self.catalog["servants"]:
+            row["classKey"] = "saber" if row["id"] <= 200 else "caster"
+        data = self.data()
+        planner = self.planner()
+        generic = planner.optimize(data, {})
+        restricted = planner.optimize(data, {"allowedClassKeys": ["saber"]})
+        self.assertGreater(generic["summary"]["addedServants"], restricted["summary"]["addedServants"])
+        self.assertEqual({row["svtId"] for row in self.members(restricted["data"]) if row}, {100, 200})
+        data["team"]["onFieldSvts"][1] = {"svtId": 300, "supportType": "friend"}
+        with self.assertRaisesRegex(EditorError, "第2槽"):
+            planner.optimize(data, {"allowedClassKeys": ["saber"]})
+
+    def test_owner_bond_card_uses_free_grand_slot_without_disturbing_other_equipment(self):
+        self.catalog["equips"][-1]["filters"] = {"bondOwner": 100}
+        data = self.data()
+        original = data["team"]["onFieldSvts"][0]
+        original.update(grandSvt=True, equip1={"id": 10}, equip3={"id": 30})
+        default = self.planner().optimize(data, {})
+        optimized = self.planner().optimize(data, {"preferOwnerBond": True})
+        row = optimized["data"]["team"]["onFieldSvts"][0]
+        self.assertEqual(row, original | {"equip2": {"id": 50}})
+        self.assertEqual(default["data"]["team"]["onFieldSvts"][0], original)
+        self.assertEqual(optimized["summary"]["afterCost"], default["summary"]["afterCost"])
+        original["classBoardData"] = {"grandBondEquipSkillChange": True}
+        self.assertNotIn("equip2", self.planner().optimize(data, {"preferOwnerBond": True})["data"]["team"]["onFieldSvts"][0])
+
+    def test_owner_bond_bonus_is_attributed_to_the_grand_slot_only_after_optimization(self):
+        self.catalog["equips"][1]["filters"] = {"bondOwner": 100}
+        data = self.data()
+        data["team"]["onFieldSvts"][0]["grandSvt"] = True
+        result = self.planner().optimize(data, {"preferOwnerBond": True})
+        self.assertNotIn("equip2", data["team"]["onFieldSvts"][0])
+        self.assertEqual(result["data"]["team"]["onFieldSvts"][0]["equip2"]["id"], 20)
+        self.assertEqual(result["breakdown"]["before"][0]["bonuses"], [])
+        bonuses = result["breakdown"]["after"][0]["bonuses"]
+        personal, = [item for item in bonuses if item["equipId"] == 20]
+        self.assertEqual((personal["slot"], personal["equipKey"]), (0, "equip2"))
+        for stage in ("before", "after"):
+            total = sum(row["total"] for row in result["breakdown"][stage])
+            self.assertEqual(total, result["summary"][stage + "Bond"])
+
     def test_only_explicit_front_support_or_guest_adds_four_percent_to_bond_estimate(self):
         planner = self.planner()
         for prefer_full in (False, True):
@@ -555,7 +597,7 @@ class BondEditorTests(unittest.TestCase):
 
     def test_options_and_team_shape_fail_without_mutating_input(self):
         for patch in ({'costLimit':True},{'costLimit':0},{'preferredRarity':6},{'bondBase':-1},{'ownedEquipsOnly':'true'},
-                      {'preferFullEquips':'true'},{'excludeMaxBondServants':'true'},
+                      {'preferFullEquips':'true'},{'preferOwnerBond':'true'},{'excludeMaxBondServants':'true'},
                       {'reservedSupportSlot':6},{'excludeServantIds':[True]},{'unknown':1},{'currentCost':0}):
             data=self.data();before=copy.deepcopy(data)
             with self.subTest(patch=patch), self.assertRaises(EditorError): self.planner().optimize(data,patch)

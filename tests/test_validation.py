@@ -29,6 +29,17 @@ class ValidationTests(unittest.TestCase):
         self.assertFalse(list(self.validator.iter_errors({"option": {"test": select}})))
         select["scan_filter"] = 42
         self.assertTrue(list(self.validator.iter_errors({"option": {"test": select}})))
+        field = {"name": "api_key", "password": True, "default": ""}
+        option = {"type": "input", "inputs": [field]}
+        self.assertFalse(list(self.validator.iter_errors({"option": {"test": option}})))
+        field["password"] = "true"
+        self.assertTrue(list(self.validator.iter_errors({"option": {"test": option}})))
+        source = {"type": "openai_models", "base_url": "endpoint", "api_key": "password option"}
+        option["inputs"] = [{"name": "model", "model_source": source}]
+        self.assertFalse(list(self.validator.iter_errors({"option": {"test": option}})))
+        for invalid in ({"type": "unknown"}, {"api_key": ""}, {"url": "undeclared"}):
+            option["inputs"][0]["model_source"] = source | invalid
+            self.assertTrue(list(self.validator.iter_errors({"option": {"test": option}})))
 
     def test_missing_import_cycle_and_entry_are_rejected(self):
         with tempfile.TemporaryDirectory() as temp, redirect_stdout(io.StringIO()) as errors:

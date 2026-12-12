@@ -1,0 +1,72 @@
+{
+  "option": {
+    "大模型-接口地址": {
+      "type": "input",
+      "label": "接口地址",
+      "description": "组队助手使用支持严格工具调用的 HTTPS 接口。DeepSeek 使用 https://api.deepseek.com/beta。",
+      "inputs": [
+        {
+          "name": "base_url",
+          "label": "接口地址",
+          "default": "https://api.deepseek.com/beta",
+          "pipeline_type": "string"
+        }
+      ]
+    },
+    "大模型-API 密钥": {
+      "type": "input",
+      "label": "API 密钥",
+      "description": "填写 DeepSeek（或其他 OpenAI 兼容服务）的 API Key，只保存在本机 MXU 配置里。",
+      "inputs": [
+        {
+          "name": "api_key",
+          "label": "API 密钥",
+          "password": true,
+          "default": ""
+        }
+      ]
+    },
+    "大模型-模型": {
+      "type": "input",
+      "label": "模型",
+      "description": "选择支持工具调用的组队模型，也可以手动填写模型 ID。留空使用 deepseek-flash。",
+      "inputs": [
+        {
+          "name": "model",
+          "label": "模型",
+          "default": "",
+          "model_source": {
+            "type": "openai_models",
+            "base_url": "大模型-接口地址",
+            "api_key": "大模型-API 密钥"
+          },
+          "pipeline_type": "string"
+        }
+      ]
+    },
+    "大模型-组队思考强度": {
+      "type": "select",
+      "label": "组队思考强度",
+      "description": "战斗工坊组队助手的思考强度。强度越高回答越慢，也越能处理昵称和复杂要求；工坊侧边栏顶部可临时切换。",
+      "default_case": "low",
+      "cases": [
+        {
+          "name": "disabled",
+          "label": "关闭"
+        },
+        {
+          "name": "low",
+          "label": "低"
+        },
+        {
+          "name": "high",
+          "label": "高"
+        },
+        {
+          "name": "max",
+          "label": "最高"
+        }
+      ]
+    }
+  }
+}

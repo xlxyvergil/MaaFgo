@@ -1,0 +1,24 @@
+event: conversation
+data: {"conversationId": "8393698b3b3549ec8e94e2179483bbe6"}
+
+event: step
+data: {"text": "正在查找关卡并理解本轮需求…"}
+
+event: sent
+data: {"summary": "本轮需求、已确定限制、0 个关卡候选、3 名相关从者"}
+
+event: step
+data: {"text": "正在把明确的编队和回合描述写成方案…"}
+
+event: sent
+data: {"summary": "本轮描述、当前方案身份摘要、4 名从者、0 件礼装、1 件御主礼装候选"}
+
+event: plan
+data: {"mysticCodeId": 20, "turns": [{"turn": 1, "actions": [{"kind": "swap", "out": 500800, "in": 505300}]}], "unresolved": [], "team": [{"slot": 1, "svtId": 500800, "support": false, "equipId": null}, {"slot": 2, "svtId": 604200, "support": false, "equipId": null}, {"slot": 3, "svtId": 504500, "support": false, "equipId": null}, {"slot": 4, "svtId": 505300, "support": false, "equipId": null}]}
+
+event: reply
+data: {"text": "已整理 4 个编队位、1 个回合，可先查看预览。", "recommend": [], "substitutions": []}
+
+event: done
+data: {}
+

@@ -1,9 +1,9 @@
 import {ServantFormPicker} from './ServantFormPicker';
 import {setServantForm} from './servantForms';
 import type {ServantForm} from './servantForms';
-import {useCallback,useEffect,useId,useMemo,useRef,useState} from 'react';
+import {useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
-import {Swords,Users,Layers,CheckCheck,Save,Undo2,Redo2,Plus,Search,ChevronDown,ChevronUp,ArrowLeft,ArrowRight,ArrowUp,ArrowDown,Copy,Trash2,X,Upload,Download,FileJson,Sun,Moon,ExternalLink,FolderOpen,AlertTriangle,CheckCircle2,ArrowLeftRight,GripVertical,Link as LinkIcon,RefreshCw,Settings2,Shield,Shirt,Heart,Play,Power,Clipboard,Info,BookOpen,Image as ImageIcon} from 'lucide-react';
+import {Swords,Users,Layers,CheckCheck,Save,Undo2,Redo2,Plus,Search,ChevronDown,ChevronUp,ArrowLeft,ArrowRight,ArrowUp,ArrowDown,Copy,Trash2,X,Upload,Download,FileJson,Sun,Moon,ExternalLink,FolderOpen,AlertTriangle,CheckCircle2,ArrowLeftRight,GripVertical,Link as LinkIcon,RefreshCw,Settings2,Shield,Shirt,Heart,Play,Power,Clipboard,Info,BookOpen,Image as ImageIcon,Sparkles} from 'lucide-react';
 import {api,session,ApiError,apiSupportCE} from './api';
 import {LatestCatalogRequest} from './catalogRefresh';
 import {SupportCEInstall} from './SupportCEInstall';
@@ -47,6 +47,11 @@ import {BattleLibrary} from './BattleLibrary';
 import type {BattleLibraryItem} from './battleLibraryModel';
 import {ShareImageExport} from './ShareImageExport';
 import {BondOptimizer} from './BondOptimizer';
+import {AiTeamPanel} from './AiTeamPanel';
+import {planTarget,previewPlan} from './aiPlanModel';
+import type {Plan,PlanOutcome} from './aiPlanModel';
+import {substituteMember} from './aiTeamModel';
+import type {Substitution} from './aiTeamModel';
 import {ServantClassButtons} from './ServantClassButtons';
 import {PartyCostDisplay,PartyCostSettings} from './PartyCostPanel';
 import {partyCost,partyCostLimitWarning,loadPartyCostLimit,savePartyCostLimit} from './partyCost';
@@ -154,7 +159,7 @@ export default function App(){
  const [strategyFormError,setStrategyFormError]=useState('');
  const [data,setData]=useState<Json>(newBattle),[catalog,setCatalog]=useState<Catalog>(emptyCatalog),[cap,setCap]=useState<Json>({}),[status,setStatus]=useState<'loading'|'ready'|'offline'>('loading');
  const [history,setHistory]=useState<Json[]>([]),[future,setFuture]=useState<Json[]>([]),[tab,setTab]=useState<'team'|'turns'|'check'>('team'),[slot,setSlot]=useState(0),[turn,setTurn]=useState(0),[extra,setExtra]=useState<number|null>(null),[action,setAction]=useState<number|null>(null);
- const [theme,setTheme]=useState(()=>localStorage.getItem('maafgo-editor-theme-v2')||'light'),[source,setSource]=useState<{name:string;hash:string;path:string}|null>(null),[saved,setSaved]=useState(()=>encode(newBattle())),[draftStatus,setDraftStatus]=useState('草稿准备中'),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
+ const [theme,setTheme]=useState(()=>localStorage.getItem('maafgo-editor-theme-v2')||'light'),[source,setSource]=useState<{name:string;hash:string;path:string}|null>(null),[saved,setSaved]=useState(()=>encode(newBattle())),[draftStatus,setDraftStatus]=useState('草稿准备中'),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[aiOpen,setAiOpen]=useState(false);
  const [namingSource,setNamingSource]=useState<NamingSource>('local');
  const [preferredFileName,setPreferredFileName]=useState<string|null>(null),[pendingSave,setPendingSave]=useState<PreparedBattleSave|null>(null);
  const saving=useRef(false);
@@ -232,7 +237,17 @@ export default function App(){
  const activeActionIndex=action!=null&&editableEntries[action]?action:attackIndex<0?turnEntries.length:attackIndex;
  const selectedEntry=editableEntries[activeActionIndex];
  const selectedEmptyTurn=selectedTurn?.entries.length===1&&selectedTurn.entries[0].raw?.type==='attack'&&Array.isArray(selectedTurn.entries[0].raw.attacks)&&selectedTurn.entries[0].raw.attacks.length===0;
- const apply=useCallback((mutator:(d:Json)=>void)=>{const prev=current.current,next=clone(prev);let specialNotice='';try{mutator(next);specialNotice=reconcileSpecialSkillChoices(prev,next,catalog).find(item=>item.code==='special_defaults_materialized')?.message??'';}catch(e){setError((e as Error).message);return;}if(encode(next)===encode(prev))return;current.current=next;setHistory(h=>[...h.slice(-79),prev]);setFuture([]);setData(next);setValidation(null);if(specialNotice){setNotice(specialNotice);queueMicrotask(()=>setNotice(message=>message.includes(specialNotice)?message:`${message} ${specialNotice}`.trim()));}},[catalog]);
+ const apply=useCallback((edit:((d:Json)=>void)|Json)=>{
+  const prev=current.current,next=typeof edit==='function'?clone(prev):edit;
+  let specialNotice='';
+  try{
+   if(typeof edit==='function')edit(next);
+   specialNotice=reconcileSpecialSkillChoices(prev,next,catalog).find(item=>item.code==='special_defaults_materialized')?.message??'';
+  }catch(e){setError((e as Error).message);return;}
+  if(encode(next)===encode(prev))return;
+  current.current=next;setHistory(h=>[...h.slice(-79),prev]);setFuture([]);setData(next);setValidation(null);
+  if(specialNotice){setNotice(specialNotice);queueMicrotask(()=>setNotice(message=>message.includes(specialNotice)?message:`${message} ${specialNotice}`.trim()));}
+ },[catalog]);
  const undo=useCallback(()=>{if(!history.length)return;const previous=current.current;setFuture(f=>[previous,...f]);const next=history[history.length-1];current.current=next;setData(next);setHistory(h=>h.slice(0,-1));setValidation(null);},[history]);
  const redo=useCallback(()=>{if(!future.length)return;const prev=current.current;setHistory(h=>[...h,prev]);current.current=future[0];setData(future[0]);setFuture(f=>f.slice(1));setValidation(null);},[future]);
  useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem('maafgo-editor-theme-v2',theme);},[theme]);
@@ -257,6 +272,7 @@ export default function App(){
   // A restored draft with no preferred filename still follows edits to its title.
   setPreferredFileName(origin?.name??(inheritedName===null?null:importedBattleFileName(next,inheritedName)));
   setPendingSave(null);setNamingSource(nextNamingSource);setNewTeamFirstSupport(useNewTeamFirstSupport);setSaved(origin||encode(next)===encode(newBattle())?encode(next):'');setRawOriginal(original??null);setValidation(null);setTurn(0);setExtra(null);setAction(null);setSlot(0);setModal(null);return true;};
+ const openAiTeam=async(teamId:number,substitution:Substitution|null)=>{try{const r=await api('/import','POST',{source:`https://link.chaldea.center/laplace/share?id=${teamId}`});if(r.teamId!==teamId)throw new Error('Chaldea 返回的队伍与所选队伍不一致，已保留当前方案。请重新查询后再打开。');if(!await installImported(r.data,null,undefined,'chaldea',false,undefined,r.validation))return false;if(substitution)apply(d=>{d.team=substituteMember(d,substitution,catalog).team;});setTab('team');setNotice(substitution?`Chaldea 队伍 #${teamId} 已导入草稿，第 ${substitution.slot+1} 位已换成 ${servantFor(catalog,substitution.svtId)?.name??`从者 #${substitution.svtId}`}。原剧本按原从者编写，请在“回合逻辑”复核涉及该位置的动作；按 Ctrl+Z 可只撤销这次换人。`:`Chaldea 队伍 #${teamId} 已导入草稿，请在“检查与保存”核对后保存方案。`);return true;}catch(e){setError((e as Error).message);return false;}};
  const installImported=async(next:Json,origin?:BattleSource|null,original?:string,nextNamingSource:NamingSource='local',useNewTeamFirstSupport=false,inheritedName?:string|null,checked?:Json|null)=>{
   const imported=prepareImportedBattle(next);
   const report=imported!==next||checked===undefined?await api('/validate','POST',{data:imported}):checked;
@@ -266,7 +282,35 @@ export default function App(){
   return true;
  };
  const openBattle=async(name:string)=>{setBusy(true);try{const r=await api(`/battles/${encodeURIComponent(name)}`);if(await install(r.data,battleSourceRecord(r)))setNotice(`已打开 ${r.name}`);}catch(e){setError((e as Error).message);}finally{setBusy(false);}};
- const validate=useCallback(async()=>{const r=await api('/validate','POST',{data:current.current});setValidation(r);return r;},[]);
+ const validate=useCallback(async()=>{const snapshot=current.current;const r=await api('/validate','POST',{data:snapshot});if(current.current===snapshot)setValidation(r);return r;},[]);
+ // A streamed reply can finish before React has rendered the new selection.
+ const revealAiMember=useRef(false);
+ useLayoutEffect(()=>{
+  if(!revealAiMember.current)return;
+  revealAiMember.current=false;
+  document.querySelector('.fgo-member-card.selected')?.scrollIntoView({block:'nearest',inline:'nearest'});
+ },[data]);
+ // Only a completed reply or an explicit lineup confirmation can create an undo entry.
+ const applyAiPlan=(plan:Plan,before:Json,confirmed:boolean):PlanOutcome=>{
+  if(current.current!==before||saving.current)return 'stale';
+  const result=previewPlan(before,plan,catalog);
+  const target=planTarget(before,result.draft,catalog);
+  if(target.confirm&&!confirmed)return 'confirm';
+  if(!confirmed&&(result.failed.length||plan.unresolved.length||plan.workshop?.failed.length))return 'incomplete';
+  if(!result.changed)return 'unchanged';
+  apply(result.draft);
+  if(current.current===before)return 'incomplete';
+  const firstTurn=plan.turns.reduce((first,item)=>Math.min(first,item.turn),Infinity);
+  if(firstTurn<=turnsOf(current.current,catalog).length){setTurn(firstTurn-1);setExtra(null);setAction(0);}
+  if(confirmed)setAiOpen(false);
+  if(confirmed||target.slot!==null||plan.mysticCodeId!==null){
+   setTab('team');
+   if(target.slot!==null)setSlot(target.slot);
+   revealAiMember.current=true;
+  }else setTab('turns');
+  void validate().catch(cause=>setError((cause as Error).message));
+  return confirmed?'applied':'updated';
+ };
  const findSaveTarget=useCallback(async(name:string):Promise<BattleSource|null>=>{
   const listing=await api('/battles');const records=listing.battles??[];setBattles(records);
   const existing=records.find((item:Json)=>typeof item.name==='string'&&sameBattleFileName(item.name,name));
@@ -377,7 +421,7 @@ export default function App(){
 
  return <div className="app-shell">
   <header className="topbar"><button className="brand" onClick={()=>{setModal('library');void loadLibrary().catch(e=>setError(e.message));}} aria-label="打开方案库"><span className="brand-mark"><Swords size={24}/></span><span>MaaFGO <strong>战斗工坊</strong><small>PARTY & BATTLE EDITOR</small></span></button><div className="document-heading"><div className="document-title"><span className="purple-dot"/><input aria-label="方案名称" value={data.team?.name??''} placeholder="未命名方案" onChange={e=>apply(d=>{d.team??={};d.team.name=e.target.value;})}/>{dirty&&<Chip className="amber">未保存</Chip>}</div><span className="document-subtitle">{source?.name??preferredFileName??'新建方案 · 尚未保存到 Battle'}<i>·</i>{draftStatus}</span></div><div className="top-actions"><button className="icon" onClick={undo} disabled={!history.length} title="撤销 Ctrl+Z" aria-label="撤销"><Undo2 size={18}/></button><button className="icon" onClick={redo} disabled={!future.length} title="重做 Ctrl+Shift+Z" aria-label="重做"><Redo2 size={18}/></button><span className="divider"/><button className="icon" onClick={()=>setTheme(theme==='dark'?'light':'dark')} title="切换浅色 / 深色" aria-label="切换主题">{theme==='dark'?<Sun size={18}/>:<Moon size={18}/>}</button><button className="button subtle" aria-label="导入" onClick={()=>setModal('import')}><Upload size={16}/><span>导入</span></button><button className="button primary" disabled={busy||status!=='ready'} onClick={()=>void requestSave()}><Save size={16}/>保存方案</button></div></header>
-  <nav className="main-nav" aria-label="编辑页面"><div className="nav-tabs"><button className={tab==='team'?'active':''} onClick={()=>setTab('team')}><Users size={18}/>编队配置<span>01</span></button><button className={tab==='turns'?'active':''} onClick={()=>setTab('turns')}><Layers size={18}/>回合逻辑<span>02</span></button><button className={tab==='check'?'active':''} onClick={()=>{setTab('check');void validate().catch(e=>setError(e.message));}}><CheckCheck size={18}/>检查与保存<span>03</span></button></div><div className="common-teams-nav"><button className="text-button" disabled={status!=='ready'||busy} onClick={()=>setModal('common-teams')}><Users size={16}/>常用队伍</button><button className="text-button" onClick={()=>{setModal('library');void loadLibrary().catch(e=>setError(e.message));}}><FolderOpen size={16}/>方案库 <span className="count">{battles.length}</span></button></div></nav>
+  <nav className="main-nav" aria-label="编辑页面"><div className="nav-tabs"><button className={tab==='team'?'active':''} onClick={()=>setTab('team')}><Users size={18}/>编队配置<span>01</span></button><button className={tab==='turns'?'active':''} onClick={()=>setTab('turns')}><Layers size={18}/>回合逻辑<span>02</span></button><button className={tab==='check'?'active':''} onClick={()=>{setTab('check');void validate().catch(e=>setError(e.message));}}><CheckCheck size={18}/>检查与保存<span>03</span></button></div><div className="common-teams-nav">{cap.features?.aiTeam===true&&<button className="text-button" aria-pressed={aiOpen} onClick={()=>setAiOpen(value=>!value)}><Sparkles size={16}/>AI 组队</button>}<button className="text-button" disabled={status!=='ready'||busy} onClick={()=>setModal('common-teams')}><Users size={16}/>常用队伍</button><button className="text-button" onClick={()=>{setModal('library');void loadLibrary().catch(e=>setError(e.message));}}><FolderOpen size={16}/>方案库 <span className="count">{battles.length}</span></button></div></nav>
   {status!=='ready'&&<div className="connection-banner" role="status"><AlertTriangle size={17}/>{status==='loading'?'正在连接本地编辑服务…':'本地服务连接中断。当前页面内容保留，可在服务恢复后重试。'}<button onClick={()=>void connect()}>重新连接</button></div>}
   {error&&<div className={modal||selector?"error-banner floating-error":"error-banner"} role="alert"><AlertTriangle size={18}/><span>{error}</span><button className="icon" aria-label="关闭错误提示" onClick={()=>setError('')}><X size={16}/></button></div>}
   <main>
@@ -426,6 +470,7 @@ export default function App(){
 
    {tab==='check'&&<div className="check-layout"><section><div className="section-heading"><div><span className="eyebrow">REVIEW & SAVE</span><h1>检查与保存<span>将想法变成可调用的方案</span></h1></div><button className="button" onClick={()=>void validate().catch(e=>setError(e.message))}><RefreshCw size={16}/>重新检查</button></div><div className={`validation-hero ${validation?.valid?'success':''}`}><div className="validation-icon">{validation?.valid?<CheckCircle2 size={29}/>:<AlertTriangle size={29}/>}</div><div><h2>{!validation?'等待检查':validation.valid?'方案通过当前执行能力检查':'方案仍有需要处理的问题'}</h2><p>{validation?.valid?'结构与支持范围检查通过；实战技能、NP 与识别状态仍以游戏为准。':'请处理下方阻断问题。当前内容可继续保存草稿或下载保真副本。'}</p></div><span>{validation?.issues?.filter((i:any)=>i.severity==='error').length??0}<small>阻断问题</small></span></div><div className="issues-panel"><div className="subsection-title">问题与能力提示 <Chip>{reviewIssues.length}</Chip></div>{reviewIssues.length?reviewIssues.map((issue:Json,i:number)=><button className={`issue-row ${issue.severity}`} data-issue-code={issue.code} key={i} onClick={()=>locate(issue)}><AlertTriangle size={17}/><div><strong>{issue.message}</strong><code>{issue.path||issue.code}</code></div><span>定位 →</span></button>):<div className="empty-issues"><CheckCheck size={21}/>{validation?'没有发现结构与支持范围问题。':'点击重新检查获取能力报告。'}</div>}</div><BattleSummary data={data} catalog={catalog} cardPreviewRegion={cardPreviewRegion} npCardPreview={cap.npCardPreview}/></section><aside className="save-panel"><span className="eyebrow">BATTLE FILE</span><h2>保存到本地</h2><p>保存后，在 MXU 的“Chaldea 队伍导入”中填写文件名。</p><label className="field"><span>当前文件</span><div className="file-display">{source?.name??'尚未正式保存'}</div></label><label className="field"><span>实际保存目录</span><div className="path-display">{cap.battleDirectory??'等待服务连接'}</div></label><div className="save-status"><span className={`status-dot ${dirty?'amber':''}`}/>{!source?'尚未创建正式文件':dirty?'正式文件尚未保存当前修改':'正式文件已保存'}</div><button className="button primary full" disabled={busy||status!=='ready'} onClick={()=>void requestSave()}><Save size={17}/>保存方案</button><button className="button full" onClick={()=>void requestSave(true)} disabled={busy||status!=='ready'}><Copy size={16}/>另存为新文件</button><button className="button full" disabled={!source} onClick={()=>void copyText(source?.name??'')}><Clipboard size={16}/>复制文件名</button><div className="panel-divider"/><button className="button full" disabled={busy||status!=='ready'} onClick={()=>setModal('share-export')}><ImageIcon size={16}/>导出一图流</button><small className="muted">编队与逐回合行动，可用图片重新导入。</small><DownloadButton data={data} name={source?.name??titleOf(data)}/><button className="button full" onClick={()=>{setRaw(JSON.stringify(data,null,2));setModal('json');}}><FileJson size={16}/>查看 / 编辑原始 JSON</button>{rawOriginal&&<DownloadButton data={data} name={`原文_${titleOf(data)}`} raw={rawOriginal}/>}<Hint>下载保真副本允许保留未支持字段与动作；保存到 Battle 目录需通过当前能力检查。</Hint><button className="text-button" onClick={()=>{setModal('drafts');void loadLibrary();}}><BookOpen size={15}/>恢复历史编辑草稿</button></aside></div>}
   </main>
+  {cap.features?.aiTeam===true&&<AiTeamPanel open={aiOpen} onClose={()=>setAiOpen(false)} catalog={catalog} data={data} costLimit={costLimit} disabled={status!=='ready'||busy} onOpen={openAiTeam} onApplyPlan={applyAiPlan}/>}
   <footer className="app-footer"><span><span className={`status-dot ${status!=='ready'?'amber':''}`}/>{status==='ready'?'本地服务已连接':'服务未就绪'}<i>·</i>{cap.mode==='mxu'?'MXU 托管模式':cap.mode==='standalone'?'独立运行模式':cap.mode??'本地编辑'}</span><span className="footer-path" title={cap.projectRoot}>{cap.projectRoot??'所有编辑数据保存在当前 MaaFGO 实例'}</span><button className="text-button" onClick={async()=>{if(!window.confirm('停止本地编辑服务？当前已接收的草稿会先保存。重新打开请运行 CMD 或 Maa 启动任务。'))return;const synced=await flushDraft();if(!synced&&dirty){setError('草稿未保存成功，服务保持运行。请先重试或下载保真 JSON。');return;}try{await api('/shutdown','POST',{});setStatus('offline');setNotice('本地服务已停止。');}catch(e){setError((e as Error).message);}}}><Power size={13}/>停止服务</button></footer>
   {notice&&<div className="toast" role="status"><CheckCircle2 size={18}/>{notice}<button className="icon" aria-label="关闭通知" onClick={()=>setNotice('')}><X size={14}/></button></div>}
 

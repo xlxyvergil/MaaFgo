@@ -1,0 +1,21 @@
+event: conversation
+data: {"conversationId": "ec8fce1e056b4300a2ea0e03e75eedea"}
+
+event: sent
+data: {"summary": "对话与工具消息 1 条、会话状态、7 个工具"}
+
+event: step
+data: {"text": "正在整理编队和回合预览…"}
+
+event: plan
+data: {"mysticCodeId": null, "turns": [{"turn": 1, "actions": [{"kind": "skill", "actor": 500800, "skill": 1, "target": null, "enemy": null}, {"kind": "np", "actor": 504500}]}, {"turn": 2, "actions": [{"kind": "skill", "actor": 604200, "skill": 2, "target": 504500, "enemy": null}, {"kind": "np", "actor": 504500}]}], "unresolved": [], "team": [{"slot": 1, "svtId": 504500, "support": false, "equipId": null}, {"slot": 2, "svtId": 500800, "support": false, "equipId": null}, {"slot": 3, "svtId": 604200, "support": false, "equipId": null}]}
+
+event: sent
+data: {"summary": "对话与工具消息 3 条、会话状态、7 个工具"}
+
+event: reply
+data: {"text": "已生成预览，包含以下内容：\n- 编队：1 号位 C 呆、2 号位梅林、3 号位光狐（沿用已确认的位置）\n- T1：梅林施放 1 技能（未指定目标），随后 C 呆施放宝具\n- T2：光狐施放 2 技能并选择 C 呆为目标，随后 C 呆施放宝具\n- 御主礼装：未指定\n\n请在预览卡上点击「应用」，才会正式写入方案；我这里只能帮你生成预览。梅林 1 技能若指明了要加给谁，或者需要补充礼装和后续回合，请告诉我。", "recommend": [], "substitutions": []}
+
+event: done
+data: {}
+
