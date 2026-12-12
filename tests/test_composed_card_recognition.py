@@ -1,4 +1,5 @@
 """Composed card contracts use real registered assets, without a device/editor."""
+from dataclasses import replace
 import json
 from pathlib import Path
 import shutil
@@ -17,10 +18,11 @@ sys.path[:0] = [str(ROOT / 'agent'), str(ROOT / 'agent/custom')]
 from battle.card_composer import CommandCardComposer
 from battle.core.decider import RuleDecider
 from battle.core.enums import CardColor, PrimitiveKind
-from battle.core.models import BattlePlan, CardPick, PlannedCard, TurnPlan
+from battle.core.models import BattlePlan, CardPick, Confidence, FaceCardFallback, PlannedCard, TurnPlan
 from battle.core.policy import CardPolicy, NativeCardStrategy
 from battle.perception import perception
 from battle.perception.composed_card import ComposedCardDetection, ComposedCardRecognizer
+from battle.runtime.runtime import _face_card_diagnostic
 
 ROSTER = ('504500', '105900', '505400')
 ASSET_SERVANTS = (*ROSTER, '800100', '202200', '501900', '505300', '504400', '500200', '501500')
@@ -67,12 +69,62 @@ class FaceCardFallbackTests(unittest.TestCase):
 
         log.assert_called_once()
         for field in ('slot=2', 'score=0.87329', 'margin=0.06998', f'template={template}',
-                      'reason=card_margin_insufficient'):
+                      'reason=card_margin_insufficient', 'ocr_color=B', 'ocr_confidence=0.97'):
             self.assertIn(field, log.call_args.args[0])
         card = state.cards[1]
-        self.assertEqual((card.color, card.confidence.source), (CardColor.BUSTER, 'ocr'))
+        self.assertEqual((card.color, card.confidence), (CardColor.BUSTER, Confidence(.97, 'ocr')))
+        self.assertEqual(card.fallback_match, FaceCardFallback(.87329, .06998, template,
+                                                              'card_margin_insufficient'))
+        self.assertEqual(card.owner_confidence, Confidence(0.0))
         self.assertIsNone(card.owner_slot)
         self.assertIsNone(card.owner_servant_id)
+        self.assertIn('card[2].owner_slot', state.unknown_fields)
+        self.assertEqual(card, replace(card, fallback_match=None))
+        summary = _face_card_diagnostic(card)
+        self.assertIn('归属未确认,候选分0.873,分差0.070', summary)
+        self.assertIn('原因=card_margin_insufficient,卡色来源=ocr', summary)
+        self.assertNotIn('归属0.000', summary)
+        self.assertIsNone(state.cards[0].fallback_match)
+        self.assertIn('归属0.940,分差0.210', _face_card_diagnostic(state.cards[0]))
+
+    def test_missing_template_and_real_zero_score_are_distinct_when_ocr_fails(self):
+        faces = (
+            ComposedCardDetection(1, reason='candidate_assets_incomplete'),
+            ComposedCardDetection(2, score=0., margin=0., template='JP/100100/v1/face/arts/face:row0',
+                                  reason='card_not_present'),
+        )
+        recognizer = SimpleNamespace(detect_all=lambda *_: (faces, ()))
+        ctx = SimpleNamespace(run_recognition=lambda node, _: SimpleNamespace(hit=node == '战斗_选卡场景'))
+        with patch.object(perception.mfaalog, 'diagnostic') as log:
+            state = perception.build(ctx, object(), composed_recognizer=recognizer, enemy_slots=())
+        missing, zero = state.cards[:2]
+        self.assertIsNone(missing.fallback_match.score)
+        self.assertIsNone(missing.fallback_match.margin)
+        self.assertIn('无候选模板,原因=candidate_assets_incomplete', _face_card_diagnostic(missing))
+        self.assertNotIn('0.000', _face_card_diagnostic(missing))
+        self.assertEqual(zero.color, CardColor.UNKNOWN)
+        self.assertEqual(zero.fallback_match.score, 0.)
+        self.assertIn('候选分0.000,分差0.000', _face_card_diagnostic(zero))
+        self.assertEqual(log.call_count, 2)
+        self.assertIn('ocr_color=unknown', log.call_args.args[0])
+        self.assertIsNone(state.cards[2].fallback_match)
+        self.assertIn('无匹配记录', _face_card_diagnostic(state.cards[2]))
+
+        # A later independent decision must not be labelled with the rejected match.
+        resolved = replace(zero, owner_slot=1, owner_confidence=Confidence(.95, 'vision'))
+        self.assertIn('归属0.950', _face_card_diagnostic(resolved))
+        self.assertNotIn('候选分', _face_card_diagnostic(resolved))
+
+    def test_ocr_exception_keeps_original_diagnostic_and_propagates(self):
+        match = FaceCardFallback(.814197, .210349, 'CN/704700/v3/face/quick/face:row0', 'card_not_present')
+        with patch.object(perception, '_detect_card', side_effect=RuntimeError('OCR failed')) as detect, \
+                patch.object(perception.mfaalog, 'diagnostic') as log:
+            with self.assertRaisesRegex(RuntimeError, 'OCR failed'):
+                perception._detect_fallback_color(None, None, 2, match)
+        detect.assert_called_once()
+        log.assert_called_once()
+        self.assertIn('score=0.814197 margin=0.210349', log.call_args.args[0])
+        self.assertIn('ocr_error=RuntimeError', log.call_args.args[0])
 
 
 class ComposedCardTests(unittest.TestCase):

@@ -22,7 +22,7 @@ from . import BATTLE_ENTRY_TIMEOUT_S
 from .formation_session import restriction_settings
 from .special_skills import DEFAULT_NP_MENU_ROOTS, NP_IDENTITY_GUARD, SpecialSkillDispatcher
 from ..core.enums import CardColor, PrimitiveKind, Scene
-from ..core.models import (ActorBinding, BattlePlan, BattleState, CardPick, Confidence, InitialFormation,
+from ..core.models import (ActorBinding, BattlePlan, BattleState, CardPick, CommandCard, Confidence, InitialFormation,
                            MasterSkillAction, OLGA_TARGETS, OrderChangeAction, RetireAction,
                            ServantSkillAction, TurnPlan, VERIFIED_FORMATION_SOURCE,
                            CONTINUOUS_FORMATION_SOURCE, DEFERRED_FORMATION_SLOT_REASON,
@@ -80,6 +80,23 @@ _SWAP_SKILL_RETURN_SCENES = (Scene.ORDER_CHANGE, Scene.MAIN_BATTLE)
 
 def _enemy_name(slot: int) -> str:
     return OLGA_TARGETS.get(slot, f"敌人{slot}")
+
+
+def _face_card_diagnostic(card: CommandCard) -> str:
+    match = card.fallback_match
+    if match is not None and card.owner_slot is None:
+        candidate = (f"候选分{match.score:.3f},分差{match.margin:.3f}"
+                     if match.score is not None and match.margin is not None else "无候选模板")
+        owner = f"归属未确认,{candidate},原因={match.reason},卡色来源={card.confidence.source}"
+    elif card.owner_slot is None and card.confidence.source == "ocr" and not card.owner_confidence.source:
+        owner = "归属未确认,无匹配记录,卡色来源=ocr"
+    else:
+        owner = f"归属{card.owner_confidence.value:.3f},分差{card.owner_margin:.3f}"
+    return (
+        f"卡{card.ui_slot}:{servant_name(card.owner_servant_id)}/{card.color.value}"
+        f"(前排{card.owner_slot or '?'},{owner},{'可攻击' if card.can_attack else '封印/无法行动'}"
+        f"{f',暴击{card.crit_percent}%' if card.crit_percent is not None else ''})"
+    )
 
 
 def _np_glare_slots(state: BattleState) -> tuple[int, ...]:
@@ -452,13 +469,7 @@ class AutoBattleRuntime:
                     return BattleResult.fail("card_actor_identity_mismatch", turns)
                 mfaalog.info(f"[AutoBattle] ========== Turn {turns+1} ==========")
                 self._selection_cards = state.cards
-                cards_text = " | ".join(
-                    f"卡{card.ui_slot}:{servant_name(card.owner_servant_id)}/{card.color.value}"
-                    f"(前排{card.owner_slot or '?'},归属{card.owner_confidence.value:.3f},"
-                    f"分差{card.owner_margin:.3f},{'可攻击' if card.can_attack else '封印/无法行动'}"
-                    f"{f',暴击{card.crit_percent}%' if card.crit_percent is not None else ''})"
-                    for card in state.cards
-                )
+                cards_text = " | ".join(_face_card_diagnostic(card) for card in state.cards)
                 mfaalog.diagnostic(f"[英灵选卡] {cards_text}")
                 self._selection_np_cards = state.np_cards
                 mfaalog.diagnostic("[宝具选卡] " + " | ".join(

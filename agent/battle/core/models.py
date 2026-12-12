@@ -110,6 +110,15 @@ class InitialFormation:
 
 
 @dataclass(frozen=True)
+class FaceCardFallback:
+    """合成匹配未通过时的诊断信息。没有候选模板时无分数和分差。"""
+    score: float | None
+    margin: float | None
+    template: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class CommandCard:
     """下排面卡。"""
     ui_slot: int                     # 1..5
@@ -124,6 +133,8 @@ class CommandCard:
     can_attack: bool = True          # 封印/无法行动的面卡仍可选作回合占位
     blocked_reason: str = ""
     crit_percent: int | None = None  # 画面显示的暴击率，无法确认时为 None
+    # 未通过的候选不参与卡牌比较、归属置信度或出卡决策。
+    fallback_match: FaceCardFallback | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass(frozen=True)

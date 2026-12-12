@@ -20,7 +20,7 @@ import mfaalog
 
 from ..core.enums import CardColor, Scene
 from ..core.models import (OLGA_TARGETS, REGULAR_ENEMY_SLOTS, BattleState, CommandCard,
-                           Confidence, EnemyState, NpCard, ServantState, SkillState)
+                           Confidence, EnemyState, FaceCardFallback, NpCard, ServantState, SkillState)
 from ..core.policy import SkillPolicy
 from ..data.servant_identity import canonical_servant_id, servant_has_attack_np
 from . import config
@@ -74,6 +74,7 @@ def build(
             blocked = _reco(context, config.FACE_BLOCKED_NODE.format(ui_slot=i), img)
             is_blocked = bool(blocked and blocked.hit)
             composed = composed_faces.get(i)
+            fallback = None
             if composed and composed.visual_present and composed.color is not None:
                 card = CommandCard(
                     i, composed.color, composed.owner_slot, composed.confidence,
@@ -83,15 +84,19 @@ def build(
                     owner_template=composed.matched_template,
                     owner_reason=composed.reason,
                 )
-            else:
-                if composed is not None:
-                    mfaalog.diagnostic(
-                        f"[FaceCardFallback] slot={i} score={composed.best_score} margin={composed.margin} "
-                        f"template={composed.matched_template or '-'} reason={composed.reason}"
-                    )
+            elif composed is None:
                 card = _detect_card(context, img, i)
+            else:
+                # 识别器没有可比较的模板时也会返回默认 0 分。保留真实的零分候选。
+                template = composed.matched_template
+                fallback = FaceCardFallback(
+                    composed.best_score if template else None,
+                    composed.margin if template else None,
+                    template, composed.reason,
+                )
+                card = _detect_fallback_color(context, img, i, fallback)
             card_states.append(replace(
-                card, can_attack=not is_blocked,
+                card, can_attack=not is_blocked, fallback_match=fallback,
                 blocked_reason="sealed_or_cannot_act" if is_blocked else "",
             ))
         cards = tuple(card_states)
@@ -325,6 +330,18 @@ _CARD_TEXT_MAP = {
     "arts": CardColor.ARTS,
     "quick": CardColor.QUICK,
 }
+
+def _detect_fallback_color(context, img, ui_slot: int, match: FaceCardFallback) -> CommandCard:
+    detail = (f"[FaceCardFallback] slot={ui_slot} score={match.score} margin={match.margin} "
+              f"template={match.template or '-'} reason={match.reason}")
+    try:
+        card = _detect_card(context, img, ui_slot)
+    except Exception as exc:
+        mfaalog.diagnostic(f"{detail} ocr_error={type(exc).__name__}")
+        raise
+    mfaalog.diagnostic(f"{detail} ocr_color={card.color.value} ocr_confidence={card.confidence.value}")
+    return card
+
 
 def _detect_card(context, img, ui_slot: int) -> CommandCard:
     # 国服卡牌文字为中文，日服为英文；只接受完整卡色词，不猜测 OCR 噪声。
