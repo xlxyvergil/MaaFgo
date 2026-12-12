@@ -2,6 +2,7 @@
 from dataclasses import replace
 from pathlib import Path
 import sys
+import tempfile
 from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import Mock, patch
@@ -85,6 +86,41 @@ class OpeningHandParserTests(unittest.TestCase):
 
 
 class OpeningPreviewRecognitionTests(unittest.TestCase):
+    def test_preview_uses_regional_portraits_per_variant_without_mixing_caches(self):
+        frame = cv2.imread(str(ROOT / "tests/fixtures/battle_preset_fallback_cn/main_after_cancel.png"))
+        roster = ("504500", "500300", "501900")
+        source = ROOT / "assets/resource/base/image/CommandCards"
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / "resource/base/image/CommandCards"
+            cn = Path(folder) / "resource/cn/image/CommandCards"
+
+            def portrait(root, sid, variant, artwork):
+                path = root / sid / f"card_servant_{variant}.png"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes((source / artwork / path.name).read_bytes())
+
+            # Swap two base portraits so loading both layers would tie their scores.
+            portrait(base, "504500", 3, "501900")
+            portrait(base, "501900", 3, "504500")
+            portrait(cn, "504500", 3, "504500")
+            portrait(cn, "501900", 3, "501900")
+            # The visible second form must survive a first-form-only override.
+            portrait(base, "500300", 1, "500300")
+            portrait(base, "500300", 2, "500300")
+            portrait(cn, "500300", 1, "500300")
+
+            with patch("battle.perception.opening_preview.default_command_card_roots", return_value=(base,)):
+                auto = OpeningPreviewRecognizer()
+                jp = OpeningPreviewRecognizer("JP")
+                explicit = OpeningPreviewRecognizer("CN")
+            region, colors = auto._colors(frame)
+            self.assertEqual(region, "CN")
+            self.assertEqual([c.owner_slot for c in auto.detect(frame, roster)], [1, 1, 2, 1, 3])
+            # Keep the same observed pixels and isolate only the portrait layer.
+            with patch.object(jp, "_colors", return_value=("JP", colors)):
+                self.assertEqual([c.owner_slot for c in jp.detect(frame, roster)], [3, 3, 2, 3, 1])
+            self.assertEqual([c.owner_slot for c in explicit.detect(frame, roster)], [1, 1, 2, 1, 3])
+
     def test_preview_reads_the_observed_cn_hand_without_expanding_cards(self):
         fixture = ROOT / "tests/fixtures/battle_preset_fallback_cn/main_after_cancel.png"
         frame = cv2.imread(str(fixture))

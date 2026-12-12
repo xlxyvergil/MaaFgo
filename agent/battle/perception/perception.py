@@ -84,6 +84,11 @@ def build(
                     owner_reason=composed.reason,
                 )
             else:
+                if composed is not None:
+                    mfaalog.diagnostic(
+                        f"[FaceCardFallback] slot={i} score={composed.best_score} margin={composed.margin} "
+                        f"template={composed.matched_template or '-'} reason={composed.reason}"
+                    )
                 card = _detect_card(context, img, i)
             card_states.append(replace(
                 card, can_attack=not is_blocked,

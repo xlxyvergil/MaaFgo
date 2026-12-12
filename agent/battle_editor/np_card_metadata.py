@@ -128,6 +128,14 @@ def _asset(data: dict, key, relative: str, packs: set[str]) -> NpAssetRef:
     return NpAssetRef(pack, actual, digest)
 
 
+def _portrait_asset(data: dict, sid: int, portrait: dict, region: str) -> NpAssetRef:
+    relative = f"{sid}/card_servant_{portrait['variant']}.png"
+    key = "cn:" + relative
+    if region == "CN" and key in data["assets"]:
+        return _asset(data, key, relative, {"cn"})
+    return _asset(data, portrait.get("asset"), relative, {"base"})
+
+
 def _shared(data: dict, region: str, color: str) -> dict:
     regional = data["shared"].get(region)
     entry = regional.get(color) if isinstance(regional, dict) else None
@@ -264,7 +272,7 @@ def resolve_np_card(project_root: Path | str, *, svt_id: int, td_id: int, region
     pack = "base" if region == "JP" else "cn"
     refs = (
         _asset(data, shared.get("background"), f"_composition/shared/card_bg_np{color}.png", {pack, "base"}),
-        _asset(data, portrait.get("asset"), f"{sid}/card_servant_{portrait['variant']}.png", {"base"}),
+        _portrait_asset(data, sid, portrait, region),
         _asset(data, shared.get("icon"), f"_composition/shared/card_icon_{color}.png", {pack, "base"}),
         _asset(data, name.get("asset"), f"_composition/np/{sid}/{filename}", {pack}),
     )
@@ -290,7 +298,7 @@ def resolve_face_card(project_root: Path | str, *, svt_id: int, region: str, col
     pack = "base" if region == "JP" else "cn"
     refs = (
         _asset(data, shared.get("faceBackground"), f"_composition/shared/card_bg_{color}.png", {pack, "base"}),
-        _asset(data, portrait.get("asset"), f"{sid}/card_servant_{portrait['variant']}.png", {"base"}),
+        _portrait_asset(data, sid, portrait, region),
         _asset(data, shared.get("icon"), f"_composition/shared/card_icon_{color}.png", {pack, "base"}),
         _asset(data, shared.get("faceText"), f"_composition/shared/card_txt_{color}.png", {pack}),
     )

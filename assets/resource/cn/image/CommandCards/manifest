@@ -1,0 +1,457 @@
+{
+  "image_transform": {
+    "alpha_guard": {
+      "preserve_binary_mask_threshold": 128,
+      "preserve_fully_transparent": true,
+      "remap": "nearest RGBA palette entry in the original alpha class"
+    },
+    "colors": 256,
+    "compress_level": 9,
+    "dither": "NONE",
+    "imagequant_version": "1.1.5",
+    "method": "LIBIMAGEQUANT",
+    "mode": "P",
+    "optimize": true,
+    "profile": "libimagequant-256-alpha-classes-v1",
+    "quantize": "LIBIMAGEQUANT",
+    "size": [
+      256,
+      256
+    ]
+  },
+  "region": "CN",
+  "schema_version": 1,
+  "servants": {
+    "102200": [
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "102200/card_servant_1.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "1",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "e3b96a17f878bf0a24419ee141387dbb5788fe82d0b159ed64939b18dcea23c2",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/102200/card_servant_1.png",
+        "source_sha256": "cdea9ebe9f856ae20ec31c0075deeb28f4a1a021c4cd254add4526b4d6ee8683"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "102200/card_servant_2.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "2",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "be2c2dacb5f9db7cf7171105c857b3bfcb43e3457d73ef3e55e6798d7ccb9f6a",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/102200/card_servant_2.png",
+        "source_sha256": "fdb63ace9d7ec242754b9a9903db85124b019eadb33dd57b5a4b5c9ec2990e54"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "102200/card_servant_3.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "3",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "0c0de6dfe8d78414a8c63db3817adf20016d1abbfc24b2ba6dfb3c538dae2bda",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/102200/card_servant_3.png",
+        "source_sha256": "4308e8edf996f4ca51be996b09adf6a747ef6474a37a26264294f24a3ad9a7ad"
+      }
+    ],
+    "200600": [
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "200600/card_servant_1.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "1",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "e0977d0a439150db8e0f8e7947131653750700e9606c6b724d6251bd29c2b45f",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/200600/card_servant_1.png",
+        "source_sha256": "1ecb9792ae4b0ab89428f5e53f00aa266fff0cb12212c26266bbd3aad0b191c4"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "200600/card_servant_2.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "2",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "4cfdf15d07320d1684f7383b164588c3e6df5ad577f4e039921a3640f515cd81",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/200600/card_servant_2.png",
+        "source_sha256": "2a5017d191550397315e552c84b752e8905736e9656e19999055a4d854f5d387"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "200600/card_servant_3.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "3",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "02bd2e54384bca158c67a46e60afb1b29cdbe539151bc8b6ac2b45f7a7bb34b5",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/200600/card_servant_3.png",
+        "source_sha256": "878ee6126a9e2dd3bbcf8ccc47f89a62b1fd1da55cf190f8b5fb05e3e07d6499"
+      }
+    ],
+    "300900": [
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "300900/card_servant_1.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "1",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "32606d8cb340e8be0804f0f8aee06e31c0cbfe3a3ce469ba499d246ac0fcc04f",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/300900/card_servant_1.png",
+        "source_sha256": "3e3612236e1bb39923b0e128cf14c9e60f34c550916d1f17b1c42a4158bebf4f"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "300900/card_servant_2.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "2",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "cb9d6c04e2faf1a0cb6267db2dc032a6d092a8c90aaabfe3f63dceed1c3749cc",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/300900/card_servant_2.png",
+        "source_sha256": "910e024966d6c7ae0c84e0fcbe523af1395468a18569fbf28627f827efbd9281"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "300900/card_servant_3.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "3",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "fc62dec52b17c5dfb16bff82186b05943c59e00f6bff2716d8090cbd819571c4",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/300900/card_servant_3.png",
+        "source_sha256": "d7869f6c5f0e222182e48c80433a807d3f73bb75efc01e9ce1b5b37bea8f4515"
+      }
+    ],
+    "301000": [
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "301000/card_servant_1.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "1",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "b5a6bce0d22ad8c5287b0992d5b10be28035434a07d7a7069fd265ab62e5d8a3",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/301000/card_servant_1.png",
+        "source_sha256": "72e9498d342d670241f53e2fa47d13213380a9555213bb605bf57771cfa0af9d"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "301000/card_servant_2.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "2",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "9b2bd0078daab1faf96f88e18da37988d4996063380699b6c55551688f235462",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/301000/card_servant_2.png",
+        "source_sha256": "10b9d82eea782f86c8ab078eedc5f69f042f894ac7c94f05150b57e9fbb0eb29"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "301000/card_servant_3.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "3",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "81a8f083b30b4fbd0e016dbc027dcad0c2e8b2c854eeb42720bc970bde746148",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/301000/card_servant_3.png",
+        "source_sha256": "faff89aaf509da1f64bd997660155bb3f7de92ca2817cfc5099a40389cde1644"
+      }
+    ],
+    "500200": [
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "500200/card_servant_1.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "1",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "f331f57d3a72e3b6ff44abb54d30acb82a2f488c2e4231ff72f03fca74b68ffd",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/500200/card_servant_1.png",
+        "source_sha256": "8602c6c6ee444e66ad8b60dd8e091a429e52815ea27f2414bf297e216242bc6e"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "500200/card_servant_2.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "2",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "3bf334ecce03c694d4bb3fe059a08a30f793d79666205409197c814efb3475fa",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/500200/card_servant_2.png",
+        "source_sha256": "f153a2fd5aed1ee8939d2cfc6f0b2003e8df2d34fc1555fa0fa0a8d34cb90bbb"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "500200/card_servant_3.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "3",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "b75942de8ce64a83c622deb256eaddef1ca01d12e954614b231ddee99f00668d",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/500200/card_servant_3.png",
+        "source_sha256": "7d309506dce9d39edbef168a5222e47d97e87cf862ec03c63e497f38629b3bcc"
+      }
+    ],
+    "501400": [
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "501400/card_servant_1.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "1",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "0950182898d9bc55b10fb985babfb1bba47aec85b02d20c11409fecb49e0de3a",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/501400/card_servant_1.png",
+        "source_sha256": "5989461b57fc76b60dbd15b9cb10955f5770c224a14e213ea01f88f3d10830c1"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "501400/card_servant_2.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "2",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "eb618b0d4c62a60c2d3f1b24bbe073d8f703ffda8c52baacf221040b9109d44b",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/501400/card_servant_2.png",
+        "source_sha256": "9a9c62cd78918aff9a0586b533d021df756bc20de7920bac4aa0eeb82c889b05"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "501400/card_servant_3.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "3",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "6048e6b1ba2e4d9ea909a5d9a7e27a1639f9777353c0ef7e7c6ec61ae0d11a7a",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/501400/card_servant_3.png",
+        "source_sha256": "c4849fb29fdbb2fc57243a6aea060be126a85de7bbc30769488a01fbf989365e"
+      }
+    ],
+    "501500": [
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "501500/card_servant_1.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "1",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "d6ae701a202cf6f687b6850172f1a8f69fd78475b95d897a69e731d1f6697194",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/501500/card_servant_1.png",
+        "source_sha256": "57da27d47f9028b9450b2addf854c2e877a4a003f0d4174f52b8b3b3403baaa3"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "501500/card_servant_2.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "2",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "856d393db41dfddd3b7bca1ef97dbac067bb727892baebfbd30321504f47b1b4",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/501500/card_servant_2.png",
+        "source_sha256": "25e97678931911bfd4ca57cb19ac904a69cb8b8cf3a66c98c1ed294541a37eb4"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "501500/card_servant_3.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "3",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "13d343d6f7fd38ac8fc150fd55ea8a06b2558f678e580de8732e764838c81a81",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/501500/card_servant_3.png",
+        "source_sha256": "4f55f1850489ece0edd00dbb9b2e4181d46661d7b8a8399ff6faa535f95fda3d"
+      }
+    ],
+    "600700": [
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "600700/card_servant_1.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "1",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "5953585b0563866dd3da3c8dc055f275267d80acb1db8cb217c5375989ba7906",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/600700/card_servant_1.png",
+        "source_sha256": "f7cbfe1a1d3ddedab43b4314b66229e473dc7df5a51c71b8d327e1b340789308"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "600700/card_servant_2.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "2",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "e47109b066dac487c944671d2898725e503270cfb788d0f199cb1480d59d8d2e",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/600700/card_servant_2.png",
+        "source_sha256": "3dd60e06b7e2b0009e8b03e519d968344e61311d355a6de5ea5a7f96775c261e"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "600700/card_servant_3.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "3",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "ce8fee4fbd4c36cd9366c836c1fb87dc21ad983adde093c1c3f0b01a60e95e33",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/600700/card_servant_3.png",
+        "source_sha256": "5b1bf9ac3ca30c8af9f5759cdae79a7593501bebfaadb5e47e815b8d229131a8"
+      }
+    ],
+    "600710": [
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "600710/card_servant_1.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "1",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "e51cabf6b34c4d30e9f329e7afff54839a5a5d5f59c8d251265b6eeb297fa8b6",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/600710/card_servant_1.png",
+        "source_sha256": "7dbdec19b23170d3de7c3abeb0bd5d3050d6422a5398bb3ef2af14de9d9cf069"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "600710/card_servant_2.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "2",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "e51cabf6b34c4d30e9f329e7afff54839a5a5d5f59c8d251265b6eeb297fa8b6",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/600710/card_servant_2.png",
+        "source_sha256": "7dbdec19b23170d3de7c3abeb0bd5d3050d6422a5398bb3ef2af14de9d9cf069"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "600710/card_servant_3.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "3",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "e51cabf6b34c4d30e9f329e7afff54839a5a5d5f59c8d251265b6eeb297fa8b6",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/600710/card_servant_3.png",
+        "source_sha256": "7dbdec19b23170d3de7c3abeb0bd5d3050d6422a5398bb3ef2af14de9d9cf069"
+      }
+    ],
+    "601300": [
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "601300/card_servant_1.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "1",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "fb3c1c2a7f7104b244aa750b5cfde0c002c1ea3b6d89786fb445c3354f40127d",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/601300/card_servant_1.png",
+        "source_sha256": "ea26c3c291fd0ff96c3d096569b0c64052c9b47be02684b8179d8583f990cadc"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "601300/card_servant_2.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "2",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "a5a93db05f0c7388b6c429c4699107725f263f0b8131aa55206aa6545619015d",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/601300/card_servant_2.png",
+        "source_sha256": "55741510d14afc51e8280acaea760eb08a3b331a87b14cf11453344ba227d111"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "601300/card_servant_3.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "3",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "fbd9ffe62e2380a388b10d9d4d47662f363b41fc77d62bef7a554845803f16dd",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/601300/card_servant_3.png",
+        "source_sha256": "7eff2af46795fa2f11a8d83e1a5ca67934526e7ede911c75f2bb0296f0598fc9"
+      }
+    ],
+    "701500": [
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "701500/card_servant_1.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "1",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "24162e49d9a9b2579e3c41e5b115763e77763f5454452495de309405ecc258bc",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/701500/card_servant_1.png",
+        "source_sha256": "de54bdf3b3954b78197fac2d3d63fbd87be52bb7576feb38e340f40e806bbba1"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "701500/card_servant_2.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "2",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "d94d39a5f6d02252227b48ce858a4e365a5d286fe11ca99e22bb5a098ba6d3a0",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/701500/card_servant_2.png",
+        "source_sha256": "18cbe2fd1b5fd286a7008091e383a0058780f83795fc2cd0f2359141169018cc"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "701500/card_servant_3.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "3",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "541cb1a324c31ea5f44cba59f5df3b4a4b99da8933000ef3fd90824597fd1dd4",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/701500/card_servant_3.png",
+        "source_sha256": "731f2aaff07ec63a5f6697ce2074068484b97d4689cf84816d2ec5b51878a9d5"
+      }
+    ],
+    "702000": [
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "702000/card_servant_1.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "1",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "217062b491f3ab49c4f93437e20417daa2039f532f1248b6a6bca69c5c9eb911",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/702000/card_servant_1.png",
+        "source_sha256": "5517c819c748254832580fe217fb181ca2d9d4814b52d2df248000ed52d963b0"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "702000/card_servant_11.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "costume",
+        "key": "702030",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "583ecacfc25c06f18aefdd3c083dc1ee4287ee967f3f831433076dc971eeea85",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/702000/card_servant_11.png",
+        "source_sha256": "085db787148f98aa776d516754352910c16423c38f2edddf25b1fbc0dc34621e"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "702000/card_servant_2.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "2",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "fd001802f1a346657c27662d2813589f63cb5c80f21d266dfeb872b586d6c0b3",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/702000/card_servant_2.png",
+        "source_sha256": "511eaa6efa52fb19760b7f40fb57bb4abc465fa89131354ad581a39f518a0b71"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "702000/card_servant_3.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "3",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "2d376bb59bd6055d48ddff7fb8a228e182bb316b10a90f5f854e962cb6c7aad7",
+        "source": "https://static.atlasacademy.io/CN/Servants/Commands/702000/card_servant_3.png",
+        "source_sha256": "03bc3f1569acf159992ac0423059001bf474f5f15e5f5524868e7ea50c70539a"
+      }
+    ]
+  }
+}

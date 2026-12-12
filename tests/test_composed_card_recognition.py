@@ -20,7 +20,7 @@ from battle.core.enums import CardColor, PrimitiveKind
 from battle.core.models import BattlePlan, CardPick, PlannedCard, TurnPlan
 from battle.core.policy import CardPolicy, NativeCardStrategy
 from battle.perception import perception
-from battle.perception.composed_card import ComposedCardRecognizer
+from battle.perception.composed_card import ComposedCardDetection, ComposedCardRecognizer
 
 ROSTER = ('504500', '105900', '505400')
 ASSET_SERVANTS = (*ROSTER, '800100', '202200', '501900', '505300', '504400', '500200', '501500')
@@ -45,6 +45,34 @@ def place(image, card, slot, kind='face', *, overlays=False):
         pixels[234:] = (220, 20, 100)
         if kind == 'np':
             pixels[82:138] = (0, 0, 0)  # sealed card's crossing status banner
+
+
+class FaceCardFallbackTests(unittest.TestCase):
+    def test_rejected_candidate_is_logged_without_assigning_its_owner_to_ocr(self):
+        template = 'CN/702000/v3/face/quick/face:row0'
+        faces = (
+            ComposedCardDetection(1, 1, '504500', CardColor.ARTS, .94, .21, visual_present=True),
+            ComposedCardDetection(2, score=.87329, margin=.06998, template=template,
+                                  reason='card_margin_insufficient'),
+        )
+        recognizer = SimpleNamespace(detect_all=lambda *_: (faces, ()))
+
+        def recognize(node, image):
+            return SimpleNamespace(hit=node in ('战斗_选卡场景', '战斗_卡2'),
+                                   best_result=SimpleNamespace(text='力击', score=.97))
+
+        with patch.object(perception.mfaalog, 'diagnostic') as log:
+            state = perception.build(SimpleNamespace(run_recognition=recognize), object(),
+                                     composed_recognizer=recognizer, enemy_slots=())
+
+        log.assert_called_once()
+        for field in ('slot=2', 'score=0.87329', 'margin=0.06998', f'template={template}',
+                      'reason=card_margin_insufficient'):
+            self.assertIn(field, log.call_args.args[0])
+        card = state.cards[1]
+        self.assertEqual((card.color, card.confidence.source), (CardColor.BUSTER, 'ocr'))
+        self.assertIsNone(card.owner_slot)
+        self.assertIsNone(card.owner_servant_id)
 
 
 class ComposedCardTests(unittest.TestCase):

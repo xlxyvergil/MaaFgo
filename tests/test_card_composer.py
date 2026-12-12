@@ -333,6 +333,32 @@ class ComposerTests(unittest.TestCase):
 
 
 class CompositionResourceTests(unittest.TestCase):
+    def test_cn_portraits_are_registered_overrides_of_existing_variants(self):
+        base = ROOT / 'assets/resource/base/image/CommandCards'
+        cn = ROOT / 'assets/resource/cn/image/CommandCards'
+        default = json.loads((base/'manifest').read_bytes())['servants']
+        manifest = json.loads((cn/'manifest').read_bytes())
+        self.assertEqual((manifest['schema_version'], manifest['region']), (1, 'CN'))
+        registered = set()
+        composer = CommandCardComposer(base)
+        for sid, entries in manifest['servants'].items():
+            variants = {e['file'] for e in default[sid]}
+            for entry in entries:
+                relative = entry['file']
+                self.assertIn(relative, variants)
+                self.assertNotIn(relative, registered)
+                registered.add(relative)
+                self.assertEqual(entry['source'], f'https://static.atlasacademy.io/CN/Servants/Commands/{relative}')
+                raw = (cn / relative).read_bytes()
+                self.assertEqual(hashlib.sha256(raw).hexdigest(), entry['sha256'])
+                self.assertEqual(raw[25], 3)  # PNG palette
+                for region, root in [('CN', cn), ('JP', base)]:
+                    actual = composer._read(relative, region=region, expected=(256, 256))
+                    expected = cv2.imdecode(np.fromfile(root / relative, np.uint8), cv2.IMREAD_UNCHANGED)
+                    np.testing.assert_array_equal(actual, expected)
+        self.assertIn('702000/card_servant_3.png', registered)
+        self.assertEqual(registered, {p.relative_to(cn).as_posix() for p in cn.glob('[0-9]*/*.png')})
+
     def test_all_additional_images_are_verified_palette_pngs(self):
         for region,pack in [('JP','base'),('CN','cn')]:
             root = ROOT / f'assets/resource/{pack}/image/CommandCards/_composition'
