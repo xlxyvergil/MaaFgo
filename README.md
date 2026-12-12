@@ -24,7 +24,7 @@
 
 ---
 
-**快速导航**　[下载](#下载与版本选择) · [功能一览](#功能一览) · [Windows 上手](#windows--mxu-快速开始) · [Android 上手](#android--apk-快速开始) · [常见问题](#常见问题) · [使用与维护文档](#使用与维护文档)
+**快速导航**　[下载](#下载与版本选择) · [界面预览](#界面预览) · [功能一览](#功能一览) · [Windows 上手](#windows--mxu-快速开始) · [Android 上手](#android--apk-快速开始) · [常见问题](#常见问题) · [使用与维护文档](#使用与维护文档)
 
 **自动战斗**　[用现有队伍试打一场](#3-用原生自动战斗试打一场) · [用编队编辑器安排打法](#4-用编队编辑器安排打法) · [编队编辑器视频教程（B 站）](https://www.bilibili.com/video/BV1s1HV6vEgr)
 
@@ -39,6 +39,33 @@
 | MuMu 12 等 x86_64 模拟器（Android 测试版） | `MaaFGO-android-x86_64-<版本号>.apk` |
 
 Android 安装和授权见 [安卓使用说明](./Android/README.md)。已有 CDK 也可在 [Mirror酱](https://mirrorchyan.com/zh/projects) 下载已同步的版本。
+
+## 界面预览
+
+点击图片查看大图。
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <a href="./docs/images/readme/mxu-bb.webp"><img src="./docs/images/readme/mxu-bb.webp" alt="MXU 的 BB 迪拜主题，左侧为任务列表，右侧预览游戏编队" width="100%"></a><br>
+      <strong>Windows / MXU</strong><br>BB 主题演示
+    </td>
+    <td width="50%" align="center">
+      <a href="./docs/images/readme/android-import.png"><img src="./docs/images/readme/android-import.png" alt="安卓端导入战斗方案后，核对前排、候补、助战和首回合动作" width="100%"></a><br>
+      <strong>Android</strong><br>导入并核对战斗方案
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <a href="./docs/images/readme/editor-formation.webp"><img src="./docs/images/readme/editor-formation.webp" alt="编队编辑器中设置前排从者、助战、概念礼装和御主礼装" width="100%"></a><br>
+      <strong>编队编辑器</strong><br>配置队伍与礼装
+    </td>
+    <td width="50%" align="center">
+      <a href="./docs/images/readme/editor-turns.webp"><img src="./docs/images/readme/editor-turns.webp" alt="回合逻辑页展示当前前排、技能目标和首回合的技能释放顺序" width="100%"></a><br>
+      <strong>编队编辑器</strong><br>编排技能与宝具顺序
+    </td>
+  </tr>
+</table>
 
 ---
 
