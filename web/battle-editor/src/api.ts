@@ -118,9 +118,9 @@ export async function apiSupportCE(blob:Blob,signal?:AbortSignal):Promise<Suppor
 }
 
 /** Card artwork uses the same authenticated session as JSON, without putting its token in a URL. */
-export async function apiPNG(path:string,signal?:AbortSignal):Promise<{blob:Blob;portraitSource:string|null}> {
+export async function apiPNG(path:string,signal?:AbortSignal,priority:RequestPriority='auto'):Promise<{blob:Blob;portraitSource:string|null}> {
  if(!/^\/api\/(?!\/)/.test(path)||path.includes('\\'))throw new Error('卡图地址必须来自本地服务。');
- const res=await fetch(path,{method:'GET',headers:sessionHeaders(),signal,credentials:'same-origin'});
+ const res=await fetch(path,{method:'GET',headers:sessionHeaders(),signal,priority,credentials:'same-origin'});
  if(!res.ok){let body:any;try{body=await res.json();}catch{}throw new ApiError(res.status,body);}
  if(res.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase()!=='image/png')throw new Error('卡图服务返回了无法识别的图片格式。');
  const blob=await res.blob();if(!blob.size)throw new Error('卡图服务返回了空图片。');

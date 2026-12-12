@@ -8,7 +8,7 @@ import './battleLibrary.css';
 import {turnCountText} from './turnSummary';
 
 export type BattleLibraryProps={
- catalog:Catalog;battles:BattleLibraryItem[];draftCount:number;battleDirectory?:string;busy?:boolean;warning?:string;
+ catalog:Catalog;battles:BattleLibraryItem[];draftCount:number;battleDirectory?:string;busy?:boolean;loading?:boolean;listError?:string;warning?:string;
  query:string;onQuery:(value:string)=>void;onClose:()=>void;
  onOpen:(name:string)=>Promise<unknown>;onCopy:(name:string)=>Promise<unknown>;onNew:()=>Promise<unknown>;
  onImport:()=>void;onDrafts:()=>void;onRefresh:()=>Promise<void>;
@@ -20,7 +20,7 @@ function LibraryAvatar({servant}:{servant?:Servant}){
  return <span className="avatar small" title={servant?.name}>{servant?.image&&!failed?<img src={servant.image} alt={servant.name} loading="lazy" onError={()=>setFailed(true)}/>:<span>{servant?.name?.slice(0,1)||'◇'}</span>}</span>;
 }
 
-export function BattleLibrary({catalog,battles,draftCount,battleDirectory,busy=false,warning,query,onQuery,onClose,onOpen,onCopy,onNew,onImport,onDrafts,onRefresh,onFavorite}:BattleLibraryProps){
+export function BattleLibrary({catalog,battles,draftCount,battleDirectory,busy=false,loading,listError,warning,query,onQuery,onClose,onOpen,onCopy,onNew,onImport,onDrafts,onRefresh,onFavorite}:BattleLibraryProps){
  const [preferences,setPreferences]=useState(loadBattleLibraryPreferences),[error,setError]=useState(''),[action,setAction]=useState(''),[favorites,setFavorites]=useState<Set<string>>(()=>new Set());
  const mounted=useRef(false),actionPending=useRef(false),favoritePending=useRef(new Set<string>());
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;};},[]);
@@ -59,6 +59,7 @@ export function BattleLibrary({catalog,battles,draftCount,battleDirectory,busy=f
     <button type="button" className="button battle-library-direction" aria-label={`切换排序方向，当前${directionLabel}`} title="切换升序 / 降序" onClick={()=>setPreferences(previous=>({...previous,direction:previous.direction==='asc'?'desc':'asc'}))}>{preferences.direction==='desc'?<ArrowDownWideNarrow size={15}/>:<ArrowUpWideNarrow size={15}/>}<span>{directionLabel}</span></button>
     <span className="battle-library-count"><Star size={12} aria-hidden="true"/>收藏优先<span>·</span>{rows.length} / {battles.length} 个方案</span>
    </div>
+   {listError&&<div className="battle-library-message error" role="alert">{listError}</div>}
    {warning&&<div className="battle-library-message warning" role="status"><AlertTriangle size={16}/><span>{warning}</span></div>}
    {error&&<div className="battle-library-message error" role="alert"><AlertTriangle size={16}/><span>{error}</span></div>}
    <div className="library-list">
@@ -72,7 +73,7 @@ export function BattleLibrary({catalog,battles,draftCount,battleDirectory,busy=f
       <button type="button" className="button battle-library-open" disabled={locked||!!item.error} onClick={()=>void run(`open:${item.name}`,()=>onOpen(item.name))}>打开 <ExternalLink size={14}/></button>
      </div>;
     })}
-    {!rows.length&&<div className="large-empty"><FolderOpen size={35}/><h3>{battles.length?'没有匹配的方案':'还没有本地战斗方案'}</h3><p>{battles.length?'可以调整搜索内容后重试。':'新建编队，或导入已有 Chaldea JSON。'}</p>{query&&<button type="button" className="button" onClick={()=>onQuery('')}>清除搜索</button>}</div>}
+    {loading?<div className="large-empty" role="status"><LoaderCircle className="battle-library-spinner" size={24}/>正在读取本地方案…</div>:!listError&&!rows.length&&<div className="large-empty"><FolderOpen size={35}/><h3>{battles.length?'没有匹配的方案':'还没有本地战斗方案'}</h3><p>{battles.length?'可以调整搜索内容后重试。':'新建编队，或导入已有 Chaldea JSON。'}</p>{query&&<button type="button" className="button" onClick={()=>onQuery('')}>清除搜索</button>}</div>}
    </div>
    <div className="modal-bottom"><span className="muted">{battleDirectory}</span><button type="button" className="text-button" disabled={locked||favorites.size>0} onClick={()=>void run('refresh',onRefresh)}><RefreshCw size={14} className={action==='refresh'?'battle-library-spinner':''}/>刷新</button></div>
   </section>

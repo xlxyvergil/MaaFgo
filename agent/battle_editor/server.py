@@ -29,6 +29,23 @@ except ModuleNotFoundError:
 logger = logging.getLogger(__name__)
 
 
+def _catalog_changes(initial: dict, complete: dict) -> dict | None:
+    """Send only added/changed fields. A changed roster or removed key requires a full snapshot."""
+    changes = complete.copy()
+    for key in ("servants", "equips"):
+        before, after = initial.get(key, []), complete.get(key, [])
+        if len(before) != len(after):
+            return None
+        rows = []
+        for first, final in zip(before, after):
+            if first["id"] != final["id"] or not first.keys() <= final.keys():
+                return None
+            rows.append({field: value for field, value in final.items()
+                         if field == "id" or field not in first or first[field] != value})
+        changes[key] = rows
+    return changes
+
+
 class EditorHTTPServer(ThreadingHTTPServer):
     # Closing the service waits for already accepted saves; their atomic writes finish.
     daemon_threads = False
@@ -58,7 +75,12 @@ class EditorHTTPServer(ThreadingHTTPServer):
         self.token = secrets.token_urlsafe(32)
         self._catalog = None
         self._catalog_data_signature = self._data_signature()
-        self._catalog_lock = threading.Lock()
+        self._catalog_lock = threading.RLock()
+        self._catalog_revision = secrets.token_hex(12)
+        self._initial_catalog = None
+        self._initial_signature = None
+        self._initial_revision = None
+        self._initial_lock = threading.Lock()
         self._bond_planning = threading.BoundedSemaphore(1)
         self._card_renderer = None
         self._card_renderer_lock = threading.Lock()
@@ -116,7 +138,46 @@ class EditorHTTPServer(ThreadingHTTPServer):
                 from .catalog import build_catalog
                 self._catalog = build_catalog(self.root)
                 self._catalog_data_signature = signature
+                self._catalog_revision = secrets.token_hex(12)
             return self._catalog
+
+    def initial_catalog(self) -> dict:
+        """Never queue first paint or import validation behind template indexing."""
+        if self._catalog_lock.acquire(blocking=False):
+            try:
+                if self._catalog is not None and self._catalog_data_signature == self._data_signature():
+                    return {"catalog": self._catalog, "revision": self._catalog_revision}
+            finally:
+                self._catalog_lock.release()
+        with self._initial_lock:
+            signature = self._data_signature()
+            if self._initial_catalog is None or signature != self._initial_signature:
+                from .catalog import build_initial_catalog
+                self._initial_catalog = build_initial_catalog(self.root)
+                self._initial_signature = signature
+                self._initial_revision = secrets.token_hex(12)
+            return {"catalog": self._initial_catalog, "revision": self._initial_revision, "partial": True}
+
+    def catalog_update(self, revision: str) -> dict:
+        # Check for external inventory/extension changes even on a cache hit.
+        # Keep the revision and the exact snapshot it describes together.
+        with self._catalog_lock:
+            catalog = self.catalog()
+            result = {"revision": self._catalog_revision}
+            if revision == self._catalog_revision:
+                return result
+            signature = self._catalog_data_signature
+        # A second tab, a reconnect or an inventory update may have replaced
+        # the first snapshot. Never merge changes onto a different base.
+        if revision:
+            with self._initial_lock:
+                initial = self._initial_catalog if (revision == self._initial_revision
+                                                    and signature == self._initial_signature) else None
+            if initial is not None:
+                changes = _catalog_changes(initial, catalog)
+                if changes is not None:
+                    return result | {"changes": changes}
+        return result | {"catalog": catalog}
 
     def install_support_ce(self, payload):
         try:
@@ -129,7 +190,8 @@ class EditorHTTPServer(ThreadingHTTPServer):
 
     def validate(self, data) -> dict:
         try:
-            catalog = self.catalog()
+            # Validation needs actor and mystic-code facts, not CE search filters.
+            catalog = self.initial_catalog()["catalog"]
         except (ImportError, FileNotFoundError):
             # Formation-only documents are useful even if optional extra metadata is absent.
             catalog = None
@@ -402,7 +464,7 @@ class EditorHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _json(self, status, value):
-        raw = json.dumps(value, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        raw = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
         self._headers(status, "application/json; charset=utf-8", len(raw))
         if self.command != "HEAD":
             self.wfile.write(raw)
@@ -597,7 +659,14 @@ class EditorHandler(BaseHTTPRequestHandler):
                 if self.command != "HEAD":
                     self.wfile.write(preview.png)
             elif method == "GET" and path == "/api/capabilities":
-                self._json(200, self.server.capabilities())
+                self._json(200, self.server.capabilities() | {
+                    "stagedCatalog": True, "libraryCounts": storage.library_counts(),
+                })
+            elif method == "GET" and path == "/api/catalog/initial":
+                self._json(200, self.server.initial_catalog())
+            elif method == "GET" and path == "/api/catalog/update":
+                revision = parse_qs(urlsplit(self.path).query).get("revision", [""])[0]
+                self._json(200, self.server.catalog_update(revision))
             elif method == "GET" and path == "/api/catalog":
                 self._json(200, self.server.catalog())
             elif support_ce_request:
@@ -693,6 +762,13 @@ class EditorHandler(BaseHTTPRequestHandler):
         relative = path.lstrip("/") or "index.html"
         resource = within(self.server.static_root / relative, self.server.static_root)
         self._file(resource)
+        if self.command == "GET" and relative == "index.html":
+            # The page is already sent. Use JS download/parse time to prepare
+            # the first snapshot; a concurrent API request joins the same build.
+            try:
+                self.server.initial_catalog()
+            except Exception:
+                logger.exception("预加载编队资料失败，页面请求时将重试")
 
     def _handle(self):
         try:
