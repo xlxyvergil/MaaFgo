@@ -302,22 +302,24 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
         class EntryController(ScreenController):
             def click(self, x, y):
                 super().click(x, y)
-                if self.image is tutorial and 1080 < x < 1190 and y > 640:
+                # 此截图的“前进”模板命中框为 [1058, 651, 156, 45]，框内随机落点均有效。
+                if self.image is tutorial and 1058 <= x < 1214 and 651 <= y < 696:
                     self.image = battle
                 elif self.image is battle and x > 1050 and y > 550:
                     self.image = cards
                 return True
 
-        outcomes = []
+        outcomes = {}
 
         class Probe(CustomAction):
             def run(self, context, argv):
                 runtime = AutoBattleRuntime(context, context.tasker.controller, None, StrategyProfile())
                 runtime._entry_tutorial_pending = True
-                outcomes.append(runtime._observe(settle_main=True).scene)
+                outcomes["initial_scene"] = runtime._observe(settle_main=True).scene
+                outcomes["tutorial_closed"] = controller.image is battle
                 # 重新放入教程，复现首次点击攻击被浮层挡住的情况。
                 controller.image = tutorial
-                outcomes.append(runtime._wait_until((Scene.COMMAND_SELECTION,), 10))
+                outcomes["cards_opened"] = runtime._wait_until((Scene.COMMAND_SELECTION,), 10)
                 return True
 
         resource = self.resource("cn")
@@ -336,7 +338,9 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
                 "进本-编队限制配置": {"attach": {"auto_handle_restrictions": True}},
             }).wait()
             self.assertTrue(status.succeeded)
-            self.assertEqual(outcomes, [Scene.UNKNOWN, True])
+            self.assertEqual(outcomes["initial_scene"], Scene.UNKNOWN)
+            self.assertTrue(outcomes["tutorial_closed"], controller.clicks)
+            self.assertTrue(outcomes["cards_opened"], controller.clicks)
             self.assertEqual(len(controller.clicks), 3, controller.clicks)
         finally:
             tasker.post_stop().wait()
