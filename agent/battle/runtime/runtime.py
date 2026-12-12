@@ -635,7 +635,14 @@ class AutoBattleRuntime:
         # 普通观察无需读敌人。点名目标时，初次识别用当前帧，复核用新截图。
         perception_args["enemy_slots"] = () if enemy_slots is None else enemy_slots
         read_skill_cooldowns = self._should_read_skill_cooldowns()
-        if not read_skill_cooldowns:
+        # 普通自动战斗在前排补查和开局重拍结束后再按需读 CD。开局等牌和其他策略
+        # 可能依赖完整状态，不能按普通回合的施法规则裁剪。
+        auto_policy = (self.decider.skill_policy
+                       if read_skill_cooldowns and type(self.decider) is RuleDecider
+                       and not getattr(self, "_opening_hand_pending", False)
+                       and not self._reads_cooldowns_after_observation else None)
+        read_immediately = read_skill_cooldowns and auto_policy is None
+        if not read_immediately:
             perception_args["read_skill_cooldowns"] = False
         result = None
         if scene is Scene.MAIN_BATTLE:
@@ -702,16 +709,19 @@ class AutoBattleRuntime:
                 if ((scan or self._use_positional_skills or any(candidates) or self._hidden_frontline_pending)
                         and not self.ctx.tasker.stopping):
                     if unmatched_startup:
-                        result = self._identify_unmatched_startup_frontline(result, img, read_skill_cooldowns)
+                        result = self._identify_unmatched_startup_frontline(result, img, read_immediately)
                     else:
-                        result = self._observe_frontline(result, img, scan, read_skill_cooldowns)
+                        result = self._observe_frontline(result, img, scan, read_immediately)
             update_roster = settle_main if self._use_positional_skills else any(candidates)
             if update_roster:
                 self._update_frontline(result.servants)
 
         # 计划执行时已在感知入口跳过 CD；保留计划可用状态和空位过滤。
         # 计划外、开局等牌及策略等待不得覆盖本帧实际冷却。
-        if not read_skill_cooldowns:
+        if auto_policy is not None:
+            result = perception.read_skill_cooldowns(
+                self.ctx, self._observation_image, result, auto_policy=auto_policy)
+        elif not read_skill_cooldowns:
             result = self._patch_skills_available(result)
             mfaalog.diagnostic("[AutoBattle] _observe() -> plan active, present servants' skills patched to available")
 

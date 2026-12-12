@@ -21,6 +21,7 @@ import mfaalog
 from ..core.enums import CardColor, Scene
 from ..core.models import (OLGA_TARGETS, REGULAR_ENEMY_SLOTS, BattleState, CommandCard,
                            Confidence, EnemyState, NpCard, ServantState, SkillState)
+from ..core.policy import SkillPolicy
 from ..data.servant_identity import canonical_servant_id, servant_has_attack_np
 from . import config
 from .card_owner import CommandCardOwnerRecognizer
@@ -527,13 +528,22 @@ def _planned_skills() -> Tuple[SkillState, SkillState, SkillState]:
     return (SkillState(True, Confidence(1.0, "plan:skip_cd")),) * 3
 
 
-def read_skill_cooldowns(context, img, state: BattleState) -> BattleState:
-    """阶段映射后按需补读同帧 CD，保留身份、空位和敌人识别结果。"""
+_UNREAD_SKILL = SkillState(None, Confidence(0.0, "policy:unread"))
+
+
+def read_skill_cooldowns(context, img, state: BattleState, *,
+                         auto_policy: SkillPolicy | None = None) -> BattleState:
+    """按最终前排顺序补读同帧 CD。阶段策略不传自动施法策略，仍读取所有技能。"""
     if state.scene is not Scene.MAIN_BATTLE:
         return state
-    servants = tuple(replace(servant, skills=_detect_servant_skills(context, img, servant.slot))
-                     for servant in state.servants)
-    master_skills = _detect_master_skills(context, img)
+    servants = []
+    selected = 0
+    for servant in state.servants:
+        skills = _detect_servant_skills(context, img, servant.slot, auto_policy=auto_policy, selected=selected)
+        servants.append(replace(servant, skills=skills))
+        selected += sum(skill.available is True for skill in skills)
+    # RuleDecider 在无固定回合时只生成从者技能。未读的技能保持原序号和未知状态。
+    master_skills = _detect_master_skills(context, img) if auto_policy is None else (_UNREAD_SKILL,) * 3
     unknown = [name for name in state.unknown_fields
                if not (name.startswith(("servant[", "master_skill[")) and name.endswith(".available"))]
     for servant in servants:
@@ -541,13 +551,17 @@ def read_skill_cooldowns(context, img, state: BattleState) -> BattleState:
                        for index, skill in enumerate(servant.skills, 1) if skill.available is None)
     unknown.extend(f"master_skill[{index}].available"
                    for index, skill in enumerate(master_skills, 1) if skill.available is None)
-    return replace(state, servants=servants, master_skills=master_skills,
+    return replace(state, servants=tuple(servants), master_skills=master_skills,
                    unknown_fields=tuple(unknown))
 
 
-def _detect_servant_skills(context, img, slot: int) -> Tuple[SkillState, SkillState, SkillState]:
+def _detect_servant_skills(context, img, slot: int, *, auto_policy: SkillPolicy | None = None,
+                           selected: int = 0) -> Tuple[SkillState, SkillState, SkillState]:
     skills: List[SkillState] = []
     for idx in range(1, 4):
+        if auto_policy is not None and not auto_policy.allows_auto_skill(slot, idx, selected):
+            skills.append(_UNREAD_SKILL)
+            continue
         cd_node = config.SERVANT_SKILL_CD_NODE.format(servant_slot=slot, skill_index=idx)
         cd_result = _reco(context, cd_node, img)
         if cd_result and cd_result.hit:
@@ -555,6 +569,7 @@ def _detect_servant_skills(context, img, slot: int) -> Tuple[SkillState, SkillSt
             skills.append(SkillState(False, Confidence(float(score), "template:cd")))
         else:
             skills.append(SkillState(True, Confidence(1.0, "template:no_cd")))
+            selected += 1
     return tuple(skills)
 
 

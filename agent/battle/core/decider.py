@@ -496,25 +496,16 @@ def _auto_servant_skills(
         not servant.has_attack_np,
         servant.slot,
     )).slot
-    slots = set(skill_policy.servant_slots) if skill_policy.servant_slots else None
-    skip = set(skill_policy.skip_skill_indexes)
-
     skills: List[ServantSkillAction] = []
     for servant in frontline:
-        if slots is not None and servant.slot not in slots:
-            continue
         for idx, skill_state in enumerate(servant.skills, start=1):
-            if idx in skip:
-                continue
-            if skill_state.available is True:
+            if skill_state.available is True and skill_policy.allows_auto_skill(servant.slot, idx, len(skills)):
                 skills.append(ServantSkillAction(
                     servant_slot=servant.slot,
                     skill_index=idx,
                     target_ally=target_ally,
                 ))
-        if skill_policy.max_skills_per_turn > 0 and len(skills) >= skill_policy.max_skills_per_turn:
-            break
-    return tuple(skills[:skill_policy.max_skills_per_turn] if skill_policy.max_skills_per_turn > 0 else skills)
+    return tuple(skills)
 
 
 def _face_order_score(seq: Tuple[CommandCard, ...], policy: CardPolicy) -> tuple[int, int, float]:

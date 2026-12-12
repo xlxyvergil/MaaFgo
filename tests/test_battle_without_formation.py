@@ -462,6 +462,9 @@ class WithoutFormationTests(unittest.TestCase):
                          AVAILABLE)
         self.assertEqual(catalog.return_value.detect.call_args_list,
                          [call(image, slots=(1, 2)) for image in images[1:]])
+        # 开局重拍后只在最后一帧读取 CD，不能复用早先截图上的冷却或漏读未知身份的位置。
+        cd_calls = [c for c in rt.ctx.run_recognition.call_args_list if c.args[0].endswith("_CD")]
+        self.assertEqual(cd_calls, [call(node, images[-1]) for node in SKILL_NODES.values()])
         rt.controller.post_click.assert_not_called()
 
     @patch("battle.runtime.runtime.time.sleep")
