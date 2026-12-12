@@ -105,13 +105,13 @@ class BondEditorTests(unittest.TestCase):
         original = data["team"]["onFieldSvts"][0]
         original.update(grandSvt=True, equip1={"id": 10}, equip3={"id": 30})
         default = self.planner().optimize(data, {})
-        optimized = self.planner().optimize(data, {}, prefer_owner_bond=True)
+        optimized = self.planner().optimize(data, {"preferOwnerBond": True})
         row = optimized["data"]["team"]["onFieldSvts"][0]
         self.assertEqual(row, original | {"equip2": {"id": 50}})
         self.assertEqual(default["data"]["team"]["onFieldSvts"][0], original)
         self.assertEqual(optimized["summary"]["afterCost"], default["summary"]["afterCost"])
         original["classBoardData"] = {"grandBondEquipSkillChange": True}
-        self.assertNotIn("equip2", self.planner().optimize(data, {}, prefer_owner_bond=True)["data"]["team"]["onFieldSvts"][0])
+        self.assertNotIn("equip2", self.planner().optimize(data, {"preferOwnerBond": True})["data"]["team"]["onFieldSvts"][0])
 
     def test_only_explicit_front_support_or_guest_adds_four_percent_to_bond_estimate(self):
         planner = self.planner()
@@ -515,7 +515,7 @@ class BondEditorTests(unittest.TestCase):
 
     def test_options_and_team_shape_fail_without_mutating_input(self):
         for patch in ({'costLimit':True},{'costLimit':0},{'preferredRarity':6},{'bondBase':-1},{'ownedEquipsOnly':'true'},
-                      {'preferFullEquips':'true'},{'excludeMaxBondServants':'true'},
+                      {'preferFullEquips':'true'},{'preferOwnerBond':'true'},{'excludeMaxBondServants':'true'},
                       {'reservedSupportSlot':6},{'excludeServantIds':[True]},{'unknown':1},{'currentCost':0}):
             data=self.data();before=copy.deepcopy(data)
             with self.subTest(patch=patch), self.assertRaises(EditorError): self.planner().optimize(data,patch)

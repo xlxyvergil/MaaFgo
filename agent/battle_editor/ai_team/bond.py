@@ -113,7 +113,7 @@ def optimize_preview(planner, snapshot, preview, names, catalog, quest, cost_lim
                 raise EditorError("ai_team_bond_name", issue["message"])
         exclusions.add(identity)
     reserved = parameters.pop("reservedSupportSlot")
-    options = {"preferFullEquips": True, "costLimit": cost_limit,
+    options = {"preferFullEquips": True, "preferOwnerBond": True, "costLimit": cost_limit,
                "excludeServantIds": sorted(exclusions)}
     options.update({key: value for key, value in parameters.items() if value is not None})
     if reserved is not None:
@@ -123,7 +123,7 @@ def optimize_preview(planner, snapshot, preview, names, catalog, quest, cost_lim
     data = {"team": dict(zip(_ROWS, (roster[:3], roster[3:])))}
     if allowed is not None:
         options["allowedClassKeys"] = sorted(allowed)
-    result = planner(data, options, prefer_owner_bond=True)
+    result = planner(data, options)
     patch, changes = _changes(roster, _members(result["data"]["team"]), catalog)
     name_by_id = {row["id"]: row["name"] for row in catalog["servants"]}
     for row in changes:

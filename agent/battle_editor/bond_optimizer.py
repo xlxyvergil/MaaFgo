@@ -35,7 +35,7 @@ if _name not in sys.modules:
 matcher = sys.modules[_name]
 
 DEFAULT_OPTIONS = {'costLimit':117, 'bondBase':1200, 'preferredRarity':5,
-                   'preferFullEquips':False, 'allowedClassKeys':[],
+                   'preferFullEquips':False, 'preferOwnerBond':False, 'allowedClassKeys':[],
                    'ownedServantsOnly':True, 'ownedEquipsOnly':True,
                    'modifyEquips':False, 'confirmedMlbOnly':False,
                    'excludeMaxBondServants':True,
@@ -244,13 +244,13 @@ class BondPlanner:
             raise EditorError('bond_form_data_missing', '玛修的形态COST资料不完整，无法继续羁绊规划。请更新编队编辑器后重试。')
         return form
 
-    def optimize(self, data, supplied=None, *, prefer_owner_bond=False):
+    def optimize(self, data, supplied=None):
         if not isinstance(supplied, dict) or set(supplied) - set(DEFAULT_OPTIONS):
             raise EditorError('bond_option_invalid', '羁绊选项格式无效')
         options = copy.deepcopy(DEFAULT_OPTIONS) | supplied
         for key, label, low, high in (('costLimit','队伍COST上限',1,300), ('bondBase','基础羁绊',1,1000000), ('preferredRarity','优先星级',0,5)):
             _integer(options[key], label, low, high)
-        for key in ('ownedServantsOnly','ownedEquipsOnly','modifyEquips','confirmedMlbOnly'):
+        for key in ('ownedServantsOnly','ownedEquipsOnly','modifyEquips','confirmedMlbOnly','preferOwnerBond'):
             if type(options[key]) is not bool:
                 raise EditorError('bond_option_invalid', f'{key}必须是开关值')
         prefer_full_equips = options['preferFullEquips']
@@ -349,7 +349,7 @@ class BondPlanner:
         used_ids = set()
         changes = []
         personal_cards = {}
-        if prefer_owner_bond:
+        if options['preferOwnerBond']:
             for item in self.catalog.get('equips', ()):
                 owner = (item.get('filters') or {}).get('bondOwner')
                 if owner is not None:

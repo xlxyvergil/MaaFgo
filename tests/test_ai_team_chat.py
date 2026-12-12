@@ -378,11 +378,11 @@ class ChatTests(unittest.TestCase):
                        costLimit=103, excludeServants=[], reservedSupportSlot=3)
         seen = []
 
-        def planner(snapshot, supplied, *, prefer_owner_bond):
+        def planner(snapshot, supplied):
             seen.append(supplied.get("allowedClassKeys"))
             team = deepcopy(snapshot["team"])
             self.assertEqual(team["onFieldSvts"][0]["svtId"], 604200)
-            self.assertTrue(prefer_owner_bond)
+            self.assertIs(supplied["preferOwnerBond"], True)
             self.assertEqual((supplied["costLimit"], supplied["reservedSupportSlot"]), (103, 2))
             team["backupSvts"][0] = {"svtId": 7, "supportType": "none", "equip1": {"id": 444, "limitBreak": True}}
             return {"data": {"team": team}, "summary": {"beforeBond": 1200, "afterBond": 2480, "gain": 1280,
@@ -426,7 +426,7 @@ class ChatTests(unittest.TestCase):
         empty = {"onFieldSvts": [None, None, None], "backupSvts": [None, None, None]}
         seen = []
 
-        def planner(snapshot, supplied, *, prefer_owner_bond):
+        def planner(snapshot, supplied):
             seen.append([m and m["svtId"] for m in snapshot["team"]["onFieldSvts"]])
             team = deepcopy(snapshot["team"])
             team["backupSvts"][0] = {"svtId": 7, "supportType": "none", "equip1": {"id": 444, "limitBreak": True}}
@@ -480,7 +480,7 @@ class ChatTests(unittest.TestCase):
                     "backupSvts": [None, None, None]}
         seen = []
 
-        def planner(snapshot, supplied, *, prefer_owner_bond):
+        def planner(snapshot, supplied):
             seen.append(deepcopy(snapshot["team"]["onFieldSvts"]))
             return {"data": snapshot, "summary": {"beforeBond": 1, "afterBond": 1, "gain": 0, "beforeCost": 1,
                     "afterCost": 1, "costLimit": 117, "addedServants": 0, "method": "测试",

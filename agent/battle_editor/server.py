@@ -213,7 +213,7 @@ class EditorHTTPServer(ThreadingHTTPServer):
                                        sort=sort, offset=int(offset))
         return search_common_teams(quest, sort=sort, offset=int(offset))
 
-    def optimize_bond(self, data, options, *, prefer_owner_bond=False):
+    def optimize_bond(self, data, options):
         # An isolated, bounded worker keeps CPU-heavy all-catalog planning from
         # blocking heartbeats, shutdown or other editing requests. No Maa/device
         # code is loaded by this adapter and it never writes a battle file.
@@ -227,16 +227,14 @@ from battle_editor.bond_optimizer import BondPlanner
 from battle_editor.storage import EditorError
 try:
     request = json.load(sys.stdin)
-    result = BondPlanner(root).optimize(request.get('data'), request.get('options'),
-                                        prefer_owner_bond=request.get('preferOwnerBond', False))
+    result = BondPlanner(root).optimize(request.get('data'), request.get('options'))
     response = {'ok': True, 'result': result}
 except EditorError as error:
     response = {'ok': False, 'error': {'code': error.code, 'message': error.message, 'status': error.status}}
 print(json.dumps(response, ensure_ascii=False, allow_nan=False))
 '''
         try:
-            kwargs = {'cwd':str(self.root), 'input':json.dumps({'data':data,'options':options,
-                      'preferOwnerBond':prefer_owner_bond},ensure_ascii=False),
+            kwargs = {'cwd':str(self.root), 'input':json.dumps({'data':data,'options':options},ensure_ascii=False),
                       'capture_output':True, 'encoding':'utf-8', 'timeout':45,
                       'env':os.environ | {'PYTHONIOENCODING':'utf-8'}}
             if os.name == 'nt': kwargs['creationflags'] = subprocess.CREATE_NO_WINDOW
