@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {ArrowLeftRight,ArrowRight,FileQuestion,Info,Shield,Swords,Target,UserRoundMinus} from 'lucide-react';
-import {actionTitle,colorName,isSwap,rosterAt,servantFor,skillAt,turnsOf,hasServantIdentity,memberLabel,isRetire,retirementInfoAt,actionMemberAt} from './model';
+import {actionTitle,colorName,isSwap,rosterAt,servantFor,skillAt,hasServantIdentity,memberLabel,isRetire,retirementInfoAt,actionMemberAt} from './model';
+import {summaryRows,turnCountText} from './turnSummary';
 import type {Catalog,Entry,Json} from './model';
 import {isAnyServantAttackCard,isAutoAttackCard} from './attackCards';
 import {npAtAction} from './battlePreview';
@@ -95,10 +96,19 @@ function SummaryEntry({entry,data,catalog,region,config}:{entry:Entry;data:Json;
 }
 
 export function BattleSummary({data,catalog,cardPreviewRegion:preference,npCardPreview}:{data:Json;catalog:Catalog;cardPreviewRegion?:string;npCardPreview?:CardPreviewConfig}) {
- const turns=turnsOf(data,catalog),region=cardPreviewRegion(preference,npCardPreview);
+ const turns=summaryRows(data,catalog),region=cardPreviewRegion(preference,npCardPreview);
+ const extras=turns.filter(row=>row.extra).length;
  return <div className="summary-panel visual-battle-summary">
-  <div className="subsection-title">打法摘要 <small>共 {turns.length} 回合</small></div>
-  {turns.length?turns.map((turn,i)=><div className="summary-turn" key={i}><span>{String(i+1).padStart(2,'0')}</span><div className="summary-turn-content"><b>第 {i+1} 回合</b><div className="summary-actions">{turn.entries.map(entry=><SummaryEntry entry={entry} data={data} catalog={catalog} region={region} config={npCardPreview} key={entry.index}/>)}</div></div></div>):<p className="muted">未设置回合逻辑，全程使用通用自动战斗。</p>}
+  <div className="subsection-title">打法摘要 <small>共 {turnCountText(turns.length-extras,extras)}</small></div>
+  {turns.length?turns.map(({turn,data:scope,number,extra})=>
+   <div className={extra?'summary-turn summary-extra':'summary-turn'} key={`${number}-${extra??0}`}>
+    <span>{extra?'↳':String(number).padStart(2,'0')}</span>
+    <div className="summary-turn-content">
+     <b>第 {number} 回合{extra?` · 额外回合 ${extra}（未换轮时执行）`:''}</b>
+     <div className="summary-actions">{turn.entries.map(entry=><SummaryEntry entry={entry} data={scope} catalog={catalog} region={region} config={npCardPreview} key={entry.index}/>)}</div>
+    </div>
+   </div>):<p className="muted">未设置回合逻辑，全程使用通用自动战斗。</p>}
+  {extras>0&&<div className="hint"><Info size={15}/><span>换轮后跳过本组剩余的额外回合。用完仍未换轮时，只出普通指令卡，直到换轮或战斗结束。</span></div>}
   <div className="hint"><Info size={15}/><span>未指定的面卡和不可用宝具由当前默认策略补齐。计划结束后恢复原生默认策略。</span></div>
  </div>;
 }

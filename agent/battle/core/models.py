@@ -267,6 +267,10 @@ class TurnPlan:
     target_enemy: Optional[int] = None   # 需要选中的敌人目标
     skill_sequence: Tuple[ServantSkillAction | MasterSkillAction | OrderChangeAction | RetireAction, ...] = ()
     card_sequence: Tuple[PlannedCard, ...] = ()
+    # 仅主回合可以挂额外回合。每个额外回合单独消费自己的特殊选择，
+    # 跳过整个分支或其中一部分都不会改变主线 BattlePlan 的选择顺序。
+    extra_turns: Tuple[TurnPlan, ...] = ()
+    special_choices: SpecialSkillChoices = SpecialSkillChoices()
 
 
 @dataclass(frozen=True)

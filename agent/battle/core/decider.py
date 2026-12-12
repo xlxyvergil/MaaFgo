@@ -81,14 +81,18 @@ class RuleDecider:
         return self.policy.skill
 
     def decide(self, state: BattleState, turn_index: int = 0) -> BattleAction:
-        target = self._pick_enemy_target(state, turn_index)
+        turn = self.plan.active_turn(turn_index) if self.plan is not None else None
+        return self.decide_turn(state, turn_index, turn)
+
+    def decide_turn(self, state: BattleState, turn_index: int, turn: TurnPlan | None) -> BattleAction:
+        """主回合和实际触发的额外回合共用技能与出卡策略，不改写原计划。"""
         card_policy = self._card_policy_for(state)
 
         if state.scene is Scene.MAIN_BATTLE:
-            return self._decide_main_battle(state, turn_index, target, card_policy)
+            return self._decide_main_battle(state, turn_index, turn, card_policy)
 
         # 选卡阶段
-        return self._decide_command_selection(state, turn_index, target, card_policy)
+        return self._decide_command_selection(state, turn_index, turn, card_policy)
 
     def _card_policy_for(self, state: BattleState) -> CardPolicy:
         policy = self.card_policy
@@ -106,15 +110,14 @@ class RuleDecider:
         return turn.target_enemy if turn is not None else None
 
     def _decide_main_battle(self, state: BattleState, turn_index: int,
-                            target, card_policy: CardPolicy) -> BattleAction:
-        tp = self.plan.active_turn(turn_index) if self.plan is not None else None
+                            tp: TurnPlan | None, card_policy: CardPolicy) -> BattleAction:
         if tp is None:
             # 无计划或计划已结束：按 SkillPolicy 自动决策可用的从者技能
             servant_skills = _auto_servant_skills(
                 state, self.skill_policy, card_policy.native_strategy,
             )
             return BattleAction(
-                target_enemy=target,
+                target_enemy=None,
                 picks=(),
                 servant_skills=servant_skills,
                 master_skills=(),
@@ -128,7 +131,7 @@ class RuleDecider:
         _log_plan_turn(turn_index, tp)
 
         return BattleAction(
-            target_enemy=target,
+            target_enemy=tp.target_enemy,
             picks=(),
             servant_skills=tp.servant_skills,
             master_skills=tp.master_skills,
@@ -139,13 +142,11 @@ class RuleDecider:
 
 
     def _decide_command_selection(self, state: BattleState, turn_index: int,
-                                  target, card_policy: CardPolicy) -> BattleAction:
-        tp = self.plan.active_turn(turn_index) if self.plan is not None else None
-
+                                  tp: TurnPlan | None, card_policy: CardPolicy) -> BattleAction:
         if tp is not None and tp.card_sequence:
             picks = _prefer_higher_crit(_resolve_planned_cards(tp, state, card_policy), state.cards)
             mfaalog.info(f"[ChaldeaPlan] 选卡阶段 回合{turn_index}: 攻略出卡={tp.card_sequence} 实际={picks}")
-            return BattleAction(target_enemy=target, picks=picks,
+            return BattleAction(target_enemy=None, picks=picks,
                                 rationale_tag=f"v2:turn{turn_index}_cards" + (
                                     ":native_strategy" if card_policy.native_strategy.enabled else ""))
 
@@ -185,7 +186,7 @@ class RuleDecider:
         if card_policy.native_strategy.enabled:
             tag += ":native_strategy"
         return BattleAction(
-            target_enemy=target,
+            target_enemy=None,
             picks=_prefer_higher_crit(picks, state.cards),
             rationale_tag=tag
         )
