@@ -66,10 +66,10 @@ class CeOnlySupportTests(unittest.TestCase):
     def test_normal_skips_stale_servant_requirements_and_selects_matching_ce(self):
         detector = self.action._get_detector.return_value
         detector.detect.return_value.append((0, 200, 100, 300, .99))
-        self.action._match_ce.side_effect = [False, True]
+        self.action._match_ce.side_effect = lambda _image, _dir, _x, y, *_: y == 200
         self.assertTrue(self.run_search().success)
         self.assert_servant_checks_skipped()
-        self.assertEqual(self.action._match_ce.call_count, 2)
+        self.assertEqual(self.action._match_ce.call_count, 4)   # 两个条目 × 两帧各判一次
         self.assertEqual(self.action._match_ce.call_args.args[-3:],
                          ("目标礼装.png", support.CE_ANCHOR_NORMAL, "满破"))
         controller = self.context.tasker.controller
@@ -105,16 +105,15 @@ class CeOnlySupportTests(unittest.TestCase):
         detector = self.action._get_detector.return_value
         detector.detect.return_value.extend([(0, 200, 100, 300, .99), (0, 400, 100, 500, .99)])
         # 第一条第二格礼装不符，第二条羁绊状态不符，第三条才可点击。
-        self.action._match_ce.side_effect = [True, False, True, True, True, True]
-        self.action._match_bond.side_effect = [False, True]
+        self.action._match_ce.side_effect = lambda _image, _dir, _x, y, _name, anchor, *_: not (
+            y == 0 and anchor == support.CE_ANCHOR_GRAND[1])
+        self.action._match_bond.side_effect = lambda _image, _x, y, *_: y == 400
         self.assertTrue(self.run_search("grand").success)
         self.assert_servant_checks_skipped()
-        self.assertEqual([c.args[-3:] for c in self.action._match_ce.call_args_list], [
-            (name, anchor, "满破")
-            for _ in range(3)
-            for name, anchor in zip(("礼装1.png", "礼装2.png"), support.CE_ANCHOR_GRAND)
-        ])
-        self.assertEqual(self.action._match_bond.call_count, 2)
+        # 两帧是同一屏, 每个条目各判一次; 这里只核对用到的礼装锚点。
+        self.assertEqual({c.args[-2] for c in self.action._match_ce.call_args_list},
+                         set(support.CE_ANCHOR_GRAND))
+        self.assertEqual(self.action._match_bond.call_count, 4)   # 两条候选 × 两帧
         self.assertEqual(self.action._tap.call_args, call(self.context.tasker.controller, 50, 450))
 
     def test_ce_mismatch_continues_to_refresh_and_uses_existing_fallback(self):
@@ -124,7 +123,7 @@ class CeOnlySupportTests(unittest.TestCase):
             self.assertTrue(self.run_search().success)
         self.assert_servant_checks_skipped()
         self.assertEqual(self.context.refreshes, 5)
-        self.assertEqual(self.action._match_ce.call_count, 18)
+        self.assertEqual(self.action._match_ce.call_count, 36)   # 每次识别判两帧
         self.assertEqual(self.context.entries[-1], "助战兜底-选择首个助战")
 
     def test_switching_back_to_class_restores_servant_matching(self):
@@ -135,8 +134,8 @@ class CeOnlySupportTests(unittest.TestCase):
         self.action._match_servant.return_value = True
         self.action._check_active_skills.return_value = True
         self.assertTrue(self.run_search().success)
-        self.action._match_servant.assert_called_once()
-        self.action._check_active_skills.assert_called_once()
+        self.assertEqual(self.action._match_servant.call_count, 2)   # 两帧各判一次
+        self.assertEqual(self.action._check_active_skills.call_count, 1)   # 第一帧的首个候选即通过
         self.assertEqual(self.action._match_np.call_args.args[-1], 5)
         self.assertEqual(self.action._match_level.call_args.args[-1], 120)
         self.assertEqual(self.action._tap.call_args_list[0],

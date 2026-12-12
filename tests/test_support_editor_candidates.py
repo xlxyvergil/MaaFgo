@@ -247,34 +247,36 @@ class ChaldeaCandidateExecutionTests(unittest.TestCase):
                                    custom_action_param='{"source_mode":"chaldea"}'))
 
     def test_second_candidate_matches_its_own_state_and_stops_before_third(self):
-        self.action._match_ce.side_effect = [False, True]
+        self.action._match_ce.side_effect = lambda _image, _dir, _x, _y, name, *_: name == '礼装202.png'
         self.assertTrue(self.run_search().success)
-        self.assertEqual([call.args[-3:] for call in self.action._match_ce.call_args_list], [
+        # 两帧是同一屏, 每个候选各判一次; 这里按调用顺序去重核对。
+        self.assertEqual(list(dict.fromkeys(call.args[-3:] for call in self.action._match_ce.call_args_list)), [
             ('礼装101.png', support.CE_ANCHOR_NORMAL, '满破'),
             ('礼装202.png', support.CE_ANCHOR_NORMAL, '任意')])
         self.assertEqual(self.action._tap.call_args.args[-2:], (50, 50))
 
     def test_all_alternatives_miss_does_not_select_entry(self):
         self.assertFalse(self.run_search().success)
-        self.assertEqual(self.action._match_ce.call_count, 3)
+        self.assertEqual(self.action._match_ce.call_count, 6)   # 三个候选 × 两帧各判一次
         self.action._tap.assert_not_called()
 
     def test_grand_each_cell_needs_its_own_or_match(self):
         self.item.update(grandSvt=True, equip3={'id': 404, 'candidates': [
             {'id': 505, 'limitBreak': True}]}, classBoardData={'grandBondEquipSkillChange': False})
-        self.action._match_ce.side_effect = [False, True, False, True]
+        self.action._match_ce.side_effect = lambda _image, _dir, _x, _y, name, *_: name in (
+            '礼装202.png', '礼装505.png')
         self.assertTrue(self.run_search().success)
-        self.assertEqual([call.args[-3:] for call in self.action._match_ce.call_args_list], [
+        self.assertEqual(list(dict.fromkeys(call.args[-3:] for call in self.action._match_ce.call_args_list)), [
             ('礼装101.png', support.CE_ANCHOR_GRAND[0], '满破'),
             ('礼装202.png', support.CE_ANCHOR_GRAND[0], '任意'),
             ('礼装404.png', support.CE_ANCHOR_GRAND[1], '任意'),
             ('礼装505.png', support.CE_ANCHOR_GRAND[1], '满破')])
-        self.action._match_bond.assert_called_once()
+        self.assertEqual(self.action._match_bond.call_count, 2)   # 两帧各判一次
         self.assertEqual(self.action._match_bond.call_args.args[-1], 'original')
 
     def test_grand_first_cell_hit_does_not_override_missing_second_cell(self):
         self.item.update(grandSvt=True, equip3={'id': 404, 'candidates': [{'id': 505}]})
-        self.action._match_ce.side_effect = [True, False, False]
+        self.action._match_ce.side_effect = lambda _image, _dir, _x, _y, name, *_: name == '礼装101.png'
         self.assertFalse(self.run_search().success)
         self.action._match_bond.assert_not_called()
         self.action._tap.assert_not_called()
