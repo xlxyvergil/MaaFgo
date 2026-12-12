@@ -44,7 +44,7 @@ class BattleMainSettleTest(unittest.TestCase):
         def detect(_context, image):
             self.assertIs(image, first)
             events.append("detect")
-            return Scene.MAIN_BATTLE
+            return Scene.MAIN_BATTLE, .97
 
         def sleep(seconds):
             self.assertEqual(seconds, 1.0)
@@ -56,27 +56,57 @@ class BattleMainSettleTest(unittest.TestCase):
             events.append("build")
             return state
 
-        with patch("battle.runtime.runtime.perception.detect_scene", side_effect=detect), \
+        with patch("battle.runtime.runtime.perception._detect_scene", side_effect=detect), \
                 patch("battle.runtime.runtime.perception.build", side_effect=build), \
                 patch("battle.runtime.runtime.time.sleep", side_effect=sleep):
             self.assertIs(runtime._observe(settle_main=True), state)
 
         self.assertEqual(events, ["screenshot", "detect", "sleep", "screenshot", "build"])
 
-    def test_other_scene_does_not_wait_or_recapture(self):
+    def test_terminal_reuses_only_this_full_observation_with_its_score(self):
+        for node, scene, score in (("战斗_胜利", Scene.VICTORY, .91), ("战斗_任务完成", Scene.VICTORY, 1.0),
+                                   ("战斗_失败", Scene.DEFEAT, .91)):
+            with self.subTest(node=node), patch("battle.runtime.runtime.time.sleep") as sleep:
+                events = []
+                frame = object()
+                runtime = self._runtime([frame], events)
+                runtime.ctx = Mock()
+                runtime.ctx.run_recognition.side_effect = lambda name, image: SimpleNamespace(
+                    hit=name == node, best_result=SimpleNamespace(score=.91))
+                runtime._skill_frontline_observation = (None, object())
+                state = runtime._observe(settle_main=True)
+                self.assertEqual(state, BattleState(scene, Confidence(score, "scene"), (), (), ()))
+                checks = [c.args for c in runtime.ctx.run_recognition.call_args_list]
+                self.assertEqual(checks.count((node, frame)), 1)
+                self.assertEqual(checks.count(("战斗_选卡场景", frame)), 1)
+                self.assertIs(runtime._observation_image, frame)
+                self.assertEqual(runtime._skill_frontline_observation, (None, None))
+                self.assertEqual(events, ["screenshot"])
+                sleep.assert_not_called()
+
+    def test_first_read_and_unconfirmed_observation_still_build(self):
+        for settle_main in (False, True):
+            with self.subTest(settle_main=settle_main):
+                frame = object()
+                runtime = self._runtime([frame], [])
+                runtime.ctx = Mock()
+                runtime.ctx.run_recognition.side_effect = lambda name, image: SimpleNamespace(hit=False)
+                with patch("battle.runtime.runtime.perception.build", return_value=SimpleNamespace(
+                        scene=Scene.UNKNOWN)) as build:
+                    runtime._observe(settle_main=settle_main)
+                build.assert_called_once_with(runtime.ctx, frame, enemy_slots=())
+                self.assertEqual(runtime.ctx.run_recognition.called, settle_main)
+
+    def test_recapture_can_change_scene_even_when_buffer_is_reused(self):
         frame = object()
-        events = []
-        runtime = self._runtime([frame], events)
-        state = SimpleNamespace(scene=Scene.VICTORY)
-
-        with patch("battle.runtime.runtime.perception.detect_scene", return_value=Scene.VICTORY), \
-                patch("battle.runtime.runtime.perception.build", return_value=state) as build, \
-                patch("battle.runtime.runtime.time.sleep") as sleep:
-            self.assertIs(runtime._observe(settle_main=True), state)
-
-        sleep.assert_not_called()
-        build.assert_called_once_with(runtime.ctx, frame, enemy_slots=())
-        self.assertEqual(events, ["screenshot"])
+        runtime = self._runtime([frame, frame], [])
+        with patch("battle.runtime.runtime.perception._detect_scene", side_effect=[
+                (Scene.MAIN_BATTLE, .99), (Scene.DEFEAT, .94)]) as detect, \
+                patch("battle.runtime.runtime.time.sleep"):
+            state = runtime._observe(settle_main=True)
+        self.assertEqual(detect.call_count, 2)
+        self.assertEqual(state.scene, Scene.DEFEAT)
+        self.assertEqual(state.scene_confidence, Confidence(.94, "scene"))
 
     def test_main_battle_reuses_elapsed_confirmation_time_but_reads_a_new_frame(self):
         first, settled = object(), object()
@@ -84,7 +114,7 @@ class BattleMainSettleTest(unittest.TestCase):
         runtime._scene_confirmation = (Scene.MAIN_BATTLE, 10.0)
         state = SimpleNamespace(scene=Scene.MAIN_BATTLE)
         with patch("battle.runtime.runtime.time.monotonic", return_value=10.75), \
-                patch("battle.runtime.runtime.perception.detect_scene", return_value=Scene.MAIN_BATTLE), \
+                patch("battle.runtime.runtime.perception._detect_scene", return_value=(Scene.MAIN_BATTLE, .99)), \
                 patch("battle.runtime.runtime.perception.build", return_value=state) as build, \
                 patch("battle.runtime.runtime.time.sleep") as sleep:
             self.assertIs(runtime._observe(settle_main=True), state)
@@ -98,7 +128,7 @@ class BattleMainSettleTest(unittest.TestCase):
         runtime._scene_confirmation = (Scene.MAIN_BATTLE, 10.0)
         state = SimpleNamespace(scene=Scene.MAIN_BATTLE)
         with patch("battle.runtime.runtime.time.monotonic", side_effect=[10.9, 11.1]), \
-                patch("battle.runtime.runtime.perception.detect_scene", return_value=Scene.MAIN_BATTLE), \
+                patch("battle.runtime.runtime.perception._detect_scene", return_value=(Scene.MAIN_BATTLE, .99)), \
                 patch("battle.runtime.runtime.perception.build", return_value=state) as build, \
                 patch("battle.runtime.runtime.time.sleep") as sleep:
             self.assertIs(runtime._observe(settle_main=True), state)
@@ -130,7 +160,7 @@ class BattleMainSettleTest(unittest.TestCase):
                 runtime._observe_frontline = Mock(return_value=state)
                 with patch("battle.runtime.runtime.time.monotonic", return_value=10.0), \
                         patch("battle.runtime.runtime.is_android", return_value=False), \
-                        patch("battle.runtime.runtime.perception.detect_scene", return_value=Scene.MAIN_BATTLE), \
+                        patch("battle.runtime.runtime.perception._detect_scene", return_value=(Scene.MAIN_BATTLE, .99)), \
                         patch("battle.runtime.runtime.perception.occupied_frontline_slots", return_value=occupied), \
                         patch("battle.runtime.runtime.perception.build", return_value=state) as build, \
                         patch("battle.runtime.runtime.time.sleep") as sleep:
@@ -168,7 +198,7 @@ class BattleMainSettleTest(unittest.TestCase):
                 frames = [complete] if complete_on_first_frame else [partial, complete]
                 with patch("battle.runtime.runtime.time.monotonic", return_value=10.75), \
                         patch("battle.runtime.runtime.is_android", return_value=False), \
-                        patch("battle.runtime.runtime.perception.detect_scene", return_value=Scene.COMMAND_SELECTION), \
+                        patch("battle.runtime.runtime.perception._detect_scene", return_value=(Scene.COMMAND_SELECTION, .99)), \
                         patch("battle.runtime.runtime.perception.has_visible_np_row", return_value=True), \
                         patch("battle.runtime.runtime.perception.build", side_effect=frames) as build:
                     self.assertIs(runtime._observe(settle_main=True), complete)

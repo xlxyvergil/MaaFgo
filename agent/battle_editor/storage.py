@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+import stat
 import tempfile
 import threading
 import uuid
@@ -16,6 +17,9 @@ from typing import Any
 MAX_JSON_BYTES = 4 * 1024 * 1024
 # Multiple HTTP handlers (and storage objects in this process) share one sidecar.
 _LIBRARY_LOCK = threading.RLock()
+# Only the listing projections are cached, never data for opening or saving.
+_SUMMARY_LIMIT = 512
+_SUMMARY_FILE_LIMIT = 64 * 1024
 
 
 class EditorError(Exception):
@@ -59,7 +63,11 @@ def encode_json(value: Any) -> bytes:
 
 
 def within(path: Path, base: Path) -> Path:
-    resolved, boundary = path.resolve(), base.resolve()
+    return _within_resolved(path, base.resolve())
+
+
+def _within_resolved(path: Path, boundary: Path) -> Path:
+    resolved = path.resolve()
     if not resolved.is_relative_to(boundary):
         raise EditorError("unsafe_path", "路径超出本实例允许的目录", 403)
     return resolved
@@ -91,6 +99,62 @@ def _birth_time(stat) -> str | None:
         return None
 
 
+def _listing_file(path: Path, directory: Path, cache: dict) -> tuple[Path, os.stat_result, tuple | None]:
+    """Reuse a summary only for an unchanged regular file in this listing's directory."""
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        resolved = _within_resolved(path, directory)
+        return resolved, resolved.stat(), None
+    key = None
+    if info.st_ino and info.st_size <= _SUMMARY_FILE_LIMIT:
+        key = (str(path), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, info.st_mode)
+    # Always perform the original containment check before reading a file.
+    return (path if key in cache else _within_resolved(path, directory)), info, key
+
+
+def _battle_summary(data, stem: str) -> dict:
+    if not isinstance(data, dict):
+        raise EditorError("invalid_structure", "缺少 Chaldea team 对象")
+    team = data.get("team")
+    if not isinstance(team, dict):
+        # Strategy/actions-only files are valid editor documents too.
+        # Validate their contract, but project an empty formation only
+        # for the summary; listing must never materialize JSON fields.
+        from .validation import validate_battle
+        report = validate_battle(data)
+        error = next((item for item in report["issues"] if item["severity"] == "error"), None)
+        if error:
+            raise EditorError("invalid_structure", f"{error['path']}: {error['message']}")
+        team = {}
+    if team.get("name") is not None and not isinstance(team["name"], str):
+        raise EditorError("invalid_structure", "team.name 不是字符串，请修正原文件")
+    front = team.get("onFieldSvts")
+    summary = {"title": team.get("name") or stem, "turnCount": 0,
+               "servants": [s.get("svtId") if isinstance(s, dict) else None
+                            for s in (front if isinstance(front, list) else [])]}
+    actions = data.get("actions")
+    if isinstance(actions, list):
+        attacks = [a for a in actions if isinstance(a, dict) and a.get("type") == "attack"]
+        summary["turnCount"] = len(attacks)
+        summary["extraTurnCount"] = sum(len(a["maaExtraTurns"]) for a in attacks
+                                        if isinstance(a.get("maaExtraTurns"), list))
+    return summary
+
+
+def _draft_summary(item, draft_id: str) -> dict:
+    if (not isinstance(item, dict) or item.get("id") != draft_id
+            or type(item.get("revision")) is not int or not isinstance(item.get("savedAt"), str)):
+        raise EditorError("invalid_draft", "草稿元信息损坏")
+    data = item.get("data")
+    team = data.get("team") if isinstance(data, dict) else None
+    title = team.get("name") if isinstance(team, dict) and isinstance(team.get("name"), str) else "未命名草稿"
+    meta = {key: item.get(key) for key in ("id", "revision", "savedAt", "sourceName", "sourceHash")}
+    for key in ("sourceName", "sourceHash"):
+        if not isinstance(meta.get(key), str):
+            meta[key] = None
+    return meta | {"title": title}
+
+
 class BattleStorage:
     def __init__(self, root: str | Path):
         self.root = Path(root).resolve()
@@ -99,10 +163,20 @@ class BattleStorage:
         self.draft_dir = self.editor_dir / "drafts"
         self.backup_dir = self.editor_dir / "backups"
         self.lock = threading.RLock()
+        # Draft prefetch must not hold up opening a battle, or vice versa.
+        self._draft_lock = threading.RLock()
+        self._draft_listing_lock = threading.Lock()
+        self._battle_summaries = {}
+        self._draft_summaries = {}
         for directory in (self.battle_dir, self.draft_dir, self.backup_dir):
             within(directory, self.root)
             directory.mkdir(parents=True, exist_ok=True)
             within(directory, self.root)
+
+    def library_counts(self) -> dict[str, int]:
+        # Broken files are visible in the lists, so count their names too.
+        return {key: sum(1 for _ in within(directory, self.root).glob("*.json"))
+                for key, directory in (("battles", self.battle_dir), ("drafts", self.draft_dir))}
 
     def _path(self, name: str) -> Path:
         return within(self.battle_dir / battle_name(name), self.battle_dir)
@@ -197,58 +271,45 @@ class BattleStorage:
         rows = []
         warning = None
         with self.lock, _LIBRARY_LOCK:
+            directory = within(self.battle_dir, self.root)
+            summaries = {}
             try:
                 library = self._read_library()
             except EditorError as exc:
                 library, warning = None, exc.message
             changed = False
             first_seen_rows = []
-            for file in sorted(self.battle_dir.glob("*.json"), key=lambda p: p.name.casefold()):
+            for file in sorted(directory.glob("*.json"), key=lambda p: p.name.casefold()):
                 row = {"name": file.name, "title": file.stem, "turnCount": 0, "servants": [],
                        "favorite": False, "createdAt": None, "createdAtSource": "unknown"}
                 try:
-                    path = self._path(file.name)
-                    stat = path.stat()
-                    row["modifiedAt"] = datetime.fromtimestamp(stat.st_mtime, timezone.utc).isoformat()
+                    battle_name(file.name)
+                    path, info, key = _listing_file(file, directory, self._battle_summaries)
+                    row["modifiedAt"] = datetime.fromtimestamp(info.st_mtime, timezone.utc).isoformat()
                     if library is not None:
-                        entry, added = self._library_entry(file.name, stat, library)
-                        row.update({key: entry[key] for key in ("favorite", "createdAt", "createdAtSource")})
+                        entry, added = self._library_entry(file.name, info, library)
+                        row.update({field: entry[field] for field in ("favorite", "createdAt", "createdAtSource")})
                         changed |= added
                         if added and entry["createdAtSource"] == "firstSeen":
                             first_seen_rows.append(row)
                     else:
-                        row["createdAt"] = _birth_time(stat)
+                        row["createdAt"] = _birth_time(info)
                         row["createdAtSource"] = "birthtime" if row["createdAt"] else "unknown"
-                    item = self.read_battle(file.name)
-                    row["hash"] = item["hash"]
-                    data = item["data"]
-                    if not isinstance(data, dict):
-                        raise EditorError("invalid_structure", "缺少 Chaldea team 对象")
-                    team = data.get("team")
-                    if not isinstance(team, dict):
-                        # Strategy/actions-only files are valid editor documents too.
-                        # Validate their contract, but project an empty formation only
-                        # for the summary; listing must never materialize JSON fields.
-                        from .validation import validate_battle
-                        report = validate_battle(data)
-                        error = next((item for item in report["issues"] if item["severity"] == "error"), None)
-                        if error:
-                            raise EditorError("invalid_structure", f"{error['path']}: {error['message']}")
-                        team = {}
-                    if team.get("name") is not None and not isinstance(team["name"], str):
-                        raise EditorError("invalid_structure", "team.name 不是字符串，请修正原文件")
-                    row["title"] = team.get("name") or file.stem
-                    front = team.get("onFieldSvts")
-                    row["servants"] = [s.get("svtId") if isinstance(s, dict) else None for s in (front if isinstance(front, list) else [])]
-                    actions = data.get("actions")
-                    if isinstance(actions, list):
-                        attacks = [a for a in actions if isinstance(a, dict) and a.get("type") == "attack"]
-                        row["turnCount"] = len(attacks)
-                        row["extraTurnCount"] = sum(len(a["maaExtraTurns"]) for a in attacks
-                                                    if isinstance(a.get("maaExtraTurns"), list))
+                    summary = self._battle_summaries.get(key)
+                    if summary is None:
+                        raw = self._read(path)
+                        data = decode_json(raw)
+                        row["hash"] = digest(raw)
+                        summary = _battle_summary(data, file.stem) | {"hash": row["hash"]}
+                    row.update(summary)
+                    if (key is not None and len(summaries) < _SUMMARY_LIMIT
+                            and all(sid is None or type(sid) is int for sid in summary["servants"])):
+                        summaries[key] = summary
+                        row["servants"] = summary["servants"].copy()
                 except (EditorError, OSError) as exc:
                     row["error"] = str(exc)
                 rows.append(row)
+            self._battle_summaries = summaries
             if changed:
                 try:
                     self._write_library(library)
@@ -324,38 +385,46 @@ class BattleStorage:
                 self._remember_creation(path.name, path)
             return self.read_battle(path.name)
 
-    def _draft_path(self, draft_id: str) -> Path:
+    @staticmethod
+    def _check_draft_id(draft_id: str) -> None:
         if not isinstance(draft_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", draft_id):
             raise EditorError("invalid_draft_id", "草稿 ID 不合法")
+
+    def _draft_path(self, draft_id: str) -> Path:
+        self._check_draft_id(draft_id)
         return within(self.draft_dir / (draft_id + ".json"), self.draft_dir)
 
     def read_draft(self, draft_id: str) -> dict:
-        with self.lock:
+        with self._draft_lock:
             return decode_json(self._read(self._draft_path(draft_id)))
 
     def list_drafts(self) -> dict:
         drafts = []
-        with self.lock:
-            for path in self.draft_dir.glob("*.json"):
+        with self._draft_listing_lock:
+            directory = within(self.draft_dir, self.root)
+            summaries = {}
+            for path in directory.glob("*.json"):
                 try:
-                    item = self.read_draft(path.stem)
-                    data = item.get("data")
-                    team = data.get("team") if isinstance(data, dict) else None
-                    if item.get("id") != path.stem or type(item.get("revision")) is not int or not isinstance(item.get("savedAt"), str):
-                        raise EditorError("invalid_draft", "草稿元信息损坏")
-                    title = team.get("name") if isinstance(team, dict) and isinstance(team.get("name"), str) else "未命名草稿"
-                    meta = {key: item.get(key) for key in ("id", "revision", "savedAt", "sourceName", "sourceHash")}
-                    for key in ("sourceName", "sourceHash"):
-                        if not isinstance(meta.get(key), str):
-                            meta[key] = None
-                    drafts.append(meta | {"title": title})
-                except (EditorError, OSError, AttributeError):
+                    self._check_draft_id(path.stem)
+                    target, _, key = _listing_file(path, directory, self._draft_summaries)
+                    meta = self._draft_summaries.get(key)
+                    if meta is None:
+                        # A foreground switch flushes its draft. Keep the file
+                        # handle protected from replacement only while open.
+                        with self._draft_lock:
+                            raw = self._read(target)
+                        meta = _draft_summary(decode_json(raw), path.stem)
+                    drafts.append(meta.copy())
+                    if key is not None and len(summaries) < _SUMMARY_LIMIT:
+                        summaries[key] = meta
+                except (EditorError, OSError):
                     drafts.append({"id": path.stem, "error": "草稿损坏，原文件仍保留"})
+            self._draft_summaries = summaries
         drafts.sort(key=lambda d: d.get("savedAt") or "", reverse=True)
         return {"drafts": drafts}
 
     def save_draft(self, draft_id: str, payload: dict) -> dict:
-        with self.lock:
+        with self._draft_lock:
             path = self._draft_path(draft_id)
             if "data" not in payload:
                 raise EditorError("missing_data", "缺少草稿 data")

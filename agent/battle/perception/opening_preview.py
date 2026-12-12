@@ -154,8 +154,12 @@ _CARD_TRANSFORMS = tuple(_card_transform(edge) for edge in _CARD_TOP_EDGES)
 
 
 @lru_cache(maxsize=32)
-def _owner_templates(roots: tuple[str, ...], servant_id: str):
-    artwork = _load_servant_templates(roots, servant_id)
+def _owner_templates(roots: tuple[str, ...], servant_id: str, region: str):
+    overrides = ()
+    if region == "CN":
+        overrides = tuple(root.parents[2] / "cn/image/CommandCards" for root in map(Path, roots)
+                          if root.parts[-3:] == ("base", "image", "CommandCards"))
+    artwork = _load_servant_templates(roots, servant_id, override_roots=overrides)
     if len(artwork) > _MAX_OWNER_ASSETS:
         return ()
     prepared = []
@@ -317,7 +321,7 @@ class OpeningPreviewRecognizer:
         # An unknown frontline entry might be an unrecognized active servant.
         # With only a shortlist we cannot rule out an omitted appearance.
         roster_known = sum(map(len, slots_by_servant.values())) == 3
-        owners = {sid: _owner_templates(self._roots, sid) for sid in slots_by_servant} if roster_known else {}
+        owners = {sid: _owner_templates(self._roots, sid, region) for sid in slots_by_servant} if roster_known else {}
         owners_ready = bool(owners) and all(owners.values())
         support_slot = None
         if owners_ready and any(len(slots) > 1 for slots in slots_by_servant.values()):

@@ -4,10 +4,12 @@ import type {ServantForm} from './servantForms';
 import {useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
 import {Swords,Users,Layers,CheckCheck,Save,Undo2,Redo2,Plus,Search,ChevronDown,ChevronUp,ArrowLeft,ArrowRight,ArrowUp,ArrowDown,Copy,Trash2,X,Upload,Download,FileJson,Sun,Moon,ExternalLink,FolderOpen,AlertTriangle,CheckCircle2,ArrowLeftRight,GripVertical,Link as LinkIcon,RefreshCw,Settings2,Shield,Shirt,Heart,Play,Power,Clipboard,Info,BookOpen,Image as ImageIcon,Sparkles} from 'lucide-react';
-import {api,session,ApiError,apiSupportCE} from './api';
-import {LatestCatalogRequest} from './catalogRefresh';
+import {api,session,ApiError,apiSupportCE,apiPNG} from './api';
+import {LatestRequest,completeCatalog} from './catalogRefresh';
+import type {CatalogSnapshot,CatalogUpdate} from './catalogRefresh';
+import {useEditorLibrary} from './useEditorLibrary';
 import {SupportCEInstall} from './SupportCEInstall';
-import {SupportCEInstallDialog} from './SupportCEInstallDialog';
+import {AiTeamPanel,BondOptimizer,CommonTeamsDialog,ImportDialog,LocalBattleImport,ShareImageExport,SupportCEInstallDialog,preloadEditorDialogs} from './editorDialogs';
 import {clone,allPlanActions,newBattle,assertEditable,members,setMember,turnsOf,writeTurns,rosterAt,canChange,isSwap,titleOf,colorName,colorClass,colorOf,makeCard,move,actionTitle,remapSlots,skillAt,servantFor,replaceServant,swapMembers,filterCatalog,appendSkillAt,appendSkillEntry,appendNPEntry,newServantAdvancedFilters,matchServantAdvanced,npFilterSummary,isRetire,retirementInfoAt,actionMemberAt,bindEntryActor,bindCardActor} from './model';
 import {editExtraTurn,editTurnList,extraTurnsOf,locateExtraTurn,projectExtraTurn} from './extraTurns';
 import type {TurnEdit,TurnPosition} from './extraTurns';
@@ -24,7 +26,7 @@ import {BattleSummary} from './BattleSummary';
 import {ActionQueue} from './ActionQueue';
 import {CardArtwork} from './NPCardPreview';
 import {npAtAction,previewTurn} from './battlePreview';
-import {cardPreviewRegion as resolveCardPreviewRegion} from './npCardRequest';
+import {cardPreviewRegion as resolveCardPreviewRegion,cardArtworkRequest} from './npCardRequest';
 import type {CardPreviewConfig} from './npCardRequest';
 import {swapAttackCardPositions,removeAttackCard,isAnyServantAttackCard,isAutoAttackCard,mergeAttackCard,setAttackCard} from './attackCards';
 import {clearEquipRequirement,equipCandidatesForDisplay,setEquipCandidate,removeEquipCandidate,updateEquipCandidate} from './equipRequirements';
@@ -37,17 +39,10 @@ import {BattleSaveDialog} from './BattleSaveDialog';
 import {battleSourceRecord,prepareBattleSave,preparedSaveMatches,battleSaveRequest} from './battleSave';
 import type {BattleSource,PreparedBattleSave} from './battleSave';
 import {AdvancedServantFilters} from './AdvancedServantFilters';
-import {LocalBattleImport} from './LocalBattleImport';
-import {ImportDialog} from './ImportDialog';
 import {prepareImportedBattle} from './chaldeaImport';
-import {CommonTeamsDialog} from './CommonTeamsDialog';
 import {initialEventRegion} from './commonTeamsModel';
 import type {CommonTeamRegion} from './commonTeamsModel';
 import {BattleLibrary} from './BattleLibrary';
-import type {BattleLibraryItem} from './battleLibraryModel';
-import {ShareImageExport} from './ShareImageExport';
-import {BondOptimizer} from './BondOptimizer';
-import {AiTeamPanel} from './AiTeamPanel';
 import {planTarget,previewPlan} from './aiPlanModel';
 import type {Plan,PlanOutcome} from './aiPlanModel';
 import {substituteMember} from './aiTeamModel';
@@ -164,9 +159,21 @@ export default function App(){
  const [preferredFileName,setPreferredFileName]=useState<string|null>(null),[pendingSave,setPendingSave]=useState<PreparedBattleSave|null>(null);
  const saving=useRef(false);
  const [extensionInstalling,setExtensionInstalling]=useState(false),extensionPending=useRef(false);
- const catalogRequests=useRef(new LatestCatalogRequest<Catalog>()),catalogRefreshId=useRef(0);
+ const catalogRequests=useRef(new LatestRequest<CatalogSnapshot>()),catalogRefreshId=useRef(0);
+ const latestCatalog=useRef<CatalogSnapshot>({catalog:emptyCatalog,revision:null});
+ const [partial,setPartial]=useState(false);
  const [catalogRefreshing,setCatalogRefreshing]=useState(false),[catalogRefreshError,setCatalogRefreshError]=useState('');
- const fetchCatalog=useCallback(()=>catalogRequests.current.refresh(signal=>api<Catalog>('/catalog','GET',undefined,signal),setCatalog),[]);
+ const applyCatalog=useCallback((snapshot:CatalogSnapshot)=>{
+  latestCatalog.current=snapshot;
+  setCatalog(snapshot.catalog);
+  setPartial(!!snapshot.partial);
+ },[]);
+ const fetchCatalog=useCallback(()=>catalogRequests.current.join(async signal=>{
+  const base=latestCatalog.current;
+  if(!base.revision)return {catalog:await api<Catalog>('/catalog','GET',undefined,signal),revision:null};
+  const result=await api<CatalogUpdate>('/catalog/update?revision='+encodeURIComponent(base.revision),'GET',undefined,signal);
+  return completeCatalog(base,result);
+ },applyCatalog),[applyCatalog]);
  const refreshCatalog=useCallback(async()=>{
   if(extensionPending.current)return false;
   const request=++catalogRefreshId.current;
@@ -174,12 +181,14 @@ export default function App(){
   try{return await fetchCatalog();}
   catch(cause){
    if(request===catalogRefreshId.current){
-    if(cause instanceof ApiError&&['invalid_token','service_stopping'].includes(cause.code)){
+    if(cause instanceof ApiError&&['invalid_token','service_stopping','project_mismatch','project_required'].includes(cause.code)){
      setStatus('offline');
-     setCatalogRefreshError('本地编辑服务会话已更新，当前仍显示上次的礼装列表。请关闭此窗口并点击“重新连接”，再打开礼装选择。当前编队和编辑内容会保留。');
+     setCatalogRefreshError(cause.message);
     }else{
      const detail=cause instanceof ApiError?cause.message:'暂时无法从本地编辑服务读取最新礼装资料。';
-     setCatalogRefreshError(`礼装列表刷新失败，当前仍显示上次的结果。${detail} 请点击“刷新礼装列表”重试。`);
+     setCatalogRefreshError(latestCatalog.current.partial
+      ?`礼装识别资料尚未加载，暂时无法筛选礼装。${detail} 请点击“刷新礼装列表”重试。`
+      :`礼装列表刷新失败，当前仍显示上次的结果。${detail} 请点击“刷新礼装列表”重试。`);
     }
    }
    return false;
@@ -209,7 +218,7 @@ export default function App(){
  useEffect(()=>{savePartyCostLimit(costLimit);},[costLimit]);
  const [cardPreviewRegion,setCardPreviewRegion]=useState(()=>resolveCardPreviewRegion(localStorage.getItem('maafgo-editor-card-region-v1')));
  const [eventRegion,setEventRegion]=useState(()=>initialEventRegion(window.location.search,readStoredEventRegion()));
- const [modal,setModal]=useState<'library'|'import'|'local-import'|'save'|'json'|'swap'|'drafts'|'bond'|'cost'|'share-export'|'common-teams'|'star-map-support'|null>(null),[selector,setSelector]=useState<{type:'servant'|'equip'|'mystic';slot?:number;equip?:string;candidate?:number;createSupport?:boolean;formFor?:number;purpose?:'preferred-attacker'|'opening-hand'}|null>(null),[battles,setBattles]=useState<BattleLibraryItem[]>([]),[drafts,setDrafts]=useState<Json[]>([]),[libraryQuery,setLibraryQuery]=useState(''),[fileName,setFileName]=useState(''),[validation,setValidation]=useState<Json|null>(null),[raw,setRaw]=useState(''),[rawOriginal,setRawOriginal]=useState<string|null>(null),[swapTarget,setSwapTarget]=useState(1);
+ const [modal,setModal]=useState<'library'|'import'|'local-import'|'save'|'json'|'swap'|'drafts'|'bond'|'cost'|'share-export'|'common-teams'|'star-map-support'|null>(null),[selector,setSelector]=useState<{type:'servant'|'equip'|'mystic';slot?:number;equip?:string;candidate?:number;createSupport?:boolean;formFor?:number;purpose?:'preferred-attacker'|'opening-hand'}|null>(null),[libraryQuery,setLibraryQuery]=useState(''),[fileName,setFileName]=useState(''),[validation,setValidation]=useState<Json|null>(null),[raw,setRaw]=useState(''),[rawOriginal,setRawOriginal]=useState<string|null>(null),[swapTarget,setSwapTarget]=useState(1);
  const costWarning=status==='loading'?null:partyCostLimitWarning(costSummary,costLimit);
  const reviewIssues:Json[]=[...(validation?.issues??[]),...(costWarning?[costWarning]:[])];
  const draft=useRef({id:uid(),revision:0});const draftTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),draftChain=useRef(Promise.resolve(true));const current=useRef(data);current.current=data;
@@ -253,16 +262,53 @@ export default function App(){
  useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem('maafgo-editor-theme-v2',theme);},[theme]);
  useEffect(()=>{localStorage.setItem('maafgo-editor-card-region-v1',cardPreviewRegion);},[cardPreviewRegion]);
  const changeEventRegion=(region:CommonTeamRegion)=>{setEventRegion(region);try{localStorage.setItem(EVENT_REGION_KEY,region);}catch{/* 浏览器禁止存储时只影响下次打开的默认区服。 */}};
- const libraryRequest=useRef(0);
- const [libraryWarning,setLibraryWarning]=useState('');
- const loadLibrary=useCallback(async()=>{const request=++libraryRequest.current;const [b,d]=await Promise.all([api('/battles'),api('/drafts')]);if(request!==libraryRequest.current)return;setBattles(b.battles??[]);setDrafts(d.drafts??[]);setLibraryWarning(typeof b.libraryWarning==='string'?b.libraryWarning:'');},[]);
- const favoriteBattle=async(name:string,favorite:boolean)=>{const result=await api<{name:string;favorite:boolean}>('/library/favorite','PUT',{name,favorite});if(result.name!==name||typeof result.favorite!=='boolean')throw new Error('收藏结果与所选方案不一致，无法确认收藏状态。请刷新方案库后重试。');libraryRequest.current++;setBattles(items=>items.map(item=>item.name===name?{...item,favorite:result.favorite}:item));setLibraryWarning('');return result;};
- const connect=useCallback(async()=>{setStatus('loading');setError('');try{await session();const [updated,cp]=await Promise.all([fetchCatalog(),api('/capabilities')]);if(!updated)return;setCap(cp);setStatus('ready');await loadLibrary();}catch(e){setStatus('offline');setError((e as Error).message);}},[loadLibrary,fetchCatalog]);
+ const {plans,draftList,favoriteBattle,publishBattles}=useEditorLibrary(status==='ready',modal);
+ const battles=plans.listing?.battles??[],drafts=draftList.listing?.drafts??[];
+ const connecting=useRef(false);
+ const connect=useCallback(async()=>{
+  if(connecting.current)return;
+  connecting.current=true;
+  catalogRequests.current.invalidate();catalogRefreshId.current++;
+  setStatus('loading');setError('');setCatalogRefreshing(false);setCatalogRefreshError('');
+  try{
+   await session();
+   const cp=await api('/capabilities');
+   const snapshot=cp.stagedCatalog===true?await api<CatalogSnapshot>('/catalog/initial'):{catalog:await api<Catalog>('/catalog'),revision:null};
+   if(!snapshot.catalog)throw new Error('本地编辑服务没有返回编队资料，暂时无法选择从者。请点击“重新连接”重试。');
+   applyCatalog(snapshot);setCap(cp);setStatus('ready');
+  }catch(e){setStatus('offline');setError((e as Error).message);}
+  finally{connecting.current=false;}
+ },[applyCatalog]);
  useEffect(()=>{void connect();},[connect]);
+ useEffect(()=>{if(status==='ready')return preloadEditorDialogs();},[status]);
+ // Prime only the active turn's front line, one card at a time. Navigation
+ // cancels the remaining queue and the normal renderer uses the HTTP cache.
  useEffect(()=>{
-  if(selector?.type!=='equip'||status!=='ready')return;
-  void refreshCatalog();
-  return()=>{catalogRequests.current.invalidate();catalogRefreshId.current++;setCatalogRefreshing(false);};
+  if(status!=='ready'||tab!=='team'||!cap.npCardPreview?.enabled||!members(activeData).some(hasServantIdentity))return;
+  let cancelled=false;
+  const warm=async()=>{
+   const config=cap.npCardPreview,region=resolveCardPreviewRegion(cardPreviewRegion,config);
+   const {front}=previewTurn(activeData,latestCatalog.current.catalog,activeTurnIndex);
+   for(const {member,np} of front){
+    if(cancelled||document.hidden)return;
+    const {url}=cardArtworkRequest({kind:'np',member,np,config,region});
+    if(url)await apiPNG(url,undefined,'low').catch(()=>undefined);
+   }
+  };
+  const timer=setTimeout(()=>void warm().catch(()=>undefined),200);
+  return ()=>{cancelled=true;clearTimeout(timer);};
+ },[status,tab,activeData,activeTurnIndex,cap.npCardPreview,cardPreviewRegion]);
+ // Reads for the first equip picker are shared with the background preload.
+ // Subsequent opens check just the revision, keeping the current list visible.
+ const needsDetails=aiOpen||selector?.type==='equip'||modal==='bond'||modal==='common-teams'||modal==='import'||modal==='share-export';
+ useEffect(()=>{
+  if(status!=='ready'||!partial)return;
+  if(needsDetails){void refreshCatalog();return;}
+  const timer=setTimeout(()=>void refreshCatalog(),100);
+  return ()=>clearTimeout(timer);
+ },[status,partial,needsDetails,refreshCatalog]);
+ useEffect(()=>{
+  if(status==='ready'&&selector?.type==='equip'&&!latestCatalog.current.partial)void refreshCatalog();
  },[selector,status,refreshCatalog]);
  useEffect(()=>{if(status!=='ready')return;const timer=setInterval(()=>{api('/heartbeat','POST',{}).catch(()=>{setStatus('offline');setDraftStatus('服务断开 · 编辑内容仍保留在页面');});},25000);return()=>clearInterval(timer);},[status]);
  const flushDraft=useCallback(()=>{if(status!=='ready')return Promise.resolve(false);const snapshot=clone(current.current);const editorState={tab,slot,turn,extra,action,namingSource,preferredFileName,newTeamFirstSupport};const record=draft.current;setDraftStatus('正在保存草稿…');draftChain.current=draftChain.current.then(async()=>{try{const r=await api(`/drafts/${record.id}`,'PUT',{data:snapshot,editorState,revision:record.revision,sourceName:source?.name??null,sourceHash:source?.hash??null});record.revision=r.revision;if(draft.current===record)setDraftStatus(`草稿已保存 ${time(r.savedAt||new Date().toISOString())}`);return true;}catch(e){if(draft.current===record)setDraftStatus('草稿保存失败');setError((e as Error).message);return false;}});return draftChain.current;},[status,tab,slot,turn,extra,action,source,namingSource,preferredFileName,newTeamFirstSupport]);
@@ -312,14 +358,14 @@ export default function App(){
   return confirmed?'applied':'updated';
  };
  const findSaveTarget=useCallback(async(name:string):Promise<BattleSource|null>=>{
-  const listing=await api('/battles');const records=listing.battles??[];setBattles(records);
+  const listing=await api('/battles');const records=listing.battles??[];publishBattles(listing);
   const existing=records.find((item:Json)=>typeof item.name==='string'&&sameBattleFileName(item.name,name));
   try{
    const record=await api(`/battles/${encodeURIComponent(existing?.name??name)}`),target=battleSourceRecord(record);
    if(!target)throw new Error('无法确认同名文件的信息，请刷新方案库后重试。');
    return target;
   }catch(e){if(e instanceof ApiError&&e.status===404)return null;throw e;}
- },[]);
+ },[publishBattles]);
  const requestSave=useCallback(async(forceAs=false)=>{
   if(saving.current)return;
   // Ctrl+S must commit a valid focused field just like clicking Save does.
@@ -337,18 +383,18 @@ export default function App(){
     prepared=await prepareBattleSave(suggested,snapshot,source,findSaveTarget);
     suggested=prepared.name;
    }else{
-    const listing=await api('/battles'),records=listing.battles??[];setBattles(records);
+    const listing=await api('/battles'),records=listing.battles??[];publishBattles(listing);
     const names=records.map((item:Json)=>item.name).filter((name:unknown):name is string=>typeof name==='string');
     suggested=suggested?availableBattleFileName(suggested,names,()=>uid().slice(0,6)):suggestBattleFileName(snapshot,catalog,namingSource,names,()=>uid().slice(0,6));
    }
    if(current.current!==snapshot)throw new Error('检查期间方案已更改，请重新点击保存。');
    setFileName(suggested!);setPendingSave(prepared?.target?prepared:null);setModal('save');
   }catch(e){setError((e as Error).message);}finally{saving.current=false;setBusy(false);}
- },[source,preferredFileName,status,validate,catalog,namingSource,strategyFormError,findSaveTarget]);
+ },[source,preferredFileName,status,validate,catalog,namingSource,strategyFormError,findSaveTarget,publishBattles]);
  const commitSave=async(prepared:PreparedBattleSave)=>{
   if(!preparedSaveMatches(prepared,current.current)){setPendingSave(null);throw new Error('确认期间方案已更改，请重新点击保存，检查当前内容后再确认。');}
   const request=battleSaveRequest(prepared),r=await api(request.path,request.method,request.body);
-  setSource({name:r.name,hash:r.hash,path:r.path});setPreferredFileName(r.name);setNewTeamFirstSupport(false);setSaved(encode(prepared.data));setValidation(r.validation??validation);setPendingSave(null);setModal(null);setNotice(`正式文件已保存：${r.path}`);await loadLibrary();
+  setSource({name:r.name,hash:r.hash,path:r.path});setPreferredFileName(r.name);setNewTeamFirstSupport(false);setSaved(encode(prepared.data));setValidation(r.validation??validation);setPendingSave(null);setModal(null);setNotice(`正式文件已保存：${r.path}`);void plans.refreshAfterSave();
  };
  const save=async(confirmReplacement=false)=>{
   if(saving.current)return;
@@ -419,10 +465,15 @@ export default function App(){
  const actionSlot=actionSlotLayout(data).partySlots.indexOf(slot);
  const usedActions=actionSlot<0?[]:planActions.filter((a:any)=>a?.svt===actionSlot||(Array.isArray(a?.attacks)&&a.attacks.some((c:any)=>c?.svt===actionSlot)));
 
+ const waitingForDetails=partial&&(selector?.type==='equip'||modal==='share-export');
+ const detailNotice=partial&&<div className="modal-content">
+  {catalogRefreshError?<div role="alert">{catalogRefreshError} {status==='ready'&&<button className="button" onClick={()=>void refreshCatalog()}>刷新礼装列表</button>}</div>
+    :<p role="status">正在读取礼装效果和助战识别资料…</p>}
+ </div>;
  return <div className="app-shell">
-  <header className="topbar"><button className="brand" onClick={()=>{setModal('library');void loadLibrary().catch(e=>setError(e.message));}} aria-label="打开方案库"><span className="brand-mark"><Swords size={24}/></span><span>MaaFGO <strong>战斗工坊</strong><small>PARTY & BATTLE EDITOR</small></span></button><div className="document-heading"><div className="document-title"><span className="purple-dot"/><input aria-label="方案名称" value={data.team?.name??''} placeholder="未命名方案" onChange={e=>apply(d=>{d.team??={};d.team.name=e.target.value;})}/>{dirty&&<Chip className="amber">未保存</Chip>}</div><span className="document-subtitle">{source?.name??preferredFileName??'新建方案 · 尚未保存到 Battle'}<i>·</i>{draftStatus}</span></div><div className="top-actions"><button className="icon" onClick={undo} disabled={!history.length} title="撤销 Ctrl+Z" aria-label="撤销"><Undo2 size={18}/></button><button className="icon" onClick={redo} disabled={!future.length} title="重做 Ctrl+Shift+Z" aria-label="重做"><Redo2 size={18}/></button><span className="divider"/><button className="icon" onClick={()=>setTheme(theme==='dark'?'light':'dark')} title="切换浅色 / 深色" aria-label="切换主题">{theme==='dark'?<Sun size={18}/>:<Moon size={18}/>}</button><button className="button subtle" aria-label="导入" onClick={()=>setModal('import')}><Upload size={16}/><span>导入</span></button><button className="button primary" disabled={busy||status!=='ready'} onClick={()=>void requestSave()}><Save size={16}/>保存方案</button></div></header>
-  <nav className="main-nav" aria-label="编辑页面"><div className="nav-tabs"><button className={tab==='team'?'active':''} onClick={()=>setTab('team')}><Users size={18}/>编队配置<span>01</span></button><button className={tab==='turns'?'active':''} onClick={()=>setTab('turns')}><Layers size={18}/>回合逻辑<span>02</span></button><button className={tab==='check'?'active':''} onClick={()=>{setTab('check');void validate().catch(e=>setError(e.message));}}><CheckCheck size={18}/>检查与保存<span>03</span></button></div><div className="common-teams-nav">{cap.features?.aiTeam===true&&<button className="text-button" aria-pressed={aiOpen} onClick={()=>setAiOpen(value=>!value)}><Sparkles size={16}/>AI 组队</button>}<button className="text-button" disabled={status!=='ready'||busy} onClick={()=>setModal('common-teams')}><Users size={16}/>常用队伍</button><button className="text-button" onClick={()=>{setModal('library');void loadLibrary().catch(e=>setError(e.message));}}><FolderOpen size={16}/>方案库 <span className="count">{battles.length}</span></button></div></nav>
-  {status!=='ready'&&<div className="connection-banner" role="status"><AlertTriangle size={17}/>{status==='loading'?'正在连接本地编辑服务…':'本地服务连接中断。当前页面内容保留，可在服务恢复后重试。'}<button onClick={()=>void connect()}>重新连接</button></div>}
+  <header className="topbar"><button className="brand" onClick={()=>setModal('library')} aria-label="打开方案库"><span className="brand-mark"><Swords size={24}/></span><span>MaaFGO <strong>战斗工坊</strong><small>PARTY & BATTLE EDITOR</small></span></button><div className="document-heading"><div className="document-title"><span className="purple-dot"/><input aria-label="方案名称" value={data.team?.name??''} placeholder="未命名方案" onChange={e=>apply(d=>{d.team??={};d.team.name=e.target.value;})}/>{dirty&&<Chip className="amber">未保存</Chip>}</div><span className="document-subtitle">{source?.name??preferredFileName??'新建方案 · 尚未保存到 Battle'}<i>·</i>{draftStatus}</span></div><div className="top-actions"><button className="icon" onClick={undo} disabled={!history.length} title="撤销 Ctrl+Z" aria-label="撤销"><Undo2 size={18}/></button><button className="icon" onClick={redo} disabled={!future.length} title="重做 Ctrl+Shift+Z" aria-label="重做"><Redo2 size={18}/></button><span className="divider"/><button className="icon" onClick={()=>setTheme(theme==='dark'?'light':'dark')} title="切换浅色 / 深色" aria-label="切换主题">{theme==='dark'?<Sun size={18}/>:<Moon size={18}/>}</button><button className="button subtle" aria-label="导入" onClick={()=>setModal('import')}><Upload size={16}/><span>导入</span></button><button className="button primary" disabled={busy||status!=='ready'} onClick={()=>void requestSave()}><Save size={16}/>保存方案</button></div></header>
+  <nav className="main-nav" aria-label="编辑页面"><div className="nav-tabs"><button className={tab==='team'?'active':''} onClick={()=>setTab('team')}><Users size={18}/>编队配置<span>01</span></button><button className={tab==='turns'?'active':''} onClick={()=>setTab('turns')}><Layers size={18}/>回合逻辑<span>02</span></button><button className={tab==='check'?'active':''} onClick={()=>{setTab('check');void validate().catch(e=>setError(e.message));}}><CheckCheck size={18}/>检查与保存<span>03</span></button></div><div className="common-teams-nav">{cap.features?.aiTeam===true&&<button className="text-button" aria-pressed={aiOpen} onClick={()=>setAiOpen(value=>!value)}><Sparkles size={16}/>AI 组队</button>}<button className="text-button" disabled={status!=='ready'||busy} onClick={()=>setModal('common-teams')}><Users size={16}/>常用队伍</button><button className="text-button" onClick={()=>setModal('library')}><FolderOpen size={16}/>方案库 <span className="count">{plans.listing?battles.length:cap.libraryCounts?.battles??'…'}</span></button></div></nav>
+  {status!=='ready'&&<div className="connection-banner" role="status"><AlertTriangle size={17}/>{status==='loading'?'正在连接本地编辑服务…':'本地服务连接中断。当前页面内容保留，可在服务恢复后重试。'}<button disabled={status==='loading'} onClick={()=>void connect()}>重新连接</button></div>}
   {error&&<div className={modal||selector?"error-banner floating-error":"error-banner"} role="alert"><AlertTriangle size={18}/><span>{error}</span><button className="icon" aria-label="关闭错误提示" onClick={()=>setError('')}><X size={16}/></button></div>}
   <main>
    {tab==='team'&&<div className="team-layout"><section className="team-main"><div className="section-heading"><div><span className="eyebrow">PARTY COMPOSITION</span><h1>编队配置 <span>让每个位置，各司其职</span></h1></div><button className="button" onClick={()=>{setSwapTarget((slot+1)%6);setModal('swap');}}><ArrowLeftRight size={16}/>交换 / 移动槽位</button></div>
@@ -468,19 +519,21 @@ export default function App(){
     </aside></div>}
 
 
-   {tab==='check'&&<div className="check-layout"><section><div className="section-heading"><div><span className="eyebrow">REVIEW & SAVE</span><h1>检查与保存<span>将想法变成可调用的方案</span></h1></div><button className="button" onClick={()=>void validate().catch(e=>setError(e.message))}><RefreshCw size={16}/>重新检查</button></div><div className={`validation-hero ${validation?.valid?'success':''}`}><div className="validation-icon">{validation?.valid?<CheckCircle2 size={29}/>:<AlertTriangle size={29}/>}</div><div><h2>{!validation?'等待检查':validation.valid?'方案通过当前执行能力检查':'方案仍有需要处理的问题'}</h2><p>{validation?.valid?'结构与支持范围检查通过；实战技能、NP 与识别状态仍以游戏为准。':'请处理下方阻断问题。当前内容可继续保存草稿或下载保真副本。'}</p></div><span>{validation?.issues?.filter((i:any)=>i.severity==='error').length??0}<small>阻断问题</small></span></div><div className="issues-panel"><div className="subsection-title">问题与能力提示 <Chip>{reviewIssues.length}</Chip></div>{reviewIssues.length?reviewIssues.map((issue:Json,i:number)=><button className={`issue-row ${issue.severity}`} data-issue-code={issue.code} key={i} onClick={()=>locate(issue)}><AlertTriangle size={17}/><div><strong>{issue.message}</strong><code>{issue.path||issue.code}</code></div><span>定位 →</span></button>):<div className="empty-issues"><CheckCheck size={21}/>{validation?'没有发现结构与支持范围问题。':'点击重新检查获取能力报告。'}</div>}</div><BattleSummary data={data} catalog={catalog} cardPreviewRegion={cardPreviewRegion} npCardPreview={cap.npCardPreview}/></section><aside className="save-panel"><span className="eyebrow">BATTLE FILE</span><h2>保存到本地</h2><p>保存后，在 MXU 的“Chaldea 队伍导入”中填写文件名。</p><label className="field"><span>当前文件</span><div className="file-display">{source?.name??'尚未正式保存'}</div></label><label className="field"><span>实际保存目录</span><div className="path-display">{cap.battleDirectory??'等待服务连接'}</div></label><div className="save-status"><span className={`status-dot ${dirty?'amber':''}`}/>{!source?'尚未创建正式文件':dirty?'正式文件尚未保存当前修改':'正式文件已保存'}</div><button className="button primary full" disabled={busy||status!=='ready'} onClick={()=>void requestSave()}><Save size={17}/>保存方案</button><button className="button full" onClick={()=>void requestSave(true)} disabled={busy||status!=='ready'}><Copy size={16}/>另存为新文件</button><button className="button full" disabled={!source} onClick={()=>void copyText(source?.name??'')}><Clipboard size={16}/>复制文件名</button><div className="panel-divider"/><button className="button full" disabled={busy||status!=='ready'} onClick={()=>setModal('share-export')}><ImageIcon size={16}/>导出一图流</button><small className="muted">编队与逐回合行动，可用图片重新导入。</small><DownloadButton data={data} name={source?.name??titleOf(data)}/><button className="button full" onClick={()=>{setRaw(JSON.stringify(data,null,2));setModal('json');}}><FileJson size={16}/>查看 / 编辑原始 JSON</button>{rawOriginal&&<DownloadButton data={data} name={`原文_${titleOf(data)}`} raw={rawOriginal}/>}<Hint>下载保真副本允许保留未支持字段与动作；保存到 Battle 目录需通过当前能力检查。</Hint><button className="text-button" onClick={()=>{setModal('drafts');void loadLibrary();}}><BookOpen size={15}/>恢复历史编辑草稿</button></aside></div>}
+   {tab==='check'&&<div className="check-layout"><section><div className="section-heading"><div><span className="eyebrow">REVIEW & SAVE</span><h1>检查与保存<span>将想法变成可调用的方案</span></h1></div><button className="button" onClick={()=>void validate().catch(e=>setError(e.message))}><RefreshCw size={16}/>重新检查</button></div><div className={`validation-hero ${validation?.valid?'success':''}`}><div className="validation-icon">{validation?.valid?<CheckCircle2 size={29}/>:<AlertTriangle size={29}/>}</div><div><h2>{!validation?'等待检查':validation.valid?'方案通过当前执行能力检查':'方案仍有需要处理的问题'}</h2><p>{validation?.valid?'结构与支持范围检查通过；实战技能、NP 与识别状态仍以游戏为准。':'请处理下方阻断问题。当前内容可继续保存草稿或下载保真副本。'}</p></div><span>{validation?.issues?.filter((i:any)=>i.severity==='error').length??0}<small>阻断问题</small></span></div><div className="issues-panel"><div className="subsection-title">问题与能力提示 <Chip>{reviewIssues.length}</Chip></div>{reviewIssues.length?reviewIssues.map((issue:Json,i:number)=><button className={`issue-row ${issue.severity}`} data-issue-code={issue.code} key={i} onClick={()=>locate(issue)}><AlertTriangle size={17}/><div><strong>{issue.message}</strong><code>{issue.path||issue.code}</code></div><span>定位 →</span></button>):<div className="empty-issues"><CheckCheck size={21}/>{validation?'没有发现结构与支持范围问题。':'点击重新检查获取能力报告。'}</div>}</div><BattleSummary data={data} catalog={catalog} cardPreviewRegion={cardPreviewRegion} npCardPreview={cap.npCardPreview}/></section><aside className="save-panel"><span className="eyebrow">BATTLE FILE</span><h2>保存到本地</h2><p>保存后，在 MXU 的“Chaldea 队伍导入”中填写文件名。</p><label className="field"><span>当前文件</span><div className="file-display">{source?.name??'尚未正式保存'}</div></label><label className="field"><span>实际保存目录</span><div className="path-display">{cap.battleDirectory??'等待服务连接'}</div></label><div className="save-status"><span className={`status-dot ${dirty?'amber':''}`}/>{!source?'尚未创建正式文件':dirty?'正式文件尚未保存当前修改':'正式文件已保存'}</div><button className="button primary full" disabled={busy||status!=='ready'} onClick={()=>void requestSave()}><Save size={17}/>保存方案</button><button className="button full" onClick={()=>void requestSave(true)} disabled={busy||status!=='ready'}><Copy size={16}/>另存为新文件</button><button className="button full" disabled={!source} onClick={()=>void copyText(source?.name??'')}><Clipboard size={16}/>复制文件名</button><div className="panel-divider"/><button className="button full" disabled={busy||status!=='ready'} onClick={()=>setModal('share-export')}><ImageIcon size={16}/>导出一图流</button><small className="muted">编队与逐回合行动，可用图片重新导入。</small><DownloadButton data={data} name={source?.name??titleOf(data)}/><button className="button full" onClick={()=>{setRaw(JSON.stringify(data,null,2));setModal('json');}}><FileJson size={16}/>查看 / 编辑原始 JSON</button>{rawOriginal&&<DownloadButton data={data} name={`原文_${titleOf(data)}`} raw={rawOriginal}/>}<Hint>下载保真副本允许保留未支持字段与动作；保存到 Battle 目录需通过当前能力检查。</Hint><button className="text-button" onClick={()=>setModal('drafts')}><BookOpen size={15}/>恢复历史编辑草稿</button></aside></div>}
   </main>
   {cap.features?.aiTeam===true&&<AiTeamPanel open={aiOpen} onClose={()=>setAiOpen(false)} catalog={catalog} data={data} costLimit={costLimit} disabled={status!=='ready'||busy} onOpen={openAiTeam} onApplyPlan={applyAiPlan}/>}
   <footer className="app-footer"><span><span className={`status-dot ${status!=='ready'?'amber':''}`}/>{status==='ready'?'本地服务已连接':'服务未就绪'}<i>·</i>{cap.mode==='mxu'?'MXU 托管模式':cap.mode==='standalone'?'独立运行模式':cap.mode??'本地编辑'}</span><span className="footer-path" title={cap.projectRoot}>{cap.projectRoot??'所有编辑数据保存在当前 MaaFGO 实例'}</span><button className="text-button" onClick={async()=>{if(!window.confirm('停止本地编辑服务？当前已接收的草稿会先保存。重新打开请运行 CMD 或 Maa 启动任务。'))return;const synced=await flushDraft();if(!synced&&dirty){setError('草稿未保存成功，服务保持运行。请先重试或下载保真 JSON。');return;}try{await api('/shutdown','POST',{});setStatus('offline');setNotice('本地服务已停止。');}catch(e){setError((e as Error).message);}}}><Power size={13}/>停止服务</button></footer>
   {notice&&<div className="toast" role="status"><CheckCircle2 size={18}/>{notice}<button className="icon" aria-label="关闭通知" onClick={()=>setNotice('')}><X size={14}/></button></div>}
 
-  {selector&&<Selector type={selector.type} catalog={catalog} identityOnly={!!selector.purpose} servantTitle={selector.purpose==='preferred-attacker'?'选择主输出从者':selector.purpose==='opening-hand'?'选择开局等牌目标从者':undefined} initialFormServant={selector.formFor?servantFor(catalog,selector.formFor):undefined} currentMember={selector.purpose?undefined:members(data)[selector.slot??0]} supportRequirement={selector.type==='equip'?supportEquipRequirement(members(data)[selector.slot??0],selector.equip??'equip1',selector.candidate??0,!!selector.createSupport||defaultSupportSlot===(selector.slot??0)):null} excludedIds={selector.type==='equip'?equipCandidatesForDisplay(members(data)[selector.slot??0],selector.equip??'equip1').filter((_,index)=>index!==(selector.candidate??0)).map(ce=>ce.id):[]} onInstallSupportCE={installSupportExtension} extensionInstalling={extensionInstalling} extensionInstallDisabled={status!=='ready'} onRefreshCatalog={refreshCatalog} catalogRefreshing={catalogRefreshing} catalogRefreshError={catalogRefreshError} onSelect={selectCatalogItem} onClose={()=>setSelector(null)}/>}
+  {waitingForDetails&&<Modal title={selector?'选择概念礼装':'导出编队与战斗一图流'} onClose={()=>{setSelector(null);setModal(null);}}>{detailNotice}</Modal>}
+  {selector&&!waitingForDetails&&status==='loading'&&<Modal title="准备编队资料" onClose={()=>setSelector(null)}><p className="modal-content" role="status">正在读取从者和礼装资料…</p></Modal>}
+  {selector&&!waitingForDetails&&status!=='loading'&&<Selector type={selector.type} catalog={catalog} identityOnly={!!selector.purpose} servantTitle={selector.purpose==='preferred-attacker'?'选择主输出从者':selector.purpose==='opening-hand'?'选择开局等牌目标从者':undefined} initialFormServant={selector.formFor?servantFor(catalog,selector.formFor):undefined} currentMember={selector.purpose?undefined:members(data)[selector.slot??0]} supportRequirement={selector.type==='equip'?supportEquipRequirement(members(data)[selector.slot??0],selector.equip??'equip1',selector.candidate??0,!!selector.createSupport||defaultSupportSlot===(selector.slot??0)):null} excludedIds={selector.type==='equip'?equipCandidatesForDisplay(members(data)[selector.slot??0],selector.equip??'equip1').filter((_,index)=>index!==(selector.candidate??0)).map(ce=>ce.id):[]} onInstallSupportCE={installSupportExtension} extensionInstalling={extensionInstalling} extensionInstallDisabled={status!=='ready'} onRefreshCatalog={refreshCatalog} catalogRefreshing={catalogRefreshing} catalogRefreshError={catalogRefreshError} onSelect={selectCatalogItem} onClose={()=>setSelector(null)}/>}
   {modal==='common-teams'&&<CommonTeamsDialog catalog={catalog} region={eventRegion} onRegionChange={changeEventRegion} onClose={()=>setModal(null)} onImport={async teamId=>{const r=await api('/import','POST',{source:`https://link.chaldea.center/laplace/share?id=${teamId}`});if(r.teamId!==teamId)throw new Error('Chaldea 返回的队伍与所选队伍不一致，已保留当前方案。请刷新队伍列表后重新导入。');if(!await installImported(r.data,null,undefined,'chaldea',false,undefined,r.validation))return false;setTab('team');setNotice(`Chaldea 队伍 #${teamId} 已导入草稿，请在“检查与保存”核对后保存方案。`);return true;}}/>}
   {modal==='cost'&&<PartyCostSettings summary={costSummary} limit={costLimit} onClose={()=>setModal(null)} onSave={limit=>{setCostLimit(limit);setModal(null);}}/>}
-  {modal==='bond'&&<BondOptimizer data={data} catalog={catalog} preferredSupportSlot={defaultSupportSlot} initialCostLimit={costLimit} onCostLimitChange={setCostLimit} onClose={()=>setModal(null)} onInventoryImported={()=>void refreshCatalog()} onApply={(response,snapshot)=>{const nextTeam=bondResultTeam(current.current,snapshot,response);apply(d=>{d.team=nextTeam;});setNotice('羁绊规划已应用到草稿，可用Ctrl+Z撤销。');}}/>}
-  {modal==='library'&&<BattleLibrary catalog={catalog} battles={battles} draftCount={drafts.length} battleDirectory={cap.battleDirectory} busy={busy} warning={libraryWarning} query={libraryQuery} onQuery={setLibraryQuery} onClose={()=>setModal(null)} onOpen={openBattle} onCopy={async name=>{const r=await api(`/battles/${encodeURIComponent(name)}`);if(!await install(r.data,null,undefined,'local',false,availableBattleFileName(r.name,battles.map(b=>b.name),()=>uid().slice(0,6))))return;setNotice('已创建方案副本草稿，保存时默认使用新的文件名。');}} onNew={()=>install(newBattle(),null,undefined,'local',true)} onImport={()=>setModal('import')} onDrafts={()=>setModal('drafts')} onRefresh={loadLibrary} onFavorite={favoriteBattle}/>}
-  {modal==='local-import'&&<LocalBattleImport battleDirectory={cap.battleDirectory} busy={busy} onBack={()=>setModal('import')} onClose={()=>setModal(null)} onImport={async record=>{setBusy(true);try{if(!await installImported(record.data,battleSourceRecord(record)))return false;setNotice(`已从 config/Battle 导入 ${record.name} 到独立草稿，保存沿用原名，替换前会再次确认。`);return true;}catch(e){setError((e as Error).message);throw e;}finally{setBusy(false);}}}/>}
-  {modal==='import'&&<ImportDialog catalog={catalog} battleDirectory={cap.battleDirectory} onClose={()=>setModal(null)} onDirectory={()=>setModal('local-import')} onJSON={()=>fileInput.current?.click()} onShare={async source=>{const r=await api('/import','POST',{source});if(!await installImported(r.data,battleSourceRecord(r),undefined,battleSourceRecord(r)?'local':'chaldea',false,undefined,r.validation))return false;setNotice('分享方案已导入草稿。');return true;}} onImage={async next=>{if(!await install(next,null))return false;setTab('team');setNotice('截图编队已导入独立草稿，请核对从者、概念礼装、助战和御主礼装，并补充等级等养成设置。');return true;}} onShareImage={async(next,checked,imageKind)=>{if(!await installImported(next,null,undefined,imageKind==='chaldea'?'chaldea':'local',false,undefined,checked))return false;setTab('team');setNotice(imageKind==='chaldea'?'Chaldea 图片对应的完整方案已导入独立草稿，请核对编队与战斗行动后保存。':'一图流已还原为独立草稿，编队与战斗行动均已保留，请检查后保存。');return true;}} onBBC={async(next,checked)=>{if(!await installImported(next,null,undefined,'bbc',false,undefined,checked))return false;setTab('team');setNotice('BBC 配置已转换为独立草稿，请核对编队、转换提示和回合后保存。');return true;}}/>}
+  {modal==='bond'&&<BondOptimizer data={data} catalog={catalog} preferredSupportSlot={defaultSupportSlot} initialCostLimit={costLimit} onCostLimitChange={setCostLimit} onClose={()=>setModal(null)} onInventoryImported={()=>{catalogRequests.current.invalidate();void refreshCatalog();}} onApply={(response,snapshot)=>{const nextTeam=bondResultTeam(current.current,snapshot,response);apply(d=>{d.team=nextTeam;});setNotice('羁绊规划已应用到草稿，可用Ctrl+Z撤销。');}}/>}
+  {modal==='library'&&<BattleLibrary catalog={catalog} battles={battles} loading={!plans.listing&&!plans.error} listError={plans.error} draftCount={draftList.listing?drafts.length:cap.libraryCounts?.drafts??0} battleDirectory={cap.battleDirectory} busy={busy} warning={plans.listing?.libraryWarning} query={libraryQuery} onQuery={setLibraryQuery} onClose={()=>setModal(null)} onOpen={openBattle} onCopy={async name=>{const r=await api(`/battles/${encodeURIComponent(name)}`);if(!await install(r.data,null,undefined,'local',false,availableBattleFileName(r.name,battles.map(b=>b.name),()=>uid().slice(0,6))))return;setNotice('已创建方案副本草稿，保存时默认使用新的文件名。');}} onNew={()=>install(newBattle(),null,undefined,'local',true)} onImport={()=>setModal('import')} onDrafts={()=>setModal('drafts')} onRefresh={plans.refresh} onFavorite={favoriteBattle}/>}
+  {modal==='local-import'&&<LocalBattleImport items={battles} loading={!plans.listing&&!plans.error} listError={plans.error} onRefresh={plans.refresh} battleDirectory={cap.battleDirectory} busy={busy} onBack={()=>setModal('import')} onClose={()=>setModal(null)} onImport={async record=>{setBusy(true);try{if(!await installImported(record.data,battleSourceRecord(record)))return false;setNotice(`已从 config/Battle 导入 ${record.name} 到独立草稿，保存沿用原名，替换前会再次确认。`);return true;}catch(e){setError((e as Error).message);throw e;}finally{setBusy(false);}}}/>}
+  {modal==='import'&&<ImportDialog catalog={catalog} detailNotice={detailNotice} battleDirectory={cap.battleDirectory} onClose={()=>setModal(null)} onDirectory={()=>setModal('local-import')} onJSON={()=>fileInput.current?.click()} onShare={async source=>{const r=await api('/import','POST',{source});if(!await installImported(r.data,battleSourceRecord(r),undefined,battleSourceRecord(r)?'local':'chaldea',false,undefined,r.validation))return false;setNotice('分享方案已导入草稿。');return true;}} onImage={async next=>{if(!await install(next,null))return false;setTab('team');setNotice('截图编队已导入独立草稿，请核对从者、概念礼装、助战和御主礼装，并补充等级等养成设置。');return true;}} onShareImage={async(next,checked,imageKind)=>{if(!await installImported(next,null,undefined,imageKind==='chaldea'?'chaldea':'local',false,undefined,checked))return false;setTab('team');setNotice(imageKind==='chaldea'?'Chaldea 图片对应的完整方案已导入独立草稿，请核对编队与战斗行动后保存。':'一图流已还原为独立草稿，编队与战斗行动均已保留，请检查后保存。');return true;}} onBBC={async(next,checked)=>{if(!await installImported(next,null,undefined,'bbc',false,undefined,checked))return false;setTab('team');setNotice('BBC 配置已转换为独立草稿，请核对编队、转换提示和回合后保存。');return true;}}/>}
   {modal==='save'&&<BattleSaveDialog name={fileName} source={source} pending={pendingSave} directory={cap.battleDirectory} busy={busy} onName={setFileName} onClose={()=>{setPendingSave(null);setModal(null);}} onSave={()=>void save()} onConfirm={()=>void save(true)} onRename={()=>setPendingSave(null)}/>}
   {modal==='star-map-support'&&<NewStarMapSupport onClose={()=>setModal(null)} onCreate={levels=>{
    const currentRoster=members(current.current);
@@ -492,10 +545,10 @@ export default function App(){
    apply(d=>setMember(d,slot,{supportType:'friend',...levels}));
    setModal(null);
   }}/>}
-  {modal==='share-export'&&<ShareImageExport data={data} catalog={catalog} region={cardPreviewRegion} npCardPreview={cap.npCardPreview} costLimit={costLimit} onClose={()=>setModal(null)}/>}
+  {modal==='share-export'&&!waitingForDetails&&<ShareImageExport data={data} catalog={catalog} region={cardPreviewRegion} npCardPreview={cap.npCardPreview} costLimit={costLimit} onClose={()=>setModal(null)}/>}
   {modal==='json'&&<Modal title="原始 JSON · 保真编辑" wide onClose={()=>setModal(null)}><div className="modal-content"><Hint>直接修改完整 Chaldea 对象。未知字段、缺省与 null 不会自动转换；应用后可撤销，正式保存仍需能力检查。</Hint><textarea className="json-editor" spellCheck={false} value={raw} onChange={e=>setRaw(e.target.value)} aria-label="原始 Chaldea JSON"/><div className="modal-bottom"><DownloadButton data={data} name={source?.name??titleOf(data)}/><button className="button primary" onClick={()=>{try{const value=JSON.parse(raw);assertEditable(value);if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('顶层必须是 JSON 对象');apply(d=>{for(const key of Object.keys(d))delete d[key];Object.assign(d,value);});setNewTeamFirstSupport(false);setModal(null);setNotice('原始 JSON 更改已应用，可撤销。');}catch(e){setError(`JSON 无法应用：${(e as Error).message}`);}}}><CheckCheck size={17}/>应用 JSON 更改</button></div></div></Modal>}
   {modal==='swap'&&<Modal title="交换 / 移动编队槽位" onClose={()=>setModal(null)}><div className="modal-content"><p>将槽位 <b>{slot+1}</b> 与下方槽位交换。选择空槽即可移动。</p><label className="field"><span>目标槽位</span><select value={swapTarget} onChange={e=>setSwapTarget(Number(e.target.value))}>{roster.map((m,i)=><option value={i} disabled={i===slot} key={i}>{i+1} · {servantById.get(m?.svtId)?.name??(m?`#${m.svtId}`:'空槽')}</option>)}</select></label><Hint>已有 {usedActions.length} 个动作直接引用当前槽位。默认保留脚本的槽位指向，交换后执行者会随阵容改变，请在回合页逐项检查。</Hint><div className="impact-list">{usedActions.slice(0,5).map((a:any,i:number)=><code key={i}>{a.type==='attack'?'攻击出卡引用':`技能 ${Number(a.skill)+1}`} → 槽位 {slot+1}</code>)}</div><div className="modal-bottom"><button className="button" disabled={!safeRemap} title={!safeRemap?'有未知动作、换人或前后排交换时无法可靠重映射':undefined} onClick={()=>{try{apply(d=>remapSlots(d,slot,swapTarget));setModal(null);setSlot(swapTarget);}catch(e){setError((e as Error).message);}}}>按角色重映射</button><button className="button primary" onClick={()=>{exchangeSlots(slot,swapTarget);setModal(null);}}>交换并保留槽位指向</button></div>{!safeRemap&&<small className="muted">存在换人、未知动作或前后排交叉时，角色重映射不可用。</small>}</div></Modal>}
-  {modal==='drafts'&&<Modal title="恢复编辑草稿" wide onClose={()=>setModal(null)}><div className="modal-content"><Hint>每个编辑窗口使用独立草稿，恢复会创建新的编辑会话。草稿尚未进入正式 Battle 目录。</Hint><div className="draft-list">{drafts.map(d=><div className="library-item" key={d.id}><div className="library-info"><h3>{d.title||d.data?.team?.name||d.sourceName||'未命名草稿'}</h3><span>{time(d.savedAt)} · 来源 {d.sourceName||'新建'} · 版本 {d.revision}</span></div><button className="button" onClick={async()=>{try{const r=await api(`/drafts/${encodeURIComponent(d.id)}`);if(!await install(r.data,null,undefined,restoreNamingSource(r.editorState?.namingSource),restoreNewTeamFirstSupport(r.editorState?.newTeamFirstSupport,r.sourceName),r.editorState?.preferredFileName))return;setTab(r.editorState?.tab==='turns'?'turns':r.editorState?.tab==='check'?'check':'team');setSlot(Math.max(0,Math.min(5,Number(r.editorState?.slot)||0)));setTurn(Math.max(0,Math.trunc(Number(r.editorState?.turn)||0)));setExtra(Number.isInteger(r.editorState?.extra)&&r.editorState.extra>=0?r.editorState.extra:null);setAction(Number.isInteger(r.editorState?.action)&&r.editorState.action>=0?r.editorState.action:null);setSource(battleSourceRecord({name:r.sourceName,hash:r.sourceHash,path:`${cap.battleDirectory}/${r.sourceName}`}));setNotice('草稿已恢复。请检查后保存为正式方案。');}catch(e){setError((e as Error).message);}}}>恢复草稿</button></div>)}{!drafts.length&&<div className="large-empty"><BookOpen size={32}/><h3>暂无可恢复草稿</h3></div>}</div></div></Modal>}
+  {modal==='drafts'&&<Modal title="恢复编辑草稿" wide onClose={()=>setModal(null)}><div className="modal-content"><Hint>每个编辑窗口使用独立草稿，恢复会创建新的编辑会话。草稿尚未进入正式 Battle 目录。</Hint><div className="draft-list">{drafts.map(d=><div className="library-item" key={d.id}><div className="library-info"><h3>{d.title||d.data?.team?.name||d.sourceName||'未命名草稿'}</h3><span>{time(d.savedAt)} · 来源 {d.sourceName||'新建'} · 版本 {d.revision}</span></div><button className="button" onClick={async()=>{try{const r=await api(`/drafts/${encodeURIComponent(d.id)}`);if(!await install(r.data,null,undefined,restoreNamingSource(r.editorState?.namingSource),restoreNewTeamFirstSupport(r.editorState?.newTeamFirstSupport,r.sourceName),r.editorState?.preferredFileName))return;setTab(r.editorState?.tab==='turns'?'turns':r.editorState?.tab==='check'?'check':'team');setSlot(Math.max(0,Math.min(5,Number(r.editorState?.slot)||0)));setTurn(Math.max(0,Math.trunc(Number(r.editorState?.turn)||0)));setExtra(Number.isInteger(r.editorState?.extra)&&r.editorState.extra>=0?r.editorState.extra:null);setAction(Number.isInteger(r.editorState?.action)&&r.editorState.action>=0?r.editorState.action:null);setSource(battleSourceRecord({name:r.sourceName,hash:r.sourceHash,path:`${cap.battleDirectory}/${r.sourceName}`}));setNotice('草稿已恢复。请检查后保存为正式方案。');}catch(e){setError((e as Error).message);}}}>恢复草稿</button></div>)}{draftList.error?<div role="alert">{draftList.error} <button className="button" onClick={()=>void draftList.refresh()}>刷新</button></div>:!draftList.listing?<p role="status">正在读取历史草稿…</p>:!drafts.length&&<div className="large-empty"><BookOpen size={32}/><h3>暂无可恢复草稿</h3></div>}</div></div></Modal>}
   <input type="file" accept=".json,application/json" ref={fileInput} className="visually-hidden" onChange={e=>{const file=e.target.files?.[0];if(file)void importFile(file);e.target.value='';}}/>
  </div>;
 }

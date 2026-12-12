@@ -19,6 +19,7 @@ from battle.runtime.formation_session import sessions
 PANEL = {"主线-副本列表信息"}
 MAP = {"主线-地图菜单", "主线-地图控件"}
 NEXT = "主线-列表NEXT"
+TOUCH_PROMPT = "剧情奖励-展示继续"
 
 
 class Context:
@@ -80,6 +81,35 @@ def runner(frames=(), config=None):
 
 
 class RoutingTests(unittest.TestCase):
+    def test_chapter_title_retries_unreadable_frame_and_caches_only_for_this_run(self):
+        r, ctx = runner()
+        title = "主线-黄金树海标题"
+        target = "主线-地图NEXT"
+        marker = "主线-地图NEXT标记"
+        overrides = []
+        recognize = ctx.run_recognition
+
+        def record(name, image, override=None):
+            if name in (target, marker):
+                overrides.append(override)
+            return recognize(name, image)
+
+        with patch.object(ctx, "run_recognition", side_effect=record):
+            r.map_target(set())
+            r.map_target({title, target})
+            r.reset_restriction_state()
+            r.map_target({target})
+            r.reco(marker, {marker})
+        self.assertEqual(ctx.recognitions.count(title), 2)
+        self.assertEqual(overrides, [None] + [{"主线-配置": {"attach": {"mictlan": True}}}] * 3)
+        StoryRunner(ctx).map_target({target})
+        self.assertEqual(ctx.recognitions.count(title), 3)
+
+    def test_jp_map_skips_chinese_chapter_title(self):
+        r, ctx = runner(config={"server": "jp"})
+        r.map_target({"主线-地图NEXT"})
+        self.assertEqual(ctx.recognitions, ["主线-地图NEXT"])
+
     def test_panel_has_priority_even_with_visible_map_target(self):
         r, c = runner([PANEL | MAP | {NEXT, "主线-地图NEXT"}])
         self.assertIsNotNone(r.locate())
@@ -557,12 +587,65 @@ class RoutingTests(unittest.TestCase):
         r, c = runner([{"主线-任务完成报酬"}, PANEL, PANEL])
         r.settle()
         self.assertEqual([x[0] for x in c.actions], ["主线-任务完成报酬"])
+        self.assertNotIn(TOUCH_PROMPT, c.recognitions)
         self.assertEqual(c.tasks, [])
 
+    def test_touch_prompt_during_or_after_settlement_resumes_next_quest(self):
+        for during_settlement in (True, False):
+            with self.subTest(during_settlement=during_settlement):
+                frames = [{"进本-队伍确认"}]
+                if not during_settlement:
+                    frames.extend([MAP, MAP])
+                frames.append({TOUCH_PROMPT})
+                r, c = runner(frames, {"transition_timeout": 10, "quest_limit": 2})
+                original_action = c.run_action
+
+                def click(name, box, pipeline_override=None):
+                    self.assertEqual(name, TOUCH_PROMPT)
+                    self.assertGreaterEqual(r.clock(), r.timeout)
+                    self.assertIs(pipeline_override[name]["action"]["param"]["target"], True)
+                    c.frames.extend([PANEL | {NEXT}] * 3)
+                    return original_action(name, box, pipeline_override)
+
+                c.run_action = click
+                with patch.object(r, "fight") as fight, patch.object(r, "enter", return_value="story") as enter:
+                    r.run()
+                fight.assert_called_once()
+                enter.assert_called_once()
+                self.assertEqual(c.recognitions.count(TOUCH_PROMPT), 1)
+                self.assertEqual([n for n, _ in c.actions], [TOUCH_PROMPT])
+                self.assertEqual((r.completed, r.battles), (2, 1))
+
+    def test_touch_prompt_after_story_preserves_story_and_waits_for_return(self):
+        r, c = runner([{"跳过剧情-点击跳过"}, {"跳过剧情-确认跳过"}, {TOUCH_PROMPT}],
+                      {"transition_timeout": 10})
+        original_action = c.run_action
+
+        def click(name, box, pipeline_override=None):
+            if name == TOUCH_PROMPT:
+                c.frames.append(MAP)
+            return original_action(name, box, pipeline_override)
+
+        c.run_action = click
+        self.assertEqual(r.wait_after_quest_click(), "story")
+        self.assertGreaterEqual(r.clock(), r.timeout + 3)
+        self.assertEqual([n for n, _ in c.actions],
+                         ["跳过剧情-点击跳过", "跳过剧情-确认跳过", TOUCH_PROMPT])
+
+    def test_stuck_touch_prompt_is_clicked_once_and_does_not_count_as_completion(self):
+        r, c = runner([{"进本-队伍确认"}, {TOUCH_PROMPT}], {"transition_timeout": 10})
+        with patch.object(r, "fight") as fight, self.assertRaisesRegex(StoryStopped, "结算超时"):
+            r.run()
+        fight.assert_called_once()
+        self.assertEqual(c.recognitions.count(TOUCH_PROMPT), 1)
+        self.assertEqual([n for n, _ in c.actions], [TOUCH_PROMPT])
+        self.assertEqual((r.completed, r.battles), (0, 0))
+
     def test_defeat_never_counts_as_success_or_retreats_automatically(self):
-        r, c = runner([{"战斗失败_不回主界面"}])
+        r, c = runner([{"战斗失败_不回主界面", TOUCH_PROMPT}])
         with self.assertRaisesRegex(StoryStopped, "战斗失败"):
             r.settle()
+        self.assertNotIn(TOUCH_PROMPT, c.recognitions)
         self.assertEqual(c.actions, [])
         self.assertEqual(r.battles, 0)
 
@@ -570,6 +653,7 @@ class RoutingTests(unittest.TestCase):
         r, c = runner([set()], {"transition_timeout": 10})
         with self.assertRaisesRegex(StoryStopped, "结算超时"):
             r.settle()
+        self.assertEqual(c.recognitions.count(TOUCH_PROMPT), 1)
         self.assertEqual(c.actions, [])
 
     def test_bbc_is_one_normal_battle(self):

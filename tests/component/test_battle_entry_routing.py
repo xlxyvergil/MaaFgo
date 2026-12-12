@@ -128,6 +128,34 @@ class EntryRoutingTests(unittest.TestCase):
             self.assertEqual(controller.inputs, 0)
         return state["seen"]
 
+    def test_mystic_download_retry_rechecks_the_page_before_continuing(self):
+        nodes = json.loads((ROOT / "assets/resource/base/pipeline/御主礼装.json").read_text("utf8"))
+        nodes[RECONNECT] = self.source[RECONNECT]
+        retry = "御主礼装-重试日服下载"
+        cleared = "御主礼装-重试按钮已消失"
+        reopen = "御主礼装-重连后重新打开"
+        ready = "御主礼装-检测选择界面"
+        team = "御主礼装-识别编队并打开"
+        check = "御主礼装-确认选择界面"
+        search = "御主礼装-列表左滑查找"
+        self.assertEqual(nodes[reopen]["action"], nodes[team]["action"])
+        self.assertEqual(nodes[retry]["recognition"]["param"]["all_of"][0], RECONNECT)
+        self.assertEqual(nodes[retry]["recognition"]["param"]["box_index"], 0)
+        # 让框架执行实际的反向识别和重新打开条件。弹窗背后仍能命中编队特征。
+        popup = {retry, RECONNECT, team}
+        team_page = {team, reopen}
+        for entry, screens, expected, success in (
+            (check, [popup, team_page, {ready}], [retry, cleared, reopen, ready], True),
+            (search, [popup, {ready}], [retry, cleared, ready], True),
+            (check, [popup, popup], [retry], False),
+            (check, [popup, set()], [retry, cleared], False),
+            (check, [popup, team_page, popup], [retry, cleared, reopen], False),
+        ):
+            with self.subTest(entry=entry, screens=screens):
+                seen = self.run_graph(nodes, entry, screens, succeeds=success,
+                                      preserve_recognition=(cleared, reopen))
+                self.assertEqual(seen, [entry, *expected])
+
     def outer_graph(self, mode="native"):
         names = ("通用战斗调度", "执行回主界面", "执行队伍选择", "执行章节导航",
                  "执行bbc战斗", "执行战斗结束", REPEAT, "战斗完成信息", "bbc弹窗信息输出")

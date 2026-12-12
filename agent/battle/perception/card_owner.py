@@ -116,7 +116,8 @@ def _read_rgba(path: Path) -> np.ndarray | None:
 
 @lru_cache(maxsize=1024)
 def _load_servant_templates(
-    roots: tuple[str, ...], servant_id: str, visible_top: int = VISIBLE_TEMPLATE_TOP
+    roots: tuple[str, ...], servant_id: str, visible_top: int = VISIBLE_TEMPLATE_TOP,
+    *, override_roots: tuple[Path, ...] = (),
 ) -> tuple[_Template, ...]:
     templates: list[_Template] = []
     seen: set[Path] = set()
@@ -125,6 +126,12 @@ def _load_servant_templates(
         paths = sorted(path for sid in servant_template_ids(servant_id)
                        for path in (root / sid).glob("*.png"))
         for path in paths:
+            # Replace only this form of this servant. Other forms keep their base artwork.
+            for override in override_roots:
+                candidate = override / path.parent.name / path.name
+                if candidate.is_file():
+                    path = candidate
+                    break
             resolved = path.resolve()
             if resolved in seen:
                 continue

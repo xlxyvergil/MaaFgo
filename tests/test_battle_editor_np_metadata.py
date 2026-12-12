@@ -198,6 +198,41 @@ class NpMetadataTests(unittest.TestCase):
             self.assertEqual(b.asset_refs[-1].relative, f"_composition/shared/card_txt_{color}.png")
         self.assert_error("np_unknown_form", lambda: resolve_face_card(self.root, svt_id=400, region="CN", color="arts", transform_val=1))
 
+    def test_only_registered_cn_portrait_overrides_the_matching_face_and_np(self):
+        relative = "100/card_servant_2.png"
+        url = self.url("CN", 100, "card_servant_2.png")
+        entry = self.asset("cn", relative, 256, 256) | {"group": "ascension", "key": "2", "source": url}
+        self.asset("cn", "100/card_servant_1.png", 256, 256)  # Unregistered files are ignored.
+        self.records["CN"][0]["extraAssets"]["commands"]["ascension"]["2"] = url
+        self.flush_source("CN")
+        self.write("assets/resource/cn/image/CommandCards/manifest",
+                   {"schema_version": 1, "region": "CN", "servants": {"100": [entry]}})
+        self.build()
+        for region, variant, pack in (("CN", 2, "cn"), ("CN", 1, "base"), ("JP", 2, "base")):
+            with self.subTest(region=region, variant=variant):
+                query = dict(svt_id=100, region=region, portrait_variant=variant)
+                face = resolve_face_card(self.root, color="arts", **query)
+                np = resolve_np_card(self.root, td_id=101, **query)
+                self.assertEqual(face.asset_refs[1], np.asset_refs[1])
+                self.assertEqual(np.asset_refs[1].pack, pack)
+        self.data["assets"]["cn:" + relative]["pack"] = "base"
+        builder.write_atomic(self.target, self.data)
+        self.assert_error("np_metadata_invalid", lambda: resolve_np_card(
+            self.root, svt_id=100, td_id=101, region="CN", portrait_variant=2))
+
+    def test_builder_refuses_cn_portrait_identity_or_hash_mismatch(self):
+        relative = "100/card_servant_2.png"
+        url = self.url("CN", 100, "card_servant_2.png")
+        entry = self.asset("cn", relative, 256, 256) | {"group": "ascension", "key": "2", "source": url}
+        self.records["CN"][0]["extraAssets"]["commands"]["ascension"]["2"] = url
+        self.flush_source("CN")
+        for invalid in ({"key": "3"}, {"source": url.replace("/CN/", "/JP/")}, {"sha256": "0" * 64}):
+            with self.subTest(invalid=invalid):
+                self.write("assets/resource/cn/image/CommandCards/manifest",
+                           {"schema_version": 1, "region": "CN", "servants": {"100": [entry | invalid]}})
+                with self.assertRaises(ValueError):
+                    self.build()
+
     def test_strict_parameters_and_frozen_refs(self):
         for key, value in (("svt_id", True), ("svt_id", "100"), ("td_id", 1.0), ("region", "NA"),
                            ("limit_count", -1), ("limit_count", False), ("portrait_variant", 0), ("transform_val", "../1")):
@@ -244,6 +279,21 @@ class NpMetadataTests(unittest.TestCase):
 
 
 class BundledNpMetadataTests(unittest.TestCase):
+    def test_bundled_cn_portraits_match_registered_form_variants(self):
+        commands = ROOT / "assets/resource/cn/image/CommandCards"
+        manifest = json.loads((commands / "manifest").read_bytes())
+        data = json.loads((ROOT / "agent/battle_editor/data/np_cards.json").read_bytes())
+        self.assertEqual(data["sources"]["CNPortraits"]["sha256"], hashlib.sha256((commands / "manifest").read_bytes()).hexdigest())
+        for sid, entries in manifest["servants"].items():
+            if sid not in data["servants"]:
+                continue
+            for entry in entries:
+                with self.subTest(file=entry["file"]):
+                    variant = int(Path(entry["file"]).stem.split("_")[-1])
+                    binding = resolve_face_card(ROOT, svt_id=int(sid), region="CN", color="arts", portrait_variant=variant)
+                    ref = binding.asset_refs[1]
+                    self.assertEqual((ref.pack, ref.relative, ref.sha256), ("cn", entry["file"], entry["sha256"]))
+
     def test_real_rows_alternative_files_and_form_overrides(self):
         mash = resolve_np_card(ROOT, svt_id=800100, td_id=800101, region="JP")
         self.assertEqual((mash.np_name_file, mash.np_name_row), ("card_servant_np.png", 1))

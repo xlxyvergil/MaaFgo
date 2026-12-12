@@ -149,12 +149,11 @@ class NpGlareRetryTests(unittest.TestCase):
             if stop_on_latest:
                 runtime.ctx.tasker.stopping = True
             yield latest
-            yield victory
 
         with patch("battle.runtime.runtime.perception.build",
                    side_effect=observations()), \
-             patch("battle.runtime.runtime.perception.detect_scene",
-                   side_effect=(Scene.COMMAND_SELECTION, Scene.VICTORY)), \
+             patch("battle.runtime.runtime.perception._detect_scene",
+                   side_effect=((Scene.COMMAND_SELECTION, .99), (victory.scene, victory.scene_confidence.value))), \
              patch("battle.runtime.runtime._PICK_DELAY_S", 0):
             result = runtime.run()
         self.assertEqual(runtime.ctx.run_task.call_args_list, [call("战斗_宝具闪光重拍等待")] * 2)

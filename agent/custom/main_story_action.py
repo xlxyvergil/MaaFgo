@@ -54,6 +54,21 @@ def next_names(node):
     return [edge if isinstance(edge, str) else edge["name"] for edge in node.get("next", [])]
 
 
+def _recover_touch_prompt(runner):
+    """仅自动推主线在战斗外超时后补查一次，其他复用结算或剧情流程的任务保持原行为。"""
+    if type(runner) is not StoryRunner:
+        return False
+    # 真名解锁提示比任务报酬更靠下，原报酬 ROI 会截断文字。复用奖励展示的完整底栏 OCR。
+    node = "剧情奖励-展示继续"
+    result = runner.reco(node, runner.frame())
+    if not result:
+        return False
+    # 仅本次点击文字框，保留共用节点默认的右上角点击位置。
+    runner.action(node, result, {node: {"action": {"param": {"target": True}}}})
+    mfaalog.info("[自动推主线] 等待超时，已点击底部触屏提示，重新确认当前画面")
+    return True
+
+
 def map_swipes(context):
     """读取已有蛇形路径，仅复用滑动动作，每次 repeat 都留出识别机会。"""
     name, seen = "巡-初始化左滑", set()
@@ -83,6 +98,8 @@ class StoryRunner:
         self.controller = self.tasker.controller
         self.clock, self.sleep = clock, sleep
         self.config = (context.get_node_data("主线-配置") or {}).get("attach", {})
+        # 自动推主线只在当前章节推进，换任务时由新的 runner 重新确认。
+        self._mictlan = None if self.config.get("server") == "cn" else False
         self.limit = int(self.config.get("quest_limit", 10))
         self.mode = self.config.get("battle_mode", "native")
         self.timeout = int(self.config.get("transition_timeout", 120))
@@ -266,7 +283,13 @@ class StoryRunner:
         data = self.ctx.get_node_data(name)
         if data and not data.get("enabled", True):
             return None
-        result = self.ctx.run_recognition(name, image)
+        # FreeQuestRunner 也复用此方法，只有主线地图定位需要章节状态。
+        if name in ("主线-地图NEXT", "主线-地图NEXT标记") and getattr(self, "_mictlan", False):
+            result = self.ctx.run_recognition(name, image, {
+                "主线-配置": {"attach": {"mictlan": True}},
+            })
+        else:
+            result = self.ctx.run_recognition(name, image)
         return result if result and result.hit else None
 
     def action(self, name, result=None, override=None):
@@ -299,9 +322,24 @@ class StoryRunner:
         return bool(self.reco("主线-地图菜单", image) and self.reco("主线-地图控件", image))
 
     def map_target(self, image):
-        for node in ("主线-地图NEXT", "主线-地图提亚马特"):
-            if result := self.reco(node, image):
-                return node, result
+        if self._mictlan is None:
+            title = self.ctx.run_recognition("主线-黄金树海标题", image)
+            if title and title.hit:
+                self._mictlan = True
+            elif title and any(item.get("score", 0) >= 0.9 and len(item.get("text", "")) >= 4
+                               for item in (getattr(title, "raw_detail", None) or {}).get("all", [])):
+                # 标题淡入或读不到文字时不缓存否定结论。
+                self._mictlan = False
+        if result := self.reco("主线-地图NEXT", image):
+            best = (getattr(result, "raw_detail", None) or {}).get("best") or {}
+            if (best.get("detail") or {}).get("needs_layer_switch"):
+                node = "主线-米克特兰切换任务楼层"
+                if layer := self.reco(node, image):
+                    return node, layer
+                raise StoryStopped("米克特兰的“下一个”距离太远，未找到右侧的任务楼层标记。请切到目标所在楼层，打开关卡列表后重试。")
+            return "主线-地图NEXT", result
+        if result := self.reco("主线-地图提亚马特", image):
+            return "主线-地图提亚马特", result
         return None
 
     def map_target_opened(self, image):
@@ -510,8 +548,15 @@ class StoryRunner:
         """返回列表中的 NEXT；已在编队页时返回 None，继续当前关卡。"""
         swipes = iter(self.map_swipe_nodes())
         empty_panels = 0
+        switched_layer = False
         deadline = self.clock() + self.timeout
-        while self.clock() < deadline:
+        recovered = False
+        while True:
+            if self.clock() >= deadline:
+                if recovered or not _recover_touch_prompt(self):
+                    raise StoryStopped("无法确认主线地图、副本列表或编队界面，请检查当前画面")
+                recovered = True
+                deadline = self.clock() + self.timeout
             image = self.frame()
             # 弹窗可能透出开始按钮，先处理弹窗并重新截图，再交给当前关卡。
             if self.interrupt(image, forming=True):
@@ -535,6 +580,12 @@ class StoryRunner:
             if self.on_map(image):
                 if target := self.map_target(image):
                     map_node, result = target
+                    if map_node == "主线-米克特兰切换任务楼层":
+                        if switched_layer:
+                            raise StoryStopped("切换楼层后“下一个”仍在远处，无法打开关卡列表。请手动切到目标所在楼层，打开关卡列表后重试。")
+                        self.action(map_node, result)
+                        switched_layer = True
+                        continue  # 切层后重新确认地图和目标，丢弃旧坐标。
                     self.open_panel(result, map_node)
                     deadline = self.clock() + self.timeout
                     continue
@@ -547,7 +598,6 @@ class StoryRunner:
                 deadline = self.clock() + self.timeout
                 continue
             self.pause()
-        raise StoryStopped("无法确认主线地图、副本列表或编队界面，请检查当前画面")
 
     def find_in_panel(self, image):
         # 先检查当前位置，再滚到顶部，随后向下有限查找。
@@ -638,7 +688,14 @@ class StoryRunner:
         departed, story_seen = False, False
         return_since = None
         clicks, last_click = 1, self.clock()
-        while self.clock() < deadline:
+        recovered = False
+        while True:
+            if self.clock() >= deadline:
+                if recovered or not _recover_touch_prompt(self):
+                    raise StoryStopped("进本超时：未到达助战/战斗，或纯剧情返回尚未确认")
+                recovered = True
+                return_since = None
+                deadline = self.clock() + self.timeout
             self.pause()
             image = self.frame()
             self.failure(image)
@@ -698,7 +755,6 @@ class StoryRunner:
             elif not panel and not on_map:
                 departed = True
                 return_since = None
-        raise StoryStopped("进本超时：未到达助战/战斗，或纯剧情返回尚未确认")
 
     def _check_formation_handoff(self, image):
         return self.interrupt(image, forming=True), None
@@ -881,7 +937,14 @@ class StoryRunner:
     def settle(self):
         deadline = self.clock() + self.timeout
         stable_return = 0
-        while self.clock() < deadline:
+        recovered = False
+        while True:
+            if self.clock() >= deadline:
+                if recovered or not _recover_touch_prompt(self):
+                    raise StoryStopped("战后结算超时，未确认返回地图或副本列表")
+                recovered = True
+                stable_return = 0
+                deadline = self.clock() + self.timeout
             image = self.frame()
             if self.mode == "native":
                 check_settlement_bond_stop(self.ctx, image, controller=self.controller)
@@ -919,7 +982,6 @@ class StoryRunner:
                 if result:
                     self.action("主线-结算界面", result)
             self.pause(0.8)
-        raise StoryStopped("战后结算超时，未确认返回地图或副本列表")
 
     def advance(self, *, another_battle_planned=None):
         self._spirit_stones_used = 0

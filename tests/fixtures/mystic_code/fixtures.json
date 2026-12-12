@@ -1,5 +1,5 @@
 {
-  "source": "MaaMCP JP/CN formation, 2026-10-31, plus explicitly marked synthetic negatives; cropped icon regions only",
+  "source": "MaaMCP JP/CN formation, 2026-10-31 and 2026-12-12, plus explicitly marked synthetic negatives; cropped icon regions only",
   "expectedId": 1,
   "confusableId": 440,
   "canvasSize": [
@@ -130,6 +130,37 @@
       "gender": "male",
       "expectedId": 240,
       "confusableId": 90
+    },
+    {
+      "image": "cn_female_team_60.png",
+      "scene": "team",
+      "roi": [10, 640, 85, 80],
+      "source": "mystic_cn_20261212/allcn-60-icon.png",
+      "resourceLayer": "cn",
+      "gender": "female",
+      "expectedId": 60,
+      "confusableId": 90,
+      "expectArea": true
+    },
+    {
+      "image": "cn_female_team_210.png",
+      "scene": "team",
+      "roi": [10, 640, 85, 80],
+      "source": "mystic_cn_20261212/check210-roi.png",
+      "resourceLayer": "cn",
+      "gender": "female",
+      "expectedId": 210,
+      "expectArea": true
+    },
+    {
+      "image": "cn_female_list_210.png",
+      "scene": "list",
+      "roi": [842, 611, 80, 80],
+      "source": "mystic_cn_20261212/checkList-list.png",
+      "resourceLayer": "cn",
+      "gender": "female",
+      "expectedId": 210,
+      "expectArea": true
     },
     {
       "image": "cn_female_team_20.png",

@@ -1072,6 +1072,13 @@ class OuterLoopTests(unittest.TestCase):
              patch.object(action, "read_any_bond_max", return_value=True):
             self.assertEqual(action.inspect_bond_stop(ctx, frame(7)).reason, "bond_max")
 
+    def test_next_button_confirms_loot_without_an_experience_check(self):
+        ctx = Context()
+        ctx.run_recognition.return_value = NS(hit=True)
+        image = frame(7)
+        self.assertEqual(action._later_settlement_page(ctx, image), "战利品页")
+        ctx.run_recognition.assert_called_once_with("战斗_战利品弹窗", image)
+
     def test_late_experience_or_loot_skips_with_a_bond_notice(self):
         for node, label in (("战斗_经验结算页", "经验结算页"), ("战斗_战利品弹窗", "战利品页")):
             with self.subTest(node=node):

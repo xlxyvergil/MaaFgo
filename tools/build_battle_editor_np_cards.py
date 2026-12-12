@@ -3,7 +3,7 @@
     python tools/build_battle_editor_np_cards.py
     python tools/build_battle_editor_np_cards.py --project F:/.../MaaFgo_NEW --cache F:/.../catalog-build
 
-Only cached Atlas metadata and the two installed CommandCards manifests are
+Only cached Atlas metadata and the installed CommandCards manifests are
 read. No network requests, base catalog regeneration or image writes occur.
 """
 from __future__ import annotations
@@ -113,6 +113,31 @@ class NpMetadataBuilder:
         pack = "base" if region == "JP" else "cn"
         return result | {"rows": rows, "asset": self.asset(pack, "_composition/" + relative, entry)}
 
+    def register_cn_portraits(self, records: dict) -> None:
+        """Register regional artwork only for exact, already mapped portrait variants."""
+        path = self.resources / "cn/image/CommandCards/manifest"
+        if not path.exists():
+            return
+        manifest = self.source("CNPortraits", path)
+        if (manifest.get("schema_version") != 1 or manifest.get("region") != "CN"
+                or not isinstance(manifest.get("servants"), dict)):
+            raise ValueError("Wrong CN portrait manifest")
+        for sid, entries in manifest["servants"].items():
+            servant = self.data["servants"].get(sid)
+            if servant is None:
+                continue  # The battle roster also contains forms absent from the editor.
+            commands = records.get(int(sid), {}).get("extraAssets", {}).get("commands", {})
+            variants = {f"{sid}/card_servant_{p['variant']}.png": p for p in servant["portraits"]}
+            for entry in entries:
+                relative = entry["file"]
+                portrait = variants.pop(relative, None)
+                if (portrait is None or portrait["group"] != entry.get("group")
+                        or portrait["key"] != entry.get("key")
+                        or entry.get("source") != f"https://static.atlasacademy.io/CN/Servants/Commands/{relative}"
+                        or commands.get(portrait["group"], {}).get(portrait["key"]) != entry["source"]):
+                    raise ValueError(f"CN portrait identity/source mismatch: {sid}/{relative}")
+                self.asset("cn", relative, entry)
+
     def build(self) -> dict:
         local = self.source("roster", self.project / "agent/custom/servant_list.json")
         self.source("baseCatalog", self.project / "agent/battle_editor/data/catalog.json")
@@ -209,6 +234,7 @@ class NpMetadataBuilder:
                             rdata["previewNameOverrides"][variant] = {"ambiguous": True}
                         elif options and options[0]:
                             rdata["previewNameOverrides"][variant] = options[0]
+        self.register_cn_portraits(nice["CN"])
         self.data["coverage"] = {
             "servants": len(ids), "portraits": sum(bool(s["portraits"]) for s in self.data["servants"].values()),
             "assets": len(self.data["assets"]),

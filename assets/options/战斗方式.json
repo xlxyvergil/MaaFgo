@@ -3,7 +3,7 @@
         "battle_mode": {
             "type": "select",
             "label": "战斗方式",
-            "description": "使用「外置BBC战斗」前，请先启动 BBC。",
+            "description": "使用「外置BBC战斗」前，请先执行「启动bbc」任务。",
             "default": "native",
             "default_case": "native",
             "cases": [

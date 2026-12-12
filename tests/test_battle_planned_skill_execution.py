@@ -435,6 +435,58 @@ class AndroidSkillReturnTests(unittest.TestCase):
         self.assertEqual([args for args in checks if args[0].endswith("_CD") or args[0] == self.overlay],
                          [(self.cd, self.before), (self.cd, self.after), (cd3, self.after), (cd3, last)])
 
+    def test_repeated_cast_cannot_reuse_first_cooldown_to_hide_unavailable_dialog(self):
+        blocked = object()
+        sequence = (self.skill, self.skill)
+        runtime = self.runtime(*sequence, hits={(self.cd, self.after), (self.cd, blocked),
+                                               (self.overlay, blocked)})
+        runtime.executor.cast_servant_skill = Mock(return_value=True)
+        runtime._run_special_skill_pipeline.return_value = SKILL_DIALOGS[1]
+        self.capture.side_effect = [self.after, blocked]
+
+        self.assertFalse(runtime._execute_skills(BattleAction(None, (), sequence, skill_sequence=sequence)))
+        self.assertEqual([call.args for call in runtime.executor.cast_servant_skill.call_args_list],
+                         [(1, 1), (1, 1)])
+        runtime._run_special_skill_pipeline.assert_called_once()
+        checks = [call.args for call in runtime.ctx.run_recognition.call_args_list]
+        self.assertEqual([args for args in checks if args[0] == self.overlay], [(self.overlay, blocked)])
+        self.assertIsNone(runtime._scene_confirmation)
+
+    def test_repeated_cast_can_use_fresh_cooldown_after_intervening_skill(self):
+        ready, recast = object(), object()
+        sequence = (self.skill, ServantSkillAction(1, 3), self.skill)
+        runtime = self.runtime(*sequence, hits={(self.cd, self.after), ("战斗_从者1技能3_CD", ready),
+                                               (self.cd, recast)})
+        runtime.executor.cast_servant_skill = Mock(return_value=True)
+        self.capture.side_effect = [self.after, ready, recast]
+
+        self.assertTrue(runtime._execute_skills(BattleAction(None, (), sequence, skill_sequence=sequence)))
+        self.assertEqual([call.args for call in runtime.executor.cast_servant_skill.call_args_list],
+                         [(1, 1), (1, 3), (1, 1)])
+        runtime._run_special_skill_pipeline.assert_not_called()
+        checks = [call.args for call in runtime.ctx.run_recognition.call_args_list]
+        self.assertEqual([image for name, image in checks if name == self.cd],
+                         [self.before, self.after, ready, recast])
+        self.assertNotIn(self.overlay, [name for name, _ in checks])
+
+    def test_new_turn_rechecks_the_same_skill_on_the_new_main_frame(self):
+        ready, recast = object(), object()
+        runtime = self.runtime(self.skill, hits={(self.cd, self.after), (self.cd, recast)})
+        turn = TurnPlan(servant_skills=(self.skill,), skill_sequence=(self.skill,))
+        runtime.decider = RuleDecider(plan=BattlePlan((turn, turn)))
+        cast = Mock()
+        self.assertTrue(execute(runtime, self.skill, cast))
+        runtime._turn_index = 1
+        self.capture.return_value = ready
+        observe_full_frontline(runtime)
+        self.capture.return_value = recast
+        self.assertTrue(execute(runtime, self.skill, cast))
+        self.assertEqual(cast.call_count, 2)
+        checks = [c.args for c in runtime.ctx.run_recognition.call_args_list]
+        self.assertEqual([args[1] for args in checks if args[0] == self.cd],
+                         [self.before, self.after, ready, recast])
+        self.assertNotIn(self.overlay, [args[0] for args in checks])
+
     def test_ally_selection_remains_required_before_shortcut(self):
         skill = ServantSkillAction(1, 2, target_ally=3)
         for branch in (ACCELERATION, NO_OVERLAY, None):

@@ -114,6 +114,8 @@ class OrderChangeSettleTests(unittest.TestCase):
     @patch('battle.runtime.runtime.time.sleep')
     def test_stop_during_menu_confirmation_prevents_swap(self, _sleep):
         runtime = self.runtime(menu_frames=['战斗_换人界面'])
+        # 测试通过 __new__ 构造。识别中停止时可能尚未进入换人步骤，先建立原始顺序。
+        runtime._ensure_member_tracking()
 
         def recognize(name, image):
             if name == image:

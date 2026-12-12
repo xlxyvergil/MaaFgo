@@ -29,6 +29,10 @@ RECOVERY_ENTRY = PREFIX + "超时处理换箱提示"
 POOL_STATES = {"pool1", "empty", "pool2", "pool_hundred", "pool_remainder", "no_tickets"}
 LIST_UPDATE_STATES = {"list_update", "list_update_repeat"}
 RESULT_HEADERS = {
+    "empty_dialogue": "第52次的生成兑换中（剩余0个）",
+    "partial_dialogue": "第9次的生成兑换中（剩余120个）",
+    "stuck_dialogue": "第9次的生成兑换中（剩余120个）",
+    "empty_dimmed": "第52次的生成兑换中（剩余0个）",
     "result1": "第10次的生成兑换中（剩余230个）",
     "result2": "第11次的生成兑换中（剩余145个）",
     "list_update": "第10次的生成兑换中（剩余230个）",
@@ -58,7 +62,9 @@ LEAF_OBSERVATIONS = {
     "清单更新提示关闭文字": (LIST_UPDATE_STATES, (554, 511, 172, 35)),
     "百抽说明文字": ({"draw100_help"}, (419, 615, 359, 34)),
     "百抽说明关闭叉号": ({"draw100_help"}, (1224, 11, 31, 31)),
-    "抽取结果返回文字": ({"result1", "result2"}, (33, 21, 61, 32)),
+    "抽取结果返回文字": (set(RESULT_HEADERS), (33, 21, 61, 32)),
+    "抽取结果返回按钮灰色": ({"empty_dialogue", "partial_dialogue", "stuck_dialogue"}, (18, 8, 153, 64)),
+    "底部对话": (set(), (60, 570, 1140, 115)),
     "抽取结果返回按钮可用": ({"result1", "result2"}, (33, 21, 61, 32)),
     "奖品剩余为零": ({"empty"}, (763, 142, 12, 22)),
     "重置奖池按钮": ({"empty"}, (1066, 165, 89, 35)),
@@ -90,6 +96,9 @@ TRANSITIONS = {
     "result2": ("抽取结果返回文字", "no_tickets"),
 }
 OVERLAY_TRANSITIONS = {
+    "empty_dialogue": ("底部对话", "list_update_repeat"),
+    "partial_dialogue": ("底部对话", "result2"),
+    "stuck_dialogue": ("底部对话", "stuck_dialogue"),
     "list_update": ("清单更新提示关闭文字", "draw100_help"),
     "list_update_repeat": ("清单更新提示关闭文字", "result2"),
     "draw100_help": ("百抽说明关闭叉号", "result1"),
@@ -351,7 +360,7 @@ class LotteryPipelineTests(unittest.TestCase):
         self.assertEqual(screen.actions, [control for control, _ in TRANSITIONS.values()]
                          + ["抽取结果返回文字", "抽取结果返回文字"])
 
-    def test_reads_grey_return_text_but_waits_for_the_clickable_button(self):
+    def test_waits_during_transition_when_return_is_neither_grey_nor_bright(self):
         result, screen = self.replay("main", result1_disabled_checks=3)
         self.assertIs(result, runtime.LotteryResult.EXHAUSTED)
         self.assertEqual(screen.result1_disabled_checks, 0)
@@ -397,6 +406,27 @@ class LotteryPipelineTests(unittest.TestCase):
                 self.assertEqual(screen.state, "list_update")
                 self.assertEqual(screen.actions, [])
                 self.assertIn((RECOVERY_ENTRY, "list_update", False), screen.task_steps)
+
+    def test_empty_result_needs_one_dialogue_tap_before_the_list_update(self):
+        result, screen = self.replay("empty_dialogue")
+        self.assertIs(result, runtime.LotteryResult.EXHAUSTED)
+        self.assertEqual(screen.actions, ["底部对话", "清单更新提示关闭文字", "抽取结果返回文字"])
+        self.assertNotIn(RECOVERY_ENTRY, [entry for entry, _, _ in screen.task_steps])
+
+    def test_grey_return_advances_dialogue_with_prizes_remaining(self):
+        result, screen = self.replay("partial_dialogue")
+        self.assertIs(result, runtime.LotteryResult.EXHAUSTED)
+        self.assertEqual(screen.actions, ["底部对话", "抽取结果返回文字"])
+
+    def test_persistent_grey_return_does_not_repeat_dialogue_tap(self):
+        result, screen = self.replay("stuck_dialogue")
+        self.assertIs(result, runtime.LotteryResult.FAILED)
+        self.assertEqual(screen.actions, ["底部对话"])
+
+    def test_return_dimmed_by_overlay_is_left_alone(self):
+        result, screen = self.replay("empty_dimmed")
+        self.assertIs(result, runtime.LotteryResult.FAILED)
+        self.assertEqual(screen.actions, [])
 
     def test_draws_the_displayed_remaining_batch_before_falling_back_to_a_single_draw(self):
         for quantity, suffix in ((82, ""), (97, "个")):

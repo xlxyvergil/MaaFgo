@@ -38,11 +38,6 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
     def test_repeat_limits_settlement_ocr_only_inside_ordinary_rounds(self):
         entry = "原生自动战斗_多次入口"
         final, again = "结束战斗_不回主界面", "结束战斗_连续出击继续"
-        ordinary = {
-            "剧情奖励-展示继续",
-            "base/原生自动战斗调度/剧情奖励-礼装详情关闭/OCR1",
-            "base/原生自动战斗调度/剧情奖励-礼装详情关闭/OCR2",
-        }
         for server, count in (("cn", 1), ("jp", 3)):
             with self.subTest(server=server), tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temp:
                 resource = self.resource(server)
@@ -52,7 +47,9 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
 
                 class ReadSettlement(CustomAction):
                     def run(self, context, argv):
-                        observed.append(context.get_node_data(next_step))
+                        observed.append((context.get_node_data(next_step),
+                                         context.get_node_data("剧情奖励-展示继续")["enabled"],
+                                         context.get_node_data("剧情奖励-礼装详情关闭")["enabled"]))
                         return True
 
                 self.assertTrue(resource.register_custom_action("read_settlement", ReadSettlement()))
@@ -64,7 +61,7 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
                 self.assertTrue(controller.post_connection().wait().succeeded)
                 tasker = Tasker()
                 self.assertTrue(tasker.bind(resource, controller))
-                # 保留真实结算 next 和批量 OCR，预取后立即结束。返回外层再跑一次共享结算。
+                # 保留真实结算 next，框架生成识别计划后立即结束。返回外层再跑一次共享结算。
                 overrides = {
                     entry: {"attach": {"battle_count": count}, "next": [final]},
                     "原生自动战斗调度": {"next": [final]},
@@ -88,19 +85,63 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
                 finally:
                     tasker.post_stop().wait()
                     Tasker.set_log_dir("")
-                full = ordinary | {
+                # 普通刷本仅剩展示继续，单项 OCR 不生成批量计划。仅外层恢复完整批次。
+                full = {"剧情奖励-展示继续"} | {
                     f"base/原生自动战斗调度/剧情奖励-从者加入详情关闭/OCR{i}" for i in range(1, 4)
                 }
                 full.add("base/原生自动战斗调度/结算-已返回幕间列表/OCR2" if server == "cn"
                          else "jp/自动幕间副本资源/幕间-列表界面/OCR2")
-                self.assertEqual(batches, [ordinary] * count + [full])
+                self.assertEqual(batches, [full])
                 self.assertEqual(len(observed), count + 1)
-                for node in observed[:-1]:
+                for node, display_enabled, detail_enabled in observed[:-1]:
+                    self.assertTrue(display_enabled)
+                    self.assertTrue(detail_enabled)
                     self.assertEqual(node["post_wait_freezes"]["time"], 0)
                     self.assertEqual(node["post_delay"], 500)
                     self.assertEqual(node["next"], original["next"])
-                self.assertEqual(observed[-1], original)
+                self.assertEqual(observed[-1], (original, True, True))
                 self.assertEqual(controller.clicks, [])
+
+    def test_ce_detail_requires_both_templates_and_clicks_only_close(self):
+        node = "剧情奖励-礼装详情关闭"
+        entry = "测试-礼装详情"
+        for server in ("cn", "jp"):
+            with self.subTest(server=server):
+                resource = self.resource(server)
+                parts = resource.get_node_data(node)["recognition"]["param"]["all_of"]
+                # MaaFramework 5.10.4 直接返回子项，5.15.0 将其放在 recognition 下。
+                self.assertEqual([p.get("recognition", p)["type"] for p in parts],
+                                 ["TemplateMatch", "TemplateMatch"])
+                path = ROOT / "tests/fixtures/main_story" / f"{server}_ce_detail.png"
+                frame = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+                self.assertIsNotNone(frame)
+                controller = ScreenController(frame)
+                self.assertTrue(controller.post_connection().wait().succeeded)
+                tasker = Tasker()
+                self.assertTrue(tasker.bind(resource, controller))
+                try:
+                    overrides = {
+                        entry: {"next": [node, "全局空节点"], "pre_delay": 0, "post_delay": 0},
+                        node: {"pre_delay": 0, "post_delay": 0},
+                        "全局空节点": {"pre_delay": 0, "post_delay": 0},
+                    }
+                    for missing in ("title", "close", None):
+                        with self.subTest(missing=missing):
+                            controller.image = frame.copy()
+                            if missing == "title":
+                                controller.image[:, 640:] = 0
+                            elif missing == "close":
+                                controller.image[:, :640] = 0
+                            controller.clicks.clear()
+                            self.assertTrue(tasker.post_task(entry, overrides).wait().succeeded)
+                            if missing:
+                                self.assertEqual(controller.clicks, [])
+                            else:
+                                self.assertEqual(len(controller.clicks), 1)
+                                x, y = controller.clicks[0]
+                                self.assertTrue(0 <= x < 76 and 0 <= y < 85, (x, y))
+                finally:
+                    tasker.post_stop().wait()
 
     def test_full_entry_omits_only_disabled_restriction_ocr_from_batch(self):
         def load_image(relative_path):
@@ -302,22 +343,24 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
         class EntryController(ScreenController):
             def click(self, x, y):
                 super().click(x, y)
-                if self.image is tutorial and 1080 < x < 1190 and y > 640:
+                # 此截图的“前进”模板命中框为 [1058, 651, 156, 45]，框内随机落点均有效。
+                if self.image is tutorial and 1058 <= x < 1214 and 651 <= y < 696:
                     self.image = battle
                 elif self.image is battle and x > 1050 and y > 550:
                     self.image = cards
                 return True
 
-        outcomes = []
+        outcomes = {}
 
         class Probe(CustomAction):
             def run(self, context, argv):
                 runtime = AutoBattleRuntime(context, context.tasker.controller, None, StrategyProfile())
                 runtime._entry_tutorial_pending = True
-                outcomes.append(runtime._observe(settle_main=True).scene)
+                outcomes["initial_scene"] = runtime._observe(settle_main=True).scene
+                outcomes["tutorial_closed"] = controller.image is battle
                 # 重新放入教程，复现首次点击攻击被浮层挡住的情况。
                 controller.image = tutorial
-                outcomes.append(runtime._wait_until((Scene.COMMAND_SELECTION,), 10))
+                outcomes["cards_opened"] = runtime._wait_until((Scene.COMMAND_SELECTION,), 10)
                 return True
 
         resource = self.resource("cn")
@@ -336,7 +379,9 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
                 "进本-编队限制配置": {"attach": {"auto_handle_restrictions": True}},
             }).wait()
             self.assertTrue(status.succeeded)
-            self.assertEqual(outcomes, [Scene.UNKNOWN, True])
+            self.assertEqual(outcomes["initial_scene"], Scene.UNKNOWN)
+            self.assertTrue(outcomes["tutorial_closed"], controller.clicks)
+            self.assertTrue(outcomes["cards_opened"], controller.clicks)
             self.assertEqual(len(controller.clicks), 3, controller.clicks)
         finally:
             tasker.post_stop().wait()

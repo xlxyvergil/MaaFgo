@@ -27,12 +27,17 @@ def inventory(project):
     documents, jobs = [], []
     for pack in ('base', 'cn'):
         root = project / f'assets/resource/{pack}/image/CommandCards'
-        paths = ([root / 'manifest'] if pack == 'base' else []) + [root / '_composition/manifest']
+        portraits = root / 'manifest'
+        paths = [root / '_composition/manifest']
+        if pack == 'base' or portraits.exists():
+            paths.insert(0, portraits)
         for path in paths:
             raw = path.read_bytes()
             manifest = json.loads(raw)
             updated = copy.deepcopy(manifest)
-            if path.parent == root:
+            if path == portraits:
+                if pack == 'cn' and (manifest.get('schema_version') != 1 or manifest.get('region') != 'CN'):
+                    raise ValueError(f'Expected CN portrait manifest with schema_version=1 and region=CN: {path}')
                 entries = [e for group in updated['servants'].values() for e in group]
                 updated['image_transform'] = {**transform_metadata(), 'size': [256, 256], 'date': datetime.now().strftime('%Y-%m-%d')}
             else:
@@ -114,7 +119,8 @@ def stage(project, source_index, run, workers=4):
                 print(f'Guarded palette conversion: {done}/{len(jobs)}', flush=True)
     for path, _, manifest in documents:
         relative = path.relative_to(project / 'assets/resource')
-        (run / 'staged' / relative).write_text(json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + '\n', encoding='utf8')
+        content = json.dumps(manifest, ensure_ascii=False, sort_keys=True, indent=2) + '\n'
+        (run / 'staged' / relative).write_bytes(content.encode('utf8'))
     report = {'project': str(project), 'profile': PROFILE, 'status': 'staged', 'snapshots': snapshots, 'files': records,
               'summary': {'images': len(records), 'before_bytes': sum(r['before_bytes'] for r in records),
                           'source_bytes': sum(r['source_bytes'] for r in records), 'after_bytes': sum(r['after_bytes'] for r in records),
