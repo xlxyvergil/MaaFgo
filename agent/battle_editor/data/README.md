@@ -26,6 +26,14 @@ python tools/build_battle_editor_catalog.py --refresh
 
 技能 `target` 是从 Atlas 函数目标类别保守计算的 `ally`（需要我方单体目标）、`none`（已知自动或无需我方目标）、`unknown`（选择分支、候补目标等不确定情形），不根据技能名称猜测。`skills` 每个技能槽展示最新强化版本供参考；导入有 `skillIds` / `tdId` 时应从 `skillVariants` / `npVariants` 按 ID 匹配，不能把默认展示当作玩家实际灵基与强化状态。
 
+战斗知识与编辑器共用 `catalog.json`。`skillVariants[].interaction` 保存技能交互及可核实的选项，`combatOnly` 保存当前未列入编辑器选择器的 Atlas 从者记录。首批从者的技能、宝具和职阶被动带 `effects`，`knowledge_coverage.json` 按 Atlas 函数及 Buff 类型统计未解析项。`knowledgeVersion` 保存输入导出和引用技能的哈希。
+
+使用已有 Nice 导出可离线重编译。默认读取与编辑器相同的缓存目录，可用 `--jp-nice`、`--cn-nice` 指向已有导出，并重复传入 `--linked-skill` 读取缓存的 NiceSkill 引用。缺少引用的效果会保留原文与 `unparsed` 标记。
+
+```powershell
+.venv\Scripts\python.exe tools/build_battle_editor_catalog.py --knowledge-only
+```
+
 默认 `np` 优先从包含非空实际函数记录的 Nice 宝具中选择，再按 `priority/id` 排序；所有候选都没有函数时沿旧规则回退。`npVariants` 完整保留，明确指定的 `tdId` 仍优先准确匹配。仅离线修正默认项可运行 `python tools/build_battle_editor_catalog.py --np-defaults-only`，只读取 JP/CN Nice 缓存并更新 `catalog.json` 的默认字段，不改版本、variants、媒体和来源文件；无变化不重写。当前服务进程的内存目录需由维护者安排重启后重新读取，单独刷新网页不会清空服务缓存。
 
 玛修始终只有 `svtId=800100` 一个从者身份。该记录的 `forms` 单独提供初期三星、第一部四星、奥特瑙斯初期／黑枪强化／修复后、帕拉丁五星六组配置，默认组为 `normal`。每组绑定真实的星级、COST、三个技能 ID 与宝具 ID；帕拉丁为五星、COST 16，其余组 COST 0。形态选择写入 Chaldea 已有的 `limitCount`、`skillIds`、`tdId`，不生成新的从者 ID；导入记录的明确 ID 继续原样保留。历史奥特瑙斯共享同一灵衣编号，依靠明确的技能及宝具 ID 区分强化阶段；只有修复后组作为缺省技能资料。

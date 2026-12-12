@@ -1,0 +1,304 @@
+{
+  "sources": {
+    "/nice/JP/quest/94163708/1": {
+      "url": "https://api.atlasacademy.io/nice/JP/quest/94163708/1",
+      "sha256": "39a1f9054702a1655fc2639cc7894065d4d7893676402b440b6fd3e41cf98c16"
+    },
+    "/nice/CN/quest/94146531/1": {
+      "url": "https://api.atlasacademy.io/nice/CN/quest/94146531/1",
+      "sha256": "d4285bc39c6c7720ef5485c802f3111ba89a9662bf17ba232efab2ba4978a61b"
+    }
+  },
+  "responses": {
+    "/nice/JP/quest/94163708/1": {
+      "id": 94163708,
+      "phase": 1,
+      "name": "冠位名代 迎撃戦 Ⅶ",
+      "stages": [
+        {
+          "wave": 1,
+          "enemies": [
+            {
+              "deck": "enemy",
+              "deckId": 1,
+              "npcId": 94163753,
+              "name": "唐土の拳士Ａ",
+              "hp": 259641,
+              "traits": [
+                {
+                  "id": 5000,
+                  "name": "canBeInBattle"
+                },
+                {
+                  "id": 5010,
+                  "name": "notBasedOnServant"
+                },
+                {
+                  "id": 1,
+                  "name": "genderMale"
+                },
+                {
+                  "id": 202,
+                  "name": "attributeHuman"
+                },
+                {
+                  "id": 2001,
+                  "name": "humanoid"
+                },
+                {
+                  "id": 1001,
+                  "name": "human"
+                },
+                {
+                  "id": 106,
+                  "name": "classBerserker"
+                }
+              ],
+              "svt": {
+                "id": 9941550,
+                "name": "近衛兵",
+                "className": "berserker",
+                "attribute": "human"
+              }
+            },
+            {
+              "deck": "enemy",
+              "deckId": 2,
+              "npcId": 94163754,
+              "name": "唐土の拳士Ｂ",
+              "hp": 262763,
+              "traits": [
+                {
+                  "id": 5000,
+                  "name": "canBeInBattle"
+                },
+                {
+                  "id": 5010,
+                  "name": "notBasedOnServant"
+                },
+                {
+                  "id": 1,
+                  "name": "genderMale"
+                },
+                {
+                  "id": 202,
+                  "name": "attributeHuman"
+                },
+                {
+                  "id": 2001,
+                  "name": "humanoid"
+                },
+                {
+                  "id": 1001,
+                  "name": "human"
+                },
+                {
+                  "id": 106,
+                  "name": "classBerserker"
+                }
+              ],
+              "svt": {
+                "id": 9941550,
+                "name": "近衛兵",
+                "className": "berserker",
+                "attribute": "human"
+              }
+            },
+            {
+              "deck": "enemy",
+              "deckId": 3,
+              "npcId": 94163751,
+              "name": "傾国愛媛タマモアリア",
+              "hp": 2190223,
+              "traits": [
+                {
+                  "id": 5000,
+                  "name": "canBeInBattle"
+                },
+                {
+                  "id": 406000,
+                  "name": "unknown"
+                },
+                {
+                  "id": 2,
+                  "name": "genderFemale"
+                },
+                {
+                  "id": 201,
+                  "name": "attributeEarth"
+                },
+                {
+                  "id": 2011,
+                  "name": "skyOrEarthServant"
+                },
+                {
+                  "id": 2037,
+                  "name": "skyOrEarthExceptPseudoAndDemiServant"
+                },
+                {
+                  "id": 302,
+                  "name": "alignmentNeutral"
+                },
+                {
+                  "id": 303,
+                  "name": "alignmentGood"
+                },
+                {
+                  "id": 2008,
+                  "name": "weakToEnumaElish"
+                },
+                {
+                  "id": 1000,
+                  "name": "servant"
+                },
+                {
+                  "id": 2001,
+                  "name": "humanoid"
+                },
+                {
+                  "id": 405,
+                  "name": "fiveStarServant"
+                },
+                {
+                  "id": 2009,
+                  "name": "riding"
+                },
+                {
+                  "id": 2632,
+                  "name": "demonicBeastServant"
+                },
+                {
+                  "id": 2667,
+                  "name": "childServant"
+                },
+                {
+                  "id": 2821,
+                  "name": "havingAnimalsCharacteristics"
+                },
+                {
+                  "id": 2835,
+                  "name": "immuneToPigify"
+                },
+                {
+                  "id": 109,
+                  "name": "classAlterEgo"
+                },
+                {
+                  "id": 189,
+                  "name": "classGrandAlterego"
+                }
+              ],
+              "svt": {
+                "id": 9948170,
+                "name": "タマモアリア",
+                "className": "alterEgo",
+                "attribute": "earth"
+              }
+            },
+            {
+              "deck": "enemy",
+              "deckId": 4,
+              "npcId": 94163752,
+              "name": "東洋の鎧武者",
+              "hp": 269254,
+              "traits": [
+                {
+                  "id": 5000,
+                  "name": "canBeInBattle"
+                },
+                {
+                  "id": 5010,
+                  "name": "notBasedOnServant"
+                },
+                {
+                  "id": 202,
+                  "name": "attributeHuman"
+                },
+                {
+                  "id": 2001,
+                  "name": "humanoid"
+                },
+                {
+                  "id": 106,
+                  "name": "classBerserker"
+                },
+                {
+                  "id": 1,
+                  "name": "genderMale"
+                },
+                {
+                  "id": 1001,
+                  "name": "human"
+                }
+              ],
+              "svt": {
+                "id": 9939610,
+                "name": "黒武者",
+                "className": "berserker",
+                "attribute": "human"
+              }
+            },
+            {
+              "deck": "enemy",
+              "deckId": 5,
+              "npcId": 94163755,
+              "name": "西洋の魔術師",
+              "hp": 248837,
+              "traits": [
+                {
+                  "id": 5000,
+                  "name": "canBeInBattle"
+                },
+                {
+                  "id": 5010,
+                  "name": "notBasedOnServant"
+                },
+                {
+                  "id": 1,
+                  "name": "genderMale"
+                },
+                {
+                  "id": 202,
+                  "name": "attributeHuman"
+                },
+                {
+                  "id": 1001,
+                  "name": "human"
+                },
+                {
+                  "id": 1100,
+                  "name": "soldier"
+                },
+                {
+                  "id": 2001,
+                  "name": "humanoid"
+                },
+                {
+                  "id": 106,
+                  "name": "classBerserker"
+                }
+              ],
+              "svt": {
+                "id": 9936600,
+                "name": "ドルイド",
+                "className": "berserker",
+                "attribute": "human"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "/nice/CN/quest/94146531/1": {
+      "id": 94146531,
+      "phase": 1,
+      "name": "冠位钻研战〔狂战士〕 Ⅰ",
+      "stages": [
+        {
+          "wave": 1,
+          "enemies": []
+        }
+      ]
+    }
+  }
+}

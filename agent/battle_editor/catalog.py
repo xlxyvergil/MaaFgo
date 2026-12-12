@@ -220,8 +220,8 @@ def _image(root: Path, kind: str, filenames, cache: dict | None = None) -> str |
 
 
 def _skill(root: Path, item: dict, cache: dict | None = None, overrides: dict | None = None) -> dict:
-    # Skills belong to this build's fresh catalog.json. Only the icon changes.
-    result = item.copy()
+    # This build owns the source data. Leave planner-only fields out of both browser snapshots.
+    result = {key: value for key, value in item.items() if key not in ("effects", "interaction")}
     override = (overrides or {}).get(_int(item.get("id")))
     result["icon"] = (_image(root, "ui", [override], cache)
                       or _image(root, "skill", [item.get("icon")], cache))
@@ -528,7 +528,8 @@ def _build_catalog(project_root: Path | str, *, initial: bool) -> dict:
             "skillVariants": [_skill(root, skill, media_cache, icon_overrides) for skill in skill_variants.values()],
             "appendSkills": sorted(append_skills, key=lambda skill: skill["num"]),
             "np": copy.deepcopy(extra.get("np")),
-            "npVariants": copy.deepcopy(list(np_variants.values())),
+            "npVariants": [{key: copy.deepcopy(value) for key, value in np.items()
+                            if key not in ("detail", "effects", "npType")} for np in np_variants.values()],
             "bond": copy.deepcopy(item.get("bond")),
             "npFilter": _np_filter(item),
         })

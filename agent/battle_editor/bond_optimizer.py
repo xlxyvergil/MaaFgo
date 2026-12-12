@@ -36,7 +36,7 @@ if _name not in sys.modules:
 matcher = sys.modules[_name]
 
 DEFAULT_OPTIONS = {'costLimit':117, 'bondBase':1200, 'preferredRarity':5,
-                   'preferFullEquips':False, 'allowedClassKeys':[],
+                   'preferFullEquips':False, 'preferOwnerBond':False, 'allowedClassKeys':[],
                    'ownedServantsOnly':True, 'ownedEquipsOnly':True,
                    'modifyEquips':False, 'confirmedMlbOnly':False,
                    'excludeMaxBondServants':True,
@@ -300,7 +300,7 @@ class BondPlanner:
         options = copy.deepcopy(DEFAULT_OPTIONS) | supplied
         for key, label, low, high in (('costLimit','队伍COST上限',1,300), ('bondBase','基础羁绊',1,1000000), ('preferredRarity','优先星级',0,5)):
             _integer(options[key], label, low, high)
-        for key in ('ownedServantsOnly','ownedEquipsOnly','modifyEquips','confirmedMlbOnly'):
+        for key in ('ownedServantsOnly','ownedEquipsOnly','modifyEquips','confirmedMlbOnly','preferOwnerBond'):
             if type(options[key]) is not bool:
                 raise EditorError('bond_option_invalid', f'{key}必须是开关值')
         prefer_full_equips = options['preferFullEquips']
@@ -398,6 +398,14 @@ class BondPlanner:
         current_cost = 0
         used_ids = set()
         changes = []
+        personal_cards = {}
+        if options['preferOwnerBond']:
+            for item in self.catalog.get('equips', ()):
+                owner = (item.get('filters') or {}).get('bondOwner')
+                if owner is not None:
+                    personal_cards[item['id']] = self.canonical.get(owner, owner)
+        owned_personal = {owner: eid for eid, owner in personal_cards.items() if eid in self.owned_equips}
+        grand_bond_assignments = []
         def identity(sid): return self.canonical.get(sid, sid)
         def servant(sid, slot):
             record = self.servants.get(sid) or self.servants.get(identity(sid))
@@ -437,6 +445,10 @@ class BondPlanner:
             grand = bool(member.get('grandSvt'))
             board = member.get('classBoardData')
             np50 = isinstance(board, dict) and board.get('grandBondEquipSkillChange') is True
+            if owned_personal and grand and not support and not np50 and not _first_equip(member, 'equip2')[1]:
+                eid = owned_personal.get(identity(sid))
+                if eid is not None:
+                    grand_bond_assignments.append((slot, eid))
             locked = grand or not options['modifyEquips']
             keys = ('equip1','equip2','equip3') if grand else ('equip1',)
             for key in keys:
@@ -476,6 +488,16 @@ class BondPlanner:
         baseline_cost = current_cost
         before_rows = _bond_breakdown(own, original_equips, options['bondBase'], front_supports)
         baseline_score = sum(row['total'] for row in before_rows)
+        for slot, eid in grand_bond_assignments:
+            inventory = self.owned_equips[eid]
+            mlb = inventory.get('limit_break_known') is True and inventory.get('limit_break') is True
+            member = roster[slot]
+            member['equip2'] = {**(member.get('equip2') or {}), 'id':eid}
+            if inventory.get('limit_break_known') is True:
+                member['equip2']['limitBreak'] = mlb
+            existing = equip(eid, slot, mlb, free=True)
+            if matcher.equip_is_permanent_bond(existing):
+                fixed.append(_with_bond_source(existing, slot, 'equip2', mlb))
 
         # Releasing an ordinary editable CE also clears legacy CE aliases. Other
         # member properties and the complete action tree remain untouched.
@@ -495,7 +517,8 @@ class BondPlanner:
             raise EditorError('bond_cost_exceeded', f'保留编队COST为{current_cost}，已超过上限{options["costLimit"]}，无法继续补齐。请减少已选从者或礼装的COST，或提高弹窗内“队伍COST上限”后重试。')
 
         equip_candidates = [item for eid,item in sorted(self.equips.items())
-                            if eid not in locked_equip_ids and matcher.equip_is_permanent_bond(item) and self._templates(item,'equip')
+                            if eid not in locked_equip_ids and eid not in personal_cards
+                            and matcher.equip_is_permanent_bond(item) and self._templates(item,'equip')
                             and (not options['ownedEquipsOnly'] or eid in self.owned_equips)
                             and (not options['confirmedMlbOnly'] or not _requires_mlb(item)
                                  or (self.owned_equips.get(eid,{}).get('limit_break_known') is True

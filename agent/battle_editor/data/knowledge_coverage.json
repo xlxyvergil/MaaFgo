@@ -1,0 +1,283 @@
+{
+  "batch": [
+    {
+      "id": 103800,
+      "name": "伊阿宋"
+    },
+    {
+      "id": 104900,
+      "name": "千子村正"
+    },
+    {
+      "id": 200100,
+      "name": "卫宫"
+    },
+    {
+      "id": 203300,
+      "name": "马嘶"
+    },
+    {
+      "id": 204900,
+      "name": "ＵＤＫ－巴格斯特"
+    },
+    {
+      "id": 205500,
+      "name": "乌尔德"
+    },
+    {
+      "id": 300500,
+      "name": "伊丽莎白·巴托里"
+    },
+    {
+      "id": 304800,
+      "name": "妖精骑士兰斯洛特"
+    },
+    {
+      "id": 305300,
+      "name": "布里托玛特"
+    },
+    {
+      "id": 305600,
+      "name": "梵高〔矿工〕"
+    },
+    {
+      "id": 401300,
+      "name": "女王梅芙"
+    },
+    {
+      "id": 402700,
+      "name": "阿尔托莉雅·潘德拉贡〔Alter〕"
+    },
+    {
+      "id": 403700,
+      "name": "尼莫"
+    },
+    {
+      "id": 404300,
+      "name": "太公望"
+    },
+    {
+      "id": 405900,
+      "name": "莉莉丝"
+    },
+    {
+      "id": 500100,
+      "name": "美狄亚"
+    },
+    {
+      "id": 500800,
+      "name": "梅林"
+    },
+    {
+      "id": 503300,
+      "name": "喀耳刻"
+    },
+    {
+      "id": 504200,
+      "name": "紫式部"
+    },
+    {
+      "id": 504500,
+      "name": "阿尔托莉雅·卡斯特"
+    },
+    {
+      "id": 505200,
+      "name": "周照"
+    },
+    {
+      "id": 505300,
+      "name": "雨之魔女梣"
+    },
+    {
+      "id": 505600,
+      "name": "普勒拉蒂"
+    },
+    {
+      "id": 505700,
+      "name": "フランチェスカ・プレラーティ"
+    },
+    {
+      "id": 603800,
+      "name": "夏洛特·科黛"
+    },
+    {
+      "id": 604200,
+      "name": "光之高扬斯卡娅"
+    },
+    {
+      "id": 605300,
+      "name": "哈桑·萨巴赫"
+    },
+    {
+      "id": 700100,
+      "name": "赫拉克勒斯"
+    },
+    {
+      "id": 704300,
+      "name": "伊吹童子"
+    },
+    {
+      "id": 704900,
+      "name": "静希草十郎"
+    },
+    {
+      "id": 800100,
+      "name": "玛修·基列莱特"
+    },
+    {
+      "id": 900500,
+      "name": "夏洛克·福尔摩斯"
+    },
+    {
+      "id": 1000200,
+      "name": "Meltryllis"
+    },
+    {
+      "id": 1001100,
+      "name": "马纳南·麦克·利尔〔巴泽特〕"
+    },
+    {
+      "id": 1002000,
+      "name": "芙萝拉"
+    },
+    {
+      "id": 1002100,
+      "name": "哈桑·萨巴赫"
+    },
+    {
+      "id": 1002200,
+      "name": "阿斯卡拉福斯"
+    },
+    {
+      "id": 1100100,
+      "name": "安哥拉曼纽"
+    },
+    {
+      "id": 1100900,
+      "name": "太空伊什塔尔"
+    },
+    {
+      "id": 2300600,
+      "name": "ＢＢ迪拜"
+    },
+    {
+      "id": 2300700,
+      "name": "岸波白野"
+    },
+    {
+      "id": 2300800,
+      "name": "岸波白野"
+    },
+    {
+      "id": 2300900,
+      "name": "谜之代行者C.I.E.L"
+    },
+    {
+      "id": 2301100,
+      "name": "玉兔"
+    },
+    {
+      "id": 2500900,
+      "name": "暗之高扬斯卡娅"
+    },
+    {
+      "id": 2501000,
+      "name": "雅克·德·莫莱"
+    },
+    {
+      "id": 2501100,
+      "name": "库库尔坎"
+    },
+    {
+      "id": 2800100,
+      "name": "奥伯龙"
+    },
+    {
+      "id": 2801000,
+      "name": "但丁·阿利吉耶里"
+    },
+    {
+      "id": 4000100,
+      "name": "Ｕ－奥尔加玛丽"
+    }
+  ],
+  "servants": 491,
+  "activeSkillVariants": 1813,
+  "functions": 1164,
+  "parsed": 943,
+  "unparsed": 221,
+  "uncovered": {
+    "addState/guts": 14,
+    "addStateShort/upCriticaldamage": 13,
+    "addState/delayFunction": 11,
+    "addStateShort/upCommandall": 10,
+    "addState/selfturnendFunction": 9,
+    "addStateShort/commandattackAfterFunctionMainOnly": 8,
+    "addState/gutsFunction": 6,
+    "addStateShort/upAtk": 6,
+    "subState": 6,
+    "addFieldChangeToField": 5,
+    "addStateShort/attackAfterFunction": 5,
+    "addStateShort/selfturnendFunction": 5,
+    "addStateShort/tdTypeChangeArts": 5,
+    "damageNpStateIndividualFix": 5,
+    "transformServant": 5,
+    "addState/upFuncHpReduce": 4,
+    "addStateShortToField": 4,
+    "displayBuffstring": 4,
+    "gainStar": 4,
+    "addState/addIndividuality": 3,
+    "addState/avoidState": 3,
+    "addState/donotAct": 3,
+    "addState/invincible": 3,
+    "addState/specialInvincible": 3,
+    "addState/upDefence": 3,
+    "addStateShort/commandattackAfterFunction": 3,
+    "addStateShort/delayFunction": 3,
+    "addStateShort/pierceSpecialInvincible": 3,
+    "addStateShort/tdTypeChange": 3,
+    "addStateShort/upNpdamage": 3,
+    "damageNpIndividualSum": 3,
+    "shortenSkill": 3,
+    "addState/deadFunction": 2,
+    "addState/gutsRatio": 2,
+    "addState/subSelfdamage": 2,
+    "addState/upGainHp": 2,
+    "addStateShort/attackBeforeFunction": 2,
+    "addStateShort/commandattackBeforeFunction": 2,
+    "addStateShort/commandattackBeforeFunctionMainOnly": 2,
+    "addStateShort/downDefenceNpdamage": 2,
+    "addStateShort/pierceDefence": 2,
+    "addStateShort/tdTypeChangeBuster": 2,
+    "addStateShort/upDropnp": 2,
+    "addStateShort/upGrantstate": 2,
+    "addStateShort/upNonresistInstantdeath": 2,
+    "addState/avoidanceAttackDeathDamage": 1,
+    "addState/buffConvert": 1,
+    "addState/continueFunction": 1,
+    "addState/counterFunction": 1,
+    "addState/damageFunction": 1,
+    "addState/lastSelfturnprogressFunction": 1,
+    "addState/selfturnstartFunction": 1,
+    "addState/upHate": 1,
+    "addStateShort/addSelfdamage": 1,
+    "addStateShort/buffRate": 1,
+    "addStateShort/downGrantstate": 1,
+    "addStateShort/entryFunction": 1,
+    "addStateShort/overwriteSvtCardType": 1,
+    "addStateShort/pierceInvincible": 1,
+    "addStateShort/pierceSubdamage": 1,
+    "addStateShort/reflectionFunction": 1,
+    "addStateShort/regainNp": 1,
+    "addStateShort/regainStar": 1,
+    "addStateShort/skillRankUp": 1,
+    "addStateShort/treasureDeviceAfterFunction": 1,
+    "addStateShort/upChagetd": 1,
+    "damageNpHpratioLow": 1,
+    "damageNpIndividual": 1,
+    "forceInstantDeath": 1,
+    "gainHp": 1,
+    "gainMultiplyNp": 1,
+    "gainNp": 1
+  }
+}

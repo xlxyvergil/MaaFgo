@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hmac
+from importlib.util import find_spec
 import json
 import logging
 import mimetypes
@@ -46,6 +47,10 @@ def _catalog_changes(initial: dict, complete: dict) -> dict | None:
     return changes
 
 
+def _has_ai_team():
+    return find_spec(f"{__package__}.ai_team") is not None
+
+
 class EditorHTTPServer(ThreadingHTTPServer):
     # Closing the service waits for already accepted saves; their atomic writes finish.
     daemon_threads = False
@@ -82,6 +87,7 @@ class EditorHTTPServer(ThreadingHTTPServer):
         self._initial_revision = None
         self._initial_lock = threading.Lock()
         self._bond_planning = threading.BoundedSemaphore(1)
+        self.team_checks = {}  # One-shot responses for live workshop previews.
         self._card_renderer = None
         self._card_renderer_lock = threading.Lock()
         self._screenshot_worker = ScreenshotWorker(self.root)
@@ -98,7 +104,7 @@ class EditorHTTPServer(ThreadingHTTPServer):
                 "commonTeamEventsVersion": COMMON_TEAM_EVENTS_VERSION, "projectId": project_identity(self.root), "pid": os.getpid(), "projectRoot": str(self.root), "mode": self.mode, "ownerPid": self.owner_pid, "ownerCreated": self.owner_created, "startedAt": self.started_at, "idleTimeout": self.idle_timeout, "requiresProjectBinding": self.require_project_binding}
 
     def capabilities(self) -> dict:
-        return {"projectRoot": str(self.root), "battleDirectory": str(self.storage.battle_dir), "mode": self.mode, "idleTimeout": self.idle_timeout, "features": {"formation": True, "skills": True, "masterSkills": True, "orderChange": True, "retirement": True, "mixedCards": True, "enemyTarget": True, "drafts": True, "hashConflicts": True, "backups": True, "conditionalActions": False, "customSkillSelections": True, "applyToCurrentTask": False}, "supportedSpecialSkillFields": ["tdTypeChanges", "skillActSelectSelections"], "defaults": DEFAULTS, "npCardPreview": {"enabled": True, "regions": ["JP", "CN"], "defaultRegion": "JP", "endpoint": "/api/np-card", "faceEndpoint": "/api/command-card"}}
+        return {"projectRoot": str(self.root), "battleDirectory": str(self.storage.battle_dir), "mode": self.mode, "idleTimeout": self.idle_timeout, "features": {"formation": True, "skills": True, "masterSkills": True, "orderChange": True, "retirement": True, "mixedCards": True, "enemyTarget": True, "drafts": True, "hashConflicts": True, "backups": True, "conditionalActions": False, "customSkillSelections": True, "applyToCurrentTask": False, "aiTeam": _has_ai_team()}, "supportedSpecialSkillFields": ["tdTypeChanges", "skillActSelectSelections"], "defaults": DEFAULTS, "npCardPreview": {"enabled": True, "regions": ["JP", "CN"], "defaultRegion": "JP", "endpoint": "/api/np-card", "faceEndpoint": "/api/command-card"}}
 
     def card_preview(self, query: str, *, card_type: str):
         from .np_cards import NpCardRenderer, parse_np_card_query, parse_face_card_query
@@ -315,9 +321,11 @@ print(json.dumps(response, ensure_ascii=False, allow_nan=False))
             self._stopping.set()
             threading.Thread(target=self.shutdown, name="battle-editor-shutdown", daemon=True).start()
 
+    LIFECYCLE_POLL = 1  # seconds between existing owner/idle checks
+
     def monitor(self):
         """PID and creation time survive Agent restarts without following a reused PID."""
-        while not self._stopping.wait(1):
+        while not self._stopping.wait(self.LIFECYCLE_POLL):
             if self.owner_pid is not None:
                 try:
                     import psutil
@@ -451,12 +459,13 @@ class EditorHandler(BaseHTTPRequestHandler):
     def _headers(self, status, content_type, length, *, cache=False, extra_headers=None):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(length))
+        if length is not None:
+            self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "private, max-age=60" if cache else "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://static.atlasacademy.io; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
         for name, value in (extra_headers or {}).items():
             self.send_header(name, value)
         self.send_header("Connection", "close")
@@ -667,6 +676,9 @@ class EditorHandler(BaseHTTPRequestHandler):
             elif method == "GET" and path == "/api/catalog/update":
                 revision = parse_qs(urlsplit(self.path).query).get("revision", [""])[0]
                 self._json(200, self.server.catalog_update(revision))
+            elif path.startswith("/api/ai-team/") and _has_ai_team():
+                from .ai_team.http import dispatch
+                dispatch(self, method, path.removeprefix("/api/ai-team/"), urlsplit(self.path).query, body)
             elif method == "GET" and path == "/api/catalog":
                 self._json(200, self.server.catalog())
             elif support_ce_request:

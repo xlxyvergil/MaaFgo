@@ -73,3 +73,7 @@
 !fixtures/formation_class/Pretender_Grand.png
 !fixtures/formation_class/Rider_Grand.png
 !fixtures/formation_class/UnBeast_Golden.png
+!mxu_test_support.py
+!fixtures/ai_team/
+!fixtures/ai_team/*.sse
+!fixtures/ai_team/*.json

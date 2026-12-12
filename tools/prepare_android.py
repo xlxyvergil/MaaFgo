@@ -320,6 +320,17 @@ def adapt_interface(data: dict, assets: Path) -> dict:
     for preset in data.get("preset", []):
         preset["task"] = [t for t in preset["task"] if t["name"] not in REMOVED_TASKS]
 
+    # The desktop workshop isn't packaged in the APK. Its MXU-only settings
+    # must not leave an unusable password input on Android.
+    groups = data.get("setting", [])
+    team_options = {key for group in groups if group["name"] == "AI 组队" for key in group["option"]}
+    if team_options:
+        data["setting"] = [group for group in groups if group["name"] != "AI 组队"]
+        data["global_option"] = [key for key in data["global_option"] if key not in team_options]
+        if not data["setting"]:
+            data.pop("setting")
+        if not data["global_option"]:
+            data.pop("global_option")
     options = data["option"]
     # 按后端分支识别，避免新增独立任务后遗漏 BBC 依赖，扫描未打包的桌面配置。
     for option in options.values():
