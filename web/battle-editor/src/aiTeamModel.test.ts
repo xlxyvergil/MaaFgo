@@ -90,6 +90,36 @@ test('a stream cut mid-event is reported instead of silently dropped',()=>{
  assert.throws(()=>reader.finish());
 });
 
+test('partial text stays in one bubble and final reply owns the metadata',()=>{
+ const reader=new EventStreamReader();
+ const input=frame('delta',{text:'前辈'})+frame('delta',{text:'，你好♪'});
+ let state=beginTurn(initialAiTeamState(),'你好');
+ for(const char of input)state=reader.feed(char).reduce(applyAiTeamEvent,state);
+ assert.equal(state.partial,'前辈，你好♪');
+ assert.equal(state.messages.length,1);
+ assert.equal(state.running,true);
+ const finish=frame('sent',{summary:'一轮'})+frame('reply',{text:'前辈，你好♪',recommend:[3],substitutions:[]})+frame('done',{});
+ state=reader.feed(finish).reduce(applyAiTeamEvent,state);
+ assert.equal(state.partial,'');
+ assert.deepEqual(state.messages.at(-1),{role:'assistant',text:'前辈，你好♪',note:'本轮调用模型 1 次',sent:['一轮']});
+ assert.equal(state.messages.length,2);
+ assert.deepEqual(state.recommend,[3]);
+ assert.throws(()=>reader.feed(frame('delta',{text:123})));
+});
+
+test('a tool preamble, error, stop or interrupted stream cannot contaminate the next reply',()=>{
+ const state=applyAiTeamEvent(beginTurn(initialAiTeamState(),'组队'),{event:'delta',data:{text:'正在查找'}});
+ for(const outcome of ['stopped','interrupted'] as const){
+  const ended=endTurn(state,outcome);
+  assert.equal(ended.partial,'');
+  assert.equal(ended.running,false);
+  assert.deepEqual(ended.messages.at(-1),{role:'assistant',text:'正在查找',note:outcome==='stopped'?'已停止':INTERRUPTED_TURN});
+  assert.equal(beginTurn(ended,'继续').partial,'');
+ }
+ assert.equal(applyAiTeamEvent(state,{event:'step',data:{text:'查找职阶'}}).partial,'');
+ assert.equal(applyAiTeamEvent(state,{event:'error',data:{code:'invalid_response',message:'失败'}}).partial,'');
+});
+
 test('one turn folds into conversation, results, reply and send summary',()=>{
  const reader=new EventStreamReader();
  const events=reader.feed(frame('conversation',{conversationId:'c1'})+frame('step',{text:'识别关卡'})

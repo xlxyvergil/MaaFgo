@@ -141,7 +141,7 @@ def _messages(workshop, active, history, tools, thinking):
     return [state, *(item for messages in reversed(previous) for item in messages), *active]
 
 
-def _submit(provider, settings, messages, definitions, turn, connected):
+def _submit(provider, settings, messages, definitions, turn, connected, stream):
     if not connected():
         raise _Disconnected
     summary = f"对话与工具消息 {len(messages) - 1} 条、会话状态、{len(definitions)} 个工具"
@@ -150,7 +150,10 @@ def _submit(provider, settings, messages, definitions, turn, connected):
     turn["calls"].append(call)
     started = monotonic()
     try:
-        result = provider.chat(messages, definitions)
+        if stream:
+            result = yield from provider.stream_chat(messages, definitions)
+        else:
+            result = provider.chat(messages, definitions)
         call.update(elapsed_ms=result.elapsed_ms, usage=result.usage, assistant=result.message)
     except ProviderError as exc:
         call.update(elapsed_ms=(monotonic() - started) * 1000, error=exc.reason)
@@ -164,7 +167,7 @@ def _submit(provider, settings, messages, definitions, turn, connected):
 
 
 def _conversation(root, settings, doc, turn, catalog, plan, cost_limit, connected, bond_team, bond_planner,
-                  team_import, check_preview):
+                  team_import, check_preview, stream):
     workshop = WorkshopTools(root, doc, catalog, plan, cost_limit, bond_team, bond_planner, team_import)
     provider = settings.provider()
     last_check = None
@@ -174,7 +177,7 @@ def _conversation(root, settings, doc, turn, catalog, plan, cost_limit, connecte
     while True:
         definitions = workshop.definitions()
         messages = _messages(workshop, active, doc["turns"][:-1], definitions, settings.thinking != "disabled")
-        assistant = yield from _submit(provider, settings, messages, definitions, turn, connected)
+        assistant = yield from _submit(provider, settings, messages, definitions, turn, connected, stream)
         calls = assistant.get("tool_calls", ())
         if not calls:
             if workshop.quests:
@@ -221,7 +224,7 @@ def _record_event(turn, event, data):
 
 
 def chat_events(root, conversation_id, message, *, connected, catalog=None, cost_limit=None, plan=EMPTY_PLAN,
-                bond_team=None, bond_planner=None, team_import=None, thinking=None, check_preview=None):
+                bond_team=None, bond_planner=None, team_import=None, thinking=None, check_preview=None, stream=False):
     """Yield (event, data) to the SSE handler. Closing the generator also closes its turn.
 
     thinking overrides the MXU thinking level for this request; None keeps the MXU setting.
@@ -251,10 +254,16 @@ def chat_events(root, conversation_id, message, *, connected, catalog=None, cost
                 if not connected():
                     return
                 facts = catalog() if catalog is not None else build_catalog(root)
-                for event, payload in _conversation(root, settings, doc, turn, facts, plan, cost_limit, connected,
-                                                     bond_team, bond_planner, team_import, check_preview):
+                for item in _conversation(root, settings, doc, turn, facts, plan, cost_limit, connected,
+                                          bond_team, bond_planner, team_import, check_preview, stream):
                     if not connected():
                         return
+                    if isinstance(item, str):
+                        # The final reply owns the history entry. Fragments are display-only.
+                        if item:
+                            yield "delta", {"text": item}
+                        continue
+                    event, payload = item
                     _record_event(turn, event, payload)
                     yield event, payload
                 turn["status"] = "complete"

@@ -100,6 +100,40 @@ class AiTeamHTTPTests(unittest.TestCase):
         self.assertEqual([frame.splitlines()[0] for frame in frames], ["event: error", "event: done"])
         self.assertEqual(json.loads(frames[0].split("data: ")[1])["code"], "ai_team_model")
 
+    def test_streaming_reply_reaches_browser_before_the_last_chunk(self):
+        from test_ai_team_chat import CATALOG
+        from agent.battle_editor.ai_team.openai_compat import ChatResult
+
+        received = threading.Event()
+
+        def stream(messages, tools):
+            yield "前辈"
+            # Same bound as the loopback connection. A buffered response deadlocks here.
+            if not received.wait(5):
+                raise AssertionError("first delta was buffered")
+            yield "，你好"
+            return ChatResult({"role": "assistant", "content": "前辈，你好"}, 0, {})
+
+        settings = Mock(model="fixture", thinking="disabled", problem=None)
+        settings.provider.return_value.stream_chat.side_effect = stream
+        with patch.object(chat, "load_settings", return_value=settings), \
+                patch.object(self.server, "catalog", return_value=CATALOG):
+            conn, res = self.connect("POST", "/api/ai-team/chat", {"message": "你好", "stream": True})
+            self.addCleanup(conn.close)
+            events = []
+            with res:
+                while line := res.readline():
+                    event = line.decode().strip().removeprefix("event: ")
+                    data = json.loads(res.readline().decode().removeprefix("data: "))
+                    res.readline()
+                    events.append((event, data))
+                    if event == "delta":
+                        received.set()
+        self.assertEqual([name for name, _ in events], ["conversation", "delta", "delta", "sent", "reply", "done"])
+        self.assertEqual("".join(row["text"] for name, row in events if name == "delta"),
+                         dict(events)["reply"]["text"])
+        settings.provider.return_value.chat.assert_not_called()
+
     def test_invalid_plan_summary_is_rejected_as_sse_before_loading_credentials(self):
         valid = {"team": [None] * 6, "mysticCodeId": None, "turns": 0}
         variants = [None, valid | {"team": []}, valid | {"turns": -1}, valid | {"turns": False},

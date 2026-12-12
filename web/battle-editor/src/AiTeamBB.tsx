@@ -1,23 +1,60 @@
-import {Fragment,useEffect,useState} from 'react';
+import {Fragment,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
 import {Bot} from 'lucide-react';
-import {FOU_FIGURE,WAITING_LINES,parseReply} from './aiTeamFun';
+import {FOU_FIGURE,WAITING_LINES,parseReply,revealReply} from './aiTeamFun';
 import type {Inline} from './aiTeamFun';
 import type {Servant} from './model';
 
 const inline=(parts:Inline[]):ReactNode=>parts.map((part,index)=>part.kind==='strong'?<strong key={index}>{part.text}</strong>:part.kind==='code'?<code key={index}>{part.text}</code>:<Fragment key={index}>{part.text}</Fragment>);
 const lines=(rows:Inline[][]):ReactNode=>rows.map((row,index)=><Fragment key={index}>{index>0&&<br/>}{inline(row)}</Fragment>);
 
+/** Keep one animation clock when several network chunks arrive between paints. */
+function useReplyText(text:string,animate:boolean){
+ const [shown,setShown]=useState('');
+ const cursor=useRef({text:'',offset:0,frame:0});
+ useLayoutEffect(()=>{
+  const state=cursor.current;
+  state.text=text;
+  if(!animate||document.hidden||window.matchMedia('(prefers-reduced-motion: reduce)').matches){
+   cancelAnimationFrame(state.frame);
+   state.frame=0;
+   state.offset=text.length;
+   setShown(text);
+   return;
+  }
+  if(state.frame||state.offset===text.length)return;
+  let last=performance.now(),credit=1;
+  const paint=(now:number)=>{
+   const next=revealReply(state.text,state.offset,Math.max(0,now-last),credit);
+   last=now;
+   credit=next.credit;
+   if(state.offset!==next.offset){
+    state.offset=next.offset;
+    setShown(state.text.slice(0,state.offset));
+   }
+   state.frame=state.offset<state.text.length?requestAnimationFrame(paint):0;
+  };
+  state.frame=requestAnimationFrame(paint);
+ },[text,animate]);
+ useLayoutEffect(()=>{
+  const state=cursor.current;
+  return ()=>{cancelAnimationFrame(state.frame);state.frame=0;};
+ },[]);
+ return animate?shown:text;
+}
+
 /** Renders the reply as React nodes. No HTML from the model is ever injected. */
-export function ReplyText({text}:{text:string}){
- return <div className="ai-team-reply">{parseReply(text).map((block,index)=>{
+export function ReplyText({text,animate,streaming,children}:{text:string;animate:boolean;streaming:boolean;children:ReactNode}){
+ const shown=useReplyText(text,animate);
+ const typing=streaming||shown!==text;
+ return <><div className="ai-team-reply" aria-busy={typing}>{parseReply(shown).map((block,index)=>{
   switch(block.kind){
    case 'heading':return <p key={index} className="ai-team-reply-heading">{inline(block.text)}</p>;
    case 'quote':return <blockquote key={index}>{lines(block.lines)}</blockquote>;
    case 'list':{const List=block.ordered?'ol':'ul';return <List key={index}>{block.items.map((item,itemIndex)=><li key={itemIndex}>{inline(item)}</li>)}</List>;}
    default:return <p key={index}>{lines(block.lines)}</p>;
   }
- })}</div>;
+ })}</div>{!typing&&children}</>;
 }
 
 /** BB's face from the local catalogue; falls back to the generic bot icon. */

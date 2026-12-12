@@ -1,6 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseInline,parseReply} from './aiTeamFun';
+import {parseInline,parseReply,revealReply} from './aiTeamFun';
+
+test('progressive text reveals whole graphemes and carries the fractional frame budget',()=>{
+ const text='前👩‍💻e\u0301辈';
+ const first=revealReply(text,0,0,1);
+ assert.equal(text.slice(0,first.offset),'前');
+ const waiting=revealReply(text,first.offset,20,0);
+ assert.equal(waiting.offset,first.offset);
+ const second=revealReply(text,waiting.offset,20,waiting.credit);
+ assert.equal(text.slice(0,second.offset),'前👩‍💻');
+ assert.equal(text.slice(0,revealReply(text,second.offset,0,1).offset),'前👩‍💻e\u0301');
+ assert.equal(revealReply(text,0,1000,0).offset,text.length);
+});
+
+test('a batched long answer advances faster but still has intermediate frames',()=>{
+ const long='摩根'.repeat(300);
+ const progress=revealReply(long,0,100,0);
+ assert.ok(progress.offset>revealReply('短一些的回答',0,100,0).offset);
+ assert.ok(progress.offset<long.length);
+});
 
 test('replies keep paragraphs, lists, headings, quotes, bold and code without HTML',()=>{
  const blocks=parseReply('嗯哼～\n\n**推荐第一支**：全持有。\n- 第 1 位 `摩根`\n- 第 2 位水 C 呆\n1. 先开技能\n2. 再放宝具\n### 小结\n> 只是预览\n<b>不是标签</b>');

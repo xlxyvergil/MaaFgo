@@ -2,6 +2,8 @@
 
 Protocol: https://api-docs.deepseek.com/guides/tool_calls/
 """
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
 import http.client
 import json
@@ -51,16 +53,35 @@ class OpenAICompatProvider:
         self._timeout_s = timeout_s
         self._urlopen = urlopen if urlopen is not None else urllib.request.build_opener(_NoRedirect).open
 
-    def chat(self, messages: list[dict], tools: list[dict]) -> ChatResult:
-        payload = {
+    def _payload(self, messages: list[dict], tools: list[dict]) -> dict:
+        return {
             "model": self._model,
             "messages": messages,
             "tools": tools,
             "tool_choice": "auto",
             **self._thinking_fields(),
         }
+
+    def chat(self, messages: list[dict], tools: list[dict]) -> ChatResult:
         started = time.monotonic()
-        data = self._post(payload)
+        with self._request(self._payload(messages, tools)) as response:
+            data = _read_json(response)
+        return self._result(data, started)
+
+    def stream_chat(self, messages: list[dict], tools: list[dict]) -> Generator[str, None, ChatResult]:
+        """Only visible content is streamed. The caller gets one validated message at EOF."""
+        payload = self._payload(messages, tools)
+        payload.update(stream=True, stream_options={"include_usage": True})
+        started = time.monotonic()
+        with self._request(payload) as response:
+            if response.headers.get_content_type() == "application/json":
+                # Some compatible endpoints answer a streaming request with one JSON object.
+                data = _read_json(response)
+            else:
+                data = yield from _read_stream(response, self._api_key)
+        return self._result(data, started)
+
+    def _result(self, data, started):
         message = _chat_message(data, self._api_key)
         return ChatResult(message, (time.monotonic() - started) * 1000, _usage(data))
 
@@ -70,7 +91,8 @@ class OpenAICompatProvider:
             fields["reasoning_effort"] = self._reasoning_effort
         return fields
 
-    def _post(self, payload: dict) -> dict:
+    @contextmanager
+    def _request(self, payload: dict):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         try:
             request = urllib.request.Request(
@@ -78,7 +100,7 @@ class OpenAICompatProvider:
                 headers={"Content-Type": "application/json", "Authorization": f"Bearer {self._api_key}"},
             )
             with self._urlopen(request, timeout=self._timeout_s) as response:
-                data = response.read(_MAX_RESPONSE_BYTES + 1)
+                yield response
         except urllib.error.HTTPError as exc:
             exc.close()
             raise ProviderError(f"http_{exc.code}") from None
@@ -92,15 +114,119 @@ class OpenAICompatProvider:
             raise ProviderError("invalid_request") from None
         except (OSError, http.client.HTTPException):
             raise ProviderError("network_error") from None
-        if len(data) > _MAX_RESPONSE_BYTES:
+
+
+def _object(data: bytes) -> dict:
+    try:
+        result = json.loads(data)
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        raise ProviderError("invalid_response") from None
+    if not isinstance(result, dict):
+        raise ProviderError("invalid_response")
+    return result
+
+
+def _read_json(response):
+    data = response.read(_MAX_RESPONSE_BYTES + 1)
+    if len(data) > _MAX_RESPONSE_BYTES:
+        raise ProviderError("response_too_large")
+    return _object(data)
+
+
+def _chunks(response):
+    # The wire budget includes SSE metadata and keepalives. Do not wait for a full
+    # response or read an unbounded line before enforcing it.
+    remaining = _MAX_RESPONSE_BYTES
+    lines = []
+    while True:
+        line = response.readline(remaining + 1)
+        if not line:
+            raise ProviderError("incomplete_stream")
+        remaining -= len(line)
+        if remaining < 0:
             raise ProviderError("response_too_large")
-        try:
-            result = json.loads(data)
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            raise ProviderError("invalid_response") from None
-        if not isinstance(result, dict):
+        line = line.rstrip(b"\r\n")
+        if line.startswith(b"data:"):
+            lines.append(line[5:].lstrip(b" "))
+        elif not line and lines:
+            data = b"\n".join(lines)
+            lines.clear()
+            if data == b"[DONE]":
+                return
+            yield _object(data)
+
+
+def _merge_tool(calls, part):
+    if not isinstance(part, dict) or type(part.get("index")) is not int or part["index"] < 0:
+        raise ProviderError("invalid_tool_call")
+    call = calls.setdefault(part["index"], {"function": {}})
+    for key in ("id", "type"):
+        if key in part:
+            call[key] = part[key]
+    function = part.get("function", {})
+    if not isinstance(function, dict):
+        raise ProviderError("invalid_tool_call")
+    for key in ("name", "arguments"):
+        if key in function:
+            if not isinstance(function[key], str):
+                raise ProviderError("invalid_tool_call")
+            call["function"][key] = call["function"].get(key, "") + function[key]
+
+
+def _read_stream(response, key):
+    """Reassemble one OpenAI/DeepSeek choice, including interleaved tool calls."""
+    message, calls, usage = {}, {}, {}
+    pending, finish = "", None
+    for chunk in _chunks(response):
+        usage.update(_usage(chunk))
+        choices = chunk.get("choices")
+        if choices == [] and chunk.get("usage") is not None:
+            continue  # OpenAI may put the usage in its own last chunk.
+        if (not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict)
+                or finish is not None):
             raise ProviderError("invalid_response")
-        return result
+        choice = choices[0]
+        finish = choice.get("finish_reason")
+        delta = choice.get("delta")
+        if not isinstance(delta, dict):
+            raise ProviderError("invalid_response")
+        if delta.get("refusal") or finish == "content_filter":
+            raise ProviderError("refused")
+        if finish == "length":
+            raise ProviderError("length")
+        for field in ("reasoning_content", "content"):
+            value = delta.get(field)
+            if value is not None:
+                if not isinstance(value, str):
+                    raise ProviderError("invalid_response")
+                message[field] = message.get(field, "") + value
+        parts = delta.get("tool_calls")
+        if parts is not None:
+            if not isinstance(parts, list):
+                raise ProviderError("invalid_tool_call")
+            for part in parts:
+                _merge_tool(calls, part)
+        # Hold only a potential key prefix. A credential split across chunks must
+        # never reach the browser, even before the final message check.
+        if not calls and delta.get("content"):
+            pending += delta["content"]
+            if key in pending:
+                raise ProviderError("invalid_response")
+            keep = min(len(key) - 1, len(pending))
+            while keep and not pending.endswith(key[:keep]):
+                keep -= 1
+            visible, pending = pending[:len(pending) - keep], pending[len(pending) - keep:]
+            yield visible
+        else:
+            yield ""  # Let the caller check for a disconnect during reasoning or tool assembly.
+    if finish != ("tool_calls" if calls else "stop"):
+        raise ProviderError("incomplete_stream")
+    if calls:
+        if sorted(calls) != list(range(len(calls))):
+            raise ProviderError("invalid_tool_call")
+        message["tool_calls"] = [calls[i] for i in range(len(calls))]
+    # Any withheld suffix is already included in the final validated reply.
+    return {"choices": [{"finish_reason": finish, "message": message}], "usage": usage}
 
 
 def _choice_message(data: dict) -> dict:

@@ -90,14 +90,14 @@ def _stream(handler, body):
         finally:
             server.team_checks.pop(token, None)
 
-    if body.keys() - {"conversationId", "message", "costLimit", "plan", "bondTeam", "thinking", "checkPreview"} or not isinstance(body.get("message"), str) or not body["message"].strip():
+    if body.keys() - {"conversationId", "message", "costLimit", "plan", "bondTeam", "thinking", "checkPreview", "stream"} or not isinstance(body.get("message"), str) or not body["message"].strip():
         raise EditorError("ai_team_message", "请输入组队需求。")
     events = chat_events(handler.server.root, body.get("conversationId"), body["message"],
                         connected=lambda: _connected(handler.connection), catalog=handler.server.catalog,
                         cost_limit=body.get("costLimit"), plan=body.get("plan", EMPTY_PLAN),
                         bond_team=body.get("bondTeam"), bond_planner=handler.server.optimize_bond,
                         team_import=handler.server.import_source,
-                        thinking=body.get("thinking"),
+                        thinking=body.get("thinking"), stream=body.get("stream") is True,
                         check_preview=check_preview if body.get("checkPreview") is True else None)
     handler._headers(200, "text/event-stream; charset=utf-8", None)
     with closing(events):

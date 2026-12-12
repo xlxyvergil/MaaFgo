@@ -6,7 +6,7 @@ import {api,apiEventStream} from './api';
 import {RosterSlot,useCommonTeamLookups} from './CommonTeamsDialog';
 import type {RosterMark} from './CommonTeamsDialog';
 import {CHOICE_LETTERS,TRAINING_STEP,THINKING_LEVELS,THINKING_SHORT,choiceStatus,pickChoice,applyAiTeamEvent,beginTurn,chatRequestBody,chatThinking,endTurn,readChatStream,FIT_LABEL,initialAiTeamState,loadThinkingLevel,mergeSteps,readAiQuests,readAiTeamStatus,readRankedPage,saveThinkingLevel,splitRunningSteps,trainingNeeds} from './aiTeamModel';
-import type {AiChoice,AiQuest,AiTeamState,AiTeamStatus,Constraints,RankedPage,RankedTeam,ScanStatus,Substitution,ThinkingLevel,TrainingNeeds} from './aiTeamModel';
+import type {AiChoice,AiQuest,AiTeamState,AiTeamStatus,ChatMessage,Constraints,RankedPage,RankedTeam,ScanStatus,Substitution,ThinkingLevel,TrainingNeeds} from './aiTeamModel';
 import {bondTeamSnapshot,planMemberLines,planSummary,planTurnLines,previewPlan,previewRoster,workshopCheck} from './aiPlanModel';
 import type {Plan} from './aiPlanModel';
 import {members} from './model';
@@ -160,7 +160,8 @@ export function AiTeamPanel({open,onClose,catalog,data,costLimit,disabled,onOpen
  const [savedThinking,setSavedThinking]=useState<ThinkingLevel|null>(()=>loadThinkingLevel());
  const thinking=chatThinking(savedThinking,status);
  const chooseThinking=(level:ThinkingLevel)=>{setSavedThinking(level);saveThinkingLevel(level);};
- const stream=useRef<AbortController|null>(null),latest=useRef<HTMLLIElement|null>(null);
+ const stream=useRef<AbortController|null>(null),thread=useRef<HTMLOListElement|null>(null);
+ const follow=useRef(true);
  const input$=useRef<HTMLTextAreaElement|null>(null);
 
  const loadStatus=useCallback(async()=>{
@@ -183,30 +184,32 @@ export function AiTeamPanel({open,onClose,catalog,data,costLimit,disabled,onOpen
 
  const send=useCallback(async(text:string)=>{
   const trimmed=text.trim();if(!trimmed||state.running)return;
-  const controller=new AbortController();stream.current=controller;
+  const controller=new AbortController();stream.current=controller;follow.current=true;
   setInput('');setState(current=>beginTurn(current,trimmed));
   try{
-   const body=await apiEventStream('/ai-team/chat',chatRequestBody({checkPreview:true,conversationId:state.conversationId,message:trimmed,costLimit,plan:planSummary(data),bondTeam:bondTeamSnapshot(data)},thinking),controller.signal);
+   const body=await apiEventStream('/ai-team/chat',chatRequestBody({stream:true,checkPreview:true,conversationId:state.conversationId,message:trimmed,costLimit,plan:planSummary(data),bondTeam:bondTeamSnapshot(data)},thinking),controller.signal);
    const finished=await readChatStream(body,async items=>{
+    controller.signal.throwIfAborted();
     setState(current=>items.reduce(applyAiTeamEvent,current));
     for(const item of items)if(item.event==='check'){
      const result=workshopCheck(data,item.data.plan,catalog,costLimit);
      await api('/ai-team/check','POST',{id:item.data.id,...result},controller.signal);
     }
    });
-   setState(current=>endTurn(current,finished?'done':'interrupted'));
+   if(stream.current===controller)setState(current=>endTurn(current,finished?'done':'interrupted'));
   }catch(cause){
+   if(stream.current!==controller)return;
    if(!isAbort(cause))controller.abort(); // Stop the service's turn too, instead of reading on after a bad frame.
    setState(current=>endTurn({...current,error:isAbort(cause)?'':message(cause,'')},isAbort(cause)?'stopped':'interrupted'));
   }finally{
-   if(stream.current===controller)stream.current=null;
-   // Whatever happened above, the panel must not stay locked.
-   setState(current=>current.running?endTurn(current,'interrupted'):current);
-   void loadStatus();
+   if(stream.current===controller){
+    stream.current=null;
+    void loadStatus();
+   }
   }
  },[state.running,state.conversationId,costLimit,data,catalog,loadStatus,thinking]);
 
- const restart=()=>{stream.current?.abort();setState(initialAiTeamState());setQuestResults(null);setInput('');};
+ const restart=()=>{stream.current?.abort();stream.current=null;setState(initialAiTeamState());setQuestResults(null);setInput('');};
 
  const findQuests=async(event:FormEvent)=>{
   event.preventDefault();if(!query.trim())return;
@@ -232,7 +235,18 @@ export function AiTeamPanel({open,onClose,catalog,data,costLimit,disabled,onOpen
  // A running turn holds back only what is sent as a message, since one conversation runs one turn at a time.
  // Typing, opening a shared team, applying a preview and saving training read or write the workshop and stay open.
  const chat=status?.model.configured===true,busy=disabled||working,waiting=disabled||state.running;
- useEffect(()=>{latest.current?.scrollIntoView({block:'nearest'});},[state.messages.length,state.steps.length,state.running]);
+ const messages:ChatMessage[]=state.partial?[...state.messages,{role:'assistant',text:state.partial}]:state.messages;
+ useEffect(()=>{
+  const list=thread.current,scroller=list?.parentElement;
+  if(!open||!list||!scroller)return;
+  // Follow the reply as it wraps. Leave the viewport alone when the reader scrolls up.
+  const below=()=>Math.round(list.getBoundingClientRect().bottom-scroller.getBoundingClientRect().bottom);
+  const track=()=>{follow.current=below()<=0;};
+  const resize=new ResizeObserver(()=>{if(follow.current)scroller.scrollTop+=Math.max(0,below());});
+  resize.observe(list);
+  scroller.addEventListener('scroll',track);
+  return ()=>{resize.disconnect();scroller.removeEventListener('scroll',track);};
+ },[open,chat]);
  const bb=lookups.servants.get(BB_SERVANT_ID);
  const suggest=(text:string)=>{setInput(text);input$.current?.focus();};
 
@@ -244,20 +258,24 @@ export function AiTeamPanel({open,onClose,catalog,data,costLimit,disabled,onOpen
   <div className="ai-team-scroll" aria-live="polite">
    {status&&!(status.inventory.servants.scanComplete&&status.inventory.equips.scanComplete)&&<p className="hint"><AlertTriangle size={15}/><span>持有清单不完整。可以直接指定主输出或前排，未扫描到的从者和礼装需要自行确认。</span></p>}
    {statusError&&<div className="error-banner" role="alert"><AlertTriangle size={18}/><span>{statusError}</span><button className="text-button" onClick={()=>void loadStatus()}>重试</button></div>}
-   {chat?<ol className="ai-team-messages">
+   {chat?<ol className="ai-team-messages" ref={thread}>
     {!state.messages.length&&<li className="ai-team-welcome">
      <div className="ai-team-turn assistant"><BBAvatar bb={bb}/><div className="ai-team-bubble assistant"><p>前辈，告诉 BB 主输出是谁，或者直接指定前排吧♪ 我可以帮你挑队友、排技能和宝具。先看预览，点「应用」才会写进工坊。</p></div></div>
      <div className="ai-team-suggestions" aria-label="试试这样问">{SUGGESTIONS.map(text=><button key={text} type="button" className="ai-team-suggestion" disabled={disabled} onClick={()=>suggest(text)}>{text}</button>)}</div>
     </li>}
-    {state.messages.map((item,index)=><Fragment key={index}>
+    {messages.map((item,index)=><Fragment key={item.role==='assistant'&&index===messages.length-1?'answer-'+lastUser:index}>
      {item.role==='choice'
-      ?<li ref={index===state.messages.length-1?latest:undefined}><ChoiceCard choice={item.choice} picked={item.picked} status={choiceStatus(state.messages,index)} locked={waiting}
+      ?<li><ChoiceCard choice={item.choice} picked={item.picked} status={choiceStatus(state.messages,index)} locked={waiting}
         onPick={option=>{const pick=pickChoice(state,index,option);if(pick){setState(pick.state);void send(pick.message);}}}/></li>
       :item.role==='plan'
-      ?<li ref={index===state.messages.length-1?latest:undefined}><PlanPreview plan={item.plan} data={data} catalog={catalog} busy={busy} onApply={()=>onApplyPlan(item.plan)}/></li>
+      ?<li><PlanPreview plan={item.plan} data={data} catalog={catalog} busy={busy} onApply={()=>onApplyPlan(item.plan)}/></li>
       :item.role==='user'
-      ?<li ref={index===state.messages.length-1?latest:undefined} className="ai-team-bubble user"><p>{item.text}</p></li>
-      :<li ref={index===state.messages.length-1?latest:undefined} className="ai-team-turn assistant"><BBAvatar bb={bb}/><div className="ai-team-bubble assistant"><ReplyText text={item.text}/>{item.note&&<small title={item.sent?.map(summary=>`发给模型：${summary}`).join('\n')}>{item.note}</small>}</div></li>}
+      ?<li className="ai-team-bubble user"><p>{item.text}</p></li>
+      :<li className="ai-team-turn assistant"><BBAvatar bb={bb}/><div className="ai-team-bubble assistant">
+       <ReplyText text={item.text} animate={open&&index===messages.length-1&&(state.running||state.done)} streaming={!!state.partial&&index===messages.length-1}>
+        {item.note&&<small title={item.sent?.map(summary=>`发给模型：${summary}`).join('\n')}>{item.note}</small>}
+       </ReplyText>
+      </div></li>}
      {index===lastUser&&state.steps.length>0&&<li className="ai-team-steps">
       {state.running?<ol>
         {running.folded.length>0&&<li><details><summary><ChevronRight size={13} aria-hidden="true"/>已完成 {running.foldedSteps} 步</summary>
@@ -266,7 +284,7 @@ export function AiTeamPanel({open,onClose,catalog,data,costLimit,disabled,onOpen
        </ol>
        :<details><summary><ChevronRight size={13} aria-hidden="true"/>BB 做了 {state.steps.length} 件事</summary><ol>{stepLines.map((line,lineIndex)=><Step key={lineIndex} text={line.text} current={false}/>)}</ol></details>}
      </li>}
-     {index===lastUser&&state.running&&<Thinking/>}
+     {index===lastUser&&state.running&&!state.partial&&index===messages.length-1&&<Thinking/>}
     </Fragment>)}
     {state.questChoice&&state.quests.length>0&&<li className="ai-team-quest-choices" aria-label="请选择关卡">{state.quests.map(item=><button key={item.key} type="button" className={`button ${state.questKey===item.key?'primary':''}`} disabled={waiting} onClick={()=>void send(`就打 ${item.name}（key: ${item.key}）`)}><MapPin size={14}/>{item.name}{item.detail&&<small>{item.detail}</small>}</button>)}</li>}
    </ol>:<>

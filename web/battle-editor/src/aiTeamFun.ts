@@ -4,6 +4,21 @@
 /** BB's own figure in the bundled catalogue (Moon Cancer, collection No. 220). */
 export const BB_SERVANT_ID=2300200;
 
+const graphemes=new Intl.Segmenter('zh',{granularity:'grapheme'});
+
+/** One character per two 60 Hz frames for short bursts. A long buffered answer
+ * speeds up in proportion to its backlog instead of queuing seconds per line. */
+export function revealReply(text:string,offset:number,elapsedMs:number,credit:number) {
+ credit+=elapsedMs/1000*Math.max(30,(text.length-offset)*2);
+ if(credit>=1){
+  for(const {segment} of graphemes.segment(text.slice(offset))){
+   offset+=segment.length;
+   if(--credit<1)break;
+  }
+ }
+ return {offset,credit};
+}
+
 /** Fou's story figure from the game's resources, served by the Atlas Academy mirror at runtime (not bundled). */
 export const FOU_FIGURE='https://static.atlasacademy.io/JP/CharaFigure/98002000/98002000_merged.png';
 

@@ -23,6 +23,7 @@ export type Substitution={teamId:number;slot:number;svtId:number};
 export type AiChoice={question:string;options:{label:string;detail:string}[];recommended:number|null};
 export type AiTeamEvent=
  |{event:'conversation';data:{conversationId:string}}
+ |{event:'delta';data:{text:string}}
  |{event:'step';data:{text:string}}
  |{event:'quests';data:{quests:AiQuest[]}}
  |{event:'teams';data:RankedPage}
@@ -118,6 +119,7 @@ export function readRankedPage(value:unknown):RankedPage {
 function readEvent(event:string,data:unknown):AiTeamEvent {
  switch(event){
   case 'conversation':if(object(data)&&typeof data.conversationId==='string'&&data.conversationId)return {event,data:{conversationId:data.conversationId}};break;
+  case 'delta':
   case 'step':if(object(data)&&typeof data.text==='string')return {event,data:{text:data.text}};break;
   case 'quests':if(object(data))return {event,data:{quests:readAiQuests(data)}};break;
   case 'teams':return {event,data:readRankedPage(data)};
@@ -204,13 +206,13 @@ export function splitRunningSteps(lines:StepLine[]):{folded:StepLine[];open:Step
 
 export type ChatMessage={role:'user'|'assistant';text:string;note?:string;sent?:string[]}|{role:'plan';plan:Plan}|{role:'choice';choice:AiChoice;picked?:number};
 export type AiTeamState={conversationId:string|null;messages:ChatMessage[];steps:string[];sent:string[];quests:AiQuest[];questChoice:boolean;questKey:string|null;
- page:RankedPage|null;recommend:number[];substitutions:Substitution[];error:string;running:boolean;done:boolean};
+ page:RankedPage|null;recommend:number[];substitutions:Substitution[];partial:string;error:string;running:boolean;done:boolean};
 
-export const initialAiTeamState=():AiTeamState=>({conversationId:null,messages:[],steps:[],sent:[],quests:[],questChoice:false,questKey:null,page:null,recommend:[],substitutions:[],error:'',running:false,done:false});
+export const initialAiTeamState=():AiTeamState=>({conversationId:null,messages:[],steps:[],sent:[],quests:[],questChoice:false,questKey:null,page:null,recommend:[],substitutions:[],partial:'',error:'',running:false,done:false});
 
 /** Start a turn: steps and errors belong to one turn; results stay until a newer turn replaces them. */
 export function beginTurn(state:AiTeamState,message:string):AiTeamState {
- return {...state,messages:[...state.messages,{role:'user',text:message}],steps:[],sent:[],questChoice:false,error:'',running:true,done:false};
+ return {...state,messages:[...state.messages,{role:'user',text:message}],steps:[],sent:[],partial:'',questChoice:false,error:'',running:true,done:false};
 }
 
 export const CHOICE_LETTERS=['A','B','C','D'];
@@ -235,7 +237,9 @@ export const INTERRUPTED_TURN='连接中断，本轮未完成。';
 
 /** However the stream ended, the turn is over; `done` already said so, stop and interruption say it here. */
 export function endTurn(state:AiTeamState,outcome:'done'|'stopped'|'interrupted'):AiTeamState {
- const ended={...state,running:false};
+ const ended={...state,partial:'',running:false};
+ if(state.partial&&outcome!=='done')return {...ended,messages:[...state.messages,
+  {role:'assistant',text:state.partial,note:outcome==='stopped'?'已停止':INTERRUPTED_TURN}]};
  if(outcome==='stopped')return {...ended,steps:[...state.steps,'已停止']};
  if(outcome==='interrupted')return {...ended,messages:[...state.messages,{role:'assistant',text:INTERRUPTED_TURN}]};
  return ended;
@@ -261,20 +265,22 @@ export async function readChatStream(body:ReadableStream<Uint8Array>,onEvents:(i
 export function applyAiTeamEvent(state:AiTeamState,item:AiTeamEvent):AiTeamState {
  switch(item.event){
   case 'conversation':return {...state,conversationId:item.data.conversationId};
+  case 'delta':return {...state,partial:state.partial+item.data.text};
   case 'check':return {...state,steps:[...state.steps,'检查工坊预览']};
-  case 'step':return {...state,steps:[...state.steps,item.data.text]};
+  // A tool call can start with a short preamble. It is not the final answer.
+  case 'step':return {...state,partial:'',steps:[...state.steps,item.data.text]};
   // Candidates are only shown; a click is sent as an ordinary message. A new teams event replaces the old page.
   case 'quests':return {...state,quests:item.data.quests,questChoice:item.data.quests.length>0};
   case 'teams':return {...state,page:item.data,questKey:item.data.questKey,recommend:[],substitutions:[]};
   case 'training':return {...state,steps:[...state.steps,`${TRAINING_STEP}：${item.data.updated.length} 名从者`]};
   case 'plan':return {...state,messages:[...state.messages,{role:'plan',plan:item.data}]};
   case 'choice':return {...state,messages:[...state.messages,{role:'choice',choice:item.data}]};
-  case 'reply':return {...state,messages:[...state.messages,{role:'assistant',text:item.data.text,...(state.sent.length?{note:`本轮调用模型 ${state.sent.length} 次`,sent:state.sent}:{})}],
+  case 'reply':return {...state,partial:'',messages:[...state.messages,{role:'assistant',text:item.data.text,...(state.sent.length?{note:`本轮调用模型 ${state.sent.length} 次`,sent:state.sent}:{})}],
    recommend:item.data.recommend,substitutions:item.data.substitutions};
   // `sent` arrives after each model call and before the reply; the reply carries the turn's whole list.
   case 'sent':return {...state,sent:[...state.sent,item.data.summary]};
-  case 'error':return {...state,error:item.data.message};
-  case 'done':return {...state,running:false,done:true};
+  case 'error':return {...state,partial:'',error:item.data.message};
+  case 'done':return {...state,partial:'',running:false,done:true};
  }
 }
 
