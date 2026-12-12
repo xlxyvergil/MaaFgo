@@ -98,7 +98,7 @@ class CeOnlySupportCriteriaTests(unittest.TestCase):
         action._match_servant.assert_not_called()
         action._ensure_skill_view.assert_not_called()
         action._match_passive.assert_not_called()
-        action._match_ce.assert_called_once()
+        action._match_ce.assert_called()   # 两帧各判一次
         self.assertEqual(action._tap.call_args_list,
                          [call(context.tasker.controller, 50, 50)])
 
@@ -198,12 +198,13 @@ class StarMapSupportTests(unittest.TestCase):
             context.attach.update(chaldea_enabled=True, chaldea_import_source=str(store.battle_dir / saved['name']))
             # The first card has a low normal score, the second lacks a grand score.
             with patch.object(support_action.SupportAction, '_read_fen',
-                              side_effect=[(61, 16), (62, None), (62, 0)]) as scores, \
+                              side_effect=lambda _image, _x, y: {0: (61, 16), 100: (62, None),
+                                                                200: (62, 0)}[y]) as scores, \
                     patch('support_action.time.sleep'), patch('support_action.mfaalog.info'):
                 result = action.run(context, NS(node_name='Chaldea助战action',
                                                custom_action_param='{"source_mode":"chaldea"}'))
         self.assertTrue(result.success)
-        self.assertEqual(scores.call_count, 3)
+        self.assertEqual(scores.call_count, 6)   # 三个条目 × 两帧各判一次
         action._tap.assert_called_once_with(context.tasker.controller, 50, 250)
 
     def test_invalid_star_map_levels_are_rejected_by_editor_and_import(self):

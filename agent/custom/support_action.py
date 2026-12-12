@@ -9,7 +9,8 @@
 
 流程:
   1. 截图 -> YOLO 检测助战条目框(按 y 排序, 即条目顺序); 检测完成后等 0.5 秒
-     再检测一帧复核: 两次结果相同沿用首帧, 不同以最新一帧为准, 排除动画/滚动未稳的识别误差
+     再检测一帧: 两次结果相同只判定一次, 不同则两帧都判定, 任一一帧命中即算匹配,
+     排除动画/滚动未稳造成的漏识别
   2. 对每个框判定(全屏坐标 = 框左上角 + 框内锚点):
      a. 英灵   : attach.servant(servantId) -> servant_list.json.images(f_xxx);
                  attach.class_name(中文职介名) 由 英灵选择 职介 case 固定注入;
@@ -39,7 +40,6 @@ import re
 import sys
 import time
 from functools import lru_cache
-from itertools import chain
 
 import numpy as np
 
@@ -433,28 +433,25 @@ class SupportAction(CustomAction):
             *self._point_to_screen(x2, y2), duration,
         ).wait().succeeded
 
-    def _shot_boxes(self, controller, detector):
+    def _shot_frames(self, controller, detector):
         """截图并检测助战条目; 检测完成后等 0.5 秒再截一帧重新检测一轮。
 
-        两次检测框完全相同说明画面已经稳定, 沿用第一次的结果; 只要不同,
-        就以最新一帧及其检测框为准, 避免动画/滚动未稳时用漂移的框判定和点击。
+        这一阶段除了两次截图没有别的动作, 两帧是同一屏, 所以两帧的坐标都可以直接
+        使用。两次识别各自判定后取并集, 任一帧命中即算匹配; 即使两帧画面完全相同
+        也分别判定, 让两轮识别互为补充, 避免单轮漏检导致整轮漏匹配。
         """
         img = self._shot_base(controller)
         if img is None:
-            return None, []
+            return []
         boxes = detector.detect(img)
         time.sleep(DETECT_RECHECK_DELAY)
         latest = self._shot_base(controller)
         if latest is None:
-            mfaalog.warning("[SupportAction] 复核截图失败, 沿用上一次识别结果")
-            return img, boxes
+            mfaalog.warning("[SupportAction] 复核截图失败, 只使用上一次识别结果")
+            return [(img, boxes)]
         latest_boxes = detector.detect(latest)
-        if latest_boxes == boxes:
-            mfaalog.diagnostic(f"[SupportAction] 复核检测与首帧一致({len(boxes)} 个条目), 沿用首帧结果")
-            return img, boxes
-        mfaalog.diagnostic(f"[SupportAction] 复核检测与首帧不同, 改用最新一帧: "
-                           f"{len(boxes)} -> {len(latest_boxes)} 个条目")
-        return latest, latest_boxes
+        mfaalog.diagnostic(f"[SupportAction] 两帧判定取并集: {len(boxes)} -> {len(latest_boxes)} 个条目")
+        return [(latest, latest_boxes), (img, boxes)]
 
     @classmethod
     def _get_face_mask(cls):
@@ -1425,23 +1422,21 @@ class SupportAction(CustomAction):
                 nonlocal original_tab
                 if context.tasker.stopping:
                     return False
-                img, boxes = self._shot_boxes(controller, detector)
-                if img is None:
+                frames = self._shot_frames(controller, detector)
+                if not frames:
                     if npc_scan is not None:
                         npc_scan.observe(None)
                     mfaalog.error("[SupportAction] 截图失败")
                     return False
+
+                # NPC 列表判定只做一次: 两帧重复观察会提前得出「已经到底」的结论。
+                primary_img, primary_boxes = frames[0]
                 npc_page = None
                 if npc_scan is not None and npc_scan.only_npcs:
-                    npc_page = self._npc_support_fingerprint(context, img, boxes)
+                    npc_page = self._npc_support_fingerprint(context, primary_img, primary_boxes)
                     npc_scan.observe(npc_page)
                     if npc_scan.at_bottom:
-                        original_tab = _active_support_tab(img)
-                mfaalog.diagnostic(f"[SupportAction] 检测到 {len(boxes)} 个助战条目")
-                if not boxes:
-                    if not npc_page:
-                        mfaalog.error("[SupportAction] 未检测到助战条目")
-                    return False
+                        original_tab = _active_support_tab(primary_img)
 
                 def aligned_rows(image, detections):
                     for bx, by, bx2, by2, conf in detections:
@@ -1480,15 +1475,27 @@ class SupportAction(CustomAction):
                             continue
                         yield (bx, by, bx2, by2), self._matched_face_evidence
 
-                rows = aligned_rows(img, boxes)
+                # 条目条件判定: 两帧各判一次并取并集, 任一帧满足即算满足。
+                # 这一阶段没有别的界面动作, 两帧是同一屏, 所以两帧的坐标都可以直接使用。
+                candidates = []
+                for frame_image, frame_boxes in frames:
+                    mfaalog.diagnostic(f"[SupportAction] 判定帧: {len(frame_boxes)} 个助战条目")
+                    if not frame_boxes:
+                        continue
+                    rows = list(aligned_rows(frame_image, frame_boxes)) if skill_boxes \
+                        else aligned_rows(frame_image, frame_boxes)
+                    candidates.extend((row, evidence, frame_image, rows)
+                                      for row, evidence in eligible_rows(frame_image, rows))
+                if not candidates:
+                    if not npc_page and not any(boxes for _, boxes in frames):
+                        mfaalog.error("[SupportAction] 未检测到助战条目")
+                    return False
+                # 两帧的行位置可能有轻微抖动, 仍按列表从上到下取第一个符合全部条件的条目。
+                candidates.sort(key=lambda item: (item[0][1], item[0][0]))
+                img = candidates[0][2]
+
                 if skill_boxes:
-                    rows = list(rows)
-                candidates = eligible_rows(img, rows)
-                if skill_boxes:
-                    first_candidate = next(candidates, None)
-                    if first_candidate is None:
-                        return False
-                    origins = title_origins(rows)
+                    origins = title_origins(candidates[0][3])
                     if not origins:
                         return False
                     active_img = self._ensure_skill_view(context, controller, skill_dir, origins, "active", img)
@@ -1497,22 +1504,24 @@ class SupportAction(CustomAction):
                     if active_img is not img:
                         rows = list(aligned_rows(active_img, detector.detect(active_img)))
                         origins = title_origins(rows)
-                        candidates = eligible_rows(active_img, rows)
-                    else:
-                        candidates = chain((first_candidate,), candidates)
+                        candidates = [(row, evidence, active_img, rows)
+                                      for row, evidence in eligible_rows(active_img, rows)]
                     img = active_img
 
                 selected = None
                 passive_candidates = []
-                for row, face_evidence in candidates:
+                for row, face_evidence, candidate_img, _ in candidates:
                     bx, by, *_ = row
-                    if active_boxes and not self._check_active_skills(img, bx, by, active):
-                        continue
+                    if active_boxes:
+                        # 标题只在自己那一帧上确认过; 另一帧若刚好在交替显示, 数字含义可能相反。
+                        if candidate_img is not img and self._match_view(candidate_img, bx, by, skill_dir) != "active":
+                            continue
+                        if not self._check_active_skills(candidate_img, bx, by, active):
+                            continue
                     if passive_boxes:
                         passive_candidates.append((row, face_evidence))
                     else:
-                        selected = row
-                        self._matched_face_evidence = face_evidence
+                        selected = (row, face_evidence, candidate_img)
                         break
 
                 if passive_candidates:
@@ -1532,8 +1541,7 @@ class SupportAction(CustomAction):
                         px, py = bx + shift[0], by + shift[1]
                         if all(top <= py + offset_y and py + offset_y + height <= bottom
                                for _, offset_y, _, height in passive_boxes) and self._match_passive(passive_img, px, py, passive):
-                            selected = row
-                            self._matched_face_evidence = face_evidence
+                            selected = (row, face_evidence, passive_img)
                             break
 
                     # 回切后用已筛中的持有视图行坐标点击，下一页重新识别技能标题。
@@ -1541,12 +1549,14 @@ class SupportAction(CustomAction):
                         return False
 
                 if selected is not None and not context.tasker.stopping:
-                    bx, by, bx2, by2 = selected
+                    row, face_evidence, selected_img = selected
+                    self._matched_face_evidence = face_evidence
+                    bx, by, bx2, by2 = row
                     cx, cy = (bx + bx2) // 2, (by + by2) // 2
                     if self._tap(controller, cx, cy) is False:
                         raise ValueError("没有成功点击选中的助战，无法确认本次借用的从者。请检查模拟器连接后重新运行任务。")
                     self._record_selected_support(root, token, servant_id if not skip_servant else None,
-                                                  image=img, face_dir=face_dir, bx=bx, by=by)
+                                                  image=selected_img, face_dir=face_dir, bx=bx, by=by)
                     mfaalog.info(f"[SupportAction] 点击条目 ({cx},{cy})")
                     return True
 
