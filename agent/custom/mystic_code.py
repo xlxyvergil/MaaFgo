@@ -23,6 +23,8 @@ SELECTED_ROI = (594, 160, 154, 154)
 LIST_ROI = (552, 611, 662, 80)
 THRESHOLD = 0.90
 TEAM_FALLBACK_PRIMARY_MIN = 0.88
+# 1280×720 编队截图中，王室品牌女款的 49×53 小图比常规取整尺寸小一像素。
+TEAM_EXTRA_AREA_SIZES = {"masterequip00062.png": (49, 53)}
 MAX_LIST_PAGES = 10
 
 
@@ -130,12 +132,17 @@ def match_icon(image, icons, scene, *, roi=None, scale=None):
                       if scene == "team" else None)
         source_mask = cv2.erode(source_mask, np.ones((5, 5), dtype=np.uint8))
         # 相邻比例取整后可能是同一尺寸，避免重复匹配。
-        sizes = dict.fromkeys((max(1, round(source.shape[1] * factor * sx)),
-                               max(1, round(source.shape[0] * factor * sy))) for factor in scales)
-        for target_size in sizes:
+        sizes = {
+            (max(1, round(source.shape[1] * factor * sx)),
+             max(1, round(source.shape[0] * factor * sy))): False
+            for factor in scales
+        }
+        if scene == "team" and (extra := TEAM_EXTRA_AREA_SIZES.get(Path(path).name)):
+            # 截图导入时跟随画面缩放。与常规尺寸重合时保留原有匹配方式。
+            sizes.setdefault((max(1, round(extra[0] * sx)), max(1, round(extra[1] * sy))), True)
+        for target_size, area_only in sizes.items():
             if target_size[0] > region.shape[1] or target_size[1] > region.shape[0]:
                 continue
-            scaled = cv2.resize(source[:, :, :3], target_size, interpolation=cv2.INTER_LINEAR)
             mask = cv2.resize(source_mask, target_size, interpolation=cv2.INTER_NEAREST)
             if scene == "list":
                 # Lv labels overlay the bottom of the carousel sprites. Keep
@@ -143,10 +150,6 @@ def match_icon(image, icons, scene, *, roi=None, scale=None):
                 mask[-max(1, round(16 * sy)):] = 0
             if np.count_nonzero(mask) < 20:
                 continue
-            values = _icon_scores(region, scaled, mask)
-            _, score, _, point = cv2.minMaxLoc(values)
-            if best is None or score > best.score:
-                best = IconMatch(float(score), (x + point[0] + target_size[0] // 2, y + point[1] + target_size[1] // 2), path)
             # 编队和列表图标缩小时，决战服的细线在线性采样时容易丢失。
             # 面积插值沿用 5×5 掩码和列表等级遮挡，不参与 7×7 内区放行。
             if (scene in ("team", "list") and target_size[0] < source.shape[1]
@@ -158,6 +161,13 @@ def match_icon(image, icons, scene, *, roi=None, scale=None):
                     best_area = IconMatch(float(area_score),
                         (x + area_point[0] + target_size[0] // 2, y + area_point[1] + target_size[1] // 2),
                         path, area_resampled=True)
+            if area_only:
+                continue
+            scaled = cv2.resize(source[:, :, :3], target_size, interpolation=cv2.INTER_LINEAR)
+            values = _icon_scores(region, scaled, mask)
+            _, score, _, point = cv2.minMaxLoc(values)
+            if best is None or score > best.score:
+                best = IconMatch(float(score), (x + point[0] + target_size[0] // 2, y + point[1] + target_size[1] // 2), path)
             # 小图外缘可能混入按钮底色。仅对原匹配已接近阈值的同一模板、
             # 同一尺寸和同一坐标验证更内侧像素；全面改用7×7会混淆相近黑服。
             if scene == "team" and TEAM_FALLBACK_PRIMARY_MIN <= score < THRESHOLD:

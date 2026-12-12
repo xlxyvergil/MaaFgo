@@ -204,7 +204,8 @@ class ScreenshotMysticCodeTests(unittest.TestCase):
             ('team_1.png', 1), ('male_team_1.png', 1),
             ('female_team_20.png', 20), ('male_team_20.png', 20),
             ('female_team_210.png', 210), ('male_team_210.png', 210),
-            ('cn_female_team_20.png', 20), ('cn_female_team_210.png', 210),
+            ('cn_female_team_20.png', 20), ('cn_female_team_60.png', 60),
+            ('cn_female_team_210.png', 210),
             ('synthetic_male_team_240.png', 240),
         ):
             with self.subTest(name=name):

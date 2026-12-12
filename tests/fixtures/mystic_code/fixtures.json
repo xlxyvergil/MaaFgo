@@ -132,6 +132,17 @@
       "confusableId": 90
     },
     {
+      "image": "cn_female_team_60.png",
+      "scene": "team",
+      "roi": [10, 640, 85, 80],
+      "source": "mystic_cn_20261212/allcn-60-icon.png",
+      "resourceLayer": "cn",
+      "gender": "female",
+      "expectedId": 60,
+      "confusableId": 90,
+      "expectArea": true
+    },
+    {
       "image": "cn_female_team_210.png",
       "scene": "team",
       "roi": [10, 640, 85, 80],

@@ -128,28 +128,29 @@ class MysticCodeScreenshotTests(unittest.TestCase):
                     self.assertLess(other.score, m.THRESHOLD,
                                     f"真实截图不能误识别为御主礼装 {other_id}")
 
-    def test_cn_decisive_uniform_survives_capture_resampling(self):
-        crop = cv2.imdecode(np.fromfile(self.fixture_dir / "cn_female_team_210.png",
-                                        dtype=np.uint8), cv2.IMREAD_COLOR)
-        canvas = np.zeros((720, 1280, 3), dtype=np.uint8)
-        canvas[640:720, 10:95] = crop
+    def test_cn_team_icons_survive_capture_resampling(self):
         formation = SimpleNamespace(image_roots=[ROOT / "assets/resource/cn/image"])
-        icons = m._icons(formation, m._catalog()[210])
-        for size in ((1600, 900), (1920, 1080)):
-            with self.subTest(size=size):
-                # 按整帧缩放以保留真实采样位置，单独缩放 85 像素宽的裁图会产生取整偏移。
-                enlarged = cv2.resize(canvas, size, interpolation=cv2.INTER_LINEAR)
-                frame = cv2.resize(enlarged, (1280, 720), interpolation=cv2.INTER_AREA)
-                result = m.match_icon(frame, icons, "team")
-                self.assertGreaterEqual(result.score, m.THRESHOLD)
-                self.assertTrue(result.area_resampled)
-                self.assertEqual(Path(result.template).name, "masterequip00212.png")
+        for code_id, image_id in ((60, 62), (210, 212)):
+            path = self.fixture_dir / f"cn_female_team_{code_id}.png"
+            crop = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+            canvas = np.zeros((720, 1280, 3), dtype=np.uint8)
+            canvas[640:720, 10:95] = crop
+            icons = m._icons(formation, m._catalog()[code_id])
+            for size in ((1600, 900), (1920, 1080)):
+                with self.subTest(code_id=code_id, size=size):
+                    # 按整帧缩放以保留真实采样位置，单独缩放 85 像素宽的裁图会产生取整偏移。
+                    enlarged = cv2.resize(canvas, size, interpolation=cv2.INTER_LINEAR)
+                    frame = cv2.resize(enlarged, (1280, 720), interpolation=cv2.INTER_AREA)
+                    result = m.match_icon(frame, icons, "team")
+                    self.assertGreaterEqual(result.score, m.THRESHOLD)
+                    self.assertTrue(result.area_resampled)
+                    self.assertEqual(Path(result.template).name, f"masterequip{image_id:05d}.png")
 
     def test_screenshot_fixtures_remain_small_crops(self):
         fixtures = self.fixtures["scenes"] + self.fixtures.get("pageMarkers", [])
         paths = [self.fixture_dir / fixture["image"] for fixture in fixtures]
         # 国日服男女实机服装、页面标记与相似黑服负例，均只保留必要裁区。
-        self.assertLess(sum(path.stat().st_size for path in paths), 210_000)
+        self.assertLess(sum(path.stat().st_size for path in paths), 225_000)
         for path in paths:
             with self.subTest(path=path.name), Image.open(path) as image:
                 self.assertLess(image.width * image.height, 160 * 160,
