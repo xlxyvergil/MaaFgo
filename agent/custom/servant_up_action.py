@@ -114,7 +114,8 @@ def _norm_img(img):
 def _read_tpl(path):
     if not os.path.isfile(path):
         return None
-    return cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+    data = np.fromfile(path, dtype=np.uint8)
+    return cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
 
 
 def _compose_exp_portraits(face, badge, sx, sy):
@@ -399,17 +400,26 @@ class ExecuteServantUp(CustomAction):
         pb = os.path.join(self.tpl_base_dir, name)
         return pb if os.path.isfile(pb) else p
 
-    def _match(self, name, roi=None, threshold=TH_TEMPLATE):
+    def _scaled_template(self, name):
         tpl = _read_tpl(self._tpl(name))
         if tpl is None:
-            return None
-        img = self._shot()
-        if img is None:
             return None
         tw = max(1, int(tpl.shape[1] * self.sx))
         th = max(1, int(tpl.shape[0] * self.sy))
         if tw != tpl.shape[1] or th != tpl.shape[0]:
             tpl = cv2.resize(tpl, (tw, th))
+        return tpl
+
+    def _match(self, name, roi=None, threshold=TH_TEMPLATE):
+        tpl = self._scaled_template(name)
+        if tpl is None:
+            return None
+        img = self._shot()
+        if img is None:
+            return None
+        return self._match_in_frame(img, tpl, roi=roi, threshold=threshold)
+
+    def _match_in_frame(self, img, tpl, roi=None, threshold=TH_TEMPLATE):
         region = img
         ox = oy = 0
         if roi is not None:
@@ -507,6 +517,15 @@ class ExecuteServantUp(CustomAction):
         callback = getattr(self, "_network_check", None)
         if callback is not None:
             callback()
+
+    def _best_portrait(self, image, templates):
+        roi = getattr(self, "_face_roi", None)
+        best = None
+        for name, template in templates:
+            match = self._match_in_frame(image, template, roi=roi, threshold=0.0)
+            if match is not None and (best is None or match[0] > best[0]):
+                best = (*match, name)
+        return best
 
     def _exp_portrait_templates(self, faces):
         path = self._tpl("经验加成字样.png")
@@ -681,6 +700,8 @@ class ExecuteServantUp(CustomAction):
         if exp_bonus:
             for name in ("搓丸子网络-重试", "搓丸子网络-重试耗尽"):
                 self._context.clear_hit_count(name)
+        locator = getattr(self, "_candidate_locator", None)
+        face_templates = None
         max_rounds = getattr(self, "_max_find_rounds", MAX_FIND_SERVANT_ROUND)
         for _round in range(max_rounds):
             self._check_network_if_configured()
@@ -700,17 +721,26 @@ class ExecuteServantUp(CustomAction):
                                          "请在游戏的「从者强化」列表切换到小图标后重试。")
                         return False
                 continue
-            # 先拿到本轮所有头像的最高匹配分（threshold=0 不过滤），输出日志方便排查
-            best = None  # (score, cx, cy, face)
-            locator = getattr(self, "_candidate_locator", None)
             if locator is not None:
                 best = locator(servant, faces)
             else:
-                for f in faces:
-                    roi = getattr(self, "_face_roi", None)
-                    m = self._match(f, threshold=0.0, roi=roi) if roi is not None else self._match(f, threshold=0.0)
-                    if m is not None and (best is None or m[0] > best[0]):
-                        best = (m[0], m[1], m[2], f)
+                # 模板仅在本次查找中复用，翻页后用新截图比较所有形态。
+                if face_templates is None:
+                    face_templates = [
+                        (name, tpl) for name in faces
+                        if (tpl := self._scaled_template(name)) is not None
+                    ]
+                    if not face_templates:
+                        mfaalog.error(f"[强化从者] 未能读取{servant['name']}的头像图片，已停止查找。"
+                                     "请更新 MaaFGO 后重试。")
+                        return False
+                image = self._shot()
+                if image is None:
+                    mfaalog.error("[强化从者] 未能读取当前从者列表，已停止选人。请确认模拟器仍在运行，再重试。")
+                    return False
+                best = self._best_portrait(image, face_templates)
+                if self._context.tasker.stopping:
+                    return False
             if best is not None:
                 mfaalog.info(f"[强化从者] 第{_round}轮 头像最高分 {best[0]:.3f} "
                              f"@ ({best[1]},{best[2]}) {best[3]}")
