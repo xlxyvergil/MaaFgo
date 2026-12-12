@@ -148,7 +148,7 @@ class SupportClassTabActionTests(unittest.TestCase):
         self.context.attach.update(chaldea_enabled=True, chaldea_import_source="fixture")
         self.action._get_detector.return_value.detect.return_value.append((0, 380, 100, 480, .99))
         active, passive = object(), object()
-        self.action._shot_base.side_effect = [active]
+        self.action._shot_base.return_value = active
         self.action._ensure_skill_view.side_effect = [active, passive]
         self.action._match_passive.side_effect = [False, True]
         with patch.object(support, "fetch_share_data", return_value=(self.share(), None, None)), \
@@ -159,7 +159,8 @@ class SupportClassTabActionTests(unittest.TestCase):
         self.assertEqual([item.args[:3] for item in self.action._match_passive.call_args_list],
                          [(passive, 0, 180), (passive, 0, 380)])
         self.action._restore_active_skill_view.assert_called_once_with(self.context)
-        self.action._shot_base.assert_called_once()
+        # 首帧和 0.5 秒后的复核帧各截一次，两次检测框相同所以沿用首帧。
+        self.assertEqual(self.action._shot_base.call_count, 2)
         self.assertEqual(self.action._match_servant.call_count, 2)
         self.assertEqual(self.action._tap.call_args.args[-2:], (50, 430))
 

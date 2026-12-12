@@ -100,7 +100,9 @@ class SupportLevelMatchingTests(unittest.TestCase):
 
     def test_attribute_display_continues_search_and_success_has_no_final_reminder(self):
         ctx, action = self.make_search()
-        action._shot_base.side_effect = [self.frame("cn_attack.png"), self.frame("cn_level_100.png")]
+        # 每次识别都连拍两帧复核；两次检测框相同，沿用首帧。
+        action._shot_base.side_effect = [self.frame("cn_attack.png"), self.frame("cn_attack.png"),
+                                         self.frame("cn_level_100.png"), self.frame("cn_level_100.png")]
         self.assertTrue(self.run_search(ctx, action).success)
         action._swipe.assert_called_once()
         self.assertEqual(ctx.entries, [])
