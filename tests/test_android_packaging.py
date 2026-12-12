@@ -1,15 +1,129 @@
 """Android PI 转换回归：BBC 隔离、选项依赖、动态图片选择及源文件保护。"""
 import copy
+import hashlib
 import importlib.util
+import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+import zipfile
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("prepare_android", ROOT / "tools/prepare_android.py")
 android = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(android)
+spec = importlib.util.spec_from_file_location("build_android", ROOT / "tools/build_android.py")
+build = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(build)
+
+
+class AndroidSkillCatalogTests(unittest.TestCase):
+    @staticmethod
+    def load_identity(agent):
+        spec = importlib.util.spec_from_file_location("skill_catalog", agent / "battle/data/servant_identity.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_packaged_skill_slots_match_desktop_without_editor(self):
+        source = ROOT / "agent"
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "agent"
+            android.copy_agent(source, target)
+            self.assertFalse((target / "battle_editor").exists())
+            packed = self.load_identity(target)
+            with patch.object(sys, "path", [str(source / "custom"), *sys.path]):
+                desktop = self.load_identity(source)._untargeted_servant_skills()
+            self.assertEqual(packed._untargeted_servant_skills(), desktop)
+            self.assertTrue(packed.servant_skill_has_no_target("704700", 1))
+            self.assertFalse(packed.servant_skill_has_no_target("704700", 2))
+            self.assertTrue(packed.servant_skill_has_no_target("2300900", 2))
+
+    def test_merged_forms_and_strengthenings_must_all_be_untargeted(self):
+        lookup = android.build_servant_lookup([{"id": 10, "aliases": [11]}, {"id": 11}])
+        catalog = {"servants": [
+            {"id": 10, "skillVariants": [
+                {"num": 1, "target": "none"}, {"num": 1, "target": "ally"},
+                {"num": 2, "target": "none"}, {"num": 3, "target": "none"},
+            ]},
+            {"id": 11, "skills": [{"num": 2, "target": "unknown"}, {"num": 3, "target": "none"}]},
+        ]}
+        self.assertEqual(android.collect_untargeted_servant_skills(catalog, lookup), {("10", 3)})
+
+    def test_build_rejects_empty_or_unusable_skill_catalog(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "source"
+            (source / "battle/data").mkdir(parents=True)
+            (source / "battle/data/servant_identity.py").touch()
+            android.write_json(source / "custom/servant_list.json", {"servants": [{"id": 10}]})
+            for index, skills in enumerate(([], [{"num": 4, "target": "none"}])):
+                with self.subTest(skills=skills):
+                    android.write_json(source / "battle_editor/data/catalog.json",
+                                       {"servants": [{"id": 10, "skills": skills}]})
+                    with self.assertRaisesRegex(ValueError, "catalog.json"):
+                        android.copy_agent(source, Path(tmp) / str(index))
+
+    def test_missing_or_invalid_packaged_data_disables_acceleration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data = Path(tmp) / "battle/data"
+            data.mkdir(parents=True)
+            (data / "servant_identity.py").write_bytes((ROOT / "agent/battle/data/servant_identity.py").read_bytes())
+            packed = self.load_identity(Path(tmp))
+            for content in (None, "not json", "{}", '[["704700",true]]', '[["704700",1],["704700",4]]'):
+                with self.subTest(content=content):
+                    if content is not None:
+                        (data / packed.UNTARGETED_SKILLS_FILE).write_text(content, encoding="utf-8")
+                    packed._untargeted_servant_skills.cache_clear()
+                    self.assertEqual(packed._untargeted_servant_skills(), frozenset())
+
+
+class AndroidApkTests(unittest.TestCase):
+    @staticmethod
+    def archive(files):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as zf:
+            for path, content in files.items():
+                zf.writestr(path, content)
+        return data.getvalue()
+
+    def test_final_apk_rejects_missing_skill_table_and_stale_agent(self):
+        skill_file = "agent/battle/data/" + android.UNTARGETED_SKILLS_FILE
+        repeat = "agent/custom/auto_battle_repeat_action.py"
+        agent = {skill_file: b'[["704700",1]]', repeat: b"repeat",
+                 "agent/battle/data/servant_identity.py": b"identity",
+                 "agent/battle/runtime/runtime.py": b"runtime"}
+        manifest = {path: hashlib.sha256(data).hexdigest() for path, data in agent.items()}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(build, "ROOT", Path(tmp)):
+            apk = Path(tmp) / "test.apk"
+            hashes = Path(tmp) / "Android/out/resource-sha256.json"
+            for abi in ("arm64-v8a", "x86_64"):
+                files = {f"lib/{abi}/{name}": b"" for name in (
+                    "libMaaFramework.so", "libMaaAgentServer.so", "libonnxruntime.so", "libc++_shared.so")}
+                files["assets/agent/agent-runtime.json"] = b"{}"
+                files["assets/agent/bundle.zip"] = self.archive(
+                    {f"{abi}/bin/python3": b"", f"{abi}/site-packages/cv2.so": b""})
+
+                def validate(contents, expected=manifest):
+                    android.write_json(hashes, expected)
+                    files["assets/pi.zip"] = self.archive(contents)
+                    apk.write_bytes(self.archive(files))
+                    build.validate_apk(apk, abi)
+
+                with self.subTest(abi=abi):
+                    validate(agent)
+                    with self.assertRaisesRegex(RuntimeError, repeat):
+                        validate({**agent, repeat: b"old"})
+                    with self.assertRaisesRegex(RuntimeError, skill_file):
+                        validate({**agent, skill_file: b"[]"})
+                    missing = {k: v for k, v in agent.items() if k != skill_file}
+                    with self.assertRaisesRegex(RuntimeError, skill_file):
+                        validate(missing)
+                    # 即使资源准备和打包同时漏掉了技能表，也不能当作成功。
+                    with self.assertRaisesRegex(RuntimeError, skill_file):
+                        validate(missing, {k: v for k, v in manifest.items() if k != skill_file})
 
 
 class AndroidInterfaceTests(unittest.TestCase):
@@ -391,7 +505,6 @@ class AndroidInterfaceTests(unittest.TestCase):
     def test_rejects_output_outside_generated_directory(self):
         with self.assertRaisesRegex(ValueError, "输出目录"):
             # 不需要读取当前仓库中尚未提交的本地 import。
-            from unittest.mock import patch
             with patch.object(android, "load_interface", return_value=self.fixture()):
                 android.prepare(ROOT, ROOT / "assets")
 

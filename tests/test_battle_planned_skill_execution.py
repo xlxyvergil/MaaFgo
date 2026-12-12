@@ -393,5 +393,121 @@ class PlannedSkillExecutionTests(unittest.TestCase):
                 runtime.ctx.run_task.assert_not_called()
 
 
+class AndroidSkillReturnTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch("battle.runtime.runtime.is_android", return_value=True))
+        self.enterContext(patch("battle.runtime.runtime.time.sleep"))
+        self.before, self.after = object(), object()
+        self.overlay = AutoBattleRuntime._SKILL_RETURN_OVERLAY
+        self.cd = "战斗_从者1技能1_CD"
+        self.skill = ServantSkillAction(1, 1)
+
+    def runtime(self, *skills, formation=None, hits=()):
+        def recognize(name, image, **_):
+            return NS(hit=name == ATTACK or (name, image) in hits, best_result=NS(score=.99))
+
+        turn = TurnPlan(servant_skills=skills, skill_sequence=skills)
+        context = NS(tasker=NS(stopping=False), run_recognition=Mock(side_effect=recognize), run_task=Mock())
+        runtime = AutoBattleRuntime(
+            context, Mock(), RuleDecider(plan=BattlePlan((turn,))), StrategyProfile(),
+            initial_formation=formation or partial_formation(), formation_battle=2,
+        )
+        runtime._skill_frontline_observation = (None, self.before)
+        runtime._run_special_skill_pipeline = Mock(return_value=ACCELERATION)
+        self.capture = runtime.controller.post_screencap.return_value.wait.return_value.get
+        self.capture.return_value = self.after
+        return runtime
+
+    def test_two_casts_reuse_observation_and_latest_return_frame_without_extra_screencap(self):
+        second, last = ServantSkillAction(1, 3), object()
+        cd3 = "战斗_从者1技能3_CD"
+        runtime = self.runtime(self.skill, second, hits={(self.cd, self.after), (cd3, last)})
+        self.capture.return_value = self.before
+        observe_full_frontline(runtime)
+        self.capture.reset_mock()
+        self.capture.side_effect = [self.after, last]
+        for skill in (self.skill, second):
+            self.assertTrue(execute(runtime, skill, Mock()))
+        self.assertEqual(self.capture.call_count, 2)
+        self.assertEqual([call.args for call in runtime.ctx.run_task.call_args_list], [(ACCELERATION,)] * 2)
+        runtime._run_special_skill_pipeline.assert_not_called()
+        checks = [call.args for call in runtime.ctx.run_recognition.call_args_list]
+        self.assertEqual([args for args in checks if args[0].endswith("_CD") or args[0] == self.overlay],
+                         [(self.cd, self.before), (self.cd, self.after), (cd3, self.after), (cd3, last)])
+
+    def test_ally_selection_remains_required_before_shortcut(self):
+        skill = ServantSkillAction(1, 2, target_ally=3)
+        for branch in (ACCELERATION, NO_OVERLAY, None):
+            with self.subTest(branch=branch):
+                runtime = self.runtime(skill, hits={("战斗_从者1技能2_CD", self.after)})
+                runtime._run_special_skill_pipeline.return_value = branch
+                self.assertTrue(execute(runtime, skill, Mock()))
+                override = runtime._run_special_skill_pipeline.call_args.args[0]
+                for slot in (1, 2, 3):
+                    self.assertEqual(override[f"战斗_技能目标子屏_选从者{slot}"],
+                                     {} if slot == 3 else {"enabled": False})
+                checks = [call.args[0] for call in runtime.ctx.run_recognition.call_args_list]
+                self.assertEqual(self.overlay in checks, branch != ACCELERATION)
+
+    def test_missing_unchanged_or_other_skills_cooldown_cannot_hide_a_popup(self):
+        for before, after in ((True, True), (False, False), (None, True), (False, None),
+                              (False, RuntimeError("no result"))):
+            with self.subTest(before=before, after=after):
+                runtime = self.runtime(self.skill)
+                def recognize(name, image, **_):
+                    if name == self.cd:
+                        hit = before if image is self.before else after
+                        if isinstance(hit, Exception):
+                            raise hit
+                        return NS(hit=hit) if hit is not None else None
+                    return NS(hit=name in (ATTACK, self.overlay, "战斗_从者2技能1_CD"))
+                runtime.ctx.run_recognition.side_effect = recognize
+                cast = Mock()
+                self.assertFalse(execute(runtime, self.skill, cast))
+                cast.assert_called_once_with()
+                runtime._run_special_skill_pipeline.assert_called_once()
+                checks = [call.args for call in runtime.ctx.run_recognition.call_args_list]
+                self.assertEqual(checks.count((self.overlay, self.after)), 2)
+                self.assertEqual(checks.count((self.cd, self.after)), int(before is False))
+                self.assertIsNone(runtime._scene_confirmation)
+
+    def test_cross_battle_formation_requires_current_caster(self):
+        for sid in ("704700", "504500"):
+            with self.subTest(sid=sid):
+                runtime = self.runtime(self.skill, formation=partial_formation(CONTINUOUS_FORMATION_SOURCE),
+                                       hits={(self.cd, self.after)})
+                runtime.servant_recognizer = Mock()
+                runtime.servant_recognizer.detect.return_value = (FrontlineIdentity(1, sid, Confidence(.99)),)
+                self.assertTrue(execute(runtime, self.skill, Mock()))
+                runtime.servant_recognizer.detect.assert_called_once_with(
+                    self.before, runtime.candidate_servant_ids, slots=(1,))
+                checks = [call.args[0] for call in runtime.ctx.run_recognition.call_args_list]
+                self.assertEqual(self.overlay in checks, sid != "704700")
+                self.assertEqual(self.cd in checks, sid == "704700")
+
+    def test_desktop_missing_frame_special_skill_and_missing_formation_keep_guard(self):
+        for case in ("desktop", "missing_frame", "special", "no_formation"):
+            with self.subTest(case=case):
+                formation = partial_formation()
+                if case == "special":
+                    formation = replace(formation, slots=(FormationSlot(1, "identified", "2501100"),
+                                                          *formation.slots[1:]))
+                runtime = self.runtime(self.skill, formation=formation, hits={(self.cd, self.after)})
+                if case == "missing_frame":
+                    runtime._skill_frontline_observation = (None, None)
+                if case == "no_formation":
+                    runtime, skill = make_runtime()
+                    runtime._skill_frontline_observation = (runtime._skill_frontline_observation[0], self.before)
+                    runtime.controller.post_screencap.return_value.wait.return_value.get.return_value = self.after
+                    runtime.ctx.run_recognition.side_effect = lambda name, image: NS(hit=name in (ATTACK, self.cd))
+                else:
+                    skill = self.skill
+                with patch("battle.runtime.runtime.is_android", return_value=case != "desktop"):
+                    self.assertTrue(execute(runtime, skill, Mock()))
+                checks = [call.args[0] for call in runtime.ctx.run_recognition.call_args_list]
+                self.assertIn(self.overlay, checks)
+                self.assertNotIn(self.cd, checks)
+
+
 if __name__ == "__main__":
     unittest.main()

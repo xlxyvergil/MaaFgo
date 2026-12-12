@@ -45,6 +45,7 @@ from battle.runtime.bond_stop_state import bond_stops
 from bond_stop_action import save_bond_stop
 
 # pipeline 节点名
+_NODE_REPEAT = "原生自动战斗_多次入口"
 _NODE_FIRST_BATTLE = "原生自动战斗_多次_第一场"
 _NODE_NEXT_BATTLE = "原生自动战斗_多次_下一场"
 _NODE_LAST_BATTLE = "原生自动战斗_多次_最后一场"
@@ -107,14 +108,14 @@ class AutoBattleRepeatAction(CustomAction):
 
     def _run_session(self, context, argv, root, token):
         param = _load_param(argv.custom_action_param)
+        entry_node = getattr(argv, "node_name", None)
 
         # 次数 option 通过当前入口的 attach 注入 battle_count（attach 与 action
         # 是不同字段, 不会被 "Chaldea导入" 等 option 对 action 的 override 覆盖）。
         # 优先级: custom_action_param > 节点 attach。
         if "battle_count" not in param:
             try:
-                entry_node = getattr(argv, "node_name", None) or "原生自动战斗_多次入口"
-                node_data = context.get_node_data(entry_node) or {}
+                node_data = context.get_node_data(entry_node or _NODE_REPEAT) or {}
                 attach = node_data.get("attach") or {}
                 if "battle_count" in attach:
                     param["battle_count"] = attach["battle_count"]
@@ -140,6 +141,17 @@ class AutoBattleRepeatAction(CustomAction):
         )
         if inner_param:
             mfaalog.info(f"[auto_battle_repeat] inner_param: {json.dumps(inner_param, ensure_ascii=False)[:200]}")
+
+        if entry_node == _NODE_REPEAT and battle_entry is None:
+            # 仅在普通刷本的单场子任务禁用这两个顶层候选，避免每轮结算预取其 OCR。
+            # 礼装详情、奖励展示和羁绊仍沿用原顺序，主线、幕间等共享流程不受影响。
+            battle_override.update({
+                "剧情奖励-从者加入详情关闭": {"enabled": False},
+                "结算-已返回幕间列表": {"enabled": False},
+                # 单场和末场的“下一步”也沿用连续出击的延时，再识别具体结算页。
+                # 按钮区域的动效会让原来的静止检测一直等到 20 秒超时。
+                "作战成功_结束战斗": {"post_wait_freezes": 0, "post_delay": 500},
+            })
 
         success_count = 0
         last_error = ""

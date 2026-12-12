@@ -36,7 +36,8 @@ from ..core.validator import (
 from ..execution.executor import Executor
 from ..data.servant_identity import canonical_servant_id, servant_name, servant_skill_has_no_target
 from ..perception import perception
-from ..perception.config import FRONTLINE_SLOTS, MIN_CARD_CONFIDENCE, MIN_NP_CONFIDENCE, card_region
+from ..perception.config import (FRONTLINE_SLOTS, MIN_CARD_CONFIDENCE, MIN_NP_CONFIDENCE,
+                                 SERVANT_SKILL_CD_NODE, card_region)
 from ..perception.frontline import FrontlineIdentity
 from ..perception.status_catalog import StatusCatalogRecognizer
 import mfaalog
@@ -138,7 +139,7 @@ class AutoBattleRuntime:
     _scene_confirmation: tuple[Scene, float] | None = None
     _reads_cooldowns_after_observation = False
     _extra: _ExtraTurns | None = None
-    # 复用主界面已读出的状态，或尚未读头像的返回帧。二者都按当前槽位取证。
+    # 最近的主界面截图和同帧已读出的状态。技能返回时仅保存截图，按需核对施法者。
     _skill_frontline_observation: tuple[BattleState | None, object | None] = (None, None)
 
     def __init__(self, context, controller, decider: Decider, profile: StrategyProfile,
@@ -218,11 +219,12 @@ class AutoBattleRuntime:
         """只有实际执行固定计划时跳过 CD；计划外及策略等待仍读取真实状态。"""
         return getattr(self, "_opening_hand_pending", False) or not self._has_active_plan()
 
-    def _tracks_planned_frontline(self) -> bool:
-        return (getattr(self, "_verified_frontline", False)
-                and not self._use_positional_skills
-                and not self._reads_cooldowns_after_observation
+    def _uses_fixed_skill_plan(self) -> bool:
+        return (not self._use_positional_skills and not self._reads_cooldowns_after_observation
                 and not self._should_read_skill_cooldowns())
+
+    def _tracks_planned_frontline(self) -> bool:
+        return getattr(self, "_verified_frontline", False) and self._uses_fixed_skill_plan()
 
     def _uses_planned_frontline(self) -> bool:
         """换人和退场按已确认的顺序跟踪。现场证据缺失或冲突时，恢复头像识别。"""
@@ -849,7 +851,9 @@ class AutoBattleRuntime:
             result = self._patch_skills_available(result)
             mfaalog.diagnostic("[AutoBattle] _observe() -> plan active, present servants' skills patched to available")
 
-        self._skill_frontline_observation = (result if result.scene is Scene.MAIN_BATTLE else None, None)
+        self._skill_frontline_observation = (
+            (result, self._observation_image) if result.scene is Scene.MAIN_BATTLE else (None, None)
+        )
         mfaalog.diagnostic(f"[AutoBattle] _observe() -> perception built, scene={result.scene.name}")
         return result
 
@@ -1031,7 +1035,7 @@ class AutoBattleRuntime:
             recovered = self._apply_frontline_matches(state, image, confirmed, read_skill_cooldowns=False)
             if expected.keys() <= {s.slot for s in recovered.servants}:
                 self._observation_image = image
-                self._skill_frontline_observation = (recovered, None)
+                self._skill_frontline_observation = (recovered, image)
                 self._update_frontline(recovered.servants)
                 self._last_seen_frontline_ids = tuple(expected.get(slot, old)
                                                       for slot, old in enumerate(self._last_seen_frontline_ids, 1))
@@ -1744,25 +1748,48 @@ class AutoBattleRuntime:
             turn.skill_sequence or (*turn.servant_skills, *turn.master_skills)
         )
 
-    def _can_accelerate_planned_skill(self, skill, target_ally, return_scenes) -> bool:
-        if (not isinstance(skill, ServantSkillAction) or target_ally is not None
-                or return_scenes != (Scene.MAIN_BATTLE,) or not self._is_planned_skill(skill)):
-            return False
+    def _skill_cd_hit(self, node: str, image) -> bool | None:
+        """仅用于加速。无法读取时仍走原来的弹窗检查。"""
+        try:
+            detail = self.ctx.run_recognition(node, image)
+            return detail.hit if detail is not None else None
+        except Exception as exc:
+            mfaalog.diagnostic(f"[自动战斗] 无法确认 {node}，保留技能弹窗检查：{exc}")
+            return None
+
+    def _planned_skill_shortcuts(self, skill, target_ally, return_scenes) -> tuple[bool, str | None]:
+        """固定方案中，分别判断能否直接加速、能否用本次技能的新冷却确认返回。"""
+        if not isinstance(skill, ServantSkillAction) or return_scenes != (Scene.MAIN_BATTLE,):
+            return False, None
         slot = skill.servant_slot
         sid = canonical_servant_id(self.roster_servant_ids[slot - 1])
-        return (
-            sid is not None
-            and servant_skill_has_no_target(sid, skill.skill_index)
-            and not any(skill.skill_index in group.skills and sid in group.servant_ids
-                        for group in SPECIAL_SKILL_GROUPS)
-            and (self._uses_planned_frontline() or self._matches_skill_actor(slot, sid))
-        )
+        if sid is None or any(skill.skill_index in group.skills and sid in group.servant_ids
+                              for group in SPECIAL_SKILL_GROUPS):
+            return False, None
+        direct = target_ally is None and servant_skill_has_no_target(sid, skill.skill_index)
+        _, image = self._skill_frontline_observation
+        use_cd = (is_android() and self.initial_formation is not None
+                  and image is not None and self._uses_fixed_skill_plan())
+        if not direct and not (use_cd and target_ally is not None):
+            return False, None
+        # 跨场复用的编队仍需由当前帧确认施法者，不能仅凭计划里的从者 ID 放行。
+        if not (self._uses_planned_frontline() or self._matches_skill_actor(slot, sid)):
+            return False, None
+        if use_cd:
+            # 固定计划的 SkillState 是计划值。只在实际施放前读本槽，不补扫其余技能。
+            node = SERVANT_SKILL_CD_NODE.format(servant_slot=slot, skill_index=skill.skill_index)
+            if self._skill_cd_hit(node, image) is False:
+                return direct, node
+        return direct, None
 
     def _execute_skill_cast(self, label, cast_callable, target_ally, return_scenes, return_timeout,
                             default_target: int = 1, *, skill=None):
         """Click once, then confirm return or process any remaining skill UI."""
         planned = self._is_planned_skill(skill)
-        fast = self._can_accelerate_planned_skill(skill, target_ally, return_scenes)
+        fast, cd_node = (self._planned_skill_shortcuts(skill, target_ally, return_scenes)
+                         if planned else (False, None))
+        if self.ctx.tasker.stopping:
+            return False
         self._mark_action(label)
         if cast_callable() is False or self.ctx.tasker.stopping:
             return False
@@ -1770,7 +1797,7 @@ class AutoBattleRuntime:
             observation = self._skill_frontline_observation
             self.ctx.run_task(self._SKILL_FINAL_ACCELERATION)
             if self._wait_until(return_scenes, min(return_timeout, _PLANNED_SKILL_RETURN_TIMEOUT_S),
-                                check_skill_overlays=True):
+                                check_skill_overlays=True, skill_cd_node=cd_node):
                 return True
             if self.ctx.tasker.stopping:
                 return False
@@ -1821,9 +1848,12 @@ class AutoBattleRuntime:
         accelerated = not waiting_for_swap and entry in (
             self._SKILL_NO_OVERLAY_BRANCH, self._SKILL_FINAL_ACCELERATION,
         )
-        returned = self._wait_until(return_scenes, return_timeout,
-                                    tap_close=not (accelerated or planned),
-                                    check_skill_overlays=planned)
+        # 选人仍走原有子流程。只有处理到末步才使用冷却证据，加速失败后的补查保留完整检查。
+        returned = self._wait_until(
+            return_scenes, return_timeout, tap_close=not (accelerated or planned),
+            check_skill_overlays=planned,
+            skill_cd_node=cd_node if not fast and entry == self._SKILL_FINAL_ACCELERATION else None,
+        )
         if not returned and planned and not self.ctx.tasker.stopping:
             mfaalog.warning(
                 "[自动战斗] 技能处理后未能确认战斗主界面可以继续操作。"
@@ -1979,7 +2009,8 @@ class AutoBattleRuntime:
                     retry_download: bool = False,
                     local_victory: bool = False,
                     command_selection_timeout_s: float | None = None,
-                    check_skill_overlays: bool = False) -> bool:
+                    check_skill_overlays: bool = False,
+                    skill_cd_node: str | None = None) -> bool:
         mfaalog.diagnostic(f"[AutoBattle] _wait_until() scenes={[s.name for s in scenes]} timeout={timeout_s}s")
         self._scene_confirmation = None
         self._skill_frontline_observation = (None, None)
@@ -2023,12 +2054,20 @@ class AutoBattleRuntime:
                 if handle_story and scene in (Scene.VICTORY, Scene.DEFEAT):
                     self._post_attack_terminal = scene
                 if scene is Scene.MAIN_BATTLE and check_skill_overlays:
-                    overlay = self.ctx.run_recognition(self._SKILL_RETURN_OVERLAY, img)
+                    # 弹窗底下也可能看到攻击按钮和其他技能的 CD。只认施放前没有、
+                    # 当前返回帧新出现的同一槽位、同一技能的冷却数字。
+                    new_cd = skill_cd_node is not None and self._skill_cd_hit(skill_cd_node, img) is True
                     if self.ctx.tasker.stopping:
                         return False
-                    if overlay and overlay.hit:
-                        mfaalog.diagnostic("[AutoBattle] Attack and a skill overlay matched on the same frame")
-                        return False
+                    if new_cd:
+                        mfaalog.diagnostic(f"[AutoBattle] {skill_cd_node} 已进入冷却，跳过技能返回弹窗识别")
+                    else:
+                        overlay = self.ctx.run_recognition(self._SKILL_RETURN_OVERLAY, img)
+                        if self.ctx.tasker.stopping:
+                            return False
+                        if overlay and overlay.hit:
+                            mfaalog.diagnostic("[AutoBattle] Attack and a skill overlay matched on the same frame")
+                            return False
                 if scene in (Scene.MAIN_BATTLE, Scene.COMMAND_SELECTION) or scenes == _SWAP_SKILL_RETURN_SCENES:
                     self._scene_confirmation = (scene, time.monotonic())
                 if scene is Scene.MAIN_BATTLE:
