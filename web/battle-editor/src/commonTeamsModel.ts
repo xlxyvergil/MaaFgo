@@ -54,7 +54,7 @@ export function readCommonTeamEventQuests(value:unknown,eventId:string):CommonTe
  });
 }
 
-function readTeam(value:unknown):CommonTeam {
+export function readTeam(value:unknown):CommonTeam {
  if(!object(value)||!integer(value.id,1)||!Array.isArray(value.servants)||value.servants.length!==6||!integer(value.upvotes)||!integer(value.downvotes))throw responseError();
  const servants=value.servants.map(item=>{
   if(item===null)return null;

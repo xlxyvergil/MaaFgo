@@ -1,0 +1,293 @@
+import {Fragment,useCallback,useEffect,useMemo,useRef,useState} from 'react';
+import type {ReactNode} from 'react';
+import type {FormEvent} from 'react';
+import {AlertTriangle,CheckCircle2,ChevronRight,LoaderCircle,MapPin,MessageSquarePlus,Search,Send,Sparkles,Square,ThumbsUp,Upload,UserRound,X} from 'lucide-react';
+import {api,apiEventStream} from './api';
+import {RosterSlot,useCommonTeamLookups} from './CommonTeamsDialog';
+import type {RosterMark} from './CommonTeamsDialog';
+import {CHOICE_LETTERS,TRAINING_STEP,THINKING_LEVELS,THINKING_SHORT,choiceStatus,pickChoice,applyAiTeamEvent,beginTurn,chatRequestBody,chatThinking,endTurn,readChatStream,FIT_LABEL,initialAiTeamState,loadThinkingLevel,mergeSteps,readAiQuests,readAiTeamStatus,readRankedPage,saveThinkingLevel,splitRunningSteps,trainingNeeds} from './aiTeamModel';
+import type {AiChoice,AiQuest,AiTeamState,AiTeamStatus,Constraints,RankedPage,RankedTeam,ScanStatus,Substitution,ThinkingLevel,TrainingNeeds} from './aiTeamModel';
+import {bondTeamSnapshot,planMemberLines,planSummary,planTurnLines,previewPlan,previewRoster,workshopCheck} from './aiPlanModel';
+import type {Plan} from './aiPlanModel';
+import {members} from './model';
+import type {Catalog,Json} from './model';
+import {BB_SERVANT_ID} from './aiTeamFun';
+import {BBAvatar,ReplyText,Thinking} from './AiTeamBB';
+import './commonTeams.css';
+import './aiTeam.css';
+
+type Props={open:boolean;onClose:()=>void;catalog:Catalog;data:Json;costLimit:number;disabled:boolean;
+ onOpen:(teamId:number,substitution:Substitution|null)=>Promise<boolean>;onApplyPlan:(plan:Plan)=>boolean};
+
+const message=(cause:unknown,fallback:string)=>cause instanceof Error&&!(cause instanceof TypeError)&&cause.message?cause.message:fallback;
+const isAbort=(cause:unknown)=>cause instanceof DOMException&&cause.name==='AbortError';
+
+function scanLabel(kind:string,scan:ScanStatus):string {
+ if(!scan.available)return `${kind}：未扫描`;
+ const time=scan.generatedAt?new Date(scan.generatedAt).toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'}):'';
+ return `${kind} ${scan.count}${scan.scanComplete?'':'（部分扫描）'}${time?` · ${time}`:''}`;
+}
+
+function StatusChips({status}:{status:AiTeamStatus|null}){
+ if(!status)return <div className="ai-team-chips"><span className="chip">正在读取状态…</span></div>;
+ const {servants,equips}=status.inventory,complete=servants.scanComplete&&equips.scanComplete;
+ return <div className="ai-team-chips" aria-label="AI 组队状态">
+  <span className={`chip ${complete?'':'amber'}`} title={complete?'持有清单来自 MXU「构建个人从者礼装库」':'未完整扫描时无法判断“未持有”。可在 MXU 运行「构建个人从者礼装库」任务'}>{scanLabel('从者',servants)} · {scanLabel('礼装',equips)}</span>
+  <span className="chip" title="在对话里说过的练度，例如“高扬是宝 1”">练度已登记 {status.training.count} 名</span>
+  {!status.model.configured&&<span className="chip amber" title={status.model.problem??undefined}>模型未配置</span>}
+ </div>;
+}
+
+/** Model and thinking level, right above the input. A change applies from the next message, also mid-turn. */
+function ThinkingBar({model,thinking,onThinking}:{model:string;thinking:ThinkingLevel;onThinking:(level:ThinkingLevel)=>void}){
+ return <div className="ai-team-thinking-bar">
+  <span className="ai-team-thinking-model" title="模型来自 MXU 设置">{model}</span>
+  <div className="ai-team-thinking-levels" role="radiogroup" aria-label="思考强度" title="思考强度越高，回答越慢，也越能处理昵称和复杂要求。只影响本浏览器，默认跟随 MXU 设置；从下一条消息开始生效">
+   {THINKING_LEVELS.map(level=><button key={level} type="button" role="radio" aria-checked={thinking===level} className={thinking===level?'active':''} onClick={()=>onThinking(level)}>{THINKING_SHORT[level]}</button>)}
+  </div>
+ </div>;
+}
+
+function marksFor(item:RankedTeam,substitutions:Substitution[],servantName:(id:number)=>string):Map<number,RosterMark> {
+ const marks=new Map<number,RosterMark>();
+ for(const slot of item.fit.missing)marks.set(slot,{tone:'missing',label:'未持有'});
+ for(const need of trainingNeeds(item.fit.confirm))marks.set(need.slot,{tone:'confirm',label:needLabel(need)});
+ for(const sub of substitutions)if(sub.teamId===item.team.id)marks.set(sub.slot,{tone:'substitute',label:`换成 ${servantName(sub.svtId)}`});
+ return marks;
+}
+
+const needLabel=(need:TrainingNeeds)=>[need.np!==null?`宝${need.np}`:'',need.skills?`技${need.skills.map(level=>level??'?').join('/')}`:''].filter(Boolean).join(' ')+'？';
+
+type TrainingBody={np?:number;skills?:number[]};
+
+const SUGGESTIONS=['打狂冠位战，用摩根 + 水 C 呆 + 助战水 C 呆，剩下的位置按羁绊最大化配','梅林强不强？','帮我找 90++ 的 3T 周回队'];
+
+/** The service keeps the three skills together, so a skill confirmation asks for all three explicit levels. */
+function TrainingConfirm({need,name,busy,onSave}:{need:TrainingNeeds;name:string;busy:boolean;onSave:(body:TrainingBody)=>void}){
+ const [open,setOpen]=useState(false);
+ const [np,setNp]=useState(String(need.np??'')),[skills,setSkills]=useState((need.skills??[]).map(level=>String(level??'')));
+ if(!open)return <button type="button" className="text-button" disabled={busy} onClick={()=>setOpen(true)}>确认{name}的练度</button>;
+ const field=(label:string,value:string,max:number,change:(value:string)=>void,key?:number):ReactNode=><label key={key} className="ai-team-level"><span>{label}</span><input type="number" required min={1} max={max} value={value} disabled={busy} onChange={event=>change(event.target.value)}/></label>;
+ return <form className="ai-team-training" onSubmit={event=>{event.preventDefault();onSave({...(need.np!==null?{np:Number(np)}:{}),...(need.skills?{skills:skills.map(Number)}:{})});setOpen(false);}}>
+  <b>{name}</b>
+  {need.np!==null&&field('宝具',np,5,setNp)}
+  {need.skills&&skills.map((value,index)=>field(`技能${index+1}`,value,10,next=>setSkills(current=>current.map((item,i)=>i===index?next:item)),index))}
+  <button type="submit" className="button" disabled={busy}>保存</button><button type="button" className="text-button" onClick={()=>setOpen(false)}>取消</button>
+ </form>;
+}
+
+function TeamResult({item,recommended,substitution,marks,lookups,busy,onOpen,onConfirm}:{item:RankedTeam;recommended:boolean;substitution:Substitution|null;marks:Map<number,RosterMark>;lookups:ReturnType<typeof useCommonTeamLookups>;busy:boolean;onOpen:()=>void;onConfirm:(svtId:number,body:TrainingBody)=>void}){
+ const {team,fit}=item,grandRows=team.servants.some(member=>member?.grandSvt);
+ return <li className={`common-team-card ai-team-card ${recommended?'recommended':''}`}>
+  <div className="common-team-card-heading"><div><h3 title={team.name}>{team.name}</h3><span className="common-team-author"><UserRound size={12} aria-hidden="true"/><span title={team.author}>{team.author}</span><code>#{team.id}</code></span></div><span className="common-team-votes" title={`${team.upvotes} 个赞，${team.downvotes} 个踩`}><ThumbsUp size={14} aria-hidden="true"/>{team.upvotes}</span></div>
+  <div className="ai-team-fit">
+   {recommended&&<span className="chip"><Sparkles size={12} aria-hidden="true"/>推荐</span>}
+   <span className={`chip ${fit.status==='usable'?'':'amber'}`}>{FIT_LABEL[fit.status]}</span>
+   <span className="chip">{team.turnCount===null?'回合未记录':`${team.turnCount} 回合`}</span>
+   {fit.cost!==null&&<span className="chip">COST {fit.cost}</span>}
+   {fit.confirm.length>0&&<span className="chip amber">{trainingNeeds(fit.confirm).length} 名从者练度待确认</span>}
+  </div>
+  <ol className="common-team-roster">{team.servants.map((member,index)=><RosterSlot key={index} member={member} position={index+1} {...lookups} grandRows={grandRows} mark={marks.get(index)}/>)}</ol>
+  {fit.notes.length>0&&<p className="ai-team-notes">{fit.notes.join('；')}</p>}
+  <div className="common-team-card-footer"><div className="ai-team-confirms">{trainingNeeds(fit.confirm).map(need=><TrainingConfirm key={need.svtId} need={need} name={lookups.servants.get(need.svtId)?.name??`从者 #${need.svtId}`} busy={busy} onSave={body=>onConfirm(need.svtId,body)}/>)}</div>
+   <button type="button" className="button primary common-team-import" disabled={busy} onClick={onOpen}><Upload size={15}/><span>{substitution?'替换后在编辑器中打开':'在编辑器中打开'}</span></button></div>
+ </li>;
+}
+
+/** Steps come from the service; a recorded-training step is the authoritative "saved" signal, so it gets a check. */
+function Step({text,current}:{text:string;current:boolean}){
+ const saved=text.startsWith(TRAINING_STEP);
+ return <li className={`ai-team-step ${current?'current':''} ${saved?'saved':''}`}>{saved?<CheckCircle2 size={13} aria-hidden="true"/>:<span className="diamond" aria-hidden="true"/>}<span>{text}</span></li>;
+}
+
+function ChoiceCard({choice,picked,status,locked,onPick}:{choice:AiChoice;picked?:number;status:'open'|'picked'|'expired';locked:boolean;onPick:(option:number)=>void}){
+ return <article className={`ai-team-choice ${status}`} aria-label={choice.question}>
+  <h3>{choice.question}</h3>
+  <ol>{choice.options.map((option,index)=><li key={index}>
+   <button type="button" className={picked===index?'picked':''} disabled={status!=='open'||locked} aria-pressed={picked===index} onClick={()=>onPick(index)}>
+    <span className="ai-team-choice-letter" aria-hidden="true">{picked===index?<CheckCircle2 size={14}/>:CHOICE_LETTERS[index]}</span>
+    <span className="ai-team-choice-text"><b>{option.label}{choice.recommended===index+1&&<span className="ai-team-choice-recommended">推荐</span>}</b><small>{option.detail}</small></span>
+   </button>
+  </li>)}</ol>
+  {status==='expired'&&<p className="ai-team-choice-note">已直接回复，这张选择卡已过期。</p>}
+ </article>;
+}
+
+function PlanPreview({plan,data,catalog,busy,onApply}:{plan:Plan;data:Json;catalog:Catalog;busy:boolean;onApply:()=>boolean}){
+ const result=useMemo(()=>previewPlan(data,plan,catalog),[data,plan,catalog]);
+ const lookups=useCommonTeamLookups(catalog);
+ const roster=useMemo(()=>previewRoster(data,plan,result.draft),[data,plan,result]),lines=useMemo(()=>planTurnLines(plan,catalog,members(result.draft)),[plan,catalog,result]),fields=useMemo(()=>planMemberLines(plan,catalog),[plan,catalog]);
+ const [applied,setApplied]=useState(false);
+ const mystic=plan.mysticCodeId===null?null:catalog.mysticCodes.find(code=>code.id===plan.mysticCodeId);
+ const bond=plan.bond,bondLabels={equip1:'普通礼装',equip2:'羁绊礼装',equip3:'追加礼装'};
+ return <article className="common-team-card ai-team-card ai-team-plan" aria-label="方案预览">
+  <div className="common-team-card-heading"><h3>方案预览</h3>
+   {bond&&<span className="chip" title={`COST ${bond.summary.beforeCost} → ${bond.summary.afterCost} / ${bond.summary.costLimit}`}>羁绊 {bond.summary.beforeBond}→{bond.summary.afterBond}</span>}</div>
+  <ol className="common-team-roster">{roster.map((slot,index)=><RosterSlot key={index} member={slot.member} position={index+1} {...lookups} grandRows={false} mark={slot.mark}
+   className={slot.changed?'ai-team-slot-changed':slot.member?'ai-team-slot-kept':''}/>)}</ol>
+  {fields.length>0&&<ul className="ai-team-plan-turns ai-team-plan-fields">{fields.map(line=><li key={line} title={line}><span>{line}</span></li>)}</ul>}
+  {(mystic||lines.length>0)&&<ul className="ai-team-plan-turns">
+   {mystic&&<li className="ai-team-plan-mystic">{mystic.image&&<img src={mystic.image} alt=""/>}<span>{mystic.name}</span></li>}
+   {lines.map(line=><li key={line.turn} className={line.issue?'issue':''} title={line.text}>{line.issue&&<AlertTriangle size={12} aria-label="有待确认的动作"/>}<span>{line.text}</span></li>)}
+  </ul>}
+  {bond&&<details className="ai-team-plan-issues"><summary>羁绊优化改动 · COST {bond.summary.beforeCost} → {bond.summary.afterCost} / {bond.summary.costLimit}</summary>
+   <ul>{bond.changes.map(row=><li key={row.slot}>
+    第 {row.slot} 位 · {row.added?'补位 ':''}{row.name}
+    {row.equips.map(item=><span key={item.field}> · {bondLabels[item.field]} {item.from??'空'} → {item.to??'空'}</span>)}
+   </li>)}{bond.warnings.map(warning=><li key={warning}>{warning}</li>)}</ul>
+  </details>}
+  {result.failed.length>0&&<div className="ai-team-plan-issues"><b>未能写入</b><ul>{result.failed.map((item,index)=><li key={index}>{item}</li>)}</ul></div>}
+  {plan.workshop&&plan.workshop.errors.length>0&&<div className="ai-team-plan-issues"><b>生成时发现保存阻断</b>
+   <ul>{plan.workshop.errors.map((item,index)=><li key={index}>{item}</li>)}</ul></div>}
+  {plan.workshop&&plan.workshop.warnings.length>0&&<details className="ai-team-plan-issues"><summary>工坊提醒 · {plan.workshop.warnings.length} 条</summary>
+   <ul>{plan.workshop.warnings.map((item,index)=><li key={index}>{item}</li>)}</ul></details>}
+  {plan.unresolved.length>0&&<div className="ai-team-plan-issues"><b>待确认</b><ul>{plan.unresolved.map((item,index)=><li key={index}>{item.text}</li>)}</ul></div>}
+  <div className="common-team-card-footer">
+   {applied?<span className="ai-team-plan-applied"><CheckCircle2 size={13} aria-hidden="true"/>已应用到工坊</span>
+    :!result.changed&&<span className="muted">和工坊当前方案相同，无需应用</span>}
+   <button type="button" className="button primary" disabled={busy||applied||!result.changed} onClick={()=>setApplied(onApply())}>{applied?'已应用':'应用'}</button>
+  </div>
+ </article>;
+}
+
+export function AiTeamPanel({open,onClose,catalog,data,costLimit,disabled,onOpen,onApplyPlan}:Props){
+ const lookups=useCommonTeamLookups(catalog);
+ const servantName=useCallback((id:number)=>lookups.servants.get(id)?.name??`从者 #${id}`,[lookups.servants]);
+ const [status,setStatus]=useState<AiTeamStatus|null>(null),[statusError,setStatusError]=useState('');
+ const [state,setState]=useState<AiTeamState>(initialAiTeamState);
+ const [input,setInput]=useState(''),[query,setQuery]=useState(''),[questResults,setQuestResults]=useState<AiQuest[]|null>(null);
+ const [working,setWorking]=useState(false);
+ const [savedThinking,setSavedThinking]=useState<ThinkingLevel|null>(()=>loadThinkingLevel());
+ const thinking=chatThinking(savedThinking,status);
+ const chooseThinking=(level:ThinkingLevel)=>{setSavedThinking(level);saveThinkingLevel(level);};
+ const stream=useRef<AbortController|null>(null),latest=useRef<HTMLLIElement|null>(null);
+ const input$=useRef<HTMLTextAreaElement|null>(null);
+
+ const loadStatus=useCallback(async()=>{
+  try{setStatus(readAiTeamStatus(await api('/ai-team/status')));setStatusError('');}
+  catch(cause){setStatusError(message(cause,'无法读取 AI 组队状态，请检查本地服务后点击“重试”。'));}
+ },[]);
+ useEffect(()=>{void loadStatus();return()=>stream.current?.abort();},[loadStatus]);
+
+ // Paging and re-ranking reuse the constraints the page was ranked with; a fresh manual search starts from the editor's COST.
+ const search=useCallback(async(questKey:string,offset=0,constraints:Constraints={require:[],exclude:[],costLimit})=>{
+  setWorking(true);setState(current=>({...current,error:''}));
+  try{
+   const page:RankedPage=readRankedPage(await api('/ai-team/search','POST',{questKey,offset,constraints}));
+   setState(current=>({...current,questKey,page:offset&&current.page?.questKey===questKey?{...page,teams:[...current.page.teams,...page.teams]}:page,...(offset?{}:{recommend:[],substitutions:[]})}));
+  }catch(cause){setState(current=>({...current,error:message(cause,'未能查询分享队伍，请检查网络后重试。')}));}
+  finally{setWorking(false);}
+ },[costLimit]);
+
+ const send=useCallback(async(text:string)=>{
+  const trimmed=text.trim();if(!trimmed||state.running)return;
+  const controller=new AbortController();stream.current=controller;
+  setInput('');setState(current=>beginTurn(current,trimmed));
+  try{
+   const body=await apiEventStream('/ai-team/chat',chatRequestBody({checkPreview:true,conversationId:state.conversationId,message:trimmed,costLimit,plan:planSummary(data),bondTeam:bondTeamSnapshot(data)},thinking),controller.signal);
+   const finished=await readChatStream(body,async items=>{
+    setState(current=>items.reduce(applyAiTeamEvent,current));
+    for(const item of items)if(item.event==='check'){
+     const result=workshopCheck(data,item.data.plan,catalog,costLimit);
+     await api('/ai-team/check','POST',{id:item.data.id,...result},controller.signal);
+    }
+   });
+   setState(current=>endTurn(current,finished?'done':'interrupted'));
+  }catch(cause){
+   if(!isAbort(cause))controller.abort(); // Stop the service's turn too, instead of reading on after a bad frame.
+   setState(current=>endTurn({...current,error:isAbort(cause)?'':message(cause,'')},isAbort(cause)?'stopped':'interrupted'));
+  }finally{
+   if(stream.current===controller)stream.current=null;
+   // Whatever happened above, the panel must not stay locked.
+   setState(current=>current.running?endTurn(current,'interrupted'):current);
+   void loadStatus();
+  }
+ },[state.running,state.conversationId,costLimit,data,catalog,loadStatus,thinking]);
+
+ const restart=()=>{stream.current?.abort();setState(initialAiTeamState());setQuestResults(null);setInput('');};
+
+ const findQuests=async(event:FormEvent)=>{
+  event.preventDefault();if(!query.trim())return;
+  setWorking(true);
+  try{setQuestResults(readAiQuests(await api(`/ai-team/quests?${new URLSearchParams({q:query.trim()})}`)));}
+  catch(cause){setState(current=>({...current,error:message(cause,'关卡搜索失败，请稍后重试。')}));}
+  finally{setWorking(false);}
+ };
+
+ // Only the fields the player just confirmed are sent; omitted fields keep their stored values.
+ const confirm=async(svtId:number,body:TrainingBody)=>{
+  try{await api(`/ai-team/training/${svtId}`,'PUT',body);}
+  catch(cause){setState(current=>({...current,error:message(cause,'练度未能保存，请重试。')}));return;}
+  await loadStatus();
+  if(state.page)await search(state.page.questKey,0,state.page.constraints);
+ };
+
+ const teams=state.page?.teams??[];
+ const quest=[...state.quests,...(questResults??[])].find(item=>item.key===state.questKey);
+ const stepLines=useMemo(()=>mergeSteps(state.steps),[state.steps]);
+ const running=splitRunningSteps(stepLines);
+ const lastUser=state.messages.map(item=>item.role).lastIndexOf('user');
+ // A running turn holds back only what is sent as a message, since one conversation runs one turn at a time.
+ // Typing, opening a shared team, applying a preview and saving training read or write the workshop and stay open.
+ const chat=status?.model.configured===true,busy=disabled||working,waiting=disabled||state.running;
+ useEffect(()=>{latest.current?.scrollIntoView({block:'nearest'});},[state.messages.length,state.steps.length,state.running]);
+ const bb=lookups.servants.get(BB_SERVANT_ID);
+ const suggest=(text:string)=>{setInput(text);input$.current?.focus();};
+
+ return <aside className="ai-team-drawer" hidden={!open} aria-label="AI 组队">
+  <header className="ai-team-drawer-head">
+   <div className="ai-team-drawer-title"><div><span className="eyebrow">BB CHANNEL ♪</span><h2>AI 组队</h2></div><div className="ai-team-drawer-actions"><button type="button" className="icon" title="新对话" aria-label="开始新对话" disabled={!state.messages.length&&!state.page} onClick={restart}><MessageSquarePlus size={18}/></button><button type="button" className="icon" aria-label="关闭 AI 组队" onClick={onClose}><X size={18}/></button></div></div>
+   <StatusChips status={status}/>
+  </header>
+  <div className="ai-team-scroll" aria-live="polite">
+   {status&&!(status.inventory.servants.scanComplete&&status.inventory.equips.scanComplete)&&<p className="hint"><AlertTriangle size={15}/><span>持有清单不完整。可以直接指定主输出或前排，未扫描到的从者和礼装需要自行确认。</span></p>}
+   {statusError&&<div className="error-banner" role="alert"><AlertTriangle size={18}/><span>{statusError}</span><button className="text-button" onClick={()=>void loadStatus()}>重试</button></div>}
+   {chat?<ol className="ai-team-messages">
+    {!state.messages.length&&<li className="ai-team-welcome">
+     <div className="ai-team-turn assistant"><BBAvatar bb={bb}/><div className="ai-team-bubble assistant"><p>前辈，告诉 BB 主输出是谁，或者直接指定前排吧♪ 我可以帮你挑队友、排技能和宝具。先看预览，点「应用」才会写进工坊。</p></div></div>
+     <div className="ai-team-suggestions" aria-label="试试这样问">{SUGGESTIONS.map(text=><button key={text} type="button" className="ai-team-suggestion" disabled={disabled} onClick={()=>suggest(text)}>{text}</button>)}</div>
+    </li>}
+    {state.messages.map((item,index)=><Fragment key={index}>
+     {item.role==='choice'
+      ?<li ref={index===state.messages.length-1?latest:undefined}><ChoiceCard choice={item.choice} picked={item.picked} status={choiceStatus(state.messages,index)} locked={waiting}
+        onPick={option=>{const pick=pickChoice(state,index,option);if(pick){setState(pick.state);void send(pick.message);}}}/></li>
+      :item.role==='plan'
+      ?<li ref={index===state.messages.length-1?latest:undefined}><PlanPreview plan={item.plan} data={data} catalog={catalog} busy={busy} onApply={()=>onApplyPlan(item.plan)}/></li>
+      :item.role==='user'
+      ?<li ref={index===state.messages.length-1?latest:undefined} className="ai-team-bubble user"><p>{item.text}</p></li>
+      :<li ref={index===state.messages.length-1?latest:undefined} className="ai-team-turn assistant"><BBAvatar bb={bb}/><div className="ai-team-bubble assistant"><ReplyText text={item.text}/>{item.note&&<small title={item.sent?.map(summary=>`发给模型：${summary}`).join('\n')}>{item.note}</small>}</div></li>}
+     {index===lastUser&&state.steps.length>0&&<li className="ai-team-steps">
+      {state.running?<ol>
+        {running.folded.length>0&&<li><details><summary><ChevronRight size={13} aria-hidden="true"/>已完成 {running.foldedSteps} 步</summary>
+         <ol>{running.folded.map((line,lineIndex)=><Step key={lineIndex} text={line.text} current={false}/>)}</ol></details></li>}
+        {running.open.map((line,lineIndex)=><Step key={running.folded.length+lineIndex} text={line.text} current={lineIndex===running.open.length-1}/>)}
+       </ol>
+       :<details><summary><ChevronRight size={13} aria-hidden="true"/>BB 做了 {state.steps.length} 件事</summary><ol>{stepLines.map((line,lineIndex)=><Step key={lineIndex} text={line.text} current={false}/>)}</ol></details>}
+     </li>}
+     {index===lastUser&&state.running&&<Thinking/>}
+    </Fragment>)}
+    {state.questChoice&&state.quests.length>0&&<li className="ai-team-quest-choices" aria-label="请选择关卡">{state.quests.map(item=><button key={item.key} type="button" className={`button ${state.questKey===item.key?'primary':''}`} disabled={waiting} onClick={()=>void send(`就打 ${item.name}（key: ${item.key}）`)}><MapPin size={14}/>{item.name}{item.detail&&<small>{item.detail}</small>}</button>)}</li>}
+   </ol>:<>
+    {status&&<div className="hint"><AlertTriangle size={15}/><span>{status.model.problem??'请在 MXU 设置 → AI 组队配置模型'}。保存设置后重新打开工坊即可对话。现在也可以按关卡查找分享队伍。</span></div>}
+    {questResults&&<ol className="ai-team-quest-choices">{questResults.length?questResults.map(item=><li key={item.key}><button type="button" className={`button ${state.questKey===item.key?'primary':''}`} disabled={busy} onClick={()=>void search(item.key)}><MapPin size={14}/>{item.name}{item.detail&&<small>{item.detail}</small>}</button></li>):<li className="muted">没有找到这个关卡，换个说法试试，例如从者名加“幕间”。</li>}</ol>}
+   </>}
+   {state.error&&<div className="error-banner" role="alert"><AlertTriangle size={18}/><span>{state.error}</span></div>}
+   {quest&&<div className="ai-team-quest"><b>{quest.name}</b>{quest.detail&&<span>{quest.detail}</span>}{state.page&&<span>共 {state.page.total} 支分享队伍</span>}</div>}
+   {(working&&!state.page)&&<p className="ai-team-step"><LoaderCircle size={14} className="common-teams-spinner"/>正在查询…</p>}
+   {state.page&&!teams.length&&<p className="hint"><Search size={15}/><span>这一页没有你能用的分享队伍。{state.page.nextOffset!==null?'可以继续查看下一页。':'这个关卡的分享队伍都需要你没有的从者，或缺 2 人以上。'}</span></p>}
+   {teams.length>0&&<ul className="common-teams-list ai-team-list">{teams.map(item=>{
+    const substitution=state.substitutions.find(sub=>sub.teamId===item.team.id)??null;
+    return <TeamResult key={item.team.id} item={item} recommended={state.recommend.includes(item.team.id)} substitution={substitution} marks={marksFor(item,state.substitutions,servantName)} lookups={lookups} busy={busy} onOpen={()=>void onOpen(item.team.id,substitution)} onConfirm={(svtId,body)=>void confirm(svtId,body)}/>;
+   })}</ul>}
+   {state.page?.nextOffset!=null&&<button type="button" className="button full" disabled={busy} onClick={()=>void search(state.page!.questKey,state.page!.nextOffset!,state.page!.constraints)}>{working?'正在加载…':'查看更多分享队伍'}</button>}
+  </div>
+  {chat&&status&&<ThinkingBar model={status.model.model} thinking={thinking??status.model.thinking} onThinking={chooseThinking}/>}
+  {chat?<form className="ai-team-input" onSubmit={event=>{event.preventDefault();void send(input);}}>
+   <label className="field"><span className="visually-hidden">对 AI 说</span><textarea id="ai-team-input" ref={input$} rows={2} value={input} placeholder="跟 BB 说说要打哪关，或者直接描述编队和回合" onChange={event=>setInput(event.target.value)} onKeyDown={event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();void send(input);}}}/></label>
+   {state.running?<button type="button" className="button" onClick={()=>stream.current?.abort()}><Square size={14}/>停止</button>:<button type="submit" className="button primary" disabled={waiting||!input.trim()}><Send size={15}/>发送</button>}
+  </form>:<form className="ai-team-input" onSubmit={event=>void findQuests(event)}>
+   <label className="field"><span className="visually-hidden">关卡</span><input id="ai-team-quest" value={query} disabled={disabled} placeholder="关卡，例如：摩根 幕间物语、90++" onChange={event=>setQuery(event.target.value)}/></label>
+   <button type="submit" className="button primary" disabled={busy||!query.trim()}><Search size={15}/>查找</button>
+  </form>}
+ </aside>;
+}

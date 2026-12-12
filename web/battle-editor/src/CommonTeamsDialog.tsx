@@ -33,17 +33,28 @@ function useCommonTeamsDirectory<T>(path:string|null,read:(value:unknown)=>T,fal
  return {data:current?.data,error:current?.error,loading:path!==null&&!current,retry:()=>setAttempt(value=>value+1)};
 }
 
-function Portrait({src,label,kind='servant'}:{src?:string|null;label:string;kind?:'servant'|'equip'|'class'}){
+export function Portrait({src,label,kind='servant'}:{src?:string|null;label:string;kind?:'servant'|'equip'|'class'}){
  const [failed,setFailed]=useState(false);useEffect(()=>setFailed(false),[src]);
  return <span className={`common-team-image ${kind}`} title={label}>{src&&!failed?<img src={src} alt={label} loading="lazy" draggable={false} onError={()=>setFailed(true)}/>:kind==='class'?<Shield size={27} aria-label={label}/>:<span className="common-team-image-fallback" aria-label={label}>{kind==='equip'?'◇':label==='空位'?'—':'?'}</span>}</span>;
 }
 
-function RosterSlot({member,position,servants,equips,bondOwners,grandRows}:{member:CommonTeamMember|null;position:number;servants:Map<number,Servant>;equips:Map<number,Equip>;bondOwners:Map<number,number>;grandRows:boolean}){
+export type RosterMark={tone:'missing'|'confirm'|'substitute';label:string};
+
+/** Catalog lookups shared by every common-team roster view. */
+export function useCommonTeamLookups(catalog:Catalog){
+ const servants=useMemo(()=>new Map(catalog.servants.flatMap(item=>[[item.id,item] as const,...(item.aliases??[]).map(alias=>[Number(alias),item] as const)])),[catalog.servants]);
+ const equips=useMemo(()=>new Map(catalog.equips.map(item=>[item.id,item])),[catalog.equips]);
+ const bondOwners=useMemo(()=>new Map(catalog.equips.filter(equip=>equip.filters?.bondOwner).map(equip=>[equip.filters!.bondOwner!,equip.id])),[catalog.equips]);
+ return {servants,equips,bondOwners};
+}
+
+/** `className` lets a caller tone a slot down or up, e.g. the AI preview's unchanged workshop members. */
+export function RosterSlot({member,position,servants,equips,bondOwners,grandRows,mark,className=''}:{member:CommonTeamMember|null;position:number;servants:Map<number,Servant>;equips:Map<number,Equip>;bondOwners:Map<number,number>;grandRows:boolean;mark?:RosterMark;className?:string}){
  const servant=member?servants.get(member.svtId):undefined;
  const name=member?(servant?.name||(member.svtId?`从者 #${member.svtId}`:member.support?'仅礼装助战':'未指定从者')):'空位';
  const effect=member?.bondEffect==='np50'?'NP50%':member?.bondEffect==='original'?'原始效果':'效果不限';
- return <li className={`common-team-slot ${member?'':'empty'}`} aria-label={`位置 ${position}：${name}${member?.support?'，助战':''}`}>
-  <div className="common-team-face"><Portrait src={servant?.image} label={name}/>{member?.support&&<span className="common-team-support">助战</span>}{member?.grandSvt&&<span className="common-team-grand" title="冠位从者" aria-label="冠位从者">冠</span>}</div>
+ return <li className={`common-team-slot ${member?'':'empty'} ${className}`} aria-label={`位置 ${position}：${name}${member?.support?'，助战':''}`}>
+  <div className="common-team-face"><Portrait src={servant?.image} label={name}/>{member?.support&&<span className="common-team-support">助战</span>}{member?.grandSvt&&<span className="common-team-grand" title="冠位从者" aria-label="冠位从者">冠</span>}{mark&&<span className={`chip ai-team-mark ${mark.tone==='substitute'?'':'amber'}`} title={mark.label}>{mark.label}</span>}</div>
   <span className="common-team-servant-name" title={name}>{name}</span>
   <div className="common-team-equip-stack">{([0,...(grandRows?[1,2]:[])] as (0|1|2)[]).map(index=>{
    const active=index===0||member?.grandSvt===true,record=member?.equips[index];
@@ -78,9 +89,7 @@ export function CommonTeamsDialog({catalog,onClose,onImport}:Props){
  const [sort,setSort]=useState<CommonTeamSort>('upvotes');
  const [teams,setTeams]=useState<CommonTeam[]>([]),[page,setPage]=useState<CommonTeamPage|null>(null),[loading,setLoading]=useState(false),[listError,setListError]=useState(''),[importError,setImportError]=useState(''),[importing,setImporting]=useState<number|null>(null),[attempt,setAttempt]=useState(0);
  const mounted=useRef(false),generation=useRef(0),request=useRef<AbortController|null>(null),pending=useRef(false),importPending=useRef(false);
- const servants=useMemo(()=>new Map(catalog.servants.flatMap(item=>[[item.id,item] as const,...(item.aliases??[]).map(alias=>[Number(alias),item] as const)])),[catalog.servants]);
- const equips=useMemo(()=>new Map(catalog.equips.map(item=>[item.id,item])),[catalog.equips]);
- const bondOwners=useMemo(()=>new Map(catalog.equips.filter(equip=>equip.filters?.bondOwner).map(equip=>[equip.filters!.bondOwner!,equip.id])),[catalog.equips]);
+ const {servants,equips,bondOwners}=useCommonTeamLookups(catalog);
  const grand=useCommonTeamsDirectory(category==='grand'?'/common-teams/catalog':null,readCommonTeamCatalog,'无法读取冠位战副本目录，请点击“重试”。');
  const events=useCommonTeamsDirectory(category==='event'?'/common-teams/events':null,readCommonTeamEvents,'未能连接 Chaldea 获取活动目录，请检查网络后点击“重试”。');
  const selectedEvent=events.data?.find(item=>item.id===eventId);

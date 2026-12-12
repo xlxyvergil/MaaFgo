@@ -81,3 +81,11 @@ export async function apiPNG(path:string,signal?:AbortSignal):Promise<{blob:Blob
  const blob=await res.blob();if(!blob.size)throw new Error('卡图服务返回了空图片。');
  return {blob,portraitSource:res.headers.get('X-Editor-Card-Portrait-Source')??res.headers.get('X-Editor-NP-Portrait-Source')};
 }
+
+/** POST JSON and hand back the open event stream; the caller reads and aborts it. */
+export async function apiEventStream(path:string,data:any,signal?:AbortSignal):Promise<ReadableStream<Uint8Array>> {
+ const res=await fetch(`/api${path}`,{method:'POST',headers:{...sessionHeaders(),'Content-Type':'application/json',Accept:'text/event-stream'},body:JSON.stringify(data),signal,credentials:'same-origin'});
+ if(!res.ok){let body:any;try{body=await res.json();}catch{}throw new ApiError(res.status,body);}
+ if(res.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase()!=='text/event-stream'||!res.body)throw new Error('AI 组队服务没有返回对话流，请重新打开编辑器后重试。');
+ return res.body;
+}
