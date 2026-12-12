@@ -52,7 +52,7 @@ class Context:
 
 class SupportSwipeBudgetTests(unittest.TestCase):
     def test_default_and_explicit_bounds(self):
-        self.assertEqual(_max_swipes_before_refresh({}), 12)
+        self.assertEqual(_max_swipes_before_refresh({}), 15)
         for value in (1, 60, 80):
             with self.subTest(value=value):
                 self.assertEqual(_max_swipes_before_refresh({"max_swipes_before_refresh": value}), value)
@@ -102,14 +102,47 @@ class SupportFallbackTests(unittest.TestCase):
         tab_probe = nullcontext()
         if page_fingerprints is not None:
             tabs = active_tabs if active_tabs is not None else [CLASS_TABS["MIX"]] * len(page_fingerprints)
-            action._shot_base.side_effect = [NS(fingerprint=value, tab=tab)
-                                            for value, tab in zip(page_fingerprints, tabs, strict=True)]
-            action._swipe.return_value = True
+            screens = [NS(fingerprint=value, tab=tab)
+                       for value, tab in zip(page_fingerprints, tabs, strict=True)]
+            shown = {"index": 0, "served": False}
+            pending_swipes = list(swipe_results or ())
+
+            def advance():
+                # 同一次识别会连拍两帧复核，只有界面动作才换屏。
+                shown["index"] = min(shown["index"] + 1, len(screens) - 1)
+
+            def screenshot(_controller):
+                shown["served"] = True
+                return screens[shown["index"]]
+
+            def swipe(*_args):
+                result = pending_swipes.pop(0) if pending_swipes else True
+                if result is not False:
+                    advance()
+                return result
+
+            def tap(*_args):
+                # 首屏前的职介页签点击不会产生新画面；之后点击页签才换屏。
+                if shown["served"]:
+                    advance()
+                return None
+
+            original_run_task = context.run_task
+
+            def run_task(entry, pipeline_override=None):
+                result = original_run_task(entry, pipeline_override)
+                if entry == "助战选择-切换混合栏":
+                    advance()
+                    shown["served"] = True
+                return result
+
+            context.run_task = run_task
+            action._shot_base.side_effect = screenshot
+            action._swipe.side_effect = swipe
+            action._tap.side_effect = tap
             detector.detect = lambda image: [] if image.fingerprint == () else [(0, 0, 100, 100, .99)]
             action._npc_support_fingerprint = Mock(side_effect=lambda _, image, _boxes: image.fingerprint or None)
             tab_probe = patch("support_action._active_support_tab", side_effect=lambda image: image.tab)
-        if swipe_results is not None:
-            action._swipe.side_effect = swipe_results
         with tab_probe:
             result = action.run(context, NS(
                 node_name="Chaldea助战action" if chaldea else "助战action",
@@ -239,15 +272,15 @@ class SupportFallbackTests(unittest.TestCase):
         self.assertEqual(action._tap.call_args.args[-2:], (50, 50))
         self.assertFalse(sessions.restricted(ctx.root, ctx.token))
 
-    def test_missing_budget_keeps_twelve_swipes_before_refresh(self):
+    def test_missing_budget_keeps_fifteen_swipes_before_refresh(self):
         ctx = Context(enabled=False)
         ctx.fail_entry = "助战刷新"
-        with patch("support_action.MAX_SWIPE_BEFORE_REFRESH", 12):
+        with patch("support_action.MAX_SWIPE_BEFORE_REFRESH", 15):
             result, action = self.search(ctx)
         self.assertFalse(result.success)
         self.assertEqual(ctx.refreshes, 1)
-        self.assertEqual(action._swipe.call_count, 12)
-        self.assertEqual(action._match_servant.call_count, 13)
+        self.assertEqual(action._swipe.call_count, 15)
+        self.assertEqual(action._match_servant.call_count, 16)
 
     def test_chaldea_extended_budget_can_match_below_the_old_refresh_limit(self):
         ctx = self.chaldea_context(enabled=False)

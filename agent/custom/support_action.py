@@ -8,7 +8,8 @@
   3. ROI : 以锚点为中心的裁剪窗口(尺寸见各常量注释)
 
 流程:
-  1. 截图 -> YOLO 检测助战条目框(按 y 排序, 即条目顺序)
+  1. 截图 -> YOLO 检测助战条目框(按 y 排序, 即条目顺序); 检测完成后等 0.5 秒
+     再检测一帧复核: 两次结果相同沿用首帧, 不同以最新一帧为准, 排除动画/滚动未稳的识别误差
   2. 对每个框判定(全屏坐标 = 框左上角 + 框内锚点):
      a. 英灵   : attach.servant(servantId) -> servant_list.json.images(f_xxx);
                  attach.class_name(中文职介名) 由 英灵选择 职介 case 固定注入;
@@ -72,6 +73,8 @@ IMGSZ = 640          # support_det 训练尺寸
 CONF = 0.5
 LOW_CONF = 0.25
 BASE_W, BASE_H = 1280, 720
+# 识别完成后等待再截一帧复核: 动画/滚动未结束时同一段列表会给出漂移的框, 复核帧更稳定
+DETECT_RECHECK_DELAY = 0.5
 
 # ---------------- 框内锚点(坐标系.txt, YOLO 框左上角=0,0) ----------------
 LEVEL_ROI = (62, 15, 118, 27)      # 英灵等级: x62-180 y15-42 -> (x,y,w,h)
@@ -169,10 +172,10 @@ SKILL_VIEW_LABELS = {"active": "持有技能", "passive": "追加技能"}
 
 # 未匹配时滑动+刷新循环
 SWIPE_START = (559, 669)        # 滑动起点(全屏): 点击后单指移动到终点
-SWIPE_END = (559, 389)           # 滑动终点(全屏): 垂直向上滑动 280px
+SWIPE_END = (559, 469)          # 滑动终点(全屏): 垂直向上滑动 200px
 SWIPE_DURATION = 500            # 滑动持续时间(ms)
 SWIPE_SETTLE = 1              # 滑动结束后等待列表稳定再识别(秒), 避免惯性滚动导致识别不准
-MAX_SWIPE_BEFORE_REFRESH = 12    # 未设置查找范围时，连续滑动12次未匹配后刷新
+MAX_SWIPE_BEFORE_REFRESH = 15    # 未设置查找范围时，连续滑动15次未匹配后刷新
 MAX_SWIPE_BUDGET = 80           # 单轮列表查找范围上限，避免错误配置导致长时间无法刷新
 REFRESH_TASK = "助战刷新"        # 刷新流水线(由外部提供, 直接 run_task 调用)
 FALLBACK_REFRESH_LIMIT = 5
@@ -429,6 +432,29 @@ class SupportAction(CustomAction):
             *self._point_to_screen(x1, y1),
             *self._point_to_screen(x2, y2), duration,
         ).wait().succeeded
+
+    def _shot_boxes(self, controller, detector):
+        """截图并检测助战条目; 检测完成后等 0.5 秒再截一帧重新检测一轮。
+
+        两次检测框完全相同说明画面已经稳定, 沿用第一次的结果; 只要不同,
+        就以最新一帧及其检测框为准, 避免动画/滚动未稳时用漂移的框判定和点击。
+        """
+        img = self._shot_base(controller)
+        if img is None:
+            return None, []
+        boxes = detector.detect(img)
+        time.sleep(DETECT_RECHECK_DELAY)
+        latest = self._shot_base(controller)
+        if latest is None:
+            mfaalog.warning("[SupportAction] 复核截图失败, 沿用上一次识别结果")
+            return img, boxes
+        latest_boxes = detector.detect(latest)
+        if latest_boxes == boxes:
+            mfaalog.diagnostic(f"[SupportAction] 复核检测与首帧一致({len(boxes)} 个条目), 沿用首帧结果")
+            return img, boxes
+        mfaalog.diagnostic(f"[SupportAction] 复核检测与首帧不同, 改用最新一帧: "
+                           f"{len(boxes)} -> {len(latest_boxes)} 个条目")
+        return latest, latest_boxes
 
     @classmethod
     def _get_face_mask(cls):
@@ -1399,13 +1425,12 @@ class SupportAction(CustomAction):
                 nonlocal original_tab
                 if context.tasker.stopping:
                     return False
-                img = self._shot_base(controller)
+                img, boxes = self._shot_boxes(controller, detector)
                 if img is None:
                     if npc_scan is not None:
                         npc_scan.observe(None)
                     mfaalog.error("[SupportAction] 截图失败")
                     return False
-                boxes = detector.detect(img)
                 npc_page = None
                 if npc_scan is not None and npc_scan.only_npcs:
                     npc_page = self._npc_support_fingerprint(context, img, boxes)
