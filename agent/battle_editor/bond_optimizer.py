@@ -9,6 +9,7 @@ import copy
 from contextlib import nullcontext
 import importlib.util
 import json
+import math
 from pathlib import Path
 import sys
 
@@ -133,6 +134,55 @@ def read_inventory(root):
 def _requires_mlb(equip):
     return any(isinstance(e, dict) and e.get('strength_status') == 99
                for e in (equip.get('bond') or {}).get('atlas_effects') or [])
+
+
+_BOND_TARGET_LABELS = {
+    'all':'全体', 'female':'女性', 'male':'男性',
+    'saber_class':'剑阶', 'archer_class':'弓阶', 'lancer_class':'枪阶', 'rider_class':'骑阶',
+    'caster_class':'术阶', 'assassin_class':'杀阶', 'berserker_class':'狂阶',
+}
+
+
+def _with_bond_source(equip, slot, key, limit_break):
+    """Keep the wearer on this copy only. Owned and borrowed copies can share an ID."""
+    bond = equip['bond']
+    # The description may quote a different (e.g. owned, MLB) amount. Use only its target.
+    target = str(bond.get('effect_desc') or '').partition('+')[0].strip()
+    source = {
+        'slot':slot, 'equipKey':key, 'equipId':int(equip['id']), 'name':equip.get('name'),
+        'support':equip.get('_bond_support') is True,
+        'limitBreak':limit_break if _requires_mlb(equip) else None,
+        'targetLabel':_BOND_TARGET_LABELS.get(bond.get('target'), target or '符合条件的从者'),
+    }
+    return {**equip, '_bond_source':source}
+
+
+def _bond_breakdown(servants, equips, bond_base, front_supports):
+    """Explain only the two displayed teams, using the planner's adjusted effects and rounding."""
+    effects = sorted(matcher._unique_family_equips(equips),
+                     key=lambda e: (e['_bond_source']['slot'], e['_bond_source']['equipKey']))
+    rows = []
+    for servant in sorted(servants, key=lambda s: s['slot']):
+        bonuses = []
+        for equip in effects:
+            percent = matcher._best_percent(equip, servant)
+            flat = matcher._flat_bonus(equip)
+            if not (percent or flat):
+                continue
+            conditional = bool(percent) and not matcher.target_matches(
+                equip['bond'].get('target'), (servant.get('bond') or {}).get('tags') or [])
+            bonuses.append({**equip['_bond_source'], 'percent':percent, 'flat':flat, 'conditional':conditional})
+        base = matcher._base_points(bond_base, servant, front_supports)
+        percent = sum(b['percent'] for b in bonuses)
+        flat = math.floor(sum(b['flat'] for b in bonuses))
+        total = matcher._bond_points(base, percent, flat)
+        rows.append({
+            'slot':servant['slot'], 'servantId':int(servant['id']),
+            'frontPercent':matcher.front_bond_percent(servant), 'basePoints':base,
+            'percent':percent, 'percentPoints':total - base - flat, 'flatPoints':flat,
+            'total':total, 'bonuses':bonuses,
+        })
+    return rows
 
 
 class BondPlanner:
@@ -395,6 +445,7 @@ class BondPlanner:
                             if eid and (key != 'equip2' or not np50) else None)
                 contributes = existing is not None and matcher.equip_is_permanent_bond(existing)
                 if contributes:
+                    existing = _with_bond_source(existing, slot, key, limit_break)
                     original_equips.append(existing)
                 if support:
                     if contributes:
@@ -423,8 +474,8 @@ class BondPlanner:
         if options['currentCost'] is not None:
             current_cost = options['currentCost']
         baseline_cost = current_cost
-        baseline_score = matcher.team_bond_score(own, original_equips, options['bondBase'],
-                                                 front_supports=front_supports)
+        before_rows = _bond_breakdown(own, original_equips, options['bondBase'], front_supports)
+        baseline_score = sum(row['total'] for row in before_rows)
 
         # Releasing an ordinary editable CE also clears legacy CE aliases. Other
         # member properties and the complete action tree remain untouched.
@@ -522,19 +573,23 @@ class BondPlanner:
             plan = matcher.optimize_equips(own, fixed, equip_candidates, len(equip_slots),
                                            options['costLimit']-current_cost, options['bondBase'],
                                            front_supports=front_supports)
+        planned_equips = list(fixed)
         for slot,row in zip(equip_slots,plan.equips):
-            roster[slot]['equip1'] = {**equip_extras.get(slot,{}),'id':int(row['id']), 'limitBreak':_requires_mlb(row)}
+            limit_break = _requires_mlb(row)
+            roster[slot]['equip1'] = {**equip_extras.get(slot,{}),'id':int(row['id']), 'limitBreak':limit_break}
+            planned_equips.append(_with_bond_source(row, slot, 'equip1', limit_break))
         current_cost += plan.cost
         coverage_delta = len(locked_coverage) + len(plan.equips) - len(baseline_coverage) if prefer_full_equips else 0
         if (plan.score, coverage_delta) < (baseline_score, 0) and baseline_cost <= options['costLimit']:
             result = before
-            current_cost, score, added = baseline_cost, baseline_score, 0
+            current_cost, added = baseline_cost, 0
+            after_rows = before_rows
             if coverage_delta < 0 and plan.score == baseline_score:
                 warnings.append('保留原编队，以免减少已配礼装的槽位。')
             else:
                 warnings.append('未得到更高的估算收益，已保留原编队。')
         else:
-            score = plan.score
+            after_rows = _bond_breakdown(own, planned_equips, options['bondBase'], front_supports)
             for slot,member in enumerate(roster):
                 if slot == reserved: continue
                 original = (before['team'].get('onFieldSvts' if slot < 3 else 'backupSvts') or [])[slot%3:slot%3+1]
@@ -556,9 +611,12 @@ class BondPlanner:
             else:
                 warnings.append(f'仍有{remaining_slots}个可补槽位，当前COST或候选范围内未找到合适从者。')
         if not changes: warnings.append('当前条件下没有需要应用的编队变更。')
+        score = sum(row['total'] for row in after_rows)
         return {'data':result,'summary':{'beforeCost':baseline_cost,'afterCost':current_cost,'costLimit':options['costLimit'],
                 'beforeBond':baseline_score,'afterBond':score,'gain':score-baseline_score,'addedServants':added,
                 'changedSlots':len(changes),'reservedSupportSlot':reserved,
                 'candidateServants':len(candidates),'candidateEquips':len(equip_candidates),
                 'method':'总羁绊优先、同分铺满与有界束搜索' if prefer_full_equips else '星级优先与有界束搜索'},
+                'breakdown':{'bondBase':options['bondBase'], 'frontSupportPercent':matcher.FRONT_SUPPORT_PERCENT * front_supports,
+                             'before':before_rows, 'after':after_rows},
                 'changes':changes,'warnings':list(dict.fromkeys(warnings))}

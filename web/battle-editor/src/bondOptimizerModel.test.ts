@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createElement} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {BondBreakdown} from './BondBreakdown';
 import {bondResultTeam,reservedBondSupport} from './bondOptimizerModel';
 import {newBattle} from './model';
 
@@ -40,4 +43,38 @@ test('return a cloned team without changing the snapshot or response',()=>{
 });
 test('malformed planning results are not committed',()=>{
  const d=newBattle();for(const r of [{},{data:{}},{data:{team:[]}}, {data:{team:null}}])assert.throws(()=>bondResultTeam(d,d,r),/有效编队/);
+});
+
+test('bond details show the recipient, bonuses and change without repeating CE wearers',()=>{
+ const catalog={servants:[{id:100,name:'阿尔托莉雅',image:'/face.png'},{id:200,name:'梅林'}],
+  equips:[{id:10,name:'迦勒底午茶时光',image:'/tea.png'}],mysticCodes:[]};
+ const data=newBattle();
+ data.team.onFieldSvts=[{svtId:100},{svtId:200,supportType:'friend'},null];
+ const tea={slot:1,equipId:10,equipKey:'equip1' as const,name:null,support:true,limitBreak:true,
+  targetLabel:'全体',conditional:false,percent:15,flat:0};
+ const portrait={...tea,slot:0,equipId:20,support:false,name:'英灵肖像',limitBreak:null,percent:0,flat:50};
+ const row={slot:0,servantId:100,frontPercent:20,basePoints:1488,percent:15,percentPoints:223,flatPoints:0,total:1711,bonuses:[tea]};
+ const breakdown={bondBase:1200,frontSupportPercent:4,before:[row],after:[{...row,flatPoints:50,total:1761,bonuses:[portrait,tea]}]};
+ const html=renderToStaticMarkup(createElement(BondBreakdown,{data,catalog,breakdown}));
+ assert.equal(html.match(/<article/g)?.length,1);
+ for(const text of ['阿尔托莉雅','/face.png','前排 +20%','全体 +4%','1,200 × 124%','1,488','223','1,761','+50点','英灵肖像','/tea.png','迦勒底午茶时光','+15%'])assert.ok(html.includes(text),text);
+ assert.match(html,/>助战</);
+ assert.match(html.replace(/<[^>]+>/g,''),/全体 · 满破/);
+ assert.equal(html.match(/第1槽/g)?.length,1);
+ assert.doesNotMatch(html,/梅林|第2槽|礼装来源/);
+ assert.match(html,/>\+50<\/small>/);
+ const nonMlb={...row,percent:3,percentPoints:44,total:1532,bonuses:[{...tea,limitBreak:false,percent:3}]};
+ const estimate=renderToStaticMarkup(createElement(BondBreakdown,{data,catalog,breakdown:{...breakdown,after:[nonMlb]}}));
+ assert.match(estimate.replace(/<[^>]+>/g,''),/全体 · 按未满破估算/);
+ assert.doesNotMatch(estimate,/梅林|第2槽|礼装来源/);
+});
+
+test('bond details handle no own servants and no matching CE without inventing any bonuses',()=>{
+ const data=newBattle(),catalog={servants:[],equips:[],mysticCodes:[]};
+ const breakdown={bondBase:101,frontSupportPercent:0,before:[],after:[]};
+ assert.match(renderToStaticMarkup(createElement(BondBreakdown,{data,catalog,breakdown})),/没有自有从者/);
+ const row={slot:4,servantId:500,frontPercent:0,basePoints:101,percent:0,percentPoints:0,flatPoints:0,total:101,bonuses:[]};
+ const html=renderToStaticMarkup(createElement(BondBreakdown,{data,catalog,breakdown:{...breakdown,after:[row]}}));
+ assert.match(html,/从者 #500/);assert.match(html,/候补/);assert.match(html,/无礼装加成/);
+ assert.doesNotMatch(html,/展开礼装来源|全体 \+4%/);
 });

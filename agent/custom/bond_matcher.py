@@ -33,6 +33,7 @@ BOND_EQUIP_FAMILIES = {
 }
 MASH_PORTRAIT_ID = "9400970"
 CHALDEA_TEATIME_ID = "9403520"
+FRONT_SUPPORT_PERCENT = 4
 
 
 @dataclass(frozen=True)
@@ -171,9 +172,12 @@ def _bond_points(base, percent, flat):
     return base + base * rate // 1000 + math.floor(flat)
 
 
+def front_bond_percent(servant):
+    return 20 if int(servant.get("slot", 5)) < 3 else 0
+
+
 def _base_points(bond_base, servant, front_supports=0):
-    own_front_rate = 200 if int(servant.get("slot", 5)) < 3 else 0
-    return bond_base * (1000 + own_front_rate + 40 * front_supports) // 1000
+    return bond_base * (100 + front_bond_percent(servant) + FRONT_SUPPORT_PERCENT * front_supports) // 100
 
 
 def team_bond_score(

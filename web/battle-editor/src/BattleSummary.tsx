@@ -1,4 +1,4 @@
-import {useEffect,useState} from 'react';
+import {SummaryPortrait} from './SummaryPortrait';
 import {ArrowLeftRight,ArrowRight,FileQuestion,Info,Shield,Swords,Target,UserRoundMinus} from 'lucide-react';
 import {actionTitle,colorName,isSwap,rosterAt,servantFor,skillAt,hasServantIdentity,memberLabel,isRetire,retirementInfoAt,actionMemberAt} from './model';
 import {summaryRows,turnCountText} from './turnSummary';
@@ -15,14 +15,6 @@ import {specialSkillChoiceLabel} from './specialSkillChoices';
 import {battleSlotNumber,resolveAllyTarget} from './actionRoster';
 import {enemyTargetLabel} from './enemyTargets';
 import './specialSkillChoices.css';
-
-function SummaryPortrait({src,label}:{src?:string|null;label:string}) {
- const [failed,setFailed]=useState(false);
- useEffect(()=>setFailed(false),[src]);
- return <span className="summary-portrait" aria-hidden="true">
-  {src&&!failed?<img src={src} alt="" loading="lazy" draggable={false} onError={()=>setFailed(true)}/>:<span>{label.slice(0,1)||'?'}</span>}
- </span>;
-}
 
 const validFront=(slot:unknown):slot is number=>Number.isInteger(slot)&&Number(slot)>=0&&Number(slot)<3;
 function SummaryMember({data,roster,slot,catalog,backup=false,memberOverride}:{data:Json;roster:any[];slot:unknown;catalog:Catalog;backup?:boolean;memberOverride?:Json|null}) {
