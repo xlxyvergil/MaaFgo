@@ -48,7 +48,7 @@ class BondResultImageTests(unittest.TestCase):
         pipeline["战斗_胜利"] = enabled["pipeline_override"]["战斗_胜利"]
         perception = json.loads((ROOT / "assets/resource/base/pipeline/自动战斗_感知.json").read_text(encoding="utf-8"))
         pipeline.update({name: perception[name] for name in (
-            "战斗_战后RESULT", "战斗_战利品弹窗", "战斗_战利品标题", "战斗_战利品下一步")})
+            "战斗_战后RESULT", "战斗_战利品弹窗", "战斗_战利品下一步")})
         pipeline["probe"] = {"action": {"type": "Custom", "param": {"custom_action": "probe"}}}
         observed = {}
         test = self

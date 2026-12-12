@@ -671,44 +671,28 @@
         }
     },
     "剧情奖励-礼装详情关闭": {
-        "doc": "以概念礼装类型及左上关闭按钮识别详情页，不绑定礼装名称或经验卡类型。",
+        "doc": "右上只匹配礼装名称下的“概念礼装”类型，国服用 cn 同名模板。左上复用友情召唤-关闭原锁详情的分服按钮，两处同时命中才点击按钮。幕间和强化任务会单独检查本节点，不以通用的结算-奖励详情返回代替礼装判断。",
         "recognition": {
             "type": "And",
             "param": {
                 "all_of": [
                     {
-                        "sub_name": "base/原生自动战斗调度/剧情奖励-礼装详情关闭/OCR1",
                         "recognition": {
-                            "type": "OCR",
+                            "type": "TemplateMatch",
                             "param": {
-                                "roi": [
-                                    480,
-                                    0,
-                                    800,
-                                    100
-                                ],
-                                "expected": [
-                                    "概念礼装"
-                                ],
-                                "threshold": 0.8
+                                "template": "battle/奖励详情-概念礼装.png",
+                                "roi": [1100, 55, 180, 45],
+                                "threshold": 0.9
                             }
                         }
                     },
                     {
-                        "sub_name": "base/原生自动战斗调度/剧情奖励-礼装详情关闭/OCR2",
                         "recognition": {
-                            "type": "OCR",
+                            "type": "TemplateMatch",
                             "param": {
-                                "roi": [
-                                    0,
-                                    0,
-                                    110,
-                                    100
-                                ],
-                                "expected": [
-                                    "关闭"
-                                ],
-                                "threshold": 0.8
+                                "template": "友情召唤/详情关闭按钮.png",
+                                "roi": [0, 0, 110, 100],
+                                "threshold": 0.85
                             }
                         }
                     }

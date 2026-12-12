@@ -44,8 +44,40 @@ class LootSettlementTests(unittest.TestCase):
     def test_experience_page_after_missed_bond_reports_and_releases_guard(self):
         self.check_handoff(stage="experience")
 
+    def test_next_button_alone_releases_guard_on_first_miss(self):
+        self.check_handoff(stage="loot")
+
     def test_third_miss_at_loot_page_runs_stop_exit_before_any_clicks(self):
         self.check_handoff(stage="loot", missed_battles=3)
+
+    def test_story_clicks_local_experience_template_on_both_servers(self):
+        class ExperienceController(MemoryController):
+            def click(self, x, y):
+                self.inputs += 1
+                self.point = x, y
+                return True
+
+        for server in ("cn", "jp"):
+            with self.subTest(server=server):
+                resource = Resource()
+                resource.use_cpu()
+                for layer in ("base", server):
+                    self.assertTrue(resource.post_bundle(ROOT / "assets/resource" / layer).wait().succeeded)
+                node = resource.get_node_data("战斗_经验结算页")
+                self.assertEqual(node["recognition"]["type"], "TemplateMatch")
+                controller = ExperienceController(image(f"{server}_experience_result.png"))
+                self.assertTrue(controller.post_connection().wait().succeeded)
+                tasker = Tasker()
+                self.assertTrue(tasker.bind(resource, controller))
+                try:
+                    entry = "测试-经验结算推进"
+                    override = {entry: {"next": ["主线-结算界面", "全局空节点"]}}
+                    self.assertTrue(tasker.post_task(entry, override).wait().succeeded)
+                    self.assertEqual(controller.inputs, 1)
+                    x, y = controller.point
+                    self.assertTrue(640 <= x < 860 and 165 <= y < 245, (x, y))
+                finally:
+                    tasker.post_stop().wait()
 
     def check_handoff(self, *, stage, missed_battles=1):
         loot = image("jp_loot_header_and_next.png")
@@ -57,7 +89,9 @@ class LootSettlementTests(unittest.TestCase):
         notices = []
         stop_notices = []
 
-        controller = MemoryController({"bond": maximum, "experience": experience, "loot": loot}[stage])
+        next_only = loot.copy()
+        next_only[20:85, 90:480] = 0
+        controller = MemoryController({"bond": maximum, "experience": experience, "loot": next_only}[stage])
 
         class Notices(ContextEventSink):
             def on_node_action(self, context, noti_type, detail):
@@ -75,17 +109,16 @@ class LootSettlementTests(unittest.TestCase):
                 test.assertTrue(context.override_pipeline(parent["pipeline_override"]))
                 for case in cases["原生自动战斗羁绊检查号位"]["cases"]:
                     test.assertTrue(context.override_pipeline(case["pipeline_override"]))
-                next_only = loot.copy()
-                next_only[20:85, 90:480] = 0
                 header_only = loot.copy()
                 header_only[570:720, 900:1280] = 0
-                for frame, expected in ((loot, True), (next_only, False), (header_only, False),
+                for frame, expected in ((loot, True), (next_only, True), (header_only, False),
                                         (np.zeros_like(loot), False)):
                     recognized = context.run_recognition("战斗_战利品弹窗", frame)
                     test.assertEqual(bool(recognized and recognized.hit), expected)
                     victory = context.run_recognition("战斗_胜利", frame)
                     test.assertEqual(bool(victory and victory.hit), expected)
                 test.assertEqual(detect_scene(context, loot, check_order_change=False), Scene.VICTORY)
+                test.assertEqual(detect_scene(context, next_only, check_order_change=False), Scene.VICTORY)
                 test.assertFalse(context.run_recognition("战斗_战后RESULT", loot).hit)
                 experience_title_only = np.zeros_like(experience)
                 experience_title_only[165:245, 640:940] = experience[165:245, 640:940]

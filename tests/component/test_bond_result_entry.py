@@ -91,7 +91,7 @@ class BondResultEntryTests(unittest.TestCase):
                 "type": "Custom", "param": {"custom_action": "probe"}}}}
             perception = read("assets/resource/base/pipeline/自动战斗_感知.json")
             nodes.update({name: perception[name] for name in (
-                "战斗_战后RESULT", "战斗_战利品弹窗", "战斗_战利品标题", "战斗_战利品下一步")})
+                "战斗_战后RESULT", "战斗_战利品弹窗", "战斗_战利品下一步")})
             (temp / "pipeline/test.json").write_text(json.dumps(nodes, ensure_ascii=False), encoding="utf-8")
             resource = Resource()
             resource.use_cpu()

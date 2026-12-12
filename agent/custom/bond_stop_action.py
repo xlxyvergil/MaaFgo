@@ -304,7 +304,7 @@ def check_settlement_bond_stop(context, image, *, controller=None) -> None:
 
 def _later_settlement_page(context, image) -> str | None:
     # 正常顺序是羁绊 → 经验 → 战利品。到达后两页不能再靠点击补查羁绊。
-    for name, label in (("战斗_经验结算页", "经验结算页"), ("战斗_战利品弹窗", "战利品页")):
+    for name, label in (("战斗_战利品弹窗", "战利品页"), ("战斗_经验结算页", "经验结算页")):
         recognized = context.run_recognition(name, image)
         if context.tasker.stopping:
             return None
