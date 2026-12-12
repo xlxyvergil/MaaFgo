@@ -1,0 +1,55 @@
+{
+    "通用活动-入口配置": {
+        "attach": {"entry_index": 1}
+    },
+    "通用活动-入口列表归位": {
+        "next": ["通用活动-入口列表在顶部", "[JumpBack]通用活动-尝试归位"],
+        "timeout": 3000,
+        "on_error": []
+    },
+    "通用活动-尝试归位": {
+        "recognition": {"type": "And", "param": {"all_of": ["幕间-主界面确认"]}},
+        "max_hit": 2,
+        "next": ["幕间-导航列表归位"],
+        "on_error": []
+    },
+    "通用活动-入口列表在顶部": {
+        "doc": "国服和日服主界面列表回到顶部时，右侧滚动条滑块顶部覆盖该亮色区域。参考幕间-导航列表归位，确认归位后才从第一行计数。",
+        "recognition": {
+            "type": "ColorMatch",
+            "param": {"roi": [1253, 107, 9, 9], "method": 4, "lower": [231, 231, 231], "upper": [255, 255, 255], "count": 60}
+        }
+    },
+    "通用活动-入口列表下滑": {
+        "doc": "参考戴冠战-按次数上划。2026-12-10日服MaaMCP验证右侧主界面入口列表每次约移动一行；记录实际行位移，避免累积滑动误差点错入口。",
+        "action": {
+            "type": "Swipe",
+            "param": {"begin": [929, 546, 1, 1], "end": [929, 362, 1, 1], "duration": 650}
+        },
+        "post_delay": 750,
+        "on_error": []
+    },
+    "通用活动-点击入口": {
+        "action": {"type": "Click", "param": {"target": [924, 379, 1, 1]}},
+        "post_delay": 2000,
+        "next": ["通用活动-离开主界面"],
+        "timeout": 8000,
+        "on_error": []
+    },
+    "通用活动-离开主界面": {
+        "recognition": {"type": "And", "param": {"all_of": ["主界面判断-main-ui"]}},
+        "inverse": true,
+        "next": ["通用活动-入口页面"],
+        "timeout": 8000,
+        "on_error": []
+    },
+    "通用活动-入口页面": {
+        "recognition": {"type": "Or", "param": {"any_of": ["主线-列表后退", "主线-地图菜单"]}}
+    },
+    "通用活动-入口未打开": {
+        "action": {"type": "StopTask"},
+        "focus": {
+            "Node.Action.Starting": "未能打开指定的活动入口，已停止选副本。请回到游戏主界面，从轮播广告下方重新数目标入口，并检查「活动处于主界面第几个」后重试。"
+        }
+    }
+}

@@ -14,16 +14,12 @@
                  attach.class_name(中文职介名) 由 英灵选择 职介 case 固定注入;
                  any=不要求英灵, 保留当前职介页签并跳过英灵及其技能/宝具/等级要求
                  与框内(95,76)中心 60x60 头像窗口匹配, 任一模板满足即可
-     b. 礼装   : 普通 ce / 冠位 ce_1+ce_2(lizhuang 模板; 0_空.png 跳过)
-     c. 主动技能: skill_active_1/2/3 独立键, 非0数字在锚点左下 ROI 拼接识别 >= 期望
-     d. 宝具等级: nplevel 模板匹配, 识别等级 >= 期望(目录按资源包选择)
-     e. 英灵等级: 等级区域 x62-180,y15-42 数字拼接识别 >= 期望
-     f. 被动技能: skill_passive_1~5 独立键: 全0跳过;
-                 有非0 -> 运行被动切换流水线 -> 重新截图 -> 按被动锚点匹配
-     g. 助战星图等级: attach.star_map_level / attach.grand_star_map_level(纯数字, 空=不要求)
-                 蓝色面板数值行 OCR; 实际 >= 期望, 填了上限时上限也须 >= 期望
-  3. 全部条件满足 -> 点击该框中心; 否则判定下一框
-  4. 无框满足 -> 失败
+     b. 英灵等级: 等级区域 x62-180,y15-42 数字识别 >= 期望
+     c. 礼装   : 普通礼装 / 冠位普通、追加及羁绊礼装效果(0_空.png 跳过)
+     d. 助战星图等级: 普通或冠位星图分值 >= 期望(空值跳过)
+     e. 宝具等级: nplevel 模板匹配, 识别等级 >= 期望(目录按资源包选择)
+  3. 有符合以上条件的条目时才确认技能视图，先读持有技能，再在同一帧检查候选的追加技能
+  4. 点击首个符合全部条件的条目；本页无匹配时继续查找
 
 素材路径约定(相对 MaaFgo 根目录):
   pkg   = 实际加载资源层的 loaded_resource_package；旧资源无标记时兼容 resource_package
@@ -42,6 +38,7 @@ import re
 import sys
 import time
 from functools import lru_cache
+from itertools import chain
 
 import numpy as np
 
@@ -161,8 +158,14 @@ TH_NP = 0.70
 # np_level 模板为小图标(约40x40), 需在宝具 ROI 内多尺度滑动匹配
 NP_SCALES = (0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0, 1.1, 1.2, 1.5, 2.0)
 
-# 主动/被动视图切换点击坐标(全屏 1280x720): 点1次切被动, 点2次切回主动
-VIEW_SWITCH_POS = (846, 127)
+SKILL_VIEW_SWITCH_TASK = "助战选择-切换技能显示"
+SKILL_VIEW_THRESHOLD = 0.80
+SKILL_VIEW_MARGIN = 0.08
+SKILL_VIEW_TIMEOUT = 5.0
+SKILL_VIEW_POLL = 0.1
+SKILL_VIEW_READ_DELAY_MS = 200
+SKILL_VIEW_MAX_CLICKS = 4
+SKILL_VIEW_LABELS = {"active": "持有技能", "passive": "追加技能"}
 
 # 未匹配时滑动+刷新循环
 SWIPE_START = (559, 669)        # 滑动起点(全屏): 点击后单指移动到终点
@@ -174,13 +177,8 @@ MAX_SWIPE_BUDGET = 80           # 单轮列表查找范围上限，避免错误�
 REFRESH_TASK = "助战刷新"        # 刷新流水线(由外部提供, 直接 run_task 调用)
 FALLBACK_REFRESH_LIMIT = 5
 NPC_BOTTOM_CONFIRMATIONS = 2    # 两次有效下滑均停在同一组助战，才确认已到底
-NPC_LIST_Y = (165, 710)
+SUPPORT_LIST_Y = (165, 710)
 NPC_MARKERS = (("助战选择-NPC侧标", 0), ("助战选择-NPC旗标", -57))
-CONNECT_ROI = (1158, 623, 101, 86)  # 连接中检测区域: x1158-1259 y623-709
-TH_WHITE = 245                  # 纯白判定阈值(灰度 >= 该值视为白)
-# 实测: 正常助战列表该区域白占比 0-0.3%, 连接中约 33%; 阈值取 10% 区分度充足
-WHITE_RATIO = 0.10              # 白像素占比 >= 10% 表示正在连接, 不能继续检测
-
 # 空礼装标记(选此项则不进行礼装匹配；保留旧名称兼容已有配置)
 EMPTY_CE = ("0_空.png", "空.png")
 
@@ -934,8 +932,7 @@ class SupportAction(CustomAction):
 
     # ---------- 视图判断(主动/被动) ----------
     def _match_view(self, img, bx, by, skill_dir):
-        """裁剪技能卡区域(VIEW_ROI), 与 skill/{主动,被动}.png 滑动匹配, 返回 "active"/"passive";
-        模板目录按 pkg 动态选择(base/cn), 无法判定返回 None"""
+        """按当前服的技能标题模板识别单帧，得分不足或接近时返回 None。"""
         import cv2
         if not hasattr(self, "_view_tpls") or self._view_tpls_key != skill_dir:
             self._view_tpls = {
@@ -944,49 +941,73 @@ class SupportAction(CustomAction):
             }
             self._view_tpls_key = skill_dir
         crop = _roi(img, bx, by, VIEW_ROI[0], VIEW_ROI[1], VIEW_ROI[2], VIEW_ROI[3])
-        if crop is None:
+        if crop is None or crop.shape[:2] != (VIEW_ROI[3], VIEW_ROI[2]):
             return None
         g = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
         scores = {}
         for key, t in self._view_tpls.items():
             if t is not None and t.shape[0] <= g.shape[0] and t.shape[1] <= g.shape[1]:
                 scores[key] = float(cv2.matchTemplate(g, t, cv2.TM_CCOEFF_NORMED).max())
-        if not scores:
+        if len(scores) != len(self._view_tpls) or not all(np.isfinite(score) for score in scores.values()):
             return None
-        if "active" not in scores:
-            return "passive"
-        if "passive" not in scores:
-            return "active"
-        mfaalog.diagnostic(f"[SupportAction] 视图判定 主动={scores['active']:.3f} 被动={scores['passive']:.3f}")
-        return "active" if scores["active"] >= scores["passive"] else "passive"
+        best = max(scores, key=scores.get)
+        if scores[best] < SKILL_VIEW_THRESHOLD or abs(scores["active"] - scores["passive"]) < SKILL_VIEW_MARGIN:
+            return None
+        return best
 
-    # ---------- 主动视图综合判定(主动技能+宝具+英灵等级, 单帧) ----------
-    def _check_active_view(self, img, bx, by, actives, np_dir, np_level, level):
-        if not self._check_active_skills(img, bx, by, actives):
+    def _switch_skill_view(self, context):
+        if context.tasker.stopping:
             return False
-        if not self._match_np(img, np_dir, bx, by, np_level):
+        override = {SKILL_VIEW_SWITCH_TASK: {"post_delay": SKILL_VIEW_READ_DELAY_MS}}
+        detail = context.run_task(SKILL_VIEW_SWITCH_TASK, pipeline_override=override)
+        if context.tasker.stopping:
             return False
-        if not self._match_level(img, bx, by, level):
-            return False
+        if detail is None or not detail.status.succeeded:
+            raise ValueError("未能点击「技能显示切换」，无法读取助战技能等级。"
+                             "请检查模拟器连接，再从游戏「助战选择」界面重新运行。")
         return True
 
-    # ---------- 刷新后连接中检测 ----------
-    def _is_connecting(self, controller):
-        """刷新后判断是否仍在连接: (1158,623)-(1259,709) 区域白像素占比 >= 10%(WHITE_RATIO) 表示连接中;
-        截图失败视为已连接完成(避免卡死), 交由后续识别流程处理"""
-        import cv2
-        img = self._shot_base(controller)
-        if img is None:
-            return False
-        x0, y0 = CONNECT_ROI[0], CONNECT_ROI[1]
-        x1 = min(img.shape[1], x0 + CONNECT_ROI[2])
-        y1 = min(img.shape[0], y0 + CONNECT_ROI[3])
-        if x1 <= x0 or y1 <= y0:
-            return False
-        gray = cv2.cvtColor(img[y0:y1, x0:x1], cv2.COLOR_BGR2GRAY)
-        white = float((gray >= TH_WHITE).mean())
-        mfaalog.diagnostic(f"[SupportAction] 刷新连接检测: 白像素占比={white:.2f}")
-        return white >= WHITE_RATIO
+    def _restore_active_skill_view(self, context):
+        # 回切经过交替显示，直接执行两次固定坐标动作，跳过两次任务识别取图。
+        for delay_override in ({"pre_delay": 0}, {"pre_delay": 0, "post_delay": 0}):
+            if context.tasker.stopping:
+                return False
+            detail = context.run_action(SKILL_VIEW_SWITCH_TASK, pipeline_override={SKILL_VIEW_SWITCH_TASK: delay_override})
+            if context.tasker.stopping:
+                return False
+            if detail is None or not detail.success:
+                raise ValueError("点击「技能显示切换」失败，无法继续选助战。"
+                                 "请检查模拟器连接，再从游戏「助战选择」界面重新运行。")
+        return True
+
+    def _ensure_skill_view(self, context, controller, skill_dir, origins, target, image=None):
+        """单帧确认目标标题。点过切换后，未命中目标标题就重试。"""
+        label = SKILL_VIEW_LABELS[target]
+        deadline = time.monotonic() + SKILL_VIEW_TIMEOUT
+        clicks = 0
+        while not context.tasker.stopping and time.monotonic() < deadline:
+            view = None
+            if image is not None:
+                for bx, by in origins:
+                    view = self._match_view(image, bx, by, skill_dir)
+                    if view is not None:
+                        break
+            if view == target:
+                mfaalog.diagnostic(f"[SupportAction] 技能显示已识别为「{label}」")
+                return image
+            if image is None or (view is None and not clicks):
+                time.sleep(SKILL_VIEW_POLL)
+            else:
+                if clicks == SKILL_VIEW_MAX_CLICKS:
+                    break
+                if not self._switch_skill_view(context):
+                    return None
+                clicks += 1
+            image = self._shot_base(controller)
+        if context.tasker.stopping:
+            return None
+        raise ValueError(f"未能确认助战显示「{label}」，无法读取技能等级。"
+                         "请在游戏「助战选择」界面点击「技能显示切换」，看到「持有技能」后重新运行。")
 
     # ---------- 主流程 ----------
     def _identify_unrestricted_support(self, image, face_dir, bx, by):
@@ -1070,7 +1091,7 @@ class SupportAction(CustomAction):
         player = context.run_recognition("助战选择-确认按钮锚点", image)
         if player and player.hit:
             return None
-        top, bottom = NPC_LIST_Y
+        top, bottom = SUPPORT_LIST_Y
         centers = []
         for name, offset in NPC_MARKERS:
             result = context.run_recognition(name, image)
@@ -1196,15 +1217,6 @@ class SupportAction(CustomAction):
             source_mode = param.get("source_mode")
             node = context.get_node_data(argv.node_name)
             attach = node.get("attach") or {}
-            try:
-                fen_cur = SupportAction._parse_fen_level(attach.get("star_map_level"), "星图等级")
-                fen_cap = SupportAction._parse_fen_level(attach.get("grand_star_map_level"), "冠位星图等级")
-            except ValueError as exc:
-                mfaalog.error(
-                    f"[SupportAction] 助战星图等级输入无效: {exc}，"
-                    f"星图等级/冠位星图等级 只能填数字（留空表示不筛选）。"
-                )
-                return CustomAction.RunResult(success=False)
             max_swipes_before_refresh = _max_swipes_before_refresh(attach)
             fallback_enabled = attach.get("fallback_after_refresh") is True
             root, token = None, ""
@@ -1269,11 +1281,18 @@ class SupportAction(CustomAction):
                 passive = criteria["passive"]
                 np_level = criteria["np_level"]
                 level = criteria["level"]
-                if criteria.get("star_map_level") is not None:
-                    fen_cur = criteria["star_map_level"]
-                if criteria.get("grand_star_map_level") is not None:
-                    fen_cap = criteria["grand_star_map_level"]
+                fen_cur = criteria.get("star_map_level")
+                fen_cap = criteria.get("grand_star_map_level")
             else:
+                try:
+                    fen_cur = SupportAction._parse_fen_level(attach.get("star_map_level"), "星图等级")
+                    fen_cap = SupportAction._parse_fen_level(attach.get("grand_star_map_level"), "冠位星图等级")
+                except ValueError as exc:
+                    mfaalog.error(
+                        f"[SupportAction] 输入的助战星图等级无法用于筛选（{exc}）。"
+                        "请在‘自定义助战’下的‘助战星图等级’中填写最多四位数字，或留空后重试。"
+                    )
+                    return CustomAction.RunResult(success=False)
                 support_type = param.get("support_type", "normal")
                 class_name = str(attach["class_name"]).strip()   # 玩家点击的职介
                 class_all = str(attach["class_all"]).strip()     # all=ALL 阶, def=按职介
@@ -1299,7 +1318,9 @@ class SupportAction(CustomAction):
                 level = 0 if skip_servant else int(attach["level"])
 
             fen_expect = (fen_cur, fen_cap) if (fen_cur is not None or fen_cap is not None) else None
-            passive_need = any(v > 0 for v in passive)
+            active_boxes = [box for box, required in zip(SKILL_ACTIVE, active) if required > 0]
+            passive_boxes = [box for box, required in zip(SKILL_PASSIVE, passive) if required > 0]
+            skill_boxes = active_boxes + passive_boxes
 
             ce_names = ["|".join(name for name, _ in choices) for choices, _ in ce_targets]
             if fen_expect is None:
@@ -1397,83 +1418,116 @@ class SupportAction(CustomAction):
                         mfaalog.error("[SupportAction] 未检测到助战条目")
                     return False
 
-                for (bx, by, bx2, by2, conf) in boxes:
-                    mfaalog.diagnostic(f"[SupportAction] === 判定条目 框=({bx},{by})-({bx2},{by2}) conf={conf:.2f} ===")
-                    # 框内参照物重定位: 平移框顶点到标定坐标系, 消除 YOLO 框偏移
-                    shift = self._ref_shift(img, bx, by)
-                    if shift is None:
-                        continue
-                    dx, dy = shift
-                    bx, by, bx2, by2 = bx + dx, by + dy, bx2 + dx, by2 + dy
-                    mfaalog.diagnostic(f"[SupportAction] 重定位后 框=({bx},{by})-({bx2},{by2})")
-                    self._matched_face_evidence = (0.0, "")
-                    if not skip_servant and not self._match_servant(img, face_dir, bx, by, srv["images"], support_type):
-                        continue
-                    if not all(any(self._match_ce(img, ce_dir, bx, by, name, anc, sub)
-                                   for name, sub in choices)
-                               for choices, anc in ce_targets):
-                        continue
-                    # 冠位助战羁绊判断(50np/original/any)
-                    if support_type == "grand" and not self._match_bond(img, bx, by, ce_bond):
-                        continue
-                    # 主动视图(主动技能+宝具+英灵等级): 单帧判定, 失败跳过该条目
-                    if not skip_servant and not self._check_active_view(img, bx, by, active, np_dir, np_level, level):
-                        continue
-                    # 助战分值(职阶星图分值): 与英灵无关, 任何模式下都按面板数值筛选
-                    if fen_expect is not None and not self._match_fen(img, bx, by, *fen_expect):
-                        continue
+                def aligned_rows(image, detections):
+                    for bx, by, bx2, by2, conf in detections:
+                        mfaalog.diagnostic(f"[SupportAction] === 判定条目 框=({bx},{by})-({bx2},{by2}) conf={conf:.2f} ===")
+                        shift = self._ref_shift(image, bx, by)
+                        if shift is not None:
+                            dx, dy = shift
+                            yield bx + dx, by + dy, bx2 + dx, by2 + dy
 
-                    # 主动/宝具/等级 均满足, 剩被动
-                    if not passive_need:
-                        cx, cy = (bx + bx2) // 2, (by + by2) // 2
-                        if self._tap(controller, cx, cy) is False:
-                            raise ValueError("没有成功点击选中的助战，无法确认本次借用的从者。请检查模拟器连接后重新运行任务。")
-                        self._record_selected_support(root, token, servant_id if not skip_servant else None,
-                                                      image=img, face_dir=face_dir, bx=bx, by=by)
-                        mfaalog.info(f"[SupportAction] 点击条目 ({cx},{cy})")
-                        return True
+                top, bottom = SUPPORT_LIST_Y
 
-                    # 需要被动: 点击1次切到被动视图, 间隔0.5s稳定后再单帧识别
-                    self._tap(controller, *VIEW_SWITCH_POS)
-                    time.sleep(0.5)
-                    img = self._shot_base(controller)
-                    if img is None:
+                def title_origins(rows):
+                    return [(bx, by) for bx, by, *_ in rows
+                            if top <= by + VIEW_ROI[1] and by + VIEW_ROI[1] + VIEW_ROI[3] <= bottom]
+
+                def eligible_rows(image, rows):
+                    for bx, by, bx2, by2 in rows:
+                        if not all(top <= by + dy and by + dy + height <= bottom
+                                   for _, dy, _, height in skill_boxes):
+                            continue
+                        self._matched_face_evidence = (0.0, "")
+                        if not skip_servant and not self._match_servant(
+                                image, face_dir, bx, by, srv["images"], support_type):
+                            continue
+                        if not skip_servant and level > 0 and not self._match_level(image, bx, by, level):
+                            continue
+                        if not all(any(self._match_ce(image, ce_dir, bx, by, name, anc, sub)
+                                       for name, sub in choices)
+                                   for choices, anc in ce_targets):
+                            continue
+                        if support_type == "grand" and not self._match_bond(image, bx, by, ce_bond):
+                            continue
+                        if fen_expect is not None and not self._match_fen(image, bx, by, *fen_expect):
+                            continue
+                        if not skip_servant and np_level > 0 and not self._match_np(image, np_dir, bx, by, np_level):
+                            continue
+                        yield (bx, by, bx2, by2), self._matched_face_evidence
+
+                rows = aligned_rows(img, boxes)
+                if skill_boxes:
+                    rows = list(rows)
+                candidates = eligible_rows(img, rows)
+                if skill_boxes:
+                    first_candidate = next(candidates, None)
+                    if first_candidate is None:
                         return False
-                    passive_ok = self._match_passive(img, bx, by, passive)
-
-                    # 被动识别结束, 无论是否点击条目, 点击2次(846,127)切回主动视图, 每次间隔0.5s
-                    self._tap(controller, *VIEW_SWITCH_POS)
-                    time.sleep(0.5)
-                    self._tap(controller, *VIEW_SWITCH_POS)
-                    time.sleep(0.5)
-
-                    if not passive_ok:
-                        continue
-                    # 切回主动页后重新定位和核对头像，不能把被动切换前的旧坐标
-                    # 当作本次实际选中的助战身份。只要求礼装的选择仍不补造身份。
-                    current = self._shot_base(controller)
-                    if current is None:
+                    origins = title_origins(rows)
+                    if not origins:
                         return False
-                    shift = self._ref_shift(current, bx, by)
-                    if shift is None:
+                    active_img = self._ensure_skill_view(context, controller, skill_dir, origins, "active", img)
+                    if active_img is None:
+                        return False
+                    if active_img is not img:
+                        rows = list(aligned_rows(active_img, detector.detect(active_img)))
+                        origins = title_origins(rows)
+                        candidates = eligible_rows(active_img, rows)
+                    else:
+                        candidates = chain((first_candidate,), candidates)
+                    img = active_img
+
+                selected = None
+                passive_candidates = []
+                for row, face_evidence in candidates:
+                    bx, by, *_ = row
+                    if active_boxes and not self._check_active_skills(img, bx, by, active):
                         continue
-                    dx, dy = shift
-                    bx, by, bx2, by2 = bx + dx, by + dy, bx2 + dx, by2 + dy
-                    self._matched_face_evidence = (0.0, "")
-                    if not skip_servant and not self._match_servant(
-                            current, face_dir, bx, by, srv["images"], support_type):
-                        continue
+                    if passive_boxes:
+                        passive_candidates.append((row, face_evidence))
+                    else:
+                        selected = row
+                        self._matched_face_evidence = face_evidence
+                        break
+
+                if passive_candidates:
+                    if not origins:
+                        return False
+                    # 本页候选共用同一张已识别为「追加技能」的截图，保持原来的列表顺序。
+                    mfaalog.diagnostic(f"[SupportAction] 批量检查本页 {len(passive_candidates)} 个候选的追加技能")
+                    passive_img = self._ensure_skill_view(
+                        context, controller, skill_dir, origins, "passive", img)
+                    if passive_img is None:
+                        return False
+                    for row, face_evidence in passive_candidates:
+                        bx, by, *_ = row
+                        shift = self._ref_shift(passive_img, bx, by)
+                        if shift is None:
+                            continue
+                        px, py = bx + shift[0], by + shift[1]
+                        if all(top <= py + offset_y and py + offset_y + height <= bottom
+                               for _, offset_y, _, height in passive_boxes) and self._match_passive(passive_img, px, py, passive):
+                            selected = row
+                            self._matched_face_evidence = face_evidence
+                            break
+
+                    # 回切后用已筛中的持有视图行坐标点击，下一页重新识别技能标题。
+                    if not self._restore_active_skill_view(context):
+                        return False
+
+                if selected is not None and not context.tasker.stopping:
+                    bx, by, bx2, by2 = selected
                     cx, cy = (bx + bx2) // 2, (by + by2) // 2
                     if self._tap(controller, cx, cy) is False:
                         raise ValueError("没有成功点击选中的助战，无法确认本次借用的从者。请检查模拟器连接后重新运行任务。")
                     self._record_selected_support(root, token, servant_id if not skip_servant else None,
-                                                  image=current, face_dir=face_dir, bx=bx, by=by)
+                                                  image=img, face_dir=face_dir, bx=bx, by=by)
                     mfaalog.info(f"[SupportAction] 点击条目 ({cx},{cy})")
                     return True
 
                 return False
 
-            # 首次识别(主动视图)
+            # 先查列表首屏，后续页面共用相同的筛选顺序。
             if try_match():
                 return CustomAction.RunResult(success=True)
 
@@ -1516,22 +1570,22 @@ class SupportAction(CustomAction):
                         return self._select_fallback(context, controller, root, token)
                     mfaalog.info(f"[SupportAction] 连续{max_swipes_before_refresh}次滑动未匹配, 执行{REFRESH_TASK}")
                     detail = context.run_task(REFRESH_TASK)
-                    if context.tasker.stopping or detail is None or not detail.status.succeeded:
-                        mfaalog.error("[SupportAction] 助战刷新失败，停止查找")
+                    if context.tasker.stopping:
+                        return CustomAction.RunResult(success=False)
+                    if detail is None or not detail.status.succeeded:
+                        mfaalog.error("[SupportAction] 未能完成助战列表刷新，已停止查找。"
+                                      "请检查游戏「助战选择」界面的刷新提示，"
+                                      "等确认框关闭且「技能显示切换」按钮出现后再运行。")
                         return CustomAction.RunResult(success=False)
                     refresh_count += 1
-                    # 刷新后持续检测连接状态: 连接区白像素占比>=10%(WHITE_RATIO) 时不能继续检测, 等待其消失
-                    mfaalog.info("[SupportAction] 等待刷新连接完成...")
-                    while self._is_connecting(controller):
-                        if context.tasker.stopping:
-                            mfaalog.info("[SupportAction] 检测到任务停止信号, 中断助战查找")
-                            return CustomAction.RunResult(success=False)
-                        time.sleep(0.5)
-                    mfaalog.info("[SupportAction] 刷新完成, 继续检测")
+                    mfaalog.info("[SupportAction] 已重新识别到「技能显示切换」按钮，继续查找助战")
                     if check_npc_only:
                         npc_scan = _NpcSupportScan()
                     if try_match():
                         return CustomAction.RunResult(success=True)
+        except ValueError as e:
+            mfaalog.error(f"[SupportAction] {e}")
+            return CustomAction.RunResult(success=False)
         except Exception as e:
             import traceback
             mfaalog.error(f"[SupportAction] 异常: {e}\n{traceback.format_exc()}")

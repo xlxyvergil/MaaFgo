@@ -49,7 +49,10 @@ _NODE_FIRST_BATTLE = "原生自动战斗_多次_第一场"
 _NODE_NEXT_BATTLE = "原生自动战斗_多次_下一场"
 _NODE_LAST_BATTLE = "原生自动战斗_多次_最后一场"
 _NODE_CONTINUOUS_ENTRY = "连续出击-进本轮询"
-_SUPPORT_NODES = {"进本-选择助战", "助战action", "Chaldea助战action"}
+_FIRST_SUPPORT_NODE = "进本-选择助战"
+_BATTLE_READY_NODE = "进本-战斗主界面已出现"
+_CONTINUOUS_FIRST_SUPPORT_READY_NODE = "连续出击-首个助战后进入战斗"
+_SUPPORT_NODES = {_FIRST_SUPPORT_NODE, "助战action", "Chaldea助战action"}
 
 # 安全上限
 _MAX_BATTLE_COUNT = 999
@@ -273,6 +276,21 @@ def _continuous_entry_override(context: Context) -> dict:
     }
     if support:
         override[_NODE_CONTINUOUS_ENTRY] = {"anchor": {"连续出击助战": support}}
+    if support == _FIRST_SUPPORT_NODE:
+        # 只接管首个助战点击后直达战斗的出口，保留重试、编队确认和弹窗的分支顺序。
+        first_support = context.get_node_data(_FIRST_SUPPORT_NODE) or {}
+        next_nodes = []
+        for edge in first_support.get("next", []):
+            if edge == _BATTLE_READY_NODE:
+                edge = _CONTINUOUS_FIRST_SUPPORT_READY_NODE
+            elif isinstance(edge, dict) and edge["name"] == _BATTLE_READY_NODE:
+                edge = {**edge, "name": _CONTINUOUS_FIRST_SUPPORT_READY_NODE}
+            next_nodes.append(edge)
+        override[_FIRST_SUPPORT_NODE] = {"next": next_nodes}
+        override[_CONTINUOUS_FIRST_SUPPORT_READY_NODE] = {
+            "recognition": {"type": "And", "param": {"all_of": [_BATTLE_READY_NODE]}},
+            "action": {"type": "Custom", "param": {"custom_action": "confirm_continuous_first_support"}},
+        }
     for name in ("进本-点击上一次关卡", "进本-点击关卡", "进本-识别幕间强化界面"):
         override[name] = {
             "post_wait_freezes": 0,

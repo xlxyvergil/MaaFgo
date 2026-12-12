@@ -2,15 +2,17 @@ import {useEffect,useState} from 'react';
 import {ArrowLeftRight,ArrowRight,FileQuestion,Info,Shield,Swords,Target,UserRoundMinus} from 'lucide-react';
 import {actionTitle,colorName,isSwap,rosterAt,servantFor,skillAt,turnsOf,hasServantIdentity,memberLabel,isRetire,retirementInfoAt,actionMemberAt} from './model';
 import type {Catalog,Entry,Json} from './model';
-import {isAutoAttackCard} from './attackCards';
+import {isAnyServantAttackCard,isAutoAttackCard} from './attackCards';
 import {npAtAction} from './battlePreview';
 import {SkillIcon} from './PartyCard';
 import {CardArtwork} from './NPCardPreview';
+import {ANY_SERVANT_LABEL} from './anyServantArtwork';
 import {cardPreviewRegion,artworkColor} from './npCardRequest';
 import type {CardPreviewConfig} from './npCardRequest';
 import './battleSummary.css';
 import {specialSkillChoiceLabel} from './specialSkillChoices';
 import {battleSlotNumber,resolveAllyTarget} from './actionRoster';
+import {enemyTargetLabel} from './enemyTargets';
 import './specialSkillChoices.css';
 
 function SummaryPortrait({src,label}:{src?:string|null;label:string}) {
@@ -34,8 +36,7 @@ function SummaryMember({data,roster,slot,catalog,backup=false,memberOverride}:{d
 }
 
 function SummaryEnemy({value}:{value:unknown}) {
- const label=value===2?'敌方 1 · 左侧':value===1?'敌方 2 · 中间':value===0?'敌方 3 · 右侧':`未支持敌方目标 ${String(value)}`;
- return <span className="summary-enemy"><Target size={14} aria-hidden="true"/>{label}</span>;
+ return <span className="summary-enemy"><Target size={14} aria-hidden="true"/>{enemyTargetLabel(value)}</span>;
 }
 
 function SummaryEntry({entry,data,catalog,region,config}:{entry:Entry;data:Json;catalog:Catalog;region:string;config?:CardPreviewConfig}) {
@@ -50,14 +51,16 @@ function SummaryEntry({entry,data,catalog,region,config}:{entry:Entry;data:Json;
      {i>0&&<ArrowRight size={14} className="summary-arrow" aria-label="然后"/>}
      <span className="summary-card-item summary-muted"><Swords size={18} aria-hidden="true"/><span className="summary-card-label">默认普通卡</span></span>
     </span>;
-    const member=validFront(card?.svt)?actionMemberAt(data,entry.index,card):undefined,actorPresent=hasServantIdentity(member);
-    const np=card?.isTD?npAtAction(data,catalog,entry.index,card.svt,card):undefined,color=card?.isTD?np?.cardType:card?.cardType;
-    const npColor=artworkColor(color),label=!actorPresent?`未指定从者，无法安排${card?.isTD?'宝具':'指定普通卡'}`:card?.isTD?(npColor?`宝具 · ${npColor[0].toUpperCase()+npColor.slice(1)}`:np?.name??'宝具资料未知'):colorName(color);
+    const anyServant=isAnyServantAttackCard(card);
+    const member=!anyServant&&validFront(card?.svt)?actionMemberAt(data,entry.index,card):undefined,actorPresent=hasServantIdentity(member);
+    const np=actorPresent&&card?.isTD?npAtAction(data,catalog,entry.index,card.svt,card):undefined,color=card?.isTD?np?.cardType:card?.cardType;
+    const npColor=artworkColor(color),npLabel=anyServant?'宝具 NP':npColor?`宝具 · ${npColor[0].toUpperCase()+npColor.slice(1)}`:np?.name??'宝具资料未知';
+    const label=anyServant||actorPresent?(card?.isTD?npLabel:colorName(color)):`未指定从者，无法安排${card?.isTD?'宝具':'指定普通卡'}`;
     return <span className="summary-card-step" key={i}>
      {i>0&&<ArrowRight size={14} className="summary-arrow" aria-label="然后"/>}
      <span className="summary-card-item" title={card?.isTD?np?.name:label}>
-      <SummaryMember data={data} roster={roster} slot={card?.svt} catalog={catalog} memberOverride={member}/>
-      {actorPresent?<CardArtwork member={member} np={np} color={color} kind={card?.isTD?'np':'face'} region={region} config={config} className="summary-card-artwork"/>:<FileQuestion size={20} className="summary-unresolved" aria-hidden="true"/>}
+      {anyServant?<span className="summary-person">{ANY_SERVANT_LABEL}</span>:<SummaryMember data={data} roster={roster} slot={card?.svt} catalog={catalog} memberOverride={member}/>}
+      {(anyServant||actorPresent)?<CardArtwork anyServant={anyServant} member={member} np={np} color={color} kind={card?.isTD?'np':'face'} region={region} config={config} className="summary-card-artwork"/>:<FileQuestion size={20} className="summary-unresolved" aria-hidden="true"/>}
       <span className="summary-card-label">{label}</span>
      </span>
     </span>;

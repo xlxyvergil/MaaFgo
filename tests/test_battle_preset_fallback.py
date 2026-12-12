@@ -11,7 +11,8 @@ sys.path[:0] = [str(ROOT / 'tests'), str(ROOT / 'agent'), str(ROOT / 'agent/cust
 from formation_test_support import battle_action as entry
 from battle.core.enums import CardColor as C, PrimitiveKind as K, Scene
 from battle.core.models import (ActorBinding, BattlePlan, BattleState, CommandCard,
-                               Confidence, NpCard, ServantSkillAction, ServantState,
+                               Confidence, DEFERRED_FORMATION_SLOT_REASON, FormationSlot,
+                               NpCard, ServantSkillAction, ServantState,
                                SkillState, TurnPlan)
 from battle.core.policy import StrategyProfile
 from battle.perception.frontline import FrontlineIdentity
@@ -28,16 +29,20 @@ def context(flag=True):
 class PresetFallbackHandoffTests(unittest.TestCase):
     def invoke(self, *, reason='skill_execution_failed', ok=False, enabled=True,
                preset=True, stopping=False, recovered=True, used=3, maximum=40,
-               pending=False, resumed=None):
+               pending=False, resumed=None, deferred=False):
         ctx = context()
         ctx.tasker.stopping = stopping
         old = NS(candidate_servant_ids=('504500', '1000200'),
                  roster_servant_ids=('1000200', None, '4000100', None, None, None),
                  _initial_servant_ids=('304800', '1000200', '4000100', '504500', None, None),
                  _selection_in_flight=pending)
+        if deferred:
+            old.initial_formation = NS(slots=(FormationSlot(
+                5, "unknown", is_support=False, reason=DEFERRED_FORMATION_SLOT_REASON),))
         original = BattleResult(ok, reason, used)
         with patch.object(entry, 'recover_for_default_battle', return_value=recovered) as recover, \
              patch.object(entry, 'AutoBattleRuntime') as factory:
+            factory.return_value.candidate_servant_ids = (None,) * 6
             factory.return_value.run.return_value = resumed or BattleResult.success(2)
             result = entry._continue_without_preset(
                 ctx, ctx.tasker.controller, old, original, StrategyProfile(max_turns=maximum),
@@ -63,6 +68,12 @@ class PresetFallbackHandoffTests(unittest.TestCase):
         self.assertEqual(factory.call_args.kwargs['roster_servant_ids'], (None,) * 6)
         self.assertEqual(set(factory.return_value.candidate_servant_ids),
                          {'304800', '1000200', '4000100', '504500'})
+
+    def test_deferred_reserve_does_not_limit_fallback_frontline_candidates(self):
+        result, _original, factory, recover, old, _ctx = self.invoke(deferred=True)
+        self.assertEqual(result, BattleResult.success(5))
+        self.assertEqual(factory.return_value.candidate_servant_ids, (None,) * 6)
+        recover.assert_called_once_with(old)
 
     def test_default_uses_frontline_from_a_fresh_battle_frame(self):
         ctx = context()

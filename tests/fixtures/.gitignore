@@ -35,3 +35,6 @@
 !main_story/cn_tiamat_map_moved.png
 # Anonymous CN interlude card lists and one explicitly synthetic Free-only map.
 !interlude/*.png
+# Cropped enemy HUD for the two target states in the JP Caster Grand Duel.
+!battle_enemy_targets/jp_caster_grand_slot_1.png
+!battle_enemy_targets/jp_caster_grand_slot_3.png

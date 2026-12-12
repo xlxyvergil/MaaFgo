@@ -6,13 +6,14 @@ repeat 的 finally、Tasker 终态/停止回调负责清理。采集代次阻止
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from threading import RLock
 from uuid import uuid4
 
 from ..core.models import (Confidence, FormationSlot, InitialFormation, REQUIRED_FRAME_COUNT,
-                           VERIFIED_FORMATION_SOURCE, CONTINUOUS_FORMATION_SOURCE)
+                           VERIFIED_FORMATION_SOURCE, CONTINUOUS_FORMATION_SOURCE,
+                           DEFERRED_FORMATION_SLOT_REASON, UNCONFIGURED_RESERVE_REASON)
 from .bond_stop_state import bond_stops
 
 
@@ -24,6 +25,14 @@ TEAPOT_NODE = "原生战斗-校验茶壶"
 FALLBACK_GATE_NODE = "进本-助战兜底跳过编队"
 FALLBACK_TEAPOT_NODE = "原生战斗-兜底校验茶壶"
 CONTINUE_NODE = "连续出击-记录初始编队"
+_SPECIAL_FORMATION_NODE = "进本-特殊编队处理"
+_RESTRICTED_ENTRY_NODES = (
+    _SPECIAL_FORMATION_NODE,
+    "进本-限制编队需补齐",
+    "进本-限制编队直接开战",
+    "特殊编队-编成条件未满足",
+    "进本-战斗教程前进",
+)
 
 
 @dataclass
@@ -33,6 +42,7 @@ class _Session:
     battle: int = 1
     revision: int = 0
     snapshot: InitialFormation | None = None
+    bond_snapshot: InitialFormation | None = None
     collecting: bool = False
     frames: list[tuple[FormationSlot, ...]] = field(default_factory=list)
     error: str = ""
@@ -135,6 +145,7 @@ class FormationSessions:
     def _invalidate(session: _Session, reason: str) -> None:
         session.revision += 1
         session.snapshot = None
+        session.bond_snapshot = None
         session.collecting = False
         session.frames.clear()
         session.capture_seed = ()
@@ -155,7 +166,7 @@ class FormationSessions:
         """仅在实际点击连续出击后保存初始编队；选择助战前不暴露旧快照。"""
         with self._lock:
             session = self._get(task_id, token)
-            snapshot = session.snapshot
+            snapshot = session.snapshot or session.bond_snapshot
             eligible = (session.repeat and not session.error and not session.collecting
                         and self._can_replace_support(snapshot, session.battle))
             self._invalidate(session, session.error or ("unfinished_capture" if session.collecting else ""))
@@ -175,9 +186,17 @@ class FormationSessions:
                         and not session.collecting
                         and session.continuation_battle == session.battle)
 
+    def confirm_continuous_first_support(self, task_id: int, token: str) -> InitialFormation | None:
+        """首个助战直达战斗后，为羁绊结算发布本场槽位。"""
+        with self._lock:
+            if not self.valid(task_id, token, repeat=True) or not self.awaiting_continuous_support(task_id, token):
+                return None
+            return self.support_selected(task_id, token, None, bond_check_only=True)
+
     def support_selected(self, task_id: int, token: str, servant_id: str | None,
                          *, confidence: Confidence = Confidence(0.0),
-                         matched_template: str = "", fallback: bool = False) -> InitialFormation | None:
+                         matched_template: str = "", fallback: bool = False,
+                         bond_check_only: bool = False) -> InitialFormation | None:
         """选中后沿用自有成员；助战未识别时仅撤销助战身份，不保留旧 ID。"""
         with self._lock:
             session = self._get(task_id, token)
@@ -206,7 +225,11 @@ class FormationSessions:
                 datetime.now(timezone.utc).isoformat(), session.battle,
                 source=CONTINUOUS_FORMATION_SOURCE, calibration_id=previous.calibration_id,
             )
-            session.snapshot = snapshot
+            if bond_check_only:
+                # 首个助战只有点击和进战证据，自有位可用于结算，战斗仍按原入口取身份。
+                session.bond_snapshot = snapshot
+            else:
+                session.snapshot = snapshot
             bond_stops.set_formation(task_id, slots)
             return snapshot
 
@@ -289,6 +312,24 @@ class FormationSessions:
                     or snapshot.captured_battle != session.battle):
                 return None
             return snapshot
+
+    def defer_verified_reserves(self, snapshot: InitialFormation) -> bool:
+        """原样保留已复核的身份，标记本场无须确认的候补。"""
+        with self._lock:
+            current = self.verified_snapshot(snapshot.task_id, snapshot.session_id)
+            if current is not snapshot:
+                return False
+            unknown = tuple(slot for slot in snapshot.slots if slot.status == "unknown")
+            if not unknown or any(slot.reason != UNCONFIGURED_RESERVE_REASON for slot in unknown):
+                return False
+            slots = tuple(
+                replace(slot, reason=DEFERRED_FORMATION_SLOT_REASON)
+                if slot.status == "unknown" else slot for slot in snapshot.slots
+            )
+            session = self._get(snapshot.task_id, snapshot.session_id)
+            session.snapshot = replace(snapshot, slots=slots)
+            bond_stops.set_formation(snapshot.task_id, slots)
+            return True
 
     def begin_capture(self, task_id: int, token: str, *, reuse_verified=False) -> int:
         with self._lock:
@@ -388,7 +429,31 @@ def context_session(context) -> tuple[int, str]:
 
 
 def restriction_settings(context) -> dict:
-    return (context.get_node_data(RESTRICTION_CONFIG_NODE) or {}).get("attach") or {}
+    get_node_data = getattr(context, "get_node_data", None)
+    node = get_node_data(RESTRICTION_CONFIG_NODE) if get_node_data is not None else None
+    return (node or {}).get("attach") or {}
+
+
+def restriction_entry_override(context, *, enabled: bool | None = None) -> dict:
+    if enabled is None:
+        enabled = restriction_settings(context).get("auto_handle_restrictions")
+    if enabled is not False:
+        return {}
+
+    # 批量 OCR 会在 And 的开关判定前收集候选，而且会递归进入 Or 中引用的节点。
+    # 将嵌套引用从共用告知入口移出，并关闭这些节点作为 next 顶层候选的入口。
+    override = {name: {"enabled": False} for name in _RESTRICTED_ENTRY_NODES}
+    popup_name = "进本-关闭告知弹窗"
+    popup = context.get_node_data(popup_name) or {}
+    recognition = popup.get("recognition") or {}
+    candidates = (recognition.get("param") or {}).get("any_of")
+    if isinstance(candidates, list) and _SPECIAL_FORMATION_NODE in candidates:
+        remaining = [candidate for candidate in candidates if candidate != _SPECIAL_FORMATION_NODE]
+        if remaining:
+            override[popup_name] = {"recognition": {"type": "Or", "param": {"any_of": remaining}}}
+        else:
+            override[popup_name] = {"enabled": False}
+    return override
 
 
 def session_override(token: str, context=None) -> dict:
@@ -403,6 +468,7 @@ def session_override(token: str, context=None) -> dict:
         FALLBACK_TEAPOT_NODE: {"next": [CAPTURE_NODE]},
     }
     if context is not None:
+        override.update(restriction_entry_override(context))
         # 独立编队任务/旧资源可能没有连续出击节点，不创建悬空引用。
         # 保留当前任务已有的补体力等后继；重复安装会话时也只挂一次。
         continuation = context.get_node_data("连续出击_继续") or {}

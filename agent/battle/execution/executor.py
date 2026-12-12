@@ -51,7 +51,12 @@ class Executor:
         detail = self.ctx.run_task(entry)
         return bool(detail and detail.status.succeeded and not self.ctx.tasker.stopping)
 
-    def select_enemy(self, slot: int) -> bool:
+    def select_enemy(self, slot: int, *, double_row: bool = False) -> bool:
+        if double_row:
+            if self.ctx.tasker.stopping:
+                return False
+            detail = self.ctx.run_task(f"战斗_双排选择敌人{slot}")
+            return bool(detail and detail.status.succeeded and not self.ctx.tasker.stopping)
         self._click(coords.ENEMY_POINT[slot])
         return True
 

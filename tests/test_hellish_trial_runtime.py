@@ -119,6 +119,18 @@ class TrialDeciderTests(unittest.TestCase):
         self.assertEqual(action.picks[1], CardPick(K.SELECT_CARD, 4))
         self.assertTrue(all(pick.kind is K.SELECT_CARD for pick in action.picks))
 
+    def test_any_servant_card_follows_phase_np_and_color_goal_guards(self):
+        turn = TurnPlan(card_sequence=(PlannedCard(K.SELECT_NP, 0), PlannedCard(K.SELECT_CARD, 0),
+                                       PlannedCard(K.SELECT_CARD, 0, C.QUICK)))
+        state = snapshot(nps=(np(1, "305300"), np(2, "1002200")))
+        first = candidate(3, turn=turn, remaining=1).decide(state)
+        self.assertEqual(first.picks[0], CardPick(K.SELECT_NP, 2))
+        self.assertEqual(first.picks[2], CardPick(K.SELECT_CARD, 4))
+
+        collecting = candidate(3, turn=turn, remaining=2).decide(state)
+        self.assertTrue(all(pick.kind is K.SELECT_CARD for pick in collecting.picks))
+        self.assertEqual(collecting.picks[2], CardPick(K.SELECT_CARD, 4))
+
     def test_fixed_np_wrong_phase_does_not_become_an_ordinary_card(self):
         decider = candidate(turn=TurnPlan(np_order=(2,)))
         with self.assertRaisesRegex(TrialStrategyError, "不适合当前血条"):
@@ -307,6 +319,12 @@ class FinalBarPreparationTests(unittest.TestCase):
                      PlannedCard(K.SELECT_CARD, True, C.ARTS)):
             decider = self.decider((self.planned_cards()[0], card, self.planned_cards()[2]))
             with self.subTest(card=card), self.assertRaisesRegex(TrialStrategyError, "自动补位或未指定颜色"):
+                decider.decide(self.state(), 4)
+
+    def test_wildcards_do_not_bypass_explicit_final_bar_preparation(self):
+        for card in (PlannedCard(K.SELECT_NP, 0), PlannedCard(K.SELECT_CARD, 0, C.ARTS)):
+            decider = self.decider((card, *self.planned_cards()[1:]))
+            with self.subTest(card=card), self.assertRaisesRegex(TrialStrategyError, '使用了“任意从者”'):
                 decider.decide(self.state(), 4)
 
     def test_missing_sealed_or_unknown_fixed_face_stops_instead_of_substitution(self):

@@ -44,9 +44,17 @@ LEVELUP_ROI = (375, 652, 144, 63)              # 强化完成界面标志（详�
 
 # 结束条件判断图（道具不足 / 狗粮用完）
 TPL_NO_MATERIAL = ["从者技能强化/无法强化.png", "从者技能强化/道具不足.png"]
-# pipeline 在狗粮耗尽后会先退出强化界面；必须读取此终止节点的命中结果，
-# 不能等回到主界面后再依赖空槽模板判断。
+# 空槽可能出现在强化结果页，使用强化流程对狗粮耗尽的确认节点区分两者。
+DOGFOOD_DEPLETED_NODE = "强化从者-狗粮消耗完毕"
 DOGFOOD_DEPLETED_END_NODE = "强化从者-狗粮消耗完毕结束"
+LEVELUP_ROUND_HIT_COUNTS = (
+    DOGFOOD_DEPLETED_END_NODE,
+    "强化从者-断网重连",
+    "强化从者-返还经验",
+    "强化从者-结果返回",
+    "强化从者-突破已完成",
+    "强化从者-跳过强化动画",
+)
 
 # 从者头像目录（f_{servantId}{stage}.png，stage 0-3）
 SERVANT_FACE_DIR = "servant_face"
@@ -56,8 +64,9 @@ TAP_LEVELUP_BTN = (197, 157)   # 强化界面「强化」按钮（进入从者�
 # 从者列表滚动（手指上滑，列表下翻）
 SWIPE_LIST_BEGIN = (600, 560)
 SWIPE_LIST_END = (600, 200)
-# 等级 OCR ROI（从者详情页等级显示区，待校准）
+# 左侧当前等级栏。备用区域排除「等级」标签，只复读数字和分隔符。
 LEVEL_ROI = (396, 450, 200, 47)
+LEVEL_NUMBERS_ROI = (442, 451, 152, 46)
 
 TH_TEMPLATE = 0.65
 FACE_THRESHOLD = 0.55         # 从者头像匹配阈值（列表头像缩放/变形，比通用模板更宽松）
@@ -200,13 +209,8 @@ class ExecuteServantUp(CustomAction):
             mfaalog.error("[强化从者] 未识别到已选从者的强化页面，无法确定要强化的对象。"
                          "请在游戏中打开「从者强化」，选中要升级的从者后重试。")
             return "failed"
-        empty_slots = self._context.run_recognition("搓丸子-测试从者素材已清空", image)
-        if empty_slots is None or not empty_slots.hit:
-            mfaalog.error("[强化从者] 未能确认素材槽全部为空。为避免消耗当前选中的卡牌，"
-                         "请在游戏中点「清除」，确认素材槽已清空后重试。")
-            return "failed"
         mfaalog.info(f"[强化从者] 从当前已选从者的强化页面开始，目标等级 {target_level}")
-        return self._levelup_loop(target_level)
+        return self._levelup_after_clearing_materials(target_level)
 
     def _levelup_specified_servant(self, servant, target_level):
         image = self._shot()
@@ -234,15 +238,19 @@ class ExecuteServantUp(CustomAction):
             if self._context.tasker.stopping:
                 return "stopped"
             return "failed"
-        image = self._shot()
-        if self._context.tasker.stopping:
-            return "stopped"
-        empty_slots = (self._context.run_recognition("搓丸子-测试从者素材已清空", image)
-                       if image is not None else None)
-        if not empty_slots or not empty_slots.hit:
-            mfaalog.error("[强化从者] 未能确认素材槽全部为空。为避免消耗当前选中的卡牌，"
-                         "请在游戏中点「清除」，确认素材槽已清空后重试。")
+        return self._levelup_after_clearing_materials(target_level)
+
+    def _levelup_after_clearing_materials(self, target_level):
+        if not self._run_selection_step(
+            "搓丸子-清除测试从者素材", "搓丸子-测试从者素材已清空",
+            ("搓丸子-执行清除测试从者素材", "搓丸子网络-重试"),
+        ):
+            if self._context.tasker.stopping:
+                return "stopped"
+            mfaalog.error("[强化从者] 未能确认素材槽全部为空，已停止强化。"
+                         "请在游戏中点「清除」，确认素材槽全部为空后重试。")
             return "failed"
+        mfaalog.info("[强化从者] 已确认素材槽全部为空，继续强化")
         return self._levelup_loop(target_level)
 
     def _tidy_and_levelup_loop(self, servant, target_level):
@@ -274,7 +282,7 @@ class ExecuteServantUp(CustomAction):
                     "[强化从者] 本次进入礼物盒未实际领取任何东西，任务完成"
                 )
                 return True
-            result = self._levelup_servant(servant, target_level)
+            result = self._levelup_servant(servant, target_level, refill_from_giftbox=True)
             if result == "target_reached":
                 mfaalog.info(f"[强化从者] 已达到目标等级 {target_level}，任务完成")
                 return True
@@ -288,7 +296,7 @@ class ExecuteServantUp(CustomAction):
                 mfaalog.error(f"[强化从者] 强化阶段异常结束：{result}")
                 return False
 
-    def _levelup_servant(self, servant, target_level):
+    def _levelup_servant(self, servant, target_level, *, refill_from_giftbox=False):
         """完成一次从导航、选从者到喂狗粮的强化过程，返回结束原因。"""
         # 导航到强化界面 + 进入从者选择
         try:
@@ -310,7 +318,7 @@ class ExecuteServantUp(CustomAction):
                 mfaalog.error("[强化从者] 定位从者失败")
             return "failed"
 
-        return self._levelup_loop(target_level)
+        return self._levelup_loop(target_level, refill_from_giftbox=refill_from_giftbox)
 
     def _return_to_main(self):
         """从其他页面回主界面，再使用通用强化导航。"""
@@ -593,11 +601,15 @@ class ExecuteServantUp(CustomAction):
             return True
         if not self._context.tasker.stopping:
             mfaalog.error(f"[强化从者] 未能确认当前选中的是{servant['name']}，已停止强化。"
-                         "请在游戏中选中目标并清空素材槽，再将「从者选择方式」改为「当前界面已选从者」重试。")
+                         "请在游戏中选中目标，再将「从者选择方式」改为「当前界面已选从者」重试。")
         return False
 
     def _verify_servant_name(self, servant):
-        expected = [f"^{re.escape(name)}$" for name in (servant.get("name"), servant.get("name_jp")) if name]
+        # 资料页 OCR 可能把称号的六角括号读成方括号，仍要求姓名和称号完整匹配。
+        expected = [
+            "^" + re.escape(name).replace("〔", r"[〔\[]").replace("〕", r"[〕\]]") + "$"
+            for name in (servant.get("name"), servant.get("name_jp")) if name
+        ]
         if not expected:
             return False
 
@@ -664,7 +676,7 @@ class ExecuteServantUp(CustomAction):
         exp_templates = self._exp_portrait_templates(faces) if exp_bonus else []
         if exp_bonus and not exp_templates:
             mfaalog.error("[强化从者] 经验加成识别图片缺失或无法读取。请更新 MaaFGO 后重试，"
-                         "也可在游戏中选好目标和清空素材槽后使用「当前界面已选从者」。")
+                         "也可在游戏中选好目标后使用「当前界面已选从者」。")
             return False
         if exp_bonus:
             for name in ("搓丸子网络-重试", "搓丸子网络-重试耗尽"):
@@ -731,14 +743,16 @@ class ExecuteServantUp(CustomAction):
             time.sleep(0.8)
         if exp_bonus:
             mfaalog.error(f"[强化从者] 未能在列表中确认{servant['name']}的头像。请核对该从者是否在列表中，"
-                         "以及头像上是否显示「获得EXP」加成。也可选好目标并清空素材槽，使用「当前界面已选从者」。")
+                         "以及头像上是否显示「获得EXP」加成。也可选好目标后使用「当前界面已选从者」。")
         else:
             mfaalog.warning("[强化从者] 头像定位达到最大轮数，未找到从者")
         return False
 
     # ---------- 强化循环 ----------
 
-    def _levelup_loop(self, target_level):
+    def _levelup_loop(self, target_level, *, refill_from_giftbox=False):
+        # 补领时把页面留给礼物盒入口，首次进入与补领复用相同的退页和主界面确认。
+        override = {DOGFOOD_DEPLETED_NODE: {"next": [DOGFOOD_DEPLETED_END_NODE]}} if refill_from_giftbox else None
         level_read_misses = 0
         for _round in range(MAX_LEVELUP_ROUND):
             self._check_network_if_configured()
@@ -759,12 +773,12 @@ class ExecuteServantUp(CustomAction):
             if level >= target_level:
                 mfaalog.info(f"[强化从者] 已达到目标等级 {target_level}")
                 return "target_reached"
-            # 走 pipeline 强化一次
-            # 命中计数在整个 task 内共享；每次强化前清零，确保只读取本次的终止原因。
-            self._context.clear_hit_count(DOGFOOD_DEPLETED_END_NODE)
             completed = False
             try:
-                completed = self._run_selection_step("强化从者-强化一次", "强化从者-强化一次完成")
+                # 命中计数在任务内共享，重置后每轮独立限制结算点击并记录狗粮是否耗尽。
+                completed = self._run_selection_step(
+                    "强化从者-强化一次", "强化从者-强化一次完成", LEVELUP_ROUND_HIT_COUNTS, override=override
+                )
             except Exception as e:
                 mfaalog.warning(f"[强化从者] 强化一次 pipeline 异常: {e}")
             self._check_network_if_configured()
@@ -786,11 +800,18 @@ class ExecuteServantUp(CustomAction):
         return "failed"
 
     def _read_level(self):
-        """OCR 识别从者当前等级"""
+        """优先读取完整等级栏，失败时在同一张截图上复读数字区域。"""
         img = self._shot()
         if img is None:
             return None
-        x, y, w, h = LEVEL_ROI
+        for roi in (LEVEL_ROI, LEVEL_NUMBERS_ROI):
+            level = self._read_level_in_roi(img, roi)
+            if level is not None:
+                return level[0]
+        return None
+
+    def _read_level_in_roi(self, img, roi):
+        x, y, w, h = roi
         x, y = self._px(x), self._py(y)
         w, h = self._px(w), self._py(h)
         x, y = max(0, x), max(0, y)
@@ -808,10 +829,10 @@ class ExecuteServantUp(CustomAction):
         levels = set()
         for r in detail.all_results:
             text = (getattr(r, "text", "") or "").strip()
-            mfaalog.info(f"[强化从者] OCR 等级原文: {text!r}")
+            mfaalog.info(f"[强化从者] OCR 等级原文: {text!r}，识别区域 {(x, y, w, h)}")
             level = read_level(text)
             if level is not None:
                 levels.add(level)
         if len(levels) == 1:
-            return levels.pop()[0]
+            return levels.pop()
         return None

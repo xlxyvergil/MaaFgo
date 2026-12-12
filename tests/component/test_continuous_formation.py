@@ -17,7 +17,7 @@ from test_formation_session import FakeContext
 from test_support_fallback import Context
 from support_action import SupportAction
 from battle.core.models import Confidence, FormationSlot, CONTINUOUS_FORMATION_SOURCE
-from battle.perception.bond_result import result_formation_order
+from battle.perception.bond_result import result_formation_order, result_slot_for_formation
 from battle.runtime.formation_session import FormationSessions, sessions, session_override, CONTINUE_NODE
 from battle.runtime.bond_stop_state import bond_stops
 
@@ -178,6 +178,28 @@ class ContinuationActionTests(unittest.TestCase):
         for target in ("support_action.time.sleep", "support_action.mfaalog.info", "support_action.mfaalog.error"):
             p = patch(target); p.start(); self.addCleanup(p.stop)
 
+    def test_first_support_confirms_bond_mapping_across_rounds(self):
+        ctx = Context()
+        self.addCleanup(bond_stops.finish, ctx.root)
+        original = publish(sessions, ctx.root, ctx.token, initial_slots(support=1))
+        action = battle.ConfirmContinuousFirstSupport()
+        self.assertTrue(action.run(ctx, NS()).success)
+        self.assertIs(sessions.read(ctx.root, ctx.token)[0], original)
+
+        for number in (2, 3):
+            with self.subTest(battle=number):
+                self.assertTrue(sessions.prepare_continuation(ctx.root, ctx.token))
+                sessions.battle_started(ctx.root, ctx.token, number)
+                self.assertEqual(bond_stops.formation(ctx.root), ())
+                self.assertTrue(action.run(ctx, NS()).success)
+                self.assertEqual(sessions.read(ctx.root, ctx.token), (None, number))
+                formation = bond_stops.formation(ctx.root)
+                self.assertEqual((formation[0]["status"], formation[0]["is_support"]), ("unknown", True))
+                self.assertFalse(sessions.support_fallback(ctx.root, ctx.token))
+                self.assertEqual(result_slot_for_formation(formation, 2), 1)
+                self.assertTrue(action.run(ctx, NS()).success)
+                self.assertEqual(bond_stops.formation(ctx.root), formation)
+
     def test_ce_only_reserve_support_keeps_frontline_skills_across_battles(self):
         from battle.core.enums import Scene
         from battle.core.models import BattleState
@@ -196,7 +218,7 @@ class ContinuationActionTests(unittest.TestCase):
             "_get_detector": NS(detect=lambda image: [(0, 0, 100, 100, .99)]),
             "_init_scale": None, "_tap": None, "_shot_base": object(),
             "_ref_shift": (0, 0), "_match_ce": True,
-            "_match_servant": False, "_check_active_view": False, "_match_passive": False,
+            "_match_servant": False, "_ensure_skill_view": None, "_match_passive": False,
         }.items():
             setattr(action, name, Mock(return_value=value))
 
@@ -237,7 +259,7 @@ class ContinuationActionTests(unittest.TestCase):
                     self.assertEqual([(skill.servant_slot, skill.skill_index) for skill in skills],
                                      [(slot, index) for slot in expected_slots for index in (1, 2, 3)])
         action._match_servant.assert_not_called()
-        action._check_active_view.assert_not_called()
+        action._ensure_skill_view.assert_not_called()
         action._match_passive.assert_not_called()
 
     def test_actual_support_action_both_success_branches_update_runtime_roster(self):
@@ -252,18 +274,20 @@ class ContinuationActionTests(unittest.TestCase):
                 action = SupportAction()
                 for name, value in {
                     "_get_servant_map": {"405900": {"images": ["selected.png"]}},
-                    "_get_detector": NS(detect=lambda image: [(0, 0, 100, 100, .99)]),
+                    "_get_detector": NS(detect=lambda image: [(0, 180, 100, 280, .99)]),
                     "_init_scale": None, "_tap": None, "_shot_base": object(),
-                    "_ref_shift": (0, 0), "_match_ce": True, "_check_active_view": True,
-                    "_match_passive": True,
+                    "_ref_shift": (0, 0), "_match_ce": True, "_check_active_skills": True,
+                    "_match_passive": True, "_restore_active_skill_view": True,
+                    "_match_level": True, "_match_np": True,
                 }.items():
                     setattr(action, name, Mock(return_value=value))
+                action._ensure_skill_view = Mock(side_effect=lambda *args: args[-1])
                 def matched(*args):
                     action._matched_face_evidence = (.95, "selected.png")
                     return True
                 action._match_servant = Mock(side_effect=matched)
                 if failed_click:
-                    action._tap.side_effect = lambda controller, x, y: False if (x, y) == (50, 50) else None
+                    action._tap.side_effect = lambda controller, x, y: False if (x, y) == (50, 230) else None
                 result = action.run(ctx, NS(node_name="助战action", custom_action_param="{}"))
                 self.assertEqual(result.success, not failed_click)
                 if failed_click:

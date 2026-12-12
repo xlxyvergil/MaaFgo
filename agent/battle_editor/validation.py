@@ -508,8 +508,11 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
             error(path + ".options", "invalid_object", "动作 options 必须是对象或 null", **loc)
             options = {}
         options = options or {}
-        for key in ("playerTarget", "enemyTarget"):
-            integer(options, key, path + ".options", 0, 2, **loc)
+        integer(options, "playerTarget", path + ".options", 0, 2, **loc)
+        enemy_target = options.get("enemyTarget")
+        if enemy_target is not None and (type(enemy_target) is not int or not 0 <= enemy_target <= 5):
+            error(path + ".options.enemyTarget", "invalid_integer",
+                  "无法读取该动作的敌方目标位置。请在编队与战斗编辑器中重新选择敌方目标，保存后重新导入方案。", **loc)
         for key in ("random", "threshold"):
             if options.get(key) is not None and type(options[key]) not in (int, float):
                 error(path + ".options." + key, "invalid_number", f"{key} 必须是数值或 null", **loc)
@@ -609,13 +612,34 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
                 if not isinstance(card, dict):
                     error(cp, "invalid_card", "出卡意图必须是对象", **loc)
                     continue
-                unknown(card, {"svt", "card", "isTD", "critical", "cardType", "isAuto", "actor"}, cp, **loc)
+                unknown(card, {"svt", "card", "isTD", "critical", "cardType", "isAuto", "actor", "anyServant"}, cp, **loc)
                 if "isAuto" in card and type(card["isAuto"]) is not bool:
                     error(cp + ".isAuto", "invalid_boolean", "isAuto 必须是布尔值", **loc)
                     continue
+                if type(card.get("anyServant", False)) is not bool:
+                    error(cp + ".anyServant", "invalid_boolean", "这张卡的从者选择无法读取。请在「出卡顺序」中重新选择从者和卡片类型。", **loc)
+                    continue
                 if card.get("isAuto") is True:
-                    if any(key in card for key in ("svt", "card", "isTD", "cardType", "critical")):
+                    if card.get("anyServant") is True:
+                        error(cp, "conflicting_any_servant_card", "该出卡位同时设为「任意从者」和默认补牌。请在「出卡顺序」中重新添加任意从者的卡，或留空交给默认选卡。", **loc)
+                    elif any(key in card for key in ("svt", "card", "isTD", "cardType", "critical")):
                         error(cp, "conflicting_auto_card", "默认普通卡占位不能同时指定 svt、card、isTD、cardType 或 critical", **loc)
+                    else:
+                        summary["cards"] += 1
+                    continue
+                if card.get("anyServant") is True:
+                    is_np = card.get("isTD")
+                    if any(key in card for key in ("svt", "actor", "card", "critical")):
+                        error(cp, "conflicting_any_servant_card", "「任意从者」的卡仍带有指定从者、牌组索引或暴击配置。请在「出卡顺序」中重新设置这张卡。", **loc)
+                    elif type(is_np) is not bool:
+                        error(cp + ".isTD", "invalid_boolean", "这张「任意从者」的卡无法确定类型。请在「出卡顺序」中重新选择宝具、红卡、蓝卡或绿卡。", **loc)
+                    elif is_np:
+                        if "cardType" in card:
+                            error(cp + ".cardType", "conflicting_any_servant_card", "这张「任意从者」的宝具同时指定了普通卡颜色。请在「出卡顺序」中重新选择宝具。", **loc)
+                        else:
+                            summary["noblePhantasms"] += 1
+                    elif card_color(card.get("cardType")) is None:
+                        error(cp + ".cardType", "unsupported_card_color", "这张「任意从者」的普通卡颜色无法读取。请在「出卡顺序」中重新选择红卡、蓝卡或绿卡。", **loc)
                     else:
                         summary["cards"] += 1
                     continue

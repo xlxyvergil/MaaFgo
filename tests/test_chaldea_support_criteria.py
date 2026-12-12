@@ -58,9 +58,9 @@ class ChaldeaSupportCriteriaTests(unittest.TestCase):
         result = build_support_criteria(data, self.servant_map)
         self.assertEqual(result["ce_bond"], "any")
 
-    def test_absent_limit_break_keeps_any_state_while_explicit_false_requires_non_mlb(self):
+    def test_only_explicit_true_requires_mlb(self):
         for source_key, break_key in (("equip1", "limitBreak"), ("ceId", "ceLimitBreak")):
-            for value, expected in ((None, "任意"), (True, "满破"), (False, "非满破")):
+            for value, expected in ((None, "任意"), (True, "满破"), (False, "任意")):
                 with self.subTest(source_key=source_key, value=value):
                     data = self._sample("雨暗阿_21086_94061640.json")
                     support = data["team"]["onFieldSvts"][0]

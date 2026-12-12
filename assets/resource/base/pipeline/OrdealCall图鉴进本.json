@@ -29,8 +29,10 @@
         "on_error": []
     },
     "OrdealCall-图鉴-打开个人空间": {
+        "doc": "底栏显示 7 个按钮时，个人空间图标比显示 8 个按钮时更大。打开菜单后匹配对应尺寸，任一模板命中即可点击。",
         "recognition": {"type": "TemplateMatch", "param": {
-            "template": "ordealcall/catalog/my-room.png", "roi": [1090, 505, 146, 150], "threshold": 0.85
+            "template": ["ordealcall/catalog/my-room.png", "ordealcall/catalog/my-room-large.png"],
+            "roi": [1090, 505, 146, 150], "threshold": 0.85
         }},
         "action": {"type": "Click"},
         "post_delay": 650,
@@ -45,7 +47,7 @@
             }}},
             {"sub_name": "base/OrdealCall图鉴进本/OrdealCall-图鉴-进入所持道具/OCR1",
              "recognition": {"type": "OCR", "param": {
-                "expected": "所持(?:道具|物品)(?:一览|列表)?", "roi": [700, 114, 390, 555]
+                "expected": ["所持(?:道具|物品)(?:一览|列表)?", "^道具一览$"], "roi": [700, 114, 390, 555]
             }}}
         ]}},
         "action": {"type": "Click"},
@@ -61,7 +63,7 @@
             }}},
             {"sub_name": "base/OrdealCall图鉴进本/OrdealCall-图鉴-所持道具列表/OCR1",
              "recognition": {"type": "OCR", "param": {
-                "expected": "所持(?:道具|物品)(?:一览|列表)?", "roi": [822, 0, 458, 86]
+                "expected": ["所持(?:道具|物品)(?:一览|列表)?", "^持有道具一览$"], "roi": [822, 0, 458, 86]
             }}}
         ]}},
         "next": [],

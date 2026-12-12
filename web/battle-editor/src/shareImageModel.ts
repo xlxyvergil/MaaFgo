@@ -3,12 +3,14 @@ import {actionRosterAt,battleSlotNumber,isRetire,resolveActionActor,resolveAllyT
 import type {Catalog,Json} from './model';
 import {equipCandidatesForDisplay} from './equipRequirements';
 import {grandBondEffectLabel} from './grandBondEffect';
-import {isAutoAttackCard} from './attackCards';
+import {isAnyServantAttackCard,isAutoAttackCard} from './attackCards';
+import {ANY_SERVANT_LABEL,anyServantArtworkUrl} from './anyServantArtwork';
 import {npAtAction} from './battlePreview';
 import {artworkColor,cardArtworkRequest,cardPreviewRegion} from './npCardRequest';
 import type {CardPreviewConfig} from './npCardRequest';
 import {partyCost} from './partyCost';
 import {specialSkillChoiceLabel} from './specialSkillChoices';
+import {enemyTargetLabel} from './enemyTargets';
 
 export const SHARE_IMAGE_WIDTH=1200;
 export const SHARE_IMAGE_MAX_HEIGHT=12000;
@@ -18,7 +20,7 @@ export const SHARE_IMAGE_MAX_TEXT=50_000;
 export interface SharePerson {name:string;position:string;image?:string|null;classIcon?:string|null;support:string;slot:number|null;identified:boolean}
 export interface ShareEquip {name:string;image?:string|null;label:string;details:string;candidateIndex?:number;candidateCount?:number;kind?:'bond-effect'}
 export interface ShareMember extends SharePerson {className:string;rarity:string;details:string;skills:{name:string;icon?:string;level:string}[];append:string;grand:boolean;equips:ShareEquip[]}
-export interface ShareCard {person?:SharePerson;label:string;name:string;color:string|null;image:string|null;automatic:boolean;deckLabel:string}
+export interface ShareCard {person?:SharePerson;label:string;name:string;color:string|null;image:string|null;automatic:boolean;anyServant?:boolean;deckLabel:string}
 export interface ShareSkill {kind:'skill'|'swap'|'retire'|'unknown';actor:SharePerson;name:string;icon?:string;number:string;level:string;target?:SharePerson;swap?:[SharePerson,SharePerson];enemy:string;detail:string;choice?:string}
 export interface ShareAttack {kind:'attack';cards:ShareCard[];enemy:string}
 export type ShareAction=ShareSkill|ShareAttack;
@@ -28,13 +30,11 @@ export interface ShareImageModel {title:string;members:ShareMember[];mystic:{nam
 const front=(value:unknown):value is number=>typeof value==='number'&&Number.isInteger(value)&&value>=0&&value<3;
 const validSlot=(value:unknown):value is number=>typeof value==='number'&&Number.isInteger(value)&&value>=0&&value<6;
 const level=(value:unknown):string=>typeof value==='number'&&Number.isInteger(value)&&value>0?String(value):'—';
+const cardLabel=(isNP:boolean,color:ReturnType<typeof artworkColor>):string=>isNP?'宝具 NP':color==='buster'?'Buster · 红卡':color==='arts'?'Arts · 蓝卡':color==='quick'?'Quick · 绿卡':'未知普通卡';
 function person(member:Json|null,slot:number|null,catalog:Catalog):SharePerson {
  const servant=hasServantIdentity(member)?servantFor(catalog,member.svtId,member):undefined;
  const support=member?.supportType==='friend'?'好友助战':member?.supportType==='npc'?'NPC 助战':member?.supportType==='fixed'?'固定助战':'';
  return {slot,name:member?memberLabel(member,catalog):'不要求此位置',position:slot==null?'御主':`${slot<3?'前排':'候补'} ${slot+1}`,image:servant?.image,classIcon:servant?.classIcon,support,identified:hasServantIdentity(member)};
-}
-function enemyLabel(value:unknown):string {
- return value==null?'':value===2?'敌方 1 · 左侧':value===1?'敌方 2 · 中间':value===0?'敌方 3 · 右侧':`敌方目标未支持（${String(value)}）`;
 }
 function rejectLongText():never {throw new Error('方案的可见文字超过单张图片排版容量，请缩短名称、说明或拆分方案后导出；不会截断内容。');}
 function assertTextBudget(model:ShareImageModel):void {
@@ -76,14 +76,19 @@ export function shareImageModel(data:Json,catalog:Catalog,options:{region?:strin
    const cards:ShareCard[]=Array.from({length:Math.max(3,recorded.length)},(_,cardIndex)=>{
     const card=recorded[cardIndex];
     if(card==null||isAutoAttackCard(card))return {label:'默认普通卡',name:'按当前策略补齐',color:null,image:null,automatic:true,deckLabel:''};
+    if(isAnyServantAttackCard(card)){
+     const color=card.isTD?null:artworkColor(card.cardType);
+     const image=anyServantArtworkUrl(card.isTD?'np':'face',selectedRegion,color);
+     return {label:cardLabel(card.isTD,color),name:ANY_SERVANT_LABEL,color,image,automatic:false,anyServant:true,deckLabel:''};
+    }
     const member=front(card.svt)?actionMemberAt(data,entry.index,card):undefined;
     const np=card.isTD?npAtAction(data,catalog,entry.index,card.svt,card):undefined,color=card.isTD?np?.cardType:card.cardType;
     const normalized=artworkColor(color),request=cardArtworkRequest({member,np,color,kind:card.isTD?'np':'face',region:selectedRegion,config:options.cardPreviewConfig});
     if(!hasServantIdentity(member))notices.add('存在未指定从者的技能或出卡，请先检查执行条件。');
     const issue=resolveActionActor(roster,card).issue;if(issue)notices.add(issue.message);
-    return {person:actionPerson(member??null,front(card.svt)?card.svt:null),label:card.isTD?'宝具 NP':normalized?`${normalized==='buster'?'Buster · 红卡':normalized==='arts'?'Arts · 蓝卡':'Quick · 绿卡'}`:'未知普通卡',name:card.isTD?np?.name??'宝具资料未知':memberLabel(member,catalog),color:normalized,image:request.url,automatic:false,deckLabel:!card.isTD&&Number.isInteger(card.card)&&card.card>=0&&card.card<5?`牌组第 ${card.card+1} 张`:''};
+    return {person:actionPerson(member??null,front(card.svt)?card.svt:null),label:cardLabel(card.isTD,normalized),name:card.isTD?np?.name??'宝具资料未知':memberLabel(member,catalog),color:normalized,image:request.url,automatic:false,deckLabel:!card.isTD&&Number.isInteger(card.card)&&card.card>=0&&card.card<5?`牌组第 ${card.card+1} 张`:''};
    });
-   return {kind:'attack',cards,enemy:enemyLabel(action.options?.enemyTarget)};
+   return {kind:'attack',cards,enemy:enemyTargetLabel(action.options?.enemyTarget)};
   }
   if(action?.type!=='skill'){
    notices.add('图片包含当前执行器未支持的动作；完整记录仍保留在回导标记中。');
@@ -97,7 +102,7 @@ export function shareImageModel(data:Json,catalog:Catalog,options:{region?:strin
   const frontSlot=Array.isArray(pair)?pair[0]:undefined,rawBack=Array.isArray(pair)?pair[1]:undefined,backSlot=Number.isInteger(rawBack)?rawBack<3?rawBack+3:rawBack:undefined;
   const validPair=front(frontSlot)&&validSlot(backSlot)&&backSlot>=3;
   const actorIssue=isMaster?undefined:resolveActionActor(roster,action).issue;
-  const projected:ShareSkill={kind:swap?'swap':'skill',actor:isMaster?master:actionPerson(member??null,front(action.svt)?action.svt:null),name:swap?'换人':skill?.name??`技能 ${Number(action.skill)+1}`,icon:skill?.icon,number:validSkill?String(action.skill+1):'?',level:`Lv.${level(isMaster?data.team?.mysticCode?.level:member?.skillLvs?.[action.skill])}`,enemy:enemyLabel(action.options?.enemyTarget),detail:actorIssue?.message??(!isMaster&&!hasServantIdentity(member)?'未指定从者，无法安排此技能':'')};
+  const projected:ShareSkill={kind:swap?'swap':'skill',actor:isMaster?master:actionPerson(member??null,front(action.svt)?action.svt:null),name:swap?'换人':skill?.name??`技能 ${Number(action.skill)+1}`,icon:skill?.icon,number:validSkill?String(action.skill+1):'?',level:`Lv.${level(isMaster?data.team?.mysticCode?.level:member?.skillLvs?.[action.skill])}`,enemy:enemyTargetLabel(action.options?.enemyTarget),detail:actorIssue?.message??(!isMaster&&!hasServantIdentity(member)?'未指定从者，无法安排此技能':'')};
   const choice=specialSkillChoiceLabel(entry,catalog);if(choice)projected.choice=choice;
   if(projected.detail)notices.add('存在未指定从者的技能或出卡，请先检查执行条件。');
   if(swap){

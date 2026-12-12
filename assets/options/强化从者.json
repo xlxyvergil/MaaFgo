@@ -113,7 +113,7 @@
         "强化从者-当前从者目标等级": {
             "type": "input",
             "label": "目标等级",
-            "description": "在游戏中打开「从者强化」，选中要升级的从者并清空素材槽。",
+            "description": "在游戏中打开「从者强化」并选中要升级的从者。任务会自动清空预选素材。",
             "inputs": [
                 {
                     "name": "current_target_level",

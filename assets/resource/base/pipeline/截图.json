@@ -1,5 +1,14 @@
 {
     "截图": {
+        "doc": "使用 And 让框架先获取当前画面，内联 DirectHit 允许保存任意界面。",
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    {"recognition": "DirectHit"}
+                ]
+            }
+        },
         "action": {
             "type": "Screencap"
         },

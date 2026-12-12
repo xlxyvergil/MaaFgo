@@ -70,6 +70,7 @@ class CeBombPipelineTests(unittest.TestCase):
         Tasker.set_log_dir("")
         Tasker.set_stdout_level(LoggingLevelEnum.Off)
         cls.ce = json.loads((ROOT / "assets/resource/base/pipeline/搓丸子.json").read_text("utf-8"))
+        cls.recommendation = json.loads((ROOT / "assets/resource/base/pipeline/搓丸子推荐素材.json").read_text("utf-8"))
         cls.shared = json.loads((ROOT / "assets/resource/base/pipeline/强化从者.json").read_text("utf-8"))
         cls.shared.update(json.loads((ROOT / "assets/resource/base/pipeline/搓丸子网络.json").read_text("utf-8")))
         cls.shared.update(json.loads((ROOT / "assets/resource/base/pipeline/搓丸子从者.json").read_text("utf-8")))
@@ -949,6 +950,165 @@ class CeBombPipelineTests(unittest.TestCase):
                 self.assertEqual(ok, selected_page and (initially_empty or clear_works))
                 self.assertEqual(empty in seen, ok)
                 self.assertEqual(actions, [(clear, "Click")] if selected_page and not initially_empty else [])
+
+    def test_recommended_batch_requires_every_filter_in_native_pipeline(self):
+        open_modal = PREFIX + "打开推荐素材"
+        execute = PREFIX + "执行推荐素材"
+        close = PREFIX + "关闭推荐素材"
+        enable_normal = PREFIX + "启用通常推荐素材"
+        modal = PREFIX + "推荐弹窗"
+        title = PREFIX + "推荐弹窗标题"
+        entrance_button = PREFIX + "推荐入口"
+        close_button = PREFIX + "推荐关闭按钮"
+        execute_button = PREFIX + "推荐执行按钮"
+        safe = PREFIX + "推荐筛选安全"
+        empty_prompt = PREFIX + "推荐无匹配素材"
+        close_empty_prompt = PREFIX + "关闭推荐无素材提示"
+
+        def color_checks(recognition):
+            if isinstance(recognition, str):
+                return [] if recognition == modal else color_checks(self.recommendation[recognition]["recognition"])
+            if recognition["type"] == "ColorMatch":
+                return [recognition["param"]["roi"]]
+            return [roi for child in recognition.get("param", {}).get("all_of", [])
+                    for roi in color_checks(child["recognition"] if isinstance(child, dict) else child)]
+
+        # Main category, two rarities and unenhanced are enabled. Opposite states
+        # come from the white and blue button backgrounds on the game screenshot.
+        regions = sorted(color_checks(self.recommendation[safe]["recognition"]), key=lambda box: (box[1], box[0]))
+        self.assertEqual(len(regions), 14)
+        white, blue = (220, 218, 216), (194, 109, 62)
+        colors = [white, blue, blue, blue, blue, blue, blue,
+                  white, white, blue, blue, blue, white, blue]
+        self.assertEqual(len({tuple(region) for region in regions}), len(colors))
+        valid = np.zeros((720, 1280, 3), dtype=np.uint8)
+        valid[0, 0, 0] = 1
+
+        def paint(frame, region, color):
+            x, y, w, h = region
+            frame[y:y + h, x:x + w] = color
+
+        for region, color in zip(regions, colors):
+            paint(valid, region, color)
+        for button in (close_button, execute_button):
+            for region in color_checks(self.recommendation[button]["recognition"]):
+                paint(valid, region, white)
+        enhancement_page = np.zeros_like(valid)
+        enhancement_page[0, 0, 0] = 2
+        no_material = np.zeros_like(valid)
+        no_material[0, 0, 0] = 4
+        for region in color_checks(self.recommendation[empty_prompt]["recognition"]):
+            paint(no_material, region, white)
+        unknown_prompt = no_material.copy()
+        unknown_prompt[0, 0, 0] = 5
+
+        def double(box, *markers):
+            return {"type": "Custom", "param": {"custom_recognition": "recommend_state",
+                    "custom_recognition_param": {"markers": markers, "box": box}}}
+
+        # Stub text and template matches, leaving native ColorMatch and And guards intact.
+        nodes = deepcopy(self.recommendation)
+        nodes[title]["recognition"] = double([540, 25, 200, 40], 1, 4, 5)
+        for name in (entrance_button, close_button, execute_button):
+            param = nodes[name]["recognition"]["param"]
+            label = param["all_of"][param["box_index"]]
+            label["recognition"] = double(label["recognition"]["param"]["roi"])
+        _, message, prompt_close, _ = nodes[empty_prompt]["recognition"]["param"]["all_of"]
+        message_param = message["recognition"]["param"]
+        for wording, recognized in (("未发现符合条件的概念礼装。", True), ("未找到符合要求的礼装。", True),
+                                    ("条件に合う概念礼装が見つかりませんでした。", True),
+                                    ("强化所需量子不足。", False), ("通信に失敗しました。", False)):
+            self.assertEqual(any(re.fullmatch(pattern, wording) for pattern in message_param["expected"]), recognized)
+        message["recognition"] = double(message_param["roi"], 4)
+        prompt_close_box = prompt_close["recognition"]["param"]["roi"]
+        prompt_close["recognition"] = double(prompt_close_box, 4, 5)
+        for node in nodes.values():
+            node.update(pre_delay=0, post_delay=0, rate_limit=5, timeout=150, on_error=[])
+        for name in (PREFIX + "底卡选定复查", PREFIX + "礼装素材已清空"):
+            nodes[name] = {"recognition": double([400, 430, 100, 40], 2)}
+        for name in (NETWORK_PREFIX + "重试", NETWORK_PREFIX + "重试耗尽"):
+            nodes[name] = {"recognition": double([0, 0, 1, 1], 3)}
+
+        class Screen(CustomRecognition):
+            def analyze(self, context, argv):
+                setup = json.loads(argv.custom_recognition_param)
+                markers = setup["markers"]
+                return setup["box"] if not markers or argv.image[0, 0, 0] in markers else None
+
+        class Controller(NoDeviceController):
+            def screencap(self):
+                return self.frame
+
+            def click(self, x, y):
+                self.clicks.append((x, y))
+                self.frame = next(self.following_frames, self.frame)
+                return True
+
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory)
+            (bundle / "pipeline").mkdir()
+            (bundle / "pipeline/recommend.json").write_text(json.dumps(nodes, ensure_ascii=False), "utf-8")
+            resource = Resource()
+            resource.use_cpu()
+            self.assertTrue(resource.post_bundle(bundle).wait().succeeded)
+            resource.register_custom_recognition("recommend_state", Screen())
+            controller = Controller()
+            self.assertTrue(controller.post_connection().wait().succeeded)
+            tasker = Tasker()
+            self.assertTrue(tasker.bind(resource, controller))
+
+            def run(entry, frame, *, following_frames=(enhancement_page,)):
+                controller.frame = frame
+                controller.clicks = []
+                controller.following_frames = iter(following_frames)
+                ok = tasker.post_task(entry).wait().succeeded
+                return ok, controller.clicks
+
+            def assert_clicks(result, *boxes):
+                ok, clicks = result
+                self.assertTrue(ok)
+                self.assertEqual(len(clicks), len(boxes))
+                for (x, y), (left, top, w, h) in zip(clicks, boxes):
+                    self.assertTrue(left <= x < left + w and top <= y < top + h, clicks)
+
+            try:
+                assert_clicks(run(open_modal, enhancement_page, following_frames=(valid,)), [1028, 154, 124, 29])
+                assert_clicks(run(execute, valid), [1001, 611, 126, 58])
+
+                missing_normal = valid.copy()
+                paint(missing_normal, regions[0], blue)
+                self.assertEqual(run(execute, missing_normal), (False, []))
+                for region, color in zip(regions[1:], colors[1:]):
+                    with self.subTest(filter=region):
+                        unsafe = valid.copy()
+                        paint(unsafe, region, blue if color == white else white)
+                        self.assertEqual(run(execute, unsafe), (False, []))
+                        paint(unsafe, regions[0], blue)
+                        self.assertEqual(run(enable_normal, unsafe), (False, []))
+
+                assert_clicks(run(enable_normal, missing_normal, following_frames=(valid,)), [337, 196, 40, 22])
+
+                wrong_modal = valid.copy()
+                wrong_modal[0, 0, 0] = 0
+                self.assertEqual(run(execute, wrong_modal), (False, []))
+                self.assertEqual(run(close, wrong_modal), (False, []))
+                self.assertEqual(run(enable_normal, wrong_modal), (False, []))
+
+                assert_clicks(run(close, missing_normal), [766, 611, 126, 58])
+
+                assert_clicks(run(execute, valid, following_frames=(no_material,)), [1001, 611, 126, 58])
+                for following_frame in (enhancement_page, valid):
+                    assert_clicks(run(close_empty_prompt, no_material, following_frames=(following_frame,)),
+                                  prompt_close_box)
+                self.assertEqual(run(close_empty_prompt, unknown_prompt), (False, []))
+
+                for following_frames in ((), (wrong_modal,), (unknown_prompt,)):
+                    ok, clicks = run(execute, valid, following_frames=following_frames)
+                    self.assertFalse(ok)
+                    self.assertEqual(len(clicks), 1)
+            finally:
+                tasker.post_stop().wait()
+            self.assertEqual(controller.inputs, 0)
 
     def test_refilled_result_route_is_local_to_an_authorized_batch(self):
         for branch in ("强化后底卡实际等级增长", "强化后底卡同级经验增长"):

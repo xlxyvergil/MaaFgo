@@ -1,0 +1,73 @@
+{
+    "全局-苹果接续-执行": {
+        "action": {"type": "Custom", "param": {"custom_action": "refill_with_other_apples"}},
+        "attach": {"preferred": "gold"},
+        "on_error": ["全局-苹果接续-无法确认"]
+    },
+    "全局-苹果接续-列表": {
+        "doc": "用国服「行动力回复」或日服「AP回復」标题确认弹窗。开启接续时从此处识别入口，库存耗尽时也能进入检查。",
+        "recognition": {"type": "OCR", "param": {
+            "roi": [450, 29, 380, 43],
+            "expected": "^(?:AP\\s*回[復复]|行[动動]力回[復复])$"
+        }}
+    },
+    "全局-苹果接续-列表归顶": {
+        "action": {"type": "Swipe", "param": {
+            "begin": [670, 150, 1, 1], "end": [670, 542, 1, 1], "duration": 520
+        }},
+        "post_delay": 800,
+        "on_error": []
+    },
+    "全局-苹果接续-列表翻底": {
+        "doc": "国日服同一列表有五种回复道具，位于下半段的青铜果实和赤铜果实可在一次完整上划后看到。参考「全局-吃体力选择铜」的列表手势。",
+        "action": {"type": "Swipe", "param": {
+            "begin": [670, 542, 1, 1], "end": [670, 150, 1, 1], "duration": 520
+        }},
+        "post_delay": 800,
+        "on_error": []
+    },
+    "全局-苹果接续-道具图标": {
+        "recognition": {"type": "TemplateMatch", "param": {
+            "roi": [304, 110, 140, 456], "template": "apple_gold.png", "threshold": 0.9
+        }}
+    },
+    "全局-苹果接续-持有数量": {
+        "recognition": {"type": "OCR", "param": {
+            "roi": [775, 120, 200, 47], "only_rec": true
+        }}
+    },
+    "全局-苹果接续-选择道具": {
+        "action": {"type": "Click"},
+        "post_delay": 700,
+        "next": ["全局-苹果接续-核对并确认"],
+        "timeout": 5000,
+        "on_error": []
+    },
+    "全局-苹果接续-确认文字": {
+        "recognition": {"type": "OCR", "param": {
+            "roi": [270, 116, 740, 424], "expected": "(?!)"
+        }}
+    },
+    "全局-苹果接续-决定按钮": {
+        "recognition": {"type": "TemplateMatch", "param": {
+            "roi": [700, 385, 370, 237], "template": "决定.png", "threshold": 0.9
+        }}
+    },
+    "全局-苹果接续-核对并确认": {
+        "doc": "沿用「全局-吃体力点击确定」的按钮模板。日服MaaMCP实测赤铜果实的确认文字在数量窗下方，圣晶石的确认文字在上方。点决定前核对当前所选道具的回复提示。",
+        "recognition": {"type": "And", "param": {
+            "all_of": ["全局-苹果接续-确认文字", "全局-苹果接续-决定按钮"], "box_index": 1
+        }},
+        "action": {"type": "Click"},
+        "post_delay": 2000,
+        "on_error": []
+    },
+    "全局-苹果接续-普通苹果耗尽": {
+        "action": "StopTask",
+        "focus": {"Node.Action.Starting": "普通苹果已用完，无法继续补充体力。请等待体力恢复，或补充普通苹果后重试。"}
+    },
+    "全局-苹果接续-无法确认": {
+        "action": "StopTask",
+        "focus": {"Node.Action.Starting": "未能确认苹果库存或使用弹窗，已停止补体力。请检查游戏里的体力回复弹窗和苹果数量，再重试当前任务。"}
+    }
+}

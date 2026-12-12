@@ -7,13 +7,15 @@
 Chaldea actions 数据结构（与 bbc_formatter.convert_actions_to_bbc_rounds 同源）：
 - {"type":"skill","svt":0..5|None,"skill":0..2,"options":{"playerTarget":N,"enemyTarget":N}}
     svt=None 表示御主技能；其余索引在需要时从 Laplace 映射到战斗槽位。
-    enemyTarget 为 Chaldea 从右向左 0..2；仅作用于此技能，施放前单独切敌并确认。
+    enemyTarget 为 Chaldea 的单排或第二排 0..2、第一排 3..5，每排从右向左。
+    技能的目标仅作用于此技能，施放前单独切敌并确认。
 - {"type":"attack","attacks":[{"isTD":bool,"svt":0..5}, ...]}
     一次攻击组：把此前的技能累积成"一个回合"；attacks 里的 isTD 条目是宝具。
 
 约束（诚实边界）：
 - attacks 按原顺序保留从者、卡色和宝具；card 是从者牌组索引，不能当作屏幕位置。
 - Maa 扩展 {"isAuto": true} 保留默认普通卡的位置，不指定从者、卡色或牌组索引。
+- Maa 扩展 {"anyServant": true, "isTD": true} 匹配可用宝具；普通卡用 isTD=false 和 cardType 匹配实际卡色。
 - 未指定的卡由普通选卡策略补齐。同一从者的同色面卡优先选暴击率较高的卡。
 - 换人：由换人礼装（mystic_code_id 在换人服集合内）的御主技能 3 触发，
   具体首发/候补槽位取 delegate.replaceMemberIndexes。
@@ -28,10 +30,12 @@ import mfaalog
 from ..core.enums import CardColor, PrimitiveKind
 from ..core.special_skills import parse_special_skill_choices
 from ..core.models import (ActorBinding, BattlePlan, MasterSkillAction, OrderChangeAction,
-                           PlannedCard, RetireAction, ServantSkillAction, TurnPlan)
+                           PlannedCard, RetireAction, ServantSkillAction, TurnPlan, is_slot)
 
 # 换人服 mysticCodeId（与 agent/chaldea/servant_types.py 保持一致）
 _ORDER_CHANGE_MYSTIC_CODE_IDS = {20, 210, 440}
+# Chaldea 的每排按右、中、左编号，原生的每排按左、中、右编号。
+_CHALDEA_ENEMY_SLOTS = (3, 2, 1, 6, 5, 4)
 
 
 def _parse_card_color(value: object) -> Optional[CardColor]:
@@ -69,11 +73,11 @@ def _parse_target(options: Optional[dict]) -> Optional[int]:
 
 
 def _parse_enemy_target(options: Optional[dict]) -> Optional[int]:
-    """Chaldea 从右向左 0..2 -> 原生界面从左向右 1..3。"""
+    """将 Chaldea 的零基敌方位置转换为原生战斗槽位。"""
     if isinstance(options, dict):
         target = options.get("enemyTarget")
-        if type(target) is int and 0 <= target <= 2:
-            return 3 - target
+        if is_slot(target, 0, len(_CHALDEA_ENEMY_SLOTS) - 1):
+            return _CHALDEA_ENEMY_SLOTS[target]
     return None
 
 
@@ -306,11 +310,18 @@ def convert_chaldea_actions_to_battle_plan(
                 for atk in attacks:
                     if not isinstance(atk, dict):
                         continue
+                    any_servant = atk.get("anyServant", False)
+                    if type(any_servant) is not bool:
+                        mfaalog.warning("[chaldea_converter] 跳过无法读取从者选择的出卡意图。请在「出卡顺序」中重新设置这张卡。")
+                        continue
                     if "isAuto" in atk:
                         if type(atk["isAuto"]) is not bool:
                             mfaalog.warning("[chaldea_converter] 忽略非布尔值的 isAuto 出卡标记")
                             continue
                         if atk["isAuto"] is True:
+                            if any_servant:
+                                mfaalog.warning("[chaldea_converter] 跳过同时设置了「任意从者」和默认补牌的出卡位。请在「出卡顺序」中重新设置这张卡。")
+                                continue
                             if any(key in atk for key in ("svt", "card", "isTD", "cardType", "critical")):
                                 mfaalog.warning("[chaldea_converter] 忽略混有具体卡片字段的默认普通卡占位")
                                 continue
@@ -318,6 +329,17 @@ def convert_chaldea_actions_to_battle_plan(
                             # fills this position with the current face-card policy.
                             cur_cards.append(PlannedCard(PrimitiveKind.SELECT_CARD, 0))
                             continue
+                    if any_servant:
+                        is_np = atk.get("isTD")
+                        if any(key in atk for key in ("svt", "actor", "card", "critical")):
+                            mfaalog.warning("[chaldea_converter] 跳过带有指定从者、牌组索引或暴击配置的「任意从者」出卡位。请在「出卡顺序」中重新设置这张卡。")
+                        elif is_np is True and "cardType" not in atk:
+                            cur_cards.append(PlannedCard(PrimitiveKind.SELECT_NP, 0))
+                        elif is_np is False and (color := _parse_card_color(atk.get("cardType"))) is not None:
+                            cur_cards.append(PlannedCard(PrimitiveKind.SELECT_CARD, 0, color))
+                        else:
+                            mfaalog.warning("[chaldea_converter] 跳过卡片类型无法读取的「任意从者」出卡位。请在「出卡顺序」中重新选择宝具、红卡、蓝卡或绿卡。")
+                        continue
                     svt_pos = atk.get("svt")
                     if type(svt_pos) is not int or not 0 <= svt_pos <= 2:
                         continue

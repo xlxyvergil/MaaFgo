@@ -202,6 +202,40 @@ class BondCompletionOptionTest(unittest.TestCase):
         action.grand_class = ""
         self.assertEqual(len(action._servant_candidates(5)), len(action.servant_database))
 
+    def test_grand_servant_list_filter_checks_all_class_buttons_before_clicking(self):
+        action = CompleteBondFormation.__new__(CompleteBondFormation)
+        action.context = SimpleNamespace(override_pipeline=lambda _override: True)
+        action._run_pipeline = lambda _node: True
+        confirm_node = "羁绊补齐-从者筛点决定"
+        for quest_type, grand_class, rarity, expected in (
+            ("grand", "rider", 5, {"骑兵"}),
+            ("grand", "ex1", 0, {"裁定者", "复仇者", "月之癌", "盾兵"}),
+            ("grand", "ex2", 4, {"他人格", "降临者", "伪装者", "兽"}),
+            ("", "", 5, set()),
+        ):
+            with self.subTest(grand_class=grand_class, rarity=rarity):
+                action.quest_type, action.grand_class = quest_type, grand_class
+                with patch.object(action.context, "override_pipeline", return_value=True) as apply:
+                    self.assertTrue(action._filter_servant_rarity(rarity))
+                nodes = apply.call_args.args[0]
+                star = nodes["羁绊补齐-从者筛选星级"]
+                self.assertEqual(star["action"], "Click" if rarity else "DoNothing")
+                self.assertEqual(star["next"][-1], confirm_node)
+                if not expected:
+                    self.assertEqual(star["next"], [confirm_node])
+                    continue
+                gate = nodes[star["next"][0]]
+                class_nodes = gate["recognition"]["param"]["all_of"]
+                self.assertEqual(gate["next"], class_nodes[:1])
+                self.assertEqual(len(class_nodes), len(expected))
+                self.assertEqual(
+                    {nodes[node]["recognition"]["param"]["template"] for node in class_nodes},
+                    {f"强化从者/职介-{label}.png" for label in expected},
+                )
+                for node, next_node in zip(class_nodes, class_nodes[1:] + [confirm_node]):
+                    self.assertEqual(nodes[node]["action"], "Click")
+                    self.assertEqual(nodes[node]["next"], [next_node])
+
     def test_valid_local_inventory_document_returns_unique_ids(self):
         document = {
             "schema_version": 1,
@@ -233,6 +267,26 @@ class BondCompletionOptionTest(unittest.TestCase):
             path.write_text(json.dumps(document), encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "scan_complete"):
                 CompleteBondFormation._read_player_inventory(path, "equips", "equips")
+
+    def test_incomplete_imported_inventory_uses_capture_notice(self):
+        action = CompleteBondFormation.__new__(CompleteBondFormation)
+        action.use_local_servant_inventory = True
+        action.use_local_equip_inventory = True
+        action.servant_database = {"10": {"rarity": 5}}
+        action.equip_database = {"20": {}}
+        action.available_equips = set()
+        messages = []
+        action._focus_user = lambda message, *_args: messages.append(message)
+        with patch.object(action, "_read_player_inventory", side_effect=[
+            ({"10"}, {"source": "capture", "catalog_complete": False}),
+            ({"20"}, {"source": "scan", "catalog_complete": False}),
+        ]):
+            action._configure_local_inventories()
+        self.assertEqual(action.local_servant_ids, {"10"})
+        self.assertEqual(action.local_equip_ids, {"20"})
+        self.assertTrue(any("本地从者库来自抓包" in message for message in messages))
+        self.assertTrue(any("本地礼装库缺少部分模板" in message for message in messages))
+        self.assertFalse(any("本地从者库缺少部分模板" in message for message in messages))
 
     def test_local_equip_inventory_is_a_candidate_whitelist(self):
         action = CompleteBondFormation.__new__(CompleteBondFormation)
@@ -756,20 +810,22 @@ class BondCompletionOptionTest(unittest.TestCase):
 
     def test_manual_formation_rejects_unknown_or_wrong_servants(self):
         action = ValidateFormationFromChaldea.__new__(ValidateFormationFromChaldea)
+        action._get_servant_info = lambda sid: {"name": "梅林"} if sid == 20 else None
         action.expected = [
             {"kind": "LOCAL", "svt_id": 10},
             {"kind": "LOCAL", "svt_id": 20},
             {"kind": "EMPTY", "svt_id": None},
         ]
         failures = []
-        action._fail = lambda message: failures.append(message) is None
+        action._fail = failures.append
 
         self.assertFalse(action._manual_identities_match([
             {"kind": "LOCAL", "svt_id": 10},
             {"kind": "OTHER", "svt_id": None},
             {"kind": "EMPTY", "svt_id": None},
         ]))
-        self.assertIn("manual_formation_servant_mismatch", failures[0])
+        self.assertIn("未能确认方案要求的自有从者", failures[0])
+        self.assertIn("2号位要求「梅林」", failures[0])
 
     def test_manual_formation_ignores_extra_servant_in_unspecified_slot(self):
         action = ValidateFormationFromChaldea.__new__(ValidateFormationFromChaldea)
@@ -786,6 +842,7 @@ class BondCompletionOptionTest(unittest.TestCase):
 
     def test_manual_formation_requires_duplicate_servant_count(self):
         action = ValidateFormationFromChaldea.__new__(ValidateFormationFromChaldea)
+        action._get_servant_info = lambda sid: {"name": "陈宫"} if sid == 10 else None
         action.expected = [
             {"kind": "LOCAL", "svt_id": 10},
             {"kind": "LOCAL", "svt_id": 10},
@@ -799,7 +856,7 @@ class BondCompletionOptionTest(unittest.TestCase):
             {"kind": "LOCAL", "svt_id": 20},
             {"kind": "OTHER", "svt_id": None},
         ]))
-        self.assertIn("缺少={10: 1}", failures[0])
+        self.assertIn("1、2号位要求「陈宫」（还差1位未确认）", failures[0])
 
     def test_new_servant_bond_ocr_treats_empty_or_non_digit_as_full(self):
         class Context:

@@ -121,7 +121,9 @@ def optimize_preview(planner, snapshot, preview, names, catalog, quest, cost_lim
 
     roster = _planning_members(snapshot, preview, names)
     data = {"team": dict(zip(_ROWS, (roster[:3], roster[3:])))}
-    result = planner(data, options, allowed_classes=allowed, prefer_owner_bond=True)
+    if allowed is not None:
+        options["allowedClassKeys"] = sorted(allowed)
+    result = planner(data, options, prefer_owner_bond=True)
     patch, changes = _changes(roster, _members(result["data"]["team"]), catalog)
     name_by_id = {row["id"]: row["name"] for row in catalog["servants"]}
     for row in changes:

@@ -87,8 +87,8 @@ class CeOnlySupportCriteriaTests(unittest.TestCase):
         action = support_action.SupportAction()
         for name, value in {'_get_servant_map': {}, '_get_detector': NS(detect=Mock(return_value=[(0, 0, 100, 100, .99)])),
                             '_init_scale': None, '_tap': None, '_shot_base': object(), '_ref_shift': (0, 0),
-                            '_match_ce': True, '_match_servant': False, '_check_active_view': False,
-                            '_match_passive': False, '_is_connecting': False}.items():
+                            '_match_ce': True, '_match_servant': False, '_ensure_skill_view': None,
+                            '_match_passive': False}.items():
             setattr(action, name, Mock(return_value=value))
         with patch('support_action.fetch_share_data', return_value=(team(support), None, None)), \
                 patch('support_action.os.path.isfile', return_value=True), \
@@ -96,7 +96,7 @@ class CeOnlySupportCriteriaTests(unittest.TestCase):
             result = action.run(context, NS(node_name='Chaldea助战action', custom_action_param='{"source_mode":"chaldea"}'))
         self.assertTrue(result.success)
         action._match_servant.assert_not_called()
-        action._check_active_view.assert_not_called()
+        action._ensure_skill_view.assert_not_called()
         action._match_passive.assert_not_called()
         action._match_ce.assert_called_once()
         self.assertEqual(action._tap.call_args_list,
@@ -256,6 +256,37 @@ class CeOnlySupportFormationTests(unittest.TestCase):
         self.assertFalse(action._configure_support_target(actual, 0))
         action.expected = self.action()._build_expected(team())
         self.assertFalse(action._configure_support_target([{'kind': 'LOCAL', 'svt_id': 1}] * 6, 1))
+
+    def test_support_message_distinguishes_unconfirmed_identity_from_mismatch(self):
+        action = self.action()
+        action._get_servant_info.side_effect = {
+            504400: {"name": "陈宫"},
+            500800: {"name": "梅林"},
+        }.get
+        action.expected = [
+            {"kind": "LOCAL", "svt_id": 500800},
+            {"kind": "SUPPORT", "svt_id": 504400},
+        ]
+        actual = [
+            {"kind": "SUPPORT", "svt_id": None, "identity_score": 0.306,
+             "template": "f_5008300.png"},
+            {"kind": "EMPTY", "svt_id": None},
+        ]
+        with patch.object(formation.mfaalog, "diagnostic") as diagnostic:
+            self.assertFalse(action._configure_support_target(actual, 1))
+        message = action._fail.call_args.args[0]
+        self.assertIn("1号位有助战，但未能确认是哪位从者", message)
+        self.assertIn("方案要求2号位借用「陈宫」", message)
+        self.assertNotIn("梅林", message)
+        self.assertNotIn("0.306", message)
+        self.assertIn("0.306/0.62", diagnostic.call_args.args[0])
+        self.assertIn("f_5008300.png", diagnostic.call_args.args[0])
+
+        actual[0]["svt_id"] = 500800
+        self.assertFalse(action._configure_support_target(actual, 1))
+        message = action._fail.call_args.args[0]
+        self.assertIn("1号位助战识别为「梅林」，与方案不符", message)
+        self.assertIn("方案要求2号位借用「陈宫」", message)
 
     def stable_layout(self, expected, frames):
         action = self.action()

@@ -15,11 +15,17 @@ from typing import Optional, Tuple
 from .enums import CardColor, PrimitiveKind, Scene
 
 SCHEMA_VERSION = 2
+# 按血条排列从左到右编号：单排或第二排 1..3，第一排 4..6。
+ENEMY_SLOTS = (1, 2, 3, 4, 5, 6)
 
 
 def is_slot(value: object, low: int, high: int) -> bool:
     """Return whether ``value`` is an integer within ``[low, high]`` (inclusive)."""
     return type(value) is int and low <= value <= high
+
+
+def is_enemy_slot(value: object) -> bool:
+    return is_slot(value, ENEMY_SLOTS[0], ENEMY_SLOTS[-1])
 
 
 @dataclass(frozen=True)
@@ -36,6 +42,8 @@ class Confidence:
 REQUIRED_FRAME_COUNT = 1
 VERIFIED_FORMATION_SOURCE = "chaldea_formation_verified"
 CONTINUOUS_FORMATION_SOURCE = "continuous_support_selection"
+UNCONFIGURED_RESERVE_REASON = "unconfigured_reserve"
+DEFERRED_FORMATION_SLOT_REASON = "unused_plan_reserve"
 
 
 @dataclass(frozen=True)
@@ -147,10 +155,11 @@ class ServantState:
 
 @dataclass(frozen=True)
 class EnemyState:
-    slot: int
+    slot: int                          # ENEMY_SLOTS
     alive: bool
     targeted: bool
     confidence: Confidence
+    double_row: bool = False
 
 
 @dataclass(frozen=True)
@@ -198,13 +207,22 @@ class ActorBinding:
 class PlannedCard:
     """攻略中的出卡意图；面卡位置由当前截图的从者归属与卡色解析。
 
-    Maa 默认普通卡占位使用 SELECT_CARD、servant_slot=0、color=None，
-    保留此出卡位置，交由现有面卡策略补齐。
+    servant_slot=0 表示不指定从者。SELECT_NP 匹配任意可用宝具，
+    SELECT_CARD 按 color 匹配任意从者的面卡，color=None 则按默认策略补位。
     """
     kind: PrimitiveKind
     servant_slot: int
     color: CardColor | None = None
     actor: ActorBinding | None = None
+
+    @property
+    def any_servant(self) -> bool:
+        return is_slot(self.servant_slot, 0, 0) and (
+            self.kind is PrimitiveKind.SELECT_NP or (
+                self.kind is PrimitiveKind.SELECT_CARD
+                and self.color in (CardColor.BUSTER, CardColor.ARTS, CardColor.QUICK)
+            )
+        )
 
 
 @dataclass(frozen=True)
@@ -212,7 +230,7 @@ class ServantSkillAction:
     servant_slot: int             # 1..3
     skill_index: int              # 1..3
     target_ally: Optional[int] = None   # 1..3
-    target_enemy: Optional[int] = None  # 1..3，施放此技能前切换敌方目标
+    target_enemy: Optional[int] = None  # ENEMY_SLOTS，施放此技能前切换敌方目标
     actor: ActorBinding | None = None
 
 
@@ -220,7 +238,7 @@ class ServantSkillAction:
 class MasterSkillAction:
     skill_index: int              # 1..3
     target_ally: Optional[int] = None   # 1..3
-    target_enemy: Optional[int] = None  # 1..3，施放此技能前切换敌方目标
+    target_enemy: Optional[int] = None  # ENEMY_SLOTS，施放此技能前切换敌方目标
 
 
 @dataclass(frozen=True)

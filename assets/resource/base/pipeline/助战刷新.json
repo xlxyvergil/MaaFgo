@@ -11,26 +11,58 @@
                 ]
             }
         },
-        "next": [
-            "确定刷新"
-        ]
+        "next": ["确定刷新"],
+        "rate_limit": 300,
+        "on_error": []
     },
     "确定刷新": {
         "recognition": {
             "type": "TemplateMatch",
             "param": {
-                "template": [
-                    "battle/是.png"
-                ]
+                "roi": [685, 500, 305, 125],
+                "template": "battle/是.png",
+                "threshold": 0.8
             }
         },
         "action": {
             "type": "Click"
-        }
+        },
+        "next": ["助战刷新-确认框已消失"],
+        "rate_limit": 300,
+        "timeout": 15000,
+        "on_error": []
+    },
+    "助战刷新-确认框已消失": {
+        "doc": "沿用确定刷新的「是 / はい」模板判断确认框退出。消失后仍须等前景技能显示按钮出现。",
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": ["确定刷新"]}
+        },
+        "inverse": true,
+        "pre_delay": 0,
+        "post_delay": 0,
+        "next": ["助战刷新-技能显示按钮"],
+        "rate_limit": 300,
+        "timeout": 15000,
+        "on_error": []
+    },
+    "助战刷新-技能显示按钮": {
+        "doc": "识别助战选择-切换技能显示点击位置上的前景按钮。平方差匹配保留亮度差异，避免按弹窗遮罩下的暗色按钮放行。刷新后可在冷却倒计时期间识别该按钮。",
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "roi": [807, 94, 80, 71],
+                "template": "support/技能显示切换.png",
+                "method": 1,
+                "threshold": 0.08
+            }
+        },
+        "pre_delay": 0,
+        "post_delay": 0,
+        "on_error": []
     },
     "助战刷新": {
-        "next": [
-            "刷新按钮"
-        ]
+        "next": ["刷新按钮"],
+        "on_error": []
     }
 }

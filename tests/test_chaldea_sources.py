@@ -202,6 +202,17 @@ class ChaldeaCacheTests(unittest.TestCase):
         self.assertEqual((quest_id, team_id), (94146537, "cached"))
         request.assert_not_called()
 
+    def test_cache_only_checks_never_fetch_missing_data(self):
+        with patch.object(chaldea, "fetch_team_by_id") as team, \
+                patch.object(chaldea, "fetch_teams_by_quest") as quest:
+            for source in ("72098", "94146537"):
+                self.assertIsNone(chaldea.fetch_share_data(source, allow_network=False)[0])
+            self.write("摩狂狂_72098_94146537.json")
+            for source in ("72098", "94146537"):
+                self.assertEqual(chaldea.fetch_share_data(source, allow_network=False)[0], self.share)
+        team.assert_not_called()
+        quest.assert_not_called()
+
     def test_quest_download_has_no_phase_filter_and_then_works_offline(self):
         content = "G" + base64.urlsafe_b64encode(gzip.compress(json.dumps(self.share).encode())).decode()
         result = {"id": 72098, "content": content, "votes": {"up": 10}}

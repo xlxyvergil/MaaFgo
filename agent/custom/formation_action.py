@@ -43,7 +43,7 @@ from resource_package import resolve_resource_package
 from support_ce import resolve_external_image
 from chaldea.servant_aliases import build_servant_lookup, canonical_servants, servant_aliases
 import mfaalog
-from battle.core.models import Confidence, FormationSlot
+from battle.core.models import Confidence, FormationSlot, UNCONFIGURED_RESERVE_REASON
 from battle.perception.formation_candidates import FormationCandidateIndex
 from battle.runtime.formation_session import context_session, restriction_settings, sessions
 
@@ -335,6 +335,21 @@ def _normalized_servant_list_feature(image):
     return feature / norm if norm > 0 else None
 
 
+def _servant_list_footer_origins(mask):
+    # 同一列必须形成足够宽的连续条带，避免把卡面里的零散色块拼成一行。
+    stripe_rows = np.zeros(BASE_H, dtype=bool)
+    for x in SERVANT_LIST_FACE_X:
+        ratio = np.mean(mask[:, x:x + SERVANT_LIST_FACE_SIZE] > 0, axis=1)
+        edges = np.diff(np.r_[False, ratio > 0.7, False].astype(int))
+        starts = np.flatnonzero(edges == 1)
+        ends = np.flatnonzero(edges == -1)
+        for start, end in zip(starts, ends):
+            if 8 <= end - start <= 24:
+                stripe_rows[start:end] = True
+    band_starts = np.flatnonzero(stripe_rows & ~np.r_[False, stripe_rows[:-1]])
+    return [int(y) - SERVANT_LIST_FACE_SIZE for y in band_starts if y >= 165 + SERVANT_LIST_FACE_SIZE]
+
+
 def _visible_servant_list_features(image, sx=1.0, sy=1.0):
     """返回从者仓库中完整卡片的头像特征和实际截图坐标。"""
     if image is None or image.size == 0:
@@ -343,45 +358,20 @@ def _visible_servant_list_features(image, sx=1.0, sy=1.0):
     if image.shape[:2] != (BASE_H, BASE_W):
         base_image = cv2.resize(image, (BASE_W, BASE_H))
 
-    # 从卡片底部黄色 Servant 条带反推每行头像原点。滑动落点会略有漂移，
-    # 不能把 y 固定为 206/406。逐列计算条带占比，末行只有一两张卡时也能
-    # 定位；不能按整屏黄色占比筛行，否则会漏掉完整显示的稀疏末行。
+    # 从卡片底部条带反推每行头像原点。低星卡使用铜色或银色条带。
+    # 同一行优先采用金色或铜色条带，避免银灰卡面细节抢占该行位置。
     hsv = cv2.cvtColor(base_image, cv2.COLOR_BGR2HSV)
-    yellow = cv2.inRange(hsv, (18, 100, 100), (40, 255, 255))
-    column_ratios = np.stack([
-        np.mean(yellow[:, x:x + SERVANT_LIST_FACE_SIZE] > 0, axis=1)
-        for x in SERVANT_LIST_FACE_X
-    ])
-    # 同一列至少连续 8px 形成宽条带，避免将不同卡面的零散黄色拼成一行。
-    stripe_rows = np.zeros(BASE_H, dtype=bool)
-    for ratio in column_ratios:
-        starts = np.flatnonzero(np.diff(np.r_[False, ratio > 0.7, False].astype(int)) == 1)
-        ends = np.flatnonzero(np.diff(np.r_[False, ratio > 0.7, False].astype(int)) == -1)
-        for start, end in zip(starts, ends):
-            if end - start >= 8:
-                stripe_rows[start:end] = True
-    rows = np.flatnonzero(stripe_rows)
-    runs = []
-    for row in rows:
-        row = int(row)
-        if not runs or row > runs[-1][-1] + 1:
-            runs.append([row])
-        else:
-            runs[-1].append(row)
-
+    gold = cv2.inRange(hsv, (18, 100, 100), (40, 255, 255))
+    bronze = cv2.inRange(hsv, (14, 42, 75), (25, 112, 200))
+    silver = cv2.inRange(hsv, (0, 0, 135), (179, 28, 198))
     y_origins = []
-    for run in runs:
-        if len(run) < 8:
-            continue
-        origin = run[0] - SERVANT_LIST_FACE_SIZE
-        if 165 <= origin and origin + SERVANT_LIST_FACE_SIZE <= BASE_H:
-            if not y_origins or abs(origin - y_origins[-1]) > 20:
+    for mask in (cv2.bitwise_or(gold, bronze), silver):
+        for origin in _servant_list_footer_origins(mask):
+            if all(abs(origin - existing) > 20 for existing in y_origins):
                 y_origins.append(origin)
-    if not y_origins:
-        y_origins = list(SERVANT_LIST_FALLBACK_Y)
 
     features, centers = [], []
-    for base_y in y_origins:
+    for base_y in sorted(y_origins or SERVANT_LIST_FALLBACK_Y):
         for base_x in SERVANT_LIST_FACE_X:
             card = base_image[
                 base_y:base_y + SERVANT_LIST_FACE_SIZE,
@@ -640,6 +630,7 @@ class AutoFormationFromChaldea(CustomAction):
         try:
             if len(layout) != 6:
                 raise ValueError("incomplete verified formation layout")
+            expected = getattr(self, "expected", ())
             slots = []
             for index, actual in enumerate(layout, 1):
                 kind, sid = actual.get("kind"), actual.get("svt_id")
@@ -647,6 +638,12 @@ class AutoFormationFromChaldea(CustomAction):
                 servant = self._get_servant_info(sid) if sid is not None else None
                 sid = str(servant["id"]) if servant else str(sid) if type(sid) is int and sid > 0 else None
                 identified = kind in {"LOCAL", "SUPPORT"} and sid is not None
+                reason = ""
+                if (kind == "OTHER" and index >= 4 and not actual.get("hidden_servant")
+                        and len(expected) == 6 and expected[index - 1]["kind"] == "EMPTY"):
+                    reason = UNCONFIGURED_RESERVE_REASON
+                elif not identified and kind != "EMPTY":
+                    reason = "unspecified_identity_not_verified"
                 score = float(actual.get("identity_score" if support else "score", 0.0))
                 slots.append(FormationSlot(
                     slot=index, status="empty" if kind == "EMPTY" else "identified" if identified else "unknown",
@@ -656,13 +653,13 @@ class AutoFormationFromChaldea(CustomAction):
                     best_candidate_id=sid if identified else None,
                     best_score=score if identified else 0.0,
                     matched_template=actual.get("template") or "",
-                    reason="" if identified or kind == "EMPTY" else "unspecified_identity_not_verified",
+                    reason=reason,
                     search_scope="chaldea_final_verification",
                 ))
             sessions.publish_verified(*update, tuple(slots))
             self._formation_update = None
             known = sum(slot.status != "unknown" for slot in slots)
-            mfaalog.info(f"[初始编队] 已传递最终编队复核结果：已知{known}/6槽，未知槽位将在进本前补识别")
+            mfaalog.info(f"[初始编队] 已传递最终编队复核结果，已确认{known}/6槽")
         except (ValueError, TypeError) as exc:
             mfaalog.warning(f"[初始编队] 编队结果传递未完成，保留正常识别路径: {exc}")
 
@@ -1296,54 +1293,69 @@ class AutoFormationFromChaldea(CustomAction):
     def _same_item(self, actual, expected):
         return self._matches(expected, actual)
 
+    def _formation_servant_name(self, svt_id):
+        name = (self._get_servant_info(svt_id) or {}).get("name")
+        return f"「{name}」" if name else f"编号 {svt_id} 的从者"
+
     def _configure_support_target(self, current, expected_support_count):
         """校验助战身份，并在开启替代时生成最终 SUPPORT 目标。"""
         support_indices = [
             index for index, item in enumerate(current) if item["kind"] == "SUPPORT"
         ]
         if len(support_indices) > 1:
-            return self._fail("support_count_invalid: 当前识别到多个助战槽")
-
-        if expected_support_count or self.use_support_substitution:
-            if not support_indices:
-                reason = (
-                    "Chaldea 要求助战"
-                    if expected_support_count
-                    else "已开启助战替代"
-                )
-                return self._fail(f"support_missing: {reason}，但当前编队没有助战")
-            support_index = support_indices[0]
-            actual = current[support_index]
-            actual_id = actual.get("svt_id")
-            requires_identity = not expected_support_count or any(
-                item["kind"] == "SUPPORT" and item.get("svt_id") is not None
-                for item in self.expected
+            positions = "、".join(str(index + 1) for index in support_indices)
+            return self._fail(
+                f"当前编队的{positions}号位均识别到助战标记，无法确定要核对哪位助战。"
+                "请在游戏中确认队伍只使用一位助战后重试。"
             )
-            if actual_id is None and requires_identity:
-                if actual.get("hidden_servant"):
-                    return self._fail(
-                        f"当前编队第{support_index + 1}位助战显示为‘未知从者’，无法核对助战身份。"
-                        "请在游戏中选用能核对身份、符合方案的助战。"
-                        "如果正在运行战斗任务，也可开启‘自动处理编队限制情况’后重试。"
-                    )
-                return self._fail(
-                    "support_identity_unknown: 无法识别"
-                    f"槽位{support_index + 1}助战人物，"
-                    f"最高分={actual.get('identity_score', 0.0):.3f}/"
-                    f"{FACE_THRESHOLD:.2f}，template={actual.get('template') or '-'}"
-                )
 
+        if not expected_support_count and not self.use_support_substitution:
+            mfaalog.info("[自动编队] 未开启助战替代；沿用空位安置规则")
+            return True
+
+        target_index = None
+        expected_id = None
         if expected_support_count:
             target_index = next(
                 index for index, item in enumerate(self.expected)
                 if item["kind"] == "SUPPORT"
             )
             expected_id = self.expected[target_index]["svt_id"]
+            requirement = f"方案要求{target_index + 1}号位使用助战。"
+            if expected_id is not None:
+                requirement = f"方案要求{target_index + 1}号位借用{self._formation_servant_name(expected_id)}。"
+            retry = "请返回游戏的助战选择界面，核对所选助战是否符合方案后重试。"
+        else:
+            requirement = "已开启「是否用助战代替编队数据」，需要借用与方案内自有从者同名的助战。"
+            retry = (
+                "请在游戏中核对所选助战，或关闭「是否用助战代替编队数据」后重试。"
+            )
+
+        if not support_indices:
+            return self._fail(f"当前编队未识别到助战，无法完成编队核对。{requirement}{retry}")
+
+        support_index = support_indices[0]
+        actual = current[support_index]
+        actual_id = actual.get("svt_id")
+        position = f"当前编队的{support_index + 1}号位"
+        if actual_id is None and (expected_id is not None or target_index is None):
+            if actual.get("hidden_servant"):
+                problem = f"{position}助战显示为「未知从者」，无法核对身份。"
+                retry += "如果正在运行战斗任务，也可开启「自动处理编队限制情况」后重试。"
+            else:
+                mfaalog.diagnostic(
+                    f"[编队识别] support_identity_unknown: 槽位{support_index + 1}，"
+                    f"最高分={actual.get('identity_score', 0.0):.3f}/"
+                    f"{FACE_THRESHOLD:.2f}，template={actual.get('template') or '-'}"
+                )
+                problem = f"{position}有助战，但未能确认是哪位从者，无法完成编队核对。"
+            return self._fail(f"{problem}{requirement}{retry}")
+
+        if target_index is not None:
             if expected_id is not None and actual_id != expected_id:
                 return self._fail(
-                    "support_identity_mismatch: "
-                    f"当前助战槽位{support_index + 1}为 svtId={actual_id}，"
-                    f"Chaldea 槽位{target_index + 1}要求 svtId={expected_id}"
+                    f"{position}助战识别为{self._formation_servant_name(actual_id)}，与方案不符。"
+                    f"{requirement}请返回游戏的助战选择界面，改选方案指定的从者后重试。"
                 )
             if expected_id is None:
                 mfaalog.info(
@@ -1356,22 +1368,14 @@ class AutoFormationFromChaldea(CustomAction):
                 )
             return True
 
-        if not self.use_support_substitution:
-            mfaalog.info("[自动编队] 未开启助战替代；沿用空位安置规则")
-            return True
-
         candidate_indices = [
             index for index, item in enumerate(self.expected)
             if item["kind"] == "LOCAL" and item["svt_id"] == actual_id
         ]
         if not candidate_indices:
-            expected_ids = sorted({
-                item["svt_id"] for item in self.expected if item["kind"] == "LOCAL"
-            })
             return self._fail(
-                "support_identity_mismatch: "
-                f"当前助战槽位{support_index + 1}为 svtId={actual_id}，"
-                f"Chaldea 本地从者中没有同 ID 目标；候选={expected_ids}"
+                f"{position}助战识别为{self._formation_servant_name(actual_id)}，"
+                f"无法替代方案内的自有从者。{requirement}{retry}"
             )
         target_index = (
             support_index if support_index in candidate_indices else candidate_indices[0]
@@ -2656,29 +2660,25 @@ class ValidateFormationFromChaldea(AutoFormationFromChaldea):
         missing_counts = expected_counts - current_counts
         if not missing_counts:
             return True
+        missing_servants = []
+        for svt_id, count in missing_counts.items():
+            positions = "、".join(
+                str(index) for index, item in enumerate(self.expected, 1)
+                if item["kind"] == "LOCAL" and item["svt_id"] == svt_id
+            )
+            description = f"{positions}号位要求{self._formation_servant_name(svt_id)}"
+            if expected_counts[svt_id] > 1:
+                description += f"（还差{count}位未确认）"
+            missing_servants.append(description)
+
         hidden_slots = [str(index) for index, item in enumerate(current, 1)
                         if item.get("hidden_servant") and item["kind"] == "OTHER"]
+        problem = "当前编队未能确认方案要求的自有从者，无法完成编队核对。"
+        retry = "请在游戏中按方案核对自有从者，调整编队后重试。"
         if hidden_slots:
-            missing_names = []
-            for sid, count in missing_counts.items():
-                name = (self._get_servant_info(sid) or {}).get("name", str(sid))
-                missing_names.append(f"{name}×{count}" if count > 1 else name)
-            return self._fail(
-                f"当前编队第{'、'.join(hidden_slots)}位显示为‘未知从者’，"
-                f"未能核对方案要求的从者{'、'.join(missing_names)}。"
-                "请在游戏中按方案调整编队。如果正在运行战斗任务，也可开启‘自动处理编队限制情况’后重试。"
-            )
-        other_slots = [
-            index + 1 for index, item in enumerate(current) if item["kind"] == "OTHER"
-        ]
-        self._fail(
-            "manual_formation_servant_mismatch: 缺少 Chaldea 指定的从者；"
-            f"当前目标候选={dict(sorted(current_counts.items()))}，"
-            f"Chaldea目标={dict(sorted(expected_counts.items()))}，"
-            f"缺少={dict(sorted(missing_counts.items()))}，"
-            f"其他/未识别槽位={other_slots or '-'}"
-        )
-        return False
+            problem = f"当前编队的{'、'.join(hidden_slots)}号位显示为「未知从者」，无法完成编队核对。"
+            retry += "如果正在运行战斗任务，也可开启「自动处理编队限制情况」后重试。"
+        return self._fail(f"{problem}方案中{'，'.join(missing_servants)}。{retry}")
 
     def _save_manual_formation(self):
         if not self._run_pipeline("自动编队-编队决定"):
@@ -2864,31 +2864,28 @@ class FormationIdentityReader(AutoFormationFromChaldea):
     def acquire(cls, roots, calibration):
         """按 (roots, calibration) 复用实例。
 
-        模板索引带 mtime/size 失效检测，但目录扫描与实例重建在
-        单次任务内是纯重复开销（几百次 stat + 重复读图）；任务级
-        复用可显著降低采样延迟。sx/sy 每帧重置，无跨帧状态残留。"""
+        先读取用于判定页面和槽位的资源，直到遇到需识别身份的槽位
+        才加载从者头像索引。同任务复用索引，sx/sy 每帧更新。"""
         return cls._acquire(tuple(roots), calibration)
 
     # 容量与 _cached_identity_index 一致；被淘汰的读图器连同其模板一起释放。
     @classmethod
     @lru_cache(maxsize=2)
     def _acquire(cls, roots, calibration):
-        return cls(roots, calibration)
+        return cls(roots, calibration, defer_identity=True)
 
-    def __init__(self, roots, calibration=None, catalog_path=None):
+    def __init__(self, roots, calibration=None, catalog_path=None, *, defer_identity=False):
         self.image_roots = list(roots)
         self.sx = self.sy = 1.0
         self.calibration = calibration or FormationCalibration()
-        self.records, self.templates, self.by_class, self.coverage = _cached_identity_index(
-            *_identity_manifest(self.image_roots, self.calibration.template_family,
-                                catalog_path or os.path.join(_CUSTOM_DIR, "servant_list.json"))
-        )
+        self._catalog_path = catalog_path or os.path.join(_CUSTOM_DIR, "servant_list.json")
+        self.templates = None
         self._candidate_index = None
         self._frame_match_cache = None
         self.identity_templates = {}
         self.multi_support_templates = None
-        if self.calibration.identity_crop:
-            self.identity_templates = self._crop_identity_templates(self.calibration.identity_crop)
+        if not defer_identity:
+            self._load_identity_templates()
         self.page_marker_paths = {
             name: self._template_path(f"battle/{name}.png")
             for name in ("配置变更", "开始任务", "战斗开始")
@@ -2910,7 +2907,18 @@ class FormationIdentityReader(AutoFormationFromChaldea):
                 raise ValueError(f"class_template_missing:{name}")
             self.class_templates[name] = values
 
-    def _crop_identity_templates(self, bounds):
+    def _load_identity_templates(self):
+        if self.templates is not None:
+            return
+        self.records, templates, self.by_class, self.coverage = _cached_identity_index(
+            *_identity_manifest(self.image_roots, self.calibration.template_family, self._catalog_path)
+        )
+        if self.calibration.identity_crop:
+            self.identity_templates = self._crop_identity_templates(self.calibration.identity_crop, templates)
+        self.templates = templates
+
+    @staticmethod
+    def _crop_identity_templates(bounds, templates):
         left, top, right, bottom = bounds
 
         def crop(template):
@@ -2919,14 +2927,15 @@ class FormationIdentityReader(AutoFormationFromChaldea):
                             round(left * width):round(right * width)]
 
         return {sid: tuple((name, crop(template)) for name, template in variants)
-                for sid, variants in self.templates.items()}
+                for sid, variants in templates.items()}
 
     def _rank(self, image, roi, identities, *, cropped=False, multi_support_crop=False):
         scores = []
         templates = self.identity_templates if cropped else self.templates
         if multi_support_crop:
             if self.multi_support_templates is None:
-                self.multi_support_templates = self._crop_identity_templates(MULTI_SUPPORT_IDENTITY_CROP)
+                self.multi_support_templates = self._crop_identity_templates(
+                    MULTI_SUPPORT_IDENTITY_CROP, self.templates)
             templates = self.multi_support_templates
         cache = self._frame_match_cache
         for sid in identities:
@@ -3037,6 +3046,8 @@ class FormationIdentityReader(AutoFormationFromChaldea):
         use_support_portrait_crop = multiple_supports or locked_slots == len(SLOT_ROIS) - 1
         pending = [(i, roi) for i, roi in enumerate(SLOT_ROIS)
                    if i not in known and i not in empty_slots and i not in hidden_slots]
+        if pending and (c.verified or diagnostics):
+            self._load_identity_templates()
         pools = None
         if (pending and not full_audit and (c.verified or diagnostics)
                 and len(self.templates) >= IDENTITY_COARSE_MIN_IDENTITIES):
@@ -3122,7 +3133,7 @@ class FormationIdentityReader(AutoFormationFromChaldea):
                 "slot": index + 1, "scope": scope,
                 "candidates": (len(pool.ids) if pool is not None and not pool.fallback
                                and scope not in {"multi_support_crop", "solo_support_crop", "status_overlay_crop"}
-                               else len(self.templates)),
+                               else len(self.templates or ())),
                 "ms": (time.perf_counter() - slot_started) * 1000,
             })
             identified = self._accepted(ranked)
@@ -3226,6 +3237,15 @@ class CaptureInitialFormation(CustomAction):
                 bond_stops.set_formation(root, verified.slots)
                 mfaalog.info("[初始编队] 已复用 Chaldea 最终编队结果（6/6槽），跳过重复身份识别")
                 return CustomAction.RunResult(success=True)
+            if verified is not None and not sessions.restricted(root, token):
+                from auto_battle_action import can_defer_unconfigured_reserves
+                can_defer = can_defer_unconfigured_reserves(context, verified)
+                if context.tasker.stopping:
+                    raise ValueError("formation_session_stopped")
+                if can_defer and sessions.defer_verified_reserves(verified):
+                    skipped = "、".join(str(slot.slot) for slot in verified.slots if slot.status == "unknown")
+                    mfaalog.info(f"[初始编队] 固定方案未使用候补第{skipped}槽，开战前跳过这些槽位的身份识别")
+                    return CustomAction.RunResult(success=True)
             revision = sessions.begin_capture(root, token, reuse_verified=True)
             node = context.get_node_data(argv.node_name) or {}
             config = (node.get("attach") or {}).get("calibration", {})

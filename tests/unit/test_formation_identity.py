@@ -56,6 +56,32 @@ class IdentityTests(unittest.TestCase):
     def reader(self, calibration=None):
         return f.FormationIdentityReader([self.root], calibration or self.calibration, self.catalog)
 
+    def test_acquired_reader_loads_portraits_only_for_occupied_unknown_slots(self):
+        self.addCleanup(f.FormationIdentityReader._acquire.cache_clear)
+        manifest = f._identity_manifest
+
+        def fixture_manifest(roots, family, catalog_path):
+            return manifest(roots, family, self.catalog)
+
+        with patch.object(f, "_identity_manifest", side_effect=fixture_manifest) as scan:
+            reader = f.FormationIdentityReader.acquire([self.root], self.calibration)
+            with self.assertRaisesRegex(ValueError, "not_on_formation_confirmation"):
+                reader.read_frame(np.zeros_like(self.image))
+            known = tuple(FormationSlot(i, "identified", "1000", is_support=False) for i in range(1, 7))
+            self.assertEqual(reader.read_frame(self.image, known_slots=known), known)
+            empty_image = self.image.copy()
+            for x, y, width, height in f.SLOT_ROIS:
+                empty_image[y:y + height, x:x + width] = 70
+            self.assertTrue(all(slot.status == "empty" for slot in reader.read_frame(empty_image)))
+            scan.assert_not_called()
+
+            partial = (*known[:5], FormationSlot(6, "unknown", is_support=False))
+            result = reader.read_frame(self.image, known_slots=partial)
+            self.assertEqual(result[:5], known[:5])
+            self.assertEqual(result[5].servant_id, "1000")
+            self.assertEqual(reader.read_frame(self.image, known_slots=partial), result)
+            scan.assert_called_once()
+
     def restricted_formation(self, support_slots):
         image = self.image.copy()
         marker_path = ROOT / "assets/resource/base/image/battle/编队锁定空位.png"

@@ -1,0 +1,86 @@
+import json
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+from maa.agent.agent_server import AgentServer
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "agent/custom"))
+with patch.object(AgentServer, "custom_action", lambda name: lambda cls: cls):
+    from apple_refill_action import AppleRefill, PREFIX, RefillUnconfirmed
+
+
+class AppleRefillTests(unittest.TestCase):
+    @staticmethod
+    def inventory(top, bottom):
+        return SimpleNamespace(
+            list_frame=Mock(side_effect=["initial", top, bottom, top]),
+            task=Mock(),
+            stock=lambda apple, frame: (frame[apple], [apple]) if apple in frame else None,
+            consume=Mock(),
+        )
+
+    def test_configured_apple_has_priority_until_depleted(self):
+        inventory = self.inventory({"gold": 3}, {"copper": 1})
+        AppleRefill.refill(inventory, "copper")
+        inventory.consume.assert_called_once_with("copper", ["copper"])
+
+        inventory = self.inventory({"colorful": 2, "gold": 3}, {"copper": 1})
+        AppleRefill.refill(inventory, "colorful")
+        inventory.consume.assert_called_once_with("colorful", ["colorful"])
+
+    def test_fallback_uses_stock_and_fixed_priority(self):
+        for gold, silver, copper, selected in (
+            (2, 3, 4, "gold"), (0, 3, 4, "silver"), (0, 0, 4, "copper"), (0, 0, 0, "blue"),
+        ):
+            with self.subTest(selected=selected):
+                inventory = self.inventory(
+                    {"gold": gold, "silver": silver, "colorful": 0},
+                    {"copper": copper, "blue": 1},
+                )
+                AppleRefill.refill(inventory, "colorful")
+                inventory.consume.assert_called_once_with(selected, [selected])
+
+    def test_stone_is_never_a_fallback(self):
+        inventory = self.inventory({"colorful": 100, "gold": 0, "silver": 0}, {"copper": 0, "blue": 0})
+        AppleRefill.refill(inventory, "gold")
+        inventory.consume.assert_not_called()
+        self.assertEqual(inventory.task.call_args.args, ("普通苹果耗尽",))
+
+    def test_stock_distinguishes_zero_and_unreadable(self):
+        icon = SimpleNamespace(box=[320, 271, 110, 101])
+        refill = SimpleNamespace(recognize=Mock(side_effect=[
+            icon, SimpleNamespace(best_result=SimpleNamespace(text="１，３１１個所持")),
+            icon, SimpleNamespace(best_result=SimpleNamespace(text="0个持有")),
+            icon, None,
+        ]))
+        self.assertEqual(AppleRefill.stock(refill, "gold", None)[0], 1311)
+        self.assertEqual(AppleRefill.stock(refill, "gold", None)[0], 0)
+        with self.assertRaises(RefillUnconfirmed):
+            AppleRefill.stock(refill, "gold", None)
+
+    def test_ordinary_approval_requires_the_selected_name(self):
+        refill = SimpleNamespace(task=Mock())
+        AppleRefill.consume(refill, "copper", [320, 420, 107, 101])
+        override = refill.task.call_args.args[1]
+        pattern = override[PREFIX + "确认文字"]["recognition"]["param"]["expected"]
+        self.assertRegex("赤銅の果実を1個消費してAPを回復します。", pattern)
+        self.assertRegex("消耗1个赤铜果实，回复行动力。", pattern)
+        self.assertNotRegex("聖晶石を1個消費してAPを回復します。", pattern)
+        self.assertNotRegex("消耗1个圣晶石，回复行动力。", pattern)
+
+    def test_nested_switch_defaults_off_for_all_apple_types(self):
+        options = json.loads((ROOT / "assets/options/吃苹果.json").read_text(encoding="utf-8"))["option"]
+        switch_name = "消耗完后吃其他苹果"
+        for case in options["吃苹果"]["cases"]:
+            self.assertEqual(case.get("option", []), [] if case["name"] == "none" else [switch_name])
+            if case["name"] != "none":
+                self.assertEqual(case["pipeline_override"][PREFIX + "执行"]["attach"]["preferred"], case["name"])
+        switch = options[switch_name]
+        self.assertEqual(switch["default_case"], "No")
+        self.assertEqual([case["name"] for case in switch["cases"]], ["No", "Yes"])
+        self.assertNotIn("pipeline_override", switch["cases"][0])
+        self.assertEqual(switch["cases"][1]["pipeline_override"]["全局-战前吃体力"]["next"], [PREFIX + "执行"])

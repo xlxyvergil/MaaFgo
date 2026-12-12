@@ -16,6 +16,7 @@ import type {StageCommit} from './manualReady';
 import {specialSkillChoiceFor,setEntrySpecialSkillChoice} from './specialSkillChoices';
 import type {SpecialSkillChoiceGroup} from './specialSkillChoices';
 import {SpecialSkillOptions} from './SpecialSkillOptions';
+import {EnemyTargetField} from './EnemyTargetField';
 import './retirement.css';
 
 interface Pending {svt:number|null;skill:number;key:string;ally?:number;enemy:number;mode:'ally'|'none'|'unknown';meta?:Json;swap?:boolean;front?:number;backup?:number;specialGroup?:SpecialSkillChoiceGroup;specialValue?:number}
@@ -112,7 +113,8 @@ export function BattleStage({data,catalog,turnIndex,onAppend,onNP,onMystic,onLev
     {pending.specialGroup&&pending.specialValue==null?<SpecialSkillOptions group={pending.specialGroup} member={pending.svt==null?undefined:preview.front[pending.svt]?.member} servant={pending.svt==null?undefined:preview.front[pending.svt]?.servant} region={region} config={npCardPreview} onSelect={chooseSpecial}/>:<>
     {pending.specialGroup&&<div className="special-choice-heading"><span className="special-choice-selected">{pending.specialGroup.options.find(option=>option.value===pending.specialValue)?.label}</span><button className="text-button" onClick={()=>setPending({...pending,specialValue:undefined})}>重新选择效果</button></div>}
     <p>{pending.mode==='ally'?'点击当前前排头像，直接加入技能队列。':'目标元数据不完整。点击头像指定目标，或点击“不指定我方目标”直接加入。'}</p>
-    {hasEnemyTarget(pending.meta)&&<label className="field"><span>敌方目标 · 先调整，再点击我方目标加入</span><select value={pending.enemy} onChange={e=>setPending({...pending,enemy:Number(e.target.value)})}><option value={2}>敌方 1 · 左侧</option><option value={1}>敌方 2 · 中间</option><option value={0}>敌方 3 · 右侧</option></select></label>}
+    {hasEnemyTarget(pending.meta)&&<EnemyTargetField label="敌方目标 · 先调整，再点击我方目标加入" value={pending.enemy}
+     onChange={enemy=>setPending({...pending,enemy:enemy??pending.enemy})}/>}
     <div className="target-choices">{front.filter(({i})=>choices.includes(i)).map(({entry,i})=><button key={i} onClick={()=>commit({...pending,ally:i})}>{entry.servant?.image&&<img src={entry.servant.image} alt=""/>}<span>前排 {position(i)}</span><strong>{memberLabel(entry.member,catalog)}</strong></button>)}</div>{pending.mode==='unknown'&&<button className="button target-unspecified" onClick={()=>commit({...pending,ally:undefined})}>不指定我方目标</button>}
     </>}
    </>}

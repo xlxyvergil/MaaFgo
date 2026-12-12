@@ -1,4 +1,4 @@
-"""专属弹窗按完整实际编队裁剪；不连接设备、不缩短等待。"""
+"""按编队或当前施法者裁剪专属弹窗的单元回归。"""
 import copy
 from dataclasses import replace
 import json
@@ -10,8 +10,13 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
-from battle.core.models import FormationSlot, InitialFormation
+from battle.core.enums import Scene
+from battle.core.models import (
+    BattleAction, BattleState, Confidence, FormationSlot, InitialFormation,
+    MasterSkillAction, ServantSkillAction, ServantState,
+)
 from battle.core.policy import StrategyProfile
+from battle.perception.frontline import FrontlineIdentity
 from battle.runtime.runtime import AutoBattleRuntime
 
 ENTRY = "战斗_特殊技能处理"
@@ -41,6 +46,20 @@ def runtime(initial=None, *, roster=None, battle=1, nodes=None):
     return AutoBattleRuntime(ctx, object(), NS(plan=None), StrategyProfile(),
                              initial_formation=initial, roster_servant_ids=roster,
                              formation_battle=battle)
+
+
+def observe_frontline(runtime, slot, servant_id, score=0.95):
+    state = BattleState(
+        scene=Scene.MAIN_BATTLE, scene_confidence=Confidence(0.98, "template"),
+        cards=(), np_cards=(), enemies=(),
+        servants=(ServantState(slot, (), Confidence(score, "status_template"), servant_id),),
+    )
+    runtime._skill_frontline_observation = state, None
+
+
+def special_branches(branches):
+    registered = PIPELINE[ENTRY]["attach"]["special_skill_servant_ids"]
+    return [name for name in branches if name in registered]
 
 
 class SpecialSkillScopeTests(unittest.TestCase):
@@ -175,6 +194,119 @@ class SpecialSkillScopeTests(unittest.TestCase):
             self.assertIn(name, PIPELINE)
             self.assertTrue(ids)
             self.assertTrue(all(isinstance(sid, str) and sid.isdecimal() and int(sid) > 0 for sid in ids))
+
+    def test_current_servant_observation_scopes_continuous_battle_to_one_skill(self):
+        initial = replace(snapshot(("405900", "203300", None, None, None, None)),
+                          source="continuous_support_selection", captured_battle=2)
+        for skill_index, expected in ((3, [LILITH]), (1, [])):
+            with self.subTest(skill_index=skill_index):
+                r = runtime(initial, battle=2)
+                observe_frontline(r, 1, "405900")
+                r._run_special_skill_pipeline(skill=ServantSkillAction(1, skill_index))
+                branches = r.ctx.run_task.call_args.kwargs["pipeline_override"][ENTRY]["next"]
+                self.assertEqual(special_branches(branches), expected)
+                self.assertTrue(all(name in branches for name in COMMON))
+
+    def test_current_skill_scope_accepts_all_kukulkan_skills_and_transformed_servant(self):
+        cases = [("2501100", index, "战斗_库库尔坎_暴击星消耗") for index in (1, 2, 3)]
+        cases.append(("505700", 1, "战斗_普雷拉蒂1技能_不换形态选择"))
+        for sid, skill_index, root in cases:
+            with self.subTest(sid=sid, skill_index=skill_index):
+                r = runtime(roster=(sid, "203300", None, None, None, None))
+                observe_frontline(r, 1, sid)
+                r._run_special_skill_pipeline(skill=ServantSkillAction(1, skill_index))
+                branches = r.ctx.run_task.call_args.kwargs["pipeline_override"][ENTRY]["next"]
+                self.assertEqual(special_branches(branches), [root])
+
+    def test_unverified_current_servant_keeps_existing_continuous_battle_fallback(self):
+        initial = replace(snapshot(("405900", "203300", None, None, None, None)),
+                          source="continuous_support_selection", captured_battle=2)
+        for evidence in (None, (2, "203300", 0.95), (1, "405900", 0.40), (1, "203300", 0.95)):
+            with self.subTest(evidence=evidence):
+                r = runtime(initial, battle=2)
+                if evidence is not None:
+                    observe_frontline(r, *evidence)
+                r._run_special_skill_pipeline(skill=ServantSkillAction(1, 3))
+                branches = r.ctx.run_task.call_args.kwargs["pipeline_override"][ENTRY]["next"]
+                self.assertIn(ASH, branches)
+                self.assertIn(LILITH, branches)
+
+    def test_next_cast_checks_only_its_slot_on_existing_return_frame(self):
+        for live_id in ("405900", "203300"):
+            with self.subTest(live_id=live_id):
+                r = runtime(snapshot(("405900", "203300", None, None, None, None)), battle=2)
+                observe_frontline(r, 1, "405900")
+                return_frame = object()
+                captured = NS(wait=lambda: NS(get=lambda: return_frame))
+                r.controller = NS(post_screencap=Mock(return_value=captured))
+                r.servant_recognizer = NS(detect=Mock(return_value=(
+                    FrontlineIdentity(1, live_id, Confidence(.95, "status_template")),
+                )))
+                with patch("battle.runtime.runtime.time.sleep"), patch(
+                    "battle.runtime.runtime.perception.detect_scene", return_value=Scene.MAIN_BATTLE,
+                ):
+                    for index in (3, 1):
+                        self.assertTrue(r._execute_skill_cast(
+                            "cast_servant_skill", lambda: True, None, (Scene.MAIN_BATTLE,), 1,
+                            skill=ServantSkillAction(1, index),
+                        ))
+                r.servant_recognizer.detect.assert_called_once_with(
+                    return_frame, r.candidate_servant_ids, slots=(1,),
+                )
+                self.assertEqual(r.controller.post_screencap.call_count, 2)
+                branches = r.ctx.run_task.call_args.kwargs["pipeline_override"][ENTRY]["next"]
+                if live_id == "405900":
+                    self.assertEqual(special_branches(branches), [])
+                else:
+                    self.assertIn(ASH, branches)
+                    self.assertIn(LILITH, branches)
+
+    def test_after_acceleration_next_cast_waits_for_attack_without_extra_taps(self):
+        for branch in (COMMON[-1], "战斗_技能末步加速"):
+            with self.subTest(branch=branch):
+                r = runtime()
+                r.controller = NS(post_screencap=Mock(return_value=NS(wait=lambda: NS(get=object))))
+                r.ctx.run_task.return_value.nodes = [NS(name=branch)]
+                events = []
+                r.executor.cast_servant_skill = Mock(
+                    side_effect=lambda _slot, index: events.append(index),
+                )
+                r.executor.tap_top_right_close = Mock()
+                scenes = iter([Scene.UNKNOWN, Scene.MAIN_BATTLE] * 2)
+
+                def detect_scene(*_args, **_kwargs):
+                    scene = next(scenes)
+                    events.append(scene)
+                    return scene
+
+                action = BattleAction(target_enemy=None, picks=(), servant_skills=(
+                    ServantSkillAction(1, 1), ServantSkillAction(1, 2),
+                ))
+                with patch("battle.runtime.runtime.time.sleep"), patch(
+                    "battle.runtime.runtime.perception.detect_scene", side_effect=detect_scene,
+                ):
+                    self.assertTrue(r._execute_skills(action))
+
+                self.assertEqual(events, [1, Scene.UNKNOWN, Scene.MAIN_BATTLE,
+                                          2, Scene.UNKNOWN, Scene.MAIN_BATTLE])
+                r.executor.tap_top_right_close.assert_not_called()
+
+    def test_master_skill_keeps_common_and_unregistered_branches_and_cast_override(self):
+        nodes = copy.deepcopy(PIPELINE)
+        nodes[ENTRY]["next"].insert(2, "future")
+        r = runtime(nodes=nodes)
+        swap_override = {COMMON[-1]: {"action": {"type": "DoNothing"}, "post_delay": 600}}
+        r._run_special_skill_pipeline(swap_override, skill=MasterSkillAction(3))
+        sent = r.ctx.run_task.call_args.kwargs["pipeline_override"]
+        self.assertEqual(sent.get(ENTRY, nodes[ENTRY])["next"], [*COMMON[:2], "future", *COMMON[2:]])
+        self.assertEqual(sent[COMMON[-1]], swap_override[COMMON[-1]])
+
+    def test_already_minimal_formation_scope_does_not_recheck_portrait(self):
+        r = runtime(snapshot(("100100", "200200", "300100", None, None, None)))
+        r._skill_frontline_observation = None, object()
+        r.servant_recognizer = NS(detect=Mock())
+        r._run_special_skill_pipeline(skill=ServantSkillAction(1, 1))
+        r.servant_recognizer.detect.assert_not_called()
 
 
 if __name__ == "__main__":

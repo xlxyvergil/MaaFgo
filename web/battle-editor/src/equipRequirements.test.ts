@@ -133,16 +133,16 @@ test('support-only selection respects member type and grand card-image slots wit
  const friend={supportType:'friend',grandSvt:true,equip1:{id:1,limitBreak:true,candidates:[{id:2,limitBreak:false},{id:3}]},equip2:{id:4},equip3:{id:5,limitBreak:false}};
  const before=structuredClone(friend);
  assert.equal(supportEquipRequirement(friend,'equip1'), 'limitBreak');
- assert.equal(supportEquipRequirement(friend,'equip1',1), 'nonLimitBreak');
+ assert.equal(supportEquipRequirement(friend,'equip1',1), 'any');
  assert.equal(supportEquipRequirement(friend,'equip1',2), 'any');
- assert.equal(supportEquipRequirement(friend,'equip3'), 'nonLimitBreak');
+ assert.equal(supportEquipRequirement(friend,'equip3'), 'any');
  assert.equal(supportEquipRequirement(friend,'equip2'), null);
  for(const supportType of ['npc','fixed'])assert.equal(supportEquipRequirement({...friend,supportType},'equip1'),'limitBreak');
  for(const supportType of ['none',undefined])assert.equal(supportEquipRequirement({...friend,supportType},'equip1'),null);
  assert.equal(supportEquipRequirement({...friend,grandSvt:false},'equip3'),null);
  assert.equal(supportEquipRequirement(null,'equip1',0,true),'any');
  assert.equal(supportEquipRequirement(null,'equip1'),null);
- assert.equal(supportEquipRequirement({supportType:'friend',ceId:1,ceLimitBreak:false},'equip1'),'nonLimitBreak');
+ assert.equal(supportEquipRequirement({supportType:'friend',ceId:1,ceLimitBreak:false},'equip1'),'any');
  assert.deepEqual(friend,before);
 });
 
@@ -152,10 +152,8 @@ test('support recognition is not inferred from common or team portraits and a to
  assert.equal(matchesSupportEquip(item({supportRecognition:{limitBreak:false,nonLimitBreak:false}}),'any'),false);
  const mlb=item({supportRecognition:{limitBreak:true,nonLimitBreak:false},common:false});
  assert.equal(matchesSupportEquip(mlb,'limitBreak'),true);
- assert.equal(matchesSupportEquip(mlb,'nonLimitBreak'),false);
  assert.equal(matchesSupportEquip(mlb,'any'),true);
  const non=item({supportRecognition:{limitBreak:false,nonLimitBreak:true}});
- assert.equal(matchesSupportEquip(non,'nonLimitBreak'),true);
  assert.equal(matchesSupportEquip(non,'limitBreak'),false);
  assert.equal(matchesSupportEquip(non,'any'),true);
  assert.equal(matchesSupportEquip(item(),'any',false),true);
@@ -187,7 +185,7 @@ test('support-only selection retains candidate state, ID exclusion and other fil
  const member={supportType:'friend',equip1:{id:1,limitBreak:true,candidates:[{id:2,limitBreak:false}]}};
  const before=structuredClone({catalog,member});
  assert.deepEqual(selectableEquips(catalog,{},supportEquipRequirement(member,'equip1',0)).map(e=>e.id),[1,3]);
- assert.deepEqual(selectableEquips(catalog,{},supportEquipRequirement(member,'equip1',1)).map(e=>e.id),[2,3]);
+ assert.deepEqual(selectableEquips(catalog,{},supportEquipRequirement(member,'equip1',1)).map(e=>e.id),[1,2,3]);
  assert.deepEqual(selectableEquips(catalog,{},'any',true,[1,2]).map(e=>e.id),[3]);
  assert.deepEqual(selectableEquips(catalog,{common:true,owned:true,rarity:'5',query:'扩展2'},'any').map(e=>e.id),[2]);
  assert.deepEqual(selectableEquips(catalog,{common:true,rarity:'4'},'any'),[]);

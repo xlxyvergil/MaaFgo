@@ -57,6 +57,31 @@ class InterludeListStabilityTests(unittest.TestCase):
         self.assertTrue(same_list(hint, bonus))
         self.assertTrue(same_list(bonus, hint))
 
+    def test_animated_background_between_cards_does_not_count_as_scroll(self):
+        image = self.fixture(BLINK_HINT)
+        animated = image.copy()
+        for top, bottom in ((96, 119), (264, 305), (452, 492)):
+            animated[top:bottom, 624:1234] = (225, 120, 10)
+        self.assertTrue(same_list(image, animated))
+
+    def test_one_free_card_can_confirm_boundary_despite_moving_map_background(self):
+        image = self.fixture("cn_map_free_only_live.png")
+        animated = image.copy()
+        animated[280:590, 624:1234] = (225, 120, 10)
+        self.assertTrue(same_list(image, animated, map_mode=True))
+        self.assertFalse(same_list(image, self.move_list(animated, 15), map_mode=True))
+
+    def test_different_title_at_same_card_position_counts_as_scroll(self):
+        image = self.fixture(BLINK_HINT)
+        changed = image.copy()
+        # 第一张卡换成下一个标题，模拟滚动距离恰好等于卡片间距。
+        changed[132:152, 778:1020] = image[319:339, 778:1020]
+        self.assertFalse(same_list(image, changed))
+
+    def test_no_cards_cannot_confirm_boundary(self):
+        image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        self.assertFalse(same_list(image, image, map_mode=True))
+
     def test_real_scroll_is_different_from_both_blink_states(self):
         scrolled = self.fixture(SCROLLED)
         for name in (BLINK_HINT, BLINK_BONUS):
@@ -69,7 +94,7 @@ class InterludeListStabilityTests(unittest.TestCase):
         for name in (*EXISTING_PAGES, BLINK_HINT, BLINK_BONUS, SCROLLED):
             with self.subTest(page=name):
                 image = self.fixture(name)
-                self.assertTrue(same_list(image, image.copy()))
+                self.assertTrue(same_list(image, image.copy(), map_mode="_map_" in name))
 
     def test_small_and_large_list_movements_remain_visible(self):
         # 包括只有绿色Free关卡的地图，不能因排除动态文字而丢失滚动证据。
@@ -77,7 +102,7 @@ class InterludeListStabilityTests(unittest.TestCase):
             image = self.fixture(name)
             for offset in (-60, -25, -10, 10, 25, 60):
                 with self.subTest(page=name, offset=offset):
-                    self.assertFalse(same_list(image, self.move_list(image, offset)))
+                    self.assertFalse(same_list(image, self.move_list(image, offset), map_mode="_map_" in name))
 
     def test_distinct_pages_do_not_count_as_stable(self):
         pages = (

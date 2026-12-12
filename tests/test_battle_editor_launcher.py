@@ -13,19 +13,26 @@ import threading
 import time
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 import venv
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "agent"))
 
+from battle_editor import launcher
 from battle_editor.launcher import EditorLaunchError, open_editor, service_status, stop_editor
 from battle_editor.server import create_server
 
 
 class LauncherTest(unittest.TestCase):
-    def _listener(self, payload):
+    def _listener(self, payload, *, redirect=None):
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
+                if redirect:
+                    self.send_response(302)
+                    self.send_header("Location", redirect)
+                    self.end_headers()
+                    return
                 value = json.dumps(payload).encode()
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")
@@ -41,6 +48,16 @@ class LauncherTest(unittest.TestCase):
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         return server.server_port
+
+    def test_control_requests_reject_redirects_and_oversized_responses(self):
+        target = self._listener({"probe": True})
+        redirect = self._listener({}, redirect=f"http://127.0.0.1:{target}/other")
+        with self.assertRaises(HTTPError) as error:
+            launcher._request(f"http://127.0.0.1:{redirect}/health")
+        self.assertEqual(error.exception.code, 302)
+        large = self._listener({"payload": "a" * launcher.MAX_CONTROL_RESPONSE_BYTES})
+        with self.assertRaisesRegex(ValueError, "控制响应过大"):
+            launcher._request(f"http://127.0.0.1:{large}/health")
 
     def test_foreign_port_is_rejected_without_opening_browser(self):
         port = self._listener({"service": "other-service"})
@@ -67,6 +84,20 @@ class LauncherTest(unittest.TestCase):
         spawn.assert_not_called()
         self.assertTrue(result.reused)
         self.assertEqual(result.pid, 123)
+
+    def test_region_is_carried_only_in_the_page_url(self):
+        port = self._listener({
+            "service": "maafgo-battle-editor", "protocolVersion": 1,
+            "commonTeamEventsVersion": 1, "projectRoot": str(ROOT), "pid": 123, "mode": "standalone",
+        })
+        with patch("battle_editor.launcher.subprocess.Popen") as spawn:
+            plain = open_editor(ROOT, port=port, open_browser=False)
+            cn = open_editor(ROOT, port=port, open_browser=False, region="CN")
+            with self.assertRaisesRegex(EditorLaunchError, "未知的区服"):
+                open_editor(ROOT, port=port, open_browser=False, region="cn")
+        spawn.assert_not_called()
+        self.assertNotIn("region=", plain.url)
+        self.assertEqual(cn.url, plain.url + "&region=CN")
 
     def test_another_process_winning_startup_is_still_reported_as_reused(self):
         with tempfile.TemporaryDirectory(prefix="MaaFGO 启动竞争 ") as temporary:
@@ -136,6 +167,7 @@ class LauncherTest(unittest.TestCase):
             shutil.copytree(ROOT / "agent" / "battle_editor", root / "agent" / "battle_editor",
                             ignore=shutil.ignore_patterns("__pycache__", "data"))
             shutil.copy2(ROOT / "agent/support_ce.py", root / "agent/support_ce.py")
+            shutil.copy2(ROOT / "agent/inventory_lock.py", root / "agent/inventory_lock.py")
             (root / "agent" / "chaldea").mkdir()
             shutil.copy2(ROOT / "agent" / "chaldea" / "servant_aliases.py", root / "agent" / "chaldea")
             (root / "agent/battle/core").mkdir(parents=True)

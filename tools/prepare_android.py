@@ -349,6 +349,9 @@ def adapt_interface(data: dict, assets: Path) -> dict:
                 field.setdefault("pipeline_type", "string")
                 field["description"] = "可粘贴分享链接、队伍/关卡 ID，或填写手机上可读取的 JSON 路径、已缓存的队伍文件名。"
                 option["description"] = "直接输入或粘贴导入来源；本地文件使用手机路径，缓存文件可只填文件名。"
+                if field["name"] == "chaldea_import_source":
+                    field.pop("description", None)
+                    option["description"] = "可导入一图流原图或方案 JSON，也可粘贴分享链接、队伍或关卡 ID，或填写已保存的方案文件名。"
     # MXU 兼容字段 default 不被 MaaFwApp 的 PI 解析器读取。
     for option in data["option"].values():
         if option.get("type", "select") in ("select", "switch", "checkbox") and "default" in option:

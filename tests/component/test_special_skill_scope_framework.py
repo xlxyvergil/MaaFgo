@@ -22,6 +22,10 @@ sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).res
 from test_battle_special_skill_scope import (ASH, COMMON, ENTRY, LILITH, PIPELINE,
                                             runtime, snapshot)
 from test_formation_framework import MemoryController
+from battle.core.enums import Scene
+from battle.core.models import (BattleState, Confidence, MasterSkillAction,
+                                ServantSkillAction, ServantState)
+from battle.runtime.special_skills import NP_IDENTITY_GUARD
 
 
 class SpecialSkillScopeFrameworkTests(unittest.TestCase):
@@ -32,18 +36,28 @@ class SpecialSkillScopeFrameworkTests(unittest.TestCase):
         Tasker.set_stdout_level(LoggingLevelEnum.Off)
 
     def test_actual_next_objects_route_and_do_not_leak_across_nested_calls_or_tasks(self):
-        attempts, selected, checked, errors = [], [], [], []
+        attempts, selected, errors = [], [], []
         complete = snapshot()
         incomplete = replace(complete, slots=(*complete.slots[:3],
                              replace(complete.slots[3], status="unknown"), *complete.slots[4:]))
+        observed = BattleState(
+            scene=Scene.MAIN_BATTLE, scene_confidence=Confidence(1.0),
+            cards=(), np_cards=(), enemies=(),
+            servants=(ServantState(1, (), Confidence(.95, "status_template"), "405900"),),
+        )
         cases = [
-            (complete, None, 1, LILITH),
-            (None, ("405900", "100500", "200200", None, None, None), 1, ASH),
-            (incomplete, None, 1, ASH),
-            (complete, None, 2, ASH),
-            (complete, (None, "100500", "200200", None, None, None), 1, ASH),
-            (snapshot(("100100", "200200", "300100", None, None, None)), None, 1, COMMON[-1]),
-            (snapshot(("203300", "200200", "300100", None, None, None)), None, 1, ASH),
+            (complete, None, 1, None, LILITH, [*COMMON[:2], LILITH]),
+            (None, ("405900", "100500", "200200", None, None, None), 1, None, ASH, None),
+            (incomplete, None, 1, None, ASH, None),
+            (complete, None, 2, ServantSkillAction(1, 3), LILITH, [*COMMON[:2], LILITH]),
+            (complete, None, 2, ServantSkillAction(1, 1), COMMON[-1],
+             [*COMMON[:2], NP_IDENTITY_GUARD, COMMON[2]]),
+            (complete, None, 2, MasterSkillAction(1), COMMON[-1], list(COMMON[:3])),
+            (complete, None, 2, None, ASH, None),
+            (complete, (None, "100500", "200200", None, None, None), 1, None, ASH, None),
+            (snapshot(("100100", "200200", "300100", None, None, None)), None, 1,
+             None, COMMON[-1], list(COMMON[:3])),
+            (snapshot(("203300", "200200", "300100", None, None, None)), None, 1, None, ASH, None),
         ]
 
         class Probe(CustomRecognition):
@@ -62,14 +76,18 @@ class SpecialSkillScopeFrameworkTests(unittest.TestCase):
         class Dispatch(CustomAction):
             def run(self, context, argv):
                 try:
-                    for initial, roster, battle, expected in cases:
+                    for initial, roster, battle, skill, expected, expected_attempts in cases:
                         before = len(attempts)
                         r = runtime(initial, roster=roster, battle=battle)
                         r.ctx = context
-                        got = r._run_special_skill_pipeline()
-                        checked.append((expected, got, attempts[before:]))
+                        if isinstance(skill, ServantSkillAction):
+                            r._skill_frontline_observation = (observed, None)
+                        got = r._run_special_skill_pipeline(skill=skill)
                         if got != expected:
-                            errors.append(f"expected={expected} got={got}")
+                            errors.append(f"{skill}: expected={expected} got={got}")
+                            return False
+                        if expected_attempts is not None and attempts[before:] != expected_attempts:
+                            errors.append(f"{skill}: attempted {attempts[before:]}, expected {expected_attempts}")
                             return False
                     return True
                 except Exception as exc:
@@ -77,7 +95,7 @@ class SpecialSkillScopeFrameworkTests(unittest.TestCase):
                     return False
 
         nodes = {ENTRY: copy.deepcopy(PIPELINE[ENTRY])}
-        for name in PIPELINE[ENTRY]["next"]:
+        for name in (*PIPELINE[ENTRY]["next"], NP_IDENTITY_GUARD):
             nodes[name] = {"action": {"type": "Custom", "param": {"custom_action": "scope_record"}},
                            "next": []}
             if name != COMMON[-1]:
@@ -109,12 +127,11 @@ class SpecialSkillScopeFrameworkTests(unittest.TestCase):
                     tasker.post_stop().wait()
                     self.fail("scope routing timed out")
                 self.assertTrue(job.status.succeeded, str(errors))
-            self.assertEqual(selected, [case[3] for case in cases] * 2)
-            self.assertEqual(checked[0][2], [*COMMON[:2], LILITH])
-            self.assertEqual(checked[5][2], list(COMMON[:3]))
+            self.assertEqual(selected, [case[4] for case in cases] * 2)
             self.assertEqual(controller.inputs, 0)
             actual = resource.get_node_data(ENTRY)["next"]
-            self.assertEqual([n["name"] if isinstance(n, dict) else n for n in actual], PIPELINE[ENTRY]["next"])
+            self.assertTrue(all(isinstance(node, dict) for node in actual), actual)
+            self.assertEqual([node["name"] for node in actual], PIPELINE[ENTRY]["next"])
 
 
 if __name__ == "__main__":

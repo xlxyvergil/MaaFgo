@@ -41,7 +41,8 @@
                 "sell4": false,
                 "sell5": false,
                 "sell_wz": false,
-                "levelup": false
+                "levelup": false,
+                "recommended_materials": false
               }
             }
           },
@@ -82,6 +83,7 @@
           "option": [
             "搓丸子-丸子星级",
             "搓丸子-额外材料",
+            "搓丸子-推荐素材",
             "搓丸子-礼装强化批次上限",
             "搓丸子-礼装强化QP上限",
             "搓丸子-成品入库"
@@ -173,7 +175,37 @@
           }
         }
       ],
-      "description": "作为强化素材的礼装会被消耗；3星和4星互不连带。锁定、标记及保留目标不作为素材。"
+      "description": "作为强化素材的礼装会被消耗。3星和4星可独立选择。逐张选取会跳过锁定、标记和保留目标中的礼装。"
+    },
+    "搓丸子-推荐素材": {
+      "type": "select",
+      "label": "满破后使用推荐素材",
+      "default": "off",
+      "cases": [
+        {
+          "name": "off",
+          "label": "不启用",
+          "pipeline_override": {
+            "执行搓丸子": {
+              "attach": {
+                "recommended_materials": false
+              }
+            }
+          }
+        },
+        {
+          "name": "on",
+          "label": "启用",
+          "pipeline_override": {
+            "执行搓丸子": {
+              "attach": {
+                "recommended_materials": true
+              }
+            }
+          }
+        }
+      ],
+      "description": "请先锁定要保留的礼装，包括仅做过标记的礼装。\n\n在游戏「概念礼装强化」点「推荐选择」，只选「通常」「★1」「★2」「未强化」。若只差「通常」，任务会尝试代为选中。\n\n底卡满破后才批量选取。筛选不符、配置了礼装保留目标或需要使用其他允许的素材时，改为逐张选取。"
     },
     "搓丸子-礼装强化批次上限": {
       "type": "input",

@@ -1,5 +1,7 @@
 """库存异常输入不得生成可覆盖旧库的完整结果。"""
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -333,7 +335,6 @@ class InventoryScanTests(unittest.TestCase):
         self.assertEqual(candidate["rows"][0][1], 5)
 
     def test_bond_filter_click_is_inside_checkbox_for_both_templates(self):
-        import json
         root = Path(__file__).resolve().parents[1]
         pipeline = json.loads((root / "assets/resource/base/pipeline/构建个人从者礼装库.json").read_text("utf8"))
         node = pipeline["个人库存-礼装羁绊筛点勾选项"]
@@ -362,6 +363,18 @@ class InventoryScanTests(unittest.TestCase):
         result = scan.run(scan.context, SimpleNamespace(node_name="scan"))
         self.assertFalse(result.success)
         scan._atomic_write_json.assert_not_called()
+
+    def test_scanned_servants_default_to_zero_bond_and_unknown_limit(self):
+        document = self.scan._make_document(
+            'servants', 'servants', [{'id':'100100'}], self.hits, 1, [], {},
+        )
+        self.assertEqual(document['source'], 'scan')
+        self.assertEqual(document['servants'][0]['bond_level'], 0)
+        self.assertIsNone(document['servants'][0]['bond_limit'])
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'player_servants.json'
+            self.scan._atomic_write_json(path, document)
+            self.assertEqual(json.loads(path.read_text('utf-8')), document)
 
 
 if __name__ == "__main__":

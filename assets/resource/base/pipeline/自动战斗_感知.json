@@ -26,8 +26,46 @@
             }
         }
     },
+    "战斗_御主换人后等待主界面": {
+        "doc": "只在发送御主换人确认后进入。先等换人界面的特征消失，再加速和确认主界面。换人界面底下仍可能看到作战按钮。",
+        "action": {"type": "DoNothing"},
+        "pre_delay": 0,
+        "post_delay": 150,
+        "timeout": 8000,
+        "next": ["战斗_换人界面关闭后加速"],
+        "on_error": []
+    },
+    "战斗_换人界面关闭后加速": {
+        "doc": "换人界面的标题和右上角关闭按钮均已消失时才点击加速，避免提前点掉换人界面。之后复用战斗_换人后主界面。",
+        "recognition": {
+            "type": "Or",
+            "param": {
+                "any_of": ["战斗_换人界面关闭按钮", "战斗_换人界面"]
+            }
+        },
+        "inverse": true,
+        "action": {"type": "Click", "param": {"target": [1240, 20]}},
+        "pre_delay": 0,
+        "repeat": 2,
+        "repeat_delay": 50,
+        "post_delay": 3000,
+        "timeout": 8000,
+        "next": ["战斗_换人后主界面"],
+        "on_error": []
+    },
+    "战斗_换人界面关闭按钮": {
+        "doc": "换人子屏右上角菱形关闭按钮。模板取自日服实拍，补足标题在退场过渡时暂未读到的情况。",
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "roi": [1188, 102, 69, 67],
+                "template": "battle/skill/御主换人关闭.png",
+                "threshold": 0.80
+            }
+        }
+    },
     "战斗_换人后等待主界面": {
-        "doc": "由runtime在换人或候补入场后调用：固定等待3秒过渡，再由next在8秒内识别主界面；不点击，不更新阵容，不做画面冻结检测。",
+        "doc": "用于自然退场后的候补入场，固定等待3秒过渡，再由next在8秒内识别主界面；界面检查不发送点击。",
         "action": {
             "type": "DoNothing"
         },
@@ -601,27 +639,20 @@
         }
     },
     "战斗_敌人1_选中": {
+        "doc": "职阶框上尖与左尖须同时出现亮蓝描边。术阶冠位钻研战实测，未选中的冠位图标内部本身有蓝色，右侧目标集中另有红框。敌人2、3的选中节点复用同一判据。",
         "recognition": {
-            "type": "ColorMatch",
+            "type": "And",
             "param": {
-                "roi": [
-                    0,
-                    0,
-                    90,
-                    95
-                ],
-                "method": 40,
-                "lower": [
-                    95,
-                    80,
-                    80
-                ],
-                "upper": [
-                    115,
-                    255,
-                    255
-                ],
-                "count": 100
+                "all_of": [
+                    {"recognition": {"type": "ColorMatch", "param": {
+                        "roi": [24, 0, 40, 17], "method": 40,
+                        "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+                    }}},
+                    {"recognition": {"type": "ColorMatch", "param": {
+                        "roi": [0, 29, 21, 29], "method": 40,
+                        "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+                    }}}
+                ]
             }
         }
     },
@@ -641,26 +672,18 @@
     },
     "战斗_敌人2_选中": {
         "recognition": {
-            "type": "ColorMatch",
+            "type": "And",
             "param": {
-                "roi": [
-                    245,
-                    0,
-                    100,
-                    95
-                ],
-                "method": 40,
-                "lower": [
-                    95,
-                    80,
-                    80
-                ],
-                "upper": [
-                    115,
-                    255,
-                    255
-                ],
-                "count": 100
+                "all_of": [
+                    {"recognition": {"type": "ColorMatch", "param": {
+                        "roi": [274, 0, 40, 17], "method": 40,
+                        "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+                    }}},
+                    {"recognition": {"type": "ColorMatch", "param": {
+                        "roi": [245, 29, 26, 29], "method": 40,
+                        "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+                    }}}
+                ]
             }
         }
     },
@@ -680,28 +703,123 @@
     },
     "战斗_敌人3_选中": {
         "recognition": {
-            "type": "ColorMatch",
+            "type": "And",
             "param": {
-                "roi": [
-                    495,
-                    0,
-                    100,
-                    95
-                ],
-                "method": 40,
-                "lower": [
-                    95,
-                    80,
-                    80
-                ],
-                "upper": [
-                    115,
-                    255,
-                    255
-                ],
-                "count": 100
+                "all_of": [
+                    {"recognition": {"type": "ColorMatch", "param": {
+                        "roi": [524, 0, 40, 17], "method": 40,
+                        "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+                    }}},
+                    {"recognition": {"type": "ColorMatch", "param": {
+                        "roi": [495, 29, 26, 29], "method": 40,
+                        "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+                    }}}
+                ]
             }
         }
+    },
+    "战斗_双排敌人血条": {
+        "doc": "日服「粉骨砕骨」实测，上排比下排右移半格，两排均与单排的血条位置不同。模板只保留血条右端固定边框，避开会因受伤消失的红色血量。占用位置按 HUD 判断，选中另由「战斗_双排敌人1_选中」及同系列节点确认。",
+        "recognition": {"type": "TemplateMatch", "param": {
+            "roi": [175, 21, 529, 126], "template": "battle/敌人血条右端.png", "threshold": 0.82
+        }}
+    },
+    "战斗_双排敌人1_选中": {
+        "doc": "参照「战斗_敌人1_选中」，同时识别职阶框上尖和左尖的亮蓝色描边。双排职阶框更小，使用各位置单独标定的区域。",
+        "recognition": {"type": "And", "param": {"all_of": [
+            {"recognition": {"type": "ColorMatch", "param": {
+                "roi": [31, 100, 23, 14], "method": 40,
+                "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+            }}},
+            {"recognition": {"type": "ColorMatch", "param": {
+                "roi": [4, 120, 17, 22], "method": 40,
+                "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+            }}}
+        ]}}
+    },
+    "战斗_双排敌人2_选中": {
+        "recognition": {"type": "And", "param": {"all_of": [
+            {"recognition": {"type": "ColorMatch", "param": {
+                "roi": [231, 100, 23, 14], "method": 40,
+                "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+            }}},
+            {"recognition": {"type": "ColorMatch", "param": {
+                "roi": [204, 120, 17, 22], "method": 40,
+                "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+            }}}
+        ]}}
+    },
+    "战斗_双排敌人3_选中": {
+        "recognition": {"type": "And", "param": {"all_of": [
+            {"recognition": {"type": "ColorMatch", "param": {
+                "roi": [431, 100, 23, 14], "method": 40,
+                "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+            }}},
+            {"recognition": {"type": "ColorMatch", "param": {
+                "roi": [404, 120, 17, 22], "method": 40,
+                "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+            }}}
+        ]}}
+    },
+    "战斗_双排敌人4_选中": {
+        "recognition": {"type": "And", "param": {"all_of": [
+            {"recognition": {"type": "ColorMatch", "param": {
+                "roi": [131, 1, 23, 14], "method": 40,
+                "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+            }}},
+            {"recognition": {"type": "ColorMatch", "param": {
+                "roi": [104, 21, 17, 22], "method": 40,
+                "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+            }}}
+        ]}}
+    },
+    "战斗_双排敌人5_选中": {
+        "recognition": {"type": "And", "param": {"all_of": [
+            {"recognition": {"type": "ColorMatch", "param": {
+                "roi": [331, 1, 23, 14], "method": 40,
+                "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+            }}},
+            {"recognition": {"type": "ColorMatch", "param": {
+                "roi": [304, 21, 17, 22], "method": 40,
+                "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+            }}}
+        ]}}
+    },
+    "战斗_双排敌人6_选中": {
+        "recognition": {"type": "And", "param": {"all_of": [
+            {"recognition": {"type": "ColorMatch", "param": {
+                "roi": [531, 1, 23, 14], "method": 40,
+                "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+            }}},
+            {"recognition": {"type": "ColorMatch", "param": {
+                "roi": [504, 21, 17, 22], "method": 40,
+                "lower": [95, 80, 190], "upper": [115, 255, 255], "count": 45
+            }}}
+        ]}}
+    },
+    "战斗_双排选择敌人1": {
+        "action": {"type": "Click", "param": {"target": [42, 130, 1, 1]}},
+        "post_delay": 0
+    },
+    "战斗_双排选择敌人2": {
+        "action": {"type": "Click", "param": {"target": [242, 130, 1, 1]}},
+        "post_delay": 0
+    },
+    "战斗_双排选择敌人3": {
+        "action": {"type": "Click", "param": {"target": [442, 130, 1, 1]}},
+        "post_delay": 0
+    },
+    "战斗_双排选择敌人4": {
+        "action": {"type": "Click", "param": {"target": [142, 31, 1, 1]}},
+        "post_delay": 0
+    },
+    "战斗_双排选择敌人5": {
+        "action": {"type": "Click", "param": {"target": [342, 31, 1, 1]}},
+        "post_delay": 0
+    },
+    "战斗_双排选择敌人6": {
+        "action": {"type": "Click", "param": {"target": [542, 31, 1, 1]}},
+        "post_delay": 0
     },
     "战斗_未知弹窗": {},
     "战斗_胜利": {

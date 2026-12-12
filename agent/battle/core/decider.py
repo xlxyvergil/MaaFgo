@@ -17,12 +17,12 @@ RuleDecider 在确定出卡后比较同一从者同色面卡的暴击率。
 from __future__ import annotations
 
 from dataclasses import replace
-from itertools import permutations
+from itertools import permutations, product
 from typing import List, Protocol, Tuple
 
 from .enums import CardColor, PrimitiveKind, Scene
 from .models import (BattleAction, BattlePlan, BattleState, CardPick,
-                     CommandCard, ServantSkillAction, TurnPlan, is_slot)
+                     CommandCard, PlannedCard, ServantSkillAction, TurnPlan, is_slot)
 from .policy import BattlePolicy, CardPolicy, Goal, NativeCardStrategy, SkillPolicy
 
 import mfaalog
@@ -100,15 +100,10 @@ class RuleDecider:
         return policy
 
     def _pick_enemy_target(self, state: BattleState, turn_index: int) -> int | None:
-        # 目标取自攻略；未指定或目标已不在场时沿用既有选怪行为。
-        tp = self.plan.active_turn(turn_index) if self.plan is not None else None
-        if tp is not None:
-            planned = tp.target_enemy
-            if planned is not None and any(
-                enemy.slot == planned and enemy.alive for enemy in state.enemies
-            ):
-                return planned
-        return _pick_target(state)
+        if state.scene is not Scene.MAIN_BATTLE or self.plan is None:
+            return None
+        turn = self.plan.active_turn(turn_index)
+        return turn.target_enemy if turn is not None else None
 
     def _decide_main_battle(self, state: BattleState, turn_index: int,
                             target, card_policy: CardPolicy) -> BattleAction:
@@ -225,7 +220,12 @@ def _resolve_planned_cards(tp: TurnPlan, state: BattleState, policy: CardPolicy)
     picks: list[CardPick | None] = []
     used_faces: set[int] = set()
     used_np: set[int] = set()
-    for request in tp.card_sequence[:3]:
+    wildcards: dict[int, PlannedCard] = {}
+    for index, request in enumerate(tp.card_sequence[:3]):
+        if request.any_servant:
+            wildcards[index] = request
+            picks.append(None)
+            continue
         pick = None
         if request.kind is PrimitiveKind.SELECT_NP:
             if request.servant_slot not in used_np and any(
@@ -244,6 +244,8 @@ def _resolve_planned_cards(tp: TurnPlan, state: BattleState, policy: CardPolicy)
                 used_faces.add(card.ui_slot)
         picks.append(pick)
 
+    if wildcards:
+        return _complete_wildcard_cards(picks, wildcards, state, policy)
     if _uses_native_card_fill(policy):
         return _complete_native_cards(picks, state, policy, planned_turn=True)
 
@@ -255,6 +257,43 @@ def _resolve_planned_cards(tp: TurnPlan, state: BattleState, policy: CardPolicy)
     picks = [pick if pick is not None else next(fallback, None) for pick in picks]
     picks.extend(fallback)
     return tuple(pick for pick in picks if pick is not None)[:3]
+
+
+def _complete_wildcard_cards(
+    fixed: list[CardPick | None], wildcards: dict[int, PlannedCard],
+    state: BattleState, policy: CardPolicy,
+) -> Tuple[CardPick, ...]:
+    """Preserve explicitly bound cards, then match and rank the remaining positions."""
+    template = fixed + [None] * (3 - len(fixed))
+    reserved = set(fixed)
+    faces = {CardPick(PrimitiveKind.SELECT_CARD, card.ui_slot): card for card in state.cards}
+    automatic_faces = frozenset(pick.slot for pick in faces if pick not in reserved)
+    fill_options = tuple(pick for pick in faces if pick not in reserved) + (None,)
+    nps = tuple(pick for card in state.np_cards
+                if card.available and is_slot(card.servant_slot, 1, 3)
+                and (pick := CardPick(PrimitiveKind.SELECT_NP, card.servant_slot)) not in reserved)
+    preferred = _native_preferred_owners(state, policy)
+    np_positions = {index for index, request in wildcards.items() if request.kind is PrimitiveKind.SELECT_NP}
+    options = [(pick,) if pick is not None else (nps if index in np_positions else ()) + fill_options
+               for index, pick in enumerate(template)]
+
+    def score(candidate):
+        matched = {}
+        for index, request in wildcards.items():
+            pick = candidate[index]
+            if pick is not None and pick.kind is request.kind and (
+                pick.kind is PrimitiveKind.SELECT_NP or faces[pick].can_attack and faces[pick].color is request.color
+            ):
+                matched[index] = pick
+        picks = tuple(pick for pick in candidate if pick is not None)
+        return (len(matched), tuple(index in matched for index in wildcards), len(picks),
+                _native_card_score(picks, state, policy, automatic_face_slots=automatic_faces,
+                                   preferred_owners=preferred, planned_turn=True, wildcard_picks=tuple(matched.values())),
+                tuple(pick is not None for pick in candidate))
+
+    best = max((candidate for candidate in product(*options)
+                if len(set(candidate) - {None}) == sum(pick is not None for pick in candidate)), key=score)
+    return tuple(pick for pick in best if pick is not None)
 
 
 def _complete_native_cards(
@@ -310,30 +349,39 @@ def _native_card_score(
     *, automatic_face_slots: frozenset[int] | None = None,
     preferred_owners: tuple[tuple[str, ...], tuple[int, ...]] | None = None,
     planned_turn: bool = False,
+    wildcard_picks: Tuple[CardPick, ...] = (),
 ) -> tuple[float, ...]:
     """Safety first, then lexicographic servant/chain objectives in selected order."""
     native = policy.native_strategy
     preferred_ids, preferred_slots = preferred_owners or _native_preferred_owners(state, policy)
     faces = {card.ui_slot: card for card in state.cards}
+    nps = {card.servant_slot: card for card in state.np_cards if card.available}
     automatic = tuple(faces[pick.slot] for pick in picks if pick.kind is PrimitiveKind.SELECT_CARD
                       and (automatic_face_slots is None or pick.slot in automatic_face_slots))
 
     def priority(value, ordered) -> float:
         return (len(ordered) - ordered.index(value)) / len(ordered) if value in ordered else 0.0
 
-    owner_score = sum(max(priority(card.owner_servant_id, preferred_ids),
-                          priority(card.owner_slot if is_slot(card.owner_slot, 1, 3) else None,
-                                   preferred_slots))
+    def owner_priority(servant_id: str | None, slot: int | None) -> float:
+        return max(priority(servant_id, preferred_ids),
+                   priority(slot if is_slot(slot, 1, 3) else None, preferred_slots))
+
+    owner_score = sum(owner_priority(card.owner_servant_id, card.owner_slot)
                       for card in automatic if card.can_attack)
+    wildcard_owner_score = sum(
+        owner_priority(nps[pick.slot].owner_servant_id, pick.slot) if pick.kind is PrimitiveKind.SELECT_NP
+        else owner_priority(faces[pick.slot].owner_servant_id, faces[pick.slot].owner_slot)
+        for pick in wildcard_picks
+    )
+    owner_scores = (wildcard_owner_score, owner_score) if wildcard_picks else (owner_score,)
     if not native.enabled:
         # Disabling enhanced chains preserves the original ordinary-card score,
         # while an explicitly selected servant-first ordering still applies.
         attackable, known_colors, chain_score = _face_order_score(automatic, policy)
-        return ((attackable, known_colors, owner_score, chain_score) if native.fill_priority == "servant"
-                else (attackable, known_colors, chain_score, owner_score))
+        return ((attackable, known_colors, *owner_scores, chain_score) if native.fill_priority == "servant"
+                else (attackable, known_colors, chain_score, *owner_scores))
     weights = {c: len(policy.color_priority) - i for i, c in enumerate(policy.color_priority)}
     weights.update(native.color_weights)
-    nps = {card.servant_slot: card for card in state.np_cards if card.available}
     np_id_colors = dict(native.np_colors_by_servant_id)
     np_slot_colors = dict(native.np_colors_by_slot)
     colors: list[CardColor | None] = []
@@ -415,15 +463,8 @@ def _native_card_score(
                         and identities[face_index] == identities[np_index]):
                     score -= native.np_color_preservation_weight
     chain_scores = (*chain_priorities, score)
-    return ((attackable, known_colors, owner_score, *chain_scores) if native.fill_priority == "servant"
-            else (attackable, known_colors, *chain_scores, owner_score))
-
-
-def _pick_target(state: BattleState):
-    tgt = next((e.slot for e in state.enemies if e.alive and e.targeted), None)
-    if tgt is None:
-        tgt = next((e.slot for e in state.enemies if e.alive), None)
-    return tgt
+    return ((attackable, known_colors, *owner_scores, *chain_scores) if native.fill_priority == "servant"
+            else (attackable, known_colors, *chain_scores, *owner_scores))
 
 
 def _auto_servant_skills(

@@ -35,21 +35,26 @@ class CeOnlySupportTests(unittest.TestCase):
             "_init_scale": None, "_tap": None, "_swipe": None,
             "_shot_base": object(), "_ref_shift": (0, 0),
             "_match_servant": False, "_match_ce": True,
-            "_check_active_view": False, "_match_passive": False,
-            "_match_bond": True, "_is_connecting": False,
+            "_check_active_skills": False, "_match_passive": False,
+            "_match_level": True, "_match_np": True,
+            "_match_bond": True,
         }.items():
             setattr(self.action, name, Mock(return_value=value))
+        self.action._ensure_skill_view = Mock(side_effect=lambda *args: args[-1])
         for name in ("time.sleep", "mfaalog.info", "mfaalog.error"):
             p = patch("support_action." + name)
             p.start()
             self.addCleanup(p.stop)
 
     def run_search(self, support_type="normal"):
+        if self.context.attach["class_name"] != "any":
+            self.action._get_detector.return_value.detect.return_value = [(0, 180, 100, 280, .99)]
         return self.action.run(self.context, NS(
             node_name="助战action", custom_action_param=json.dumps({"support_type": support_type})))
 
     def assert_servant_checks_skipped(self):
-        for name in ("_get_servant_map", "_match_servant", "_check_active_view", "_match_passive"):
+        for name in ("_get_servant_map", "_match_servant", "_match_level", "_match_np",
+                     "_ensure_skill_view", "_check_active_skills", "_match_passive"):
             getattr(self.action, name).assert_not_called()
 
     def test_option_is_first_and_keeps_existing_default(self):
@@ -128,11 +133,12 @@ class CeOnlySupportTests(unittest.TestCase):
         self.context.attach["servant"] = "test"
         self.context.attach.update({f"skill_passive_{i}": 0 for i in range(1, 6)})
         self.action._match_servant.return_value = True
-        self.action._check_active_view.return_value = True
+        self.action._check_active_skills.return_value = True
         self.assertTrue(self.run_search().success)
         self.action._match_servant.assert_called_once()
-        self.action._check_active_view.assert_called_once()
-        self.assertEqual(self.action._check_active_view.call_args.args[-2:], (5, 120))
+        self.action._check_active_skills.assert_called_once()
+        self.assertEqual(self.action._match_np.call_args.args[-1], 5)
+        self.assertEqual(self.action._match_level.call_args.args[-1], 120)
         self.assertEqual(self.action._tap.call_args_list[0],
                          call(self.context.tasker.controller, *support.CLASS_TABS["剑士"]))
 
@@ -145,11 +151,11 @@ class CeOnlySupportTests(unittest.TestCase):
         self.context.attach.update(class_name="剑士", servant="test", class_all="all")
         self.context.attach.update({f"skill_passive_{i}": 0 for i in range(1, 6)})
         self.action._match_servant.return_value = True
-        self.action._check_active_view.return_value = True
+        self.action._check_active_skills.return_value = True
         self.assertTrue(self.run_search().success)
         controller = self.context.tasker.controller
         self.assertEqual(self.action._tap.call_args_list,
-                         [call(controller, *support.CLASS_TABS["ALL"])] * 3 + [call(controller, 50, 50)])
+                         [call(controller, *support.CLASS_TABS["ALL"])] * 3 + [call(controller, 50, 230)])
 
 
 if __name__ == "__main__":

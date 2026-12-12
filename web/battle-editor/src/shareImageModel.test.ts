@@ -51,7 +51,7 @@ test('share rows resolve aliases and use the roster at the exact action point af
  assert.equal(view.mystic.skills[2].name,'换人');
  assert.equal(rows[0].kind,'skill');assert.equal(rows[0].actor.name,'前排甲');assert.equal(rows[0].target?.name,'前排甲');
  assert.equal(rows[1].kind,'swap');assert.deepEqual(rows[1].swap?.map(p=>p.name),['前排甲','候补乙']);
- assert.equal(rows[2].kind,'skill');assert.equal(rows[2].actor.name,'候补乙');assert.equal(rows[2].name,'乙技能二');assert.equal(rows[2].level,'Lv.7');assert.equal(rows[2].target?.name,'候补乙');assert.equal(rows[2].enemy,'敌方 1 · 左侧');
+ assert.equal(rows[2].kind,'skill');assert.equal(rows[2].actor.name,'候补乙');assert.equal(rows[2].name,'乙技能二');assert.equal(rows[2].level,'Lv.7');assert.equal(rows[2].target?.name,'候补乙');assert.equal(rows[2].enemy,'第二排左');
  assert.equal(rows[3].kind,'attack');if(rows[3].kind==='attack'){assert.equal(rows[3].cards[0].name,'乙强化宝具');assert.match(rows[3].cards[0].image!,/svtId=200.*tdId=202/);}
  assert.deepEqual(data,before);
 });
@@ -80,8 +80,41 @@ test('share attack sequence retains an automatic hole before NP and precise colo
  const row=shareImageModel(data,catalog,{cardPreviewConfig:config}).turns[0].actions[0];
  assert.equal(row.kind,'attack');if(row.kind!=='attack')throw new Error('expected attack');
  assert.deepEqual(row.cards.map(card=>[card.automatic,card.label]),[[true,'默认普通卡'],[false,'宝具 NP'],[false,'Buster · 红卡']]);
- assert.equal(row.cards[2].deckLabel,'牌组第 2 张');assert.match(row.cards[2].image!,/color=buster/);assert.equal(row.enemy,'敌方 3 · 右侧');
+ assert.equal(row.cards[2].deckLabel,'牌组第 2 张');assert.match(row.cards[2].image!,/color=buster/);assert.equal(row.enemy,'第二排右');
  assert.equal(data.actions[0].attacks.length,3);
+});
+
+test('share rows show both enemy rows without renumbering Chaldea actions',()=>{
+ const data=team();
+ const targets=[5,4,3,2,1,0];
+ data.actions=targets.flatMap(enemyTarget=>[
+  {type:'skill',svt:null,skill:0,options:{enemyTarget}},
+  {type:'attack',attacks:[],options:{enemyTarget}},
+ ]);
+ const before=structuredClone(data);
+ const rows=shareImageModel(data,catalog).turns.map(turn=>turn.actions.map(action=>action.enemy));
+ assert.deepEqual(rows,[
+  ['第一排左','第一排左'],['第一排中','第一排中'],['第一排右','第一排右'],
+  ['第二排左','第二排左'],['第二排中','第二排中'],['第二排右','第二排右'],
+ ]);
+ assert.deepEqual(data,before);
+});
+
+test('share attack sequence displays any-servant color and NP without requiring an actor',()=>{
+ const data=team();data.actions=[{type:'attack',attacks:[{anyServant:true,isTD:false,cardType:3},{isAuto:true},{anyServant:true,isTD:true}]}];
+ const before=structuredClone(data),view=shareImageModel(data,catalog,{cardPreviewConfig:config}),row=view.turns[0].actions[0];
+ if(row.kind!=='attack')throw new Error('expected attack');
+ assert.deepEqual(row.cards.map(card=>[card.automatic,card.anyServant,card.label,card.color]),[[false,true,'Quick · 绿卡','quick'],[true,undefined,'默认普通卡',null],[false,true,'宝具 NP',null]]);
+ for(const card of [row.cards[0],row.cards[2]]){
+  assert.equal(card.name,'任意从者');assert.equal(card.person,undefined);assert.equal(card.deckLabel,'');
+ }
+ assert.match(row.cards[0].image!,/any-servant\/jp-quick\.png$/);
+ assert.match(row.cards[2].image!,/any-servant\/np\.png$/);
+ const cn=shareImageModel(data,catalog,{region:'CN',cardPreviewConfig:config}).turns[0].actions[0];
+ if(cn.kind!=='attack')throw new Error('expected attack');
+ assert.match(cn.cards[0].image!,/any-servant\/cn-quick\.png$/);
+ assert.equal(cn.cards[2].image,row.cards[2].image);
+ assert.deepEqual(view.notices,[]);assert.deepEqual(data,before);
 });
 
 test('unspecified support and legacy CE restrictions are readable without inventing servant attributes',()=>{

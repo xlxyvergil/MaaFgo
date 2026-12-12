@@ -81,19 +81,28 @@ def _ocr_items(result):
     return sorted(items, key=lambda item: (item["box"][1], item["box"][0]))
 
 
+def green_row_tops(image):
+    """返回绿色任务卡色带的顶部坐标，供选关和列表位置比较共用。"""
+    height, width = image.shape[:2]
+    sx, sy = width / 1280, height / 720
+    y0, y1 = round(95 * sy), min(height, round(710 * sy))
+    headers = image[y0:y1, round(790 * sx):round(1085 * sx)]
+    if not headers.size:
+        return []
+    hsv = cv2.cvtColor(headers, cv2.COLOR_BGR2HSV)
+    green = cv2.inRange(hsv, (36, 65, 55), (96, 255, 255)) > 0
+    density = green.mean(axis=1)
+    return [y0 + int(run[0]) for run in _runs(np.where(density > .45)[0])
+            if 28 * sy <= int(run[-1] - run[0] + 1) <= 170 * sy]
+
+
 def _free_rows(context, image, params):
     """正向确认专属地图剩余的是绿色Free卡，不能把OCR失败当作空地图。"""
     height, width = image.shape[:2]
     sx, sy = width / 1280, height / 720
-    hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
-    green = cv2.inRange(hsv, (36, 65, 55), (96, 255, 255)) > 0
-    y0, y1 = round(95 * sy), min(height, round(710 * sy))
-    density = green[y0:y1, round(790 * sx):round(1085 * sx)].mean(axis=1)
+    y1 = min(height, round(710 * sy))
     free_count = 0
-    for run in _runs(np.where(density > .45)[0]):
-        if not 28 * sy <= int(run[-1] - run[0] + 1) <= 170 * sy:
-            continue
-        top = y0 + int(run[0])
+    for top in green_row_tops(image):
         roi = [round(630 * sx), top, round(470 * sx), min(round(144 * sy), y1 - top)]
         result = context.run_recognition("幕间-条目文字", image, {
             "幕间-条目文字": {"recognition": {"param": {"roi": roi}}}

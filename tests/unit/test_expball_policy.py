@@ -48,6 +48,21 @@ class ExpballPolicyTests(unittest.TestCase):
         self.assertEqual(config.max_material_batches, 0)
         self.assertEqual(config.max_ce_qp, 0)
 
+    def test_recommended_material_selection_requires_opt_in(self):
+        options = json.loads((ROOT / "assets/options/搓丸子.json").read_text("utf-8"))["option"]
+        option_name = "搓丸子-推荐素材"
+        selection = options[option_name]
+        auto_settings = {case["name"]: case for case in options["搓丸子-自动搓丸子"]["cases"]}
+        self.assertIn(option_name, auto_settings["on"]["option"])
+        self.assertNotIn(option_name, auto_settings["off"].get("option", []))
+        self.assertEqual(selection["default"], "off")
+        self.assertFalse(ExpballConfig.parse({}).recommended_materials)
+        with self.assertRaisesRegex(ExpballConfigError, "满破后使用推荐素材"):
+            ExpballConfig.parse({"recommended_materials": 1})
+        for case in selection["cases"]:
+            attach = case["pipeline_override"]["执行搓丸子"]["attach"]
+            self.assertIs(ExpballConfig.parse(attach).recommended_materials, case["name"] == "on")
+
     def test_ce_budget_options_match_entry_and_parser_boundaries(self):
         options = json.loads((ROOT / "assets/options/搓丸子.json").read_text("utf-8"))["option"]
         entry = json.loads((ROOT / "assets/resource/base/pipeline/搓丸子入口.json").read_text("utf-8"))

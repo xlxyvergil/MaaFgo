@@ -40,11 +40,16 @@ from bond_completion_memory import (
     formation_signature,
 )
 from formation_action import (
+    CLASS_TEMPLATE,
     EQUIP_SLOT_CLICK_Y,
     EQUIP_TEAM_MATCH_ROIS,
     EQUIP_TEAM_ROIS,
     GRAND_EQUIP_POPUP_CONTENT_ROI,
+    SERVANT_LIST_FEATURE_MARGIN,
+    SERVANT_LIST_FEATURE_THRESHOLD,
     AutoFormationFromChaldea,
+    _normalized_servant_list_feature,
+    _visible_servant_list_features,
 )
 from chaldea import fetch_share_data
 import mfaalog
@@ -78,19 +83,6 @@ MAX_SCAN_SWIPES = 15
 MAX_EQUIP_SWIPES = 30
 MATCH_STABILITY_SECONDS = 0.35
 MATCH_CENTER_DELTA = 6
-# 小图标模式下，从者列表每屏稳定显示 6 x 2 张完整头像。直接在整个列表 ROI
-# 对数百张 158px 模板逐一滑窗会非常慢；按固定卡位批量比较图像特征后，再用
-# 两帧一致性与候选间分差消除误识别。对 158px 原图仅在内存中裁掉左 44、
-# 上 44、下 57（不改写模板文件），真机首屏 12 张正确候选实测为
-# 0.948–0.992，扩展到顶部/中段/底部 30 名从者后最低为 0.930；
-# 因此阈值取 0.88，候选间仍保留 0.12 分差。
-SERVANT_LIST_FACE_X = (97, 284, 472, 659, 847, 1035)
-SERVANT_LIST_FALLBACK_Y = (206, 406)
-SERVANT_FACE_SIZE = 158
-SERVANT_FEATURE_REGION = (44, 44, 158, 101)
-SERVANT_FEATURE_SIZE = (48, 38)
-SERVANT_FEATURE_THRESHOLD = 0.88
-SERVANT_FEATURE_MARGIN = 0.12
 SLOT_STABILITY_SECONDS = 0.60
 EMPTY_EQUIP_STD_MAX = 35.0
 # 真机空礼装槽受从者卡边缘、选中框与背景渐变影响，饱和像素比例可到 0.270；
@@ -763,6 +755,13 @@ class CompleteBondFormation(AutoFormationFromChaldea):
             raise ValueError(f"count={declared_count} 与实际 {len(unique_ids)} 不一致")
         return unique_ids, document
 
+    def _warn_incomplete_local_inventory(self, document, name):
+        if document.get("catalog_complete") is False:
+            if document.get("source") == "capture":
+                self._focus_user(f"本地{name}库来自抓包，部分卡片未纳入库存。请在游戏中核对需要使用的卡片。", "orange")
+            else:
+                self._focus_user(f"本地{name}库缺少部分模板，优化范围可能不完整", "orange")
+
     def _configure_local_inventories(self):
         """分别启用本地从者/礼装白名单；无效类别独立回退实时扫描。"""
         if self.use_local_servant_inventory:
@@ -785,8 +784,7 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                     f"忽略目录外ID={len(unknown)}"
                 )
                 self._focus_user(f"已载入本地从者库：{len(self.local_servant_ids)}名")
-                if document.get("catalog_complete") is False:
-                    self._focus_user("本地从者库缺少部分模板，优化范围可能不完整", "orange")
+                self._warn_incomplete_local_inventory(document, "从者")
             except Exception as exc:
                 mfaalog.warning(
                     f"[羁绊补齐] 本地从者库不可用，回退实时扫描：{exc}"
@@ -809,8 +807,7 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                     f"忽略目录外ID={len(unknown)}；满破仍在选择时确认"
                 )
                 self._focus_user(f"已载入本地礼装库：{len(self.local_equip_ids)}种")
-                if document.get("catalog_complete") is False:
-                    self._focus_user("本地礼装库缺少部分模板，优化范围可能不完整", "orange")
+                self._warn_incomplete_local_inventory(document, "礼装")
             except Exception as exc:
                 mfaalog.warning(
                     f"[羁绊补齐] 本地礼装库不可用，回退实时扫描：{exc}"
@@ -1454,75 +1451,15 @@ class CompleteBondFormation(AutoFormationFromChaldea):
 
     # ---------- 从者库存扫描与选择 ----------
 
-    @staticmethod
-    def _normalized_feature(image):
-        if image is None or image.size == 0:
-            return None
-        x1, y1, x2, y2 = SERVANT_FEATURE_REGION
-        if image.shape[0] < y2 or image.shape[1] < x2:
-            image = cv2.resize(image, (SERVANT_FACE_SIZE, SERVANT_FACE_SIZE))
-        region = image[y1:y2, x1:x2]
-        feature = cv2.resize(region, SERVANT_FEATURE_SIZE).astype(np.float32).reshape(-1)
-        feature -= feature.mean()
-        norm = float(np.linalg.norm(feature))
-        return feature / norm if norm > 0 else None
-
-    def _visible_servant_features(self, image):
-        features = []
-        centers = []
-        # 下滑距离不一定恰好是 200px，卡片行会在垂直方向漂移。先把截图归一到
-        # 1280x720，再从每张普通从者卡底部的黄色 Servant 条带反推出头像 y。
-        base_image = image
-        if image.shape[:2] != (720, 1280):
-            base_image = cv2.resize(image, (1280, 720))
-        hsv = cv2.cvtColor(base_image, cv2.COLOR_BGR2HSV)
-        yellow = cv2.inRange(hsv, (18, 100, 100), (40, 255, 255))
-        row_ratio = np.mean(yellow[:, 70:1230] > 0, axis=1)
-        rows = np.where(row_ratio > 0.25)[0]
-        runs = []
-        for row in rows:
-            row = int(row)
-            if not runs or row > runs[-1][-1] + 1:
-                runs.append([row])
-            else:
-                runs[-1].append(row)
-        y_origins = []
-        for run in runs:
-            if len(run) < 8 or float(row_ratio[run].max()) < 0.35:
-                continue
-            origin = run[0] - SERVANT_FACE_SIZE
-            if 165 <= origin and origin + SERVANT_FACE_SIZE <= 720:
-                if not y_origins or abs(origin - y_origins[-1]) > 20:
-                    y_origins.append(origin)
-        if not y_origins:
-            y_origins = list(SERVANT_LIST_FALLBACK_Y)
-
-        for base_y in y_origins:
-            for base_x in SERVANT_LIST_FACE_X:
-                card = base_image[
-                    base_y:base_y + SERVANT_FACE_SIZE,
-                    base_x:base_x + SERVANT_FACE_SIZE,
-                ]
-                if card.shape[:2] != (SERVANT_FACE_SIZE, SERVANT_FACE_SIZE):
-                    continue
-                feature = self._normalized_feature(card)
-                if feature is not None:
-                    features.append(feature)
-                    centers.append((
-                        int(round((base_x + SERVANT_FACE_SIZE / 2) * self.sx)),
-                        int(round((base_y + SERVANT_FACE_SIZE / 2) * self.sy)),
-                    ))
-        return features, centers
-
     def _fast_servant_hits(self, image, candidates):
-        card_features, centers = self._visible_servant_features(image)
+        card_features, centers = _visible_servant_list_features(image, self.sx, self.sy)
         if not card_features:
             return {}
         variant_features = []
         variants = []
         for servant in candidates:
             for template_name, template in self._servant_templates(servant["id"], for_list=True):
-                feature = self._normalized_feature(template)
+                feature = _normalized_servant_list_feature(template)
                 if feature is not None:
                     variant_features.append(feature)
                     variants.append((str(servant["id"]), template_name))
@@ -1544,8 +1481,8 @@ class CompleteBondFormation(AutoFormationFromChaldea):
             servant_id, (best_score, template_name) = ranked[0]
             second_score = ranked[1][1][0] if len(ranked) > 1 else -1.0
             if (
-                best_score >= SERVANT_FEATURE_THRESHOLD
-                and best_score - second_score >= SERVANT_FEATURE_MARGIN
+                best_score >= SERVANT_LIST_FEATURE_THRESHOLD
+                and best_score - second_score >= SERVANT_LIST_FEATURE_MARGIN
             ):
                 hits[servant_id] = (best_score, center, template_name)
         return hits
@@ -1566,18 +1503,50 @@ class CompleteBondFormation(AutoFormationFromChaldea):
         return self._wait_for(self._in_formation_edit, 5.0)
 
     def _filter_servant_rarity(self, rarity):
+        confirm_node = "羁绊补齐-从者筛点决定"
+        star_node = "羁绊补齐-从者筛选星级"
         if 1 <= rarity <= 5:
             recognition = {
+                "type": "TemplateMatch",
                 "param": {"template": f"整理礼物盒/{rarity}星未选中.png", "threshold": LIST_MATCH_THRESHOLD}
             }
+            action = "Click"
         else:
             recognition = "DirectHit"
-        self.context.override_pipeline({
-            "羁绊补齐-从者筛选星级": {
+            action = "DoNothing"
+        override = {
+            star_node: {
                 "recognition": recognition,
-                "next": ["羁绊补齐-从者筛点决定"],
+                "action": action,
+                "next": [confirm_node],
             }
-        })
+        }
+        if getattr(self, "quest_type", "") == "grand":
+            classes = sorted(GRAND_EXTRA_CLASSES.get(self.grand_class, (self.grand_class,)))
+            class_labels = [CLASS_TEMPLATE[cls] for cls in classes]
+            class_nodes = [f"羁绊补齐-从者筛选职介-{label}" for label in class_labels]
+            for label, node, next_node in zip(class_labels, class_nodes, class_nodes[1:] + [confirm_node]):
+                override[node] = {
+                    "recognition": {
+                        "type": "TemplateMatch",
+                        "param": {
+                            "template": f"强化从者/职介-{label}.png",
+                            "threshold": 0.88,
+                        },
+                    },
+                    "action": "Click",
+                    "post_delay": 500,
+                    "next": [next_node],
+                }
+            # EX 组的按钮都可识别后才开始勾选，以免只勾了部分职介就确认。
+            check_node = "羁绊补齐-从者确认职介筛选项"
+            override[check_node] = {
+                "recognition": {"type": "And", "param": {"all_of": class_nodes}},
+                "next": [class_nodes[0]],
+            }
+            override[star_node]["next"].insert(0, check_node)
+        if not self.context.override_pipeline(override):
+            return False
         if not self._run_pipeline("羁绊补齐-从者筛选准备"):
             return False
         if not getattr(self, "servant_list_prepared", False):
@@ -1664,7 +1633,7 @@ class CompleteBondFormation(AutoFormationFromChaldea):
             if hit is not None:
                 mfaalog.info(
                     f"[羁绊补齐] 最终选择 {servant['name']}({servant['id']})，"
-                    f"feature={hit[0]:.4f}/{SERVANT_FEATURE_THRESHOLD:.2f}，"
+                    f"feature={hit[0]:.4f}/{SERVANT_LIST_FEATURE_THRESHOLD:.2f}，"
                     f"轮次={round_index + 1}"
                 )
                 self.controller.post_click(*hit[1]).wait()

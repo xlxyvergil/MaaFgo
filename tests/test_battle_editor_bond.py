@@ -18,9 +18,10 @@ class BondEditorTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.servants = [{'id':str(i),'name':f'从者{i}','class':'saber','rarity':star,
+        self.servants = [{'id':str(i),'name':f'从者{i}','class':class_key,'rarity':star,
                           'images':[f'f_{i}.png'],'bond':{'tags':tags}}
-                         for i,star,tags in [(100,5,['female']),(200,5,['male']),(300,4,['female']),(400,0,['male']),(500,5,['female'])]]
+                         for i,class_key,star,tags in [(100,'saber',5,['female']),(200,'saber',5,['male']),
+                             (300,'archer',4,['female']),(400,'lancer',0,['male']),(500,'caster',5,['female'])]]
         self.equips = [
             {'id':'10','name':'全体','images':['f_10.png'],'bond':{'bonus_type':'percent','bonus':10,'target':'all',
               'atlas_effects':[{'strength_status':1,'percent_bonus':2},{'strength_status':99,'percent_bonus':10}]}},
@@ -43,7 +44,8 @@ class BondEditorTests(unittest.TestCase):
             self.write(f'config/Inventory/player_{kind}.json', {'schema_version':1,'kind':kind,'scan_complete':True,
                        'catalog_complete':True,'count':len(rows),'generated_at':'2026-10-24T00:00:00+08:00',
                        kind:[{'id':x['id'],'limit_break_known':x['id']=='10','limit_break':x['id']=='10'} for x in rows]})
-        self.catalog = {'servants':[{'id':int(x['id']),'name':x['name'],'aliases':[101] if x['id']=='100' else []} for x in self.servants],
+        self.catalog = {'servants':[{'id':int(x['id']),'name':x['name'],'classKey':x['class'],
+                                     'aliases':[101] if x['id']=='100' else []} for x in self.servants],
                         'equips':[{'id':int(x['id']),'name':x['name']} for x in self.equips]}
 
     def write(self, relative, value):
@@ -90,12 +92,12 @@ class BondEditorTests(unittest.TestCase):
         data = self.data()
         planner = self.planner()
         generic = planner.optimize(data, {})
-        restricted = planner.optimize(data, {}, allowed_classes={"saber"})
+        restricted = planner.optimize(data, {"allowedClassKeys": ["saber"]})
         self.assertGreater(generic["summary"]["addedServants"], restricted["summary"]["addedServants"])
         self.assertEqual({row["svtId"] for row in self.members(restricted["data"]) if row}, {100, 200})
         data["team"]["onFieldSvts"][1] = {"svtId": 300, "supportType": "friend"}
-        with self.assertRaisesRegex(EditorError, "第 2 位"):
-            planner.optimize(data, {}, allowed_classes={"saber"})
+        with self.assertRaisesRegex(EditorError, "第2槽"):
+            planner.optimize(data, {"allowedClassKeys": ["saber"]})
 
     def test_owner_bond_card_uses_free_grand_slot_without_disturbing_other_equipment(self):
         self.catalog["equips"][-1]["filters"] = {"bondOwner": 100}
@@ -191,6 +193,122 @@ class BondEditorTests(unittest.TestCase):
     def test_preferred_rarity_is_applied_before_other_stars(self):
         result=self.planner().optimize(self.data(),{'preferredRarity':4})
         self.assertEqual(result['data']['team']['onFieldSvts'][1]['svtId'],300)
+
+    def test_class_filter_applies_to_both_strategies_and_rarity_fallback(self):
+        planner = self.planner()
+        data = self.data()
+        data['team']['onFieldSvts'] = [None, None, None]
+        for prefer_full in (False, True):
+            for classes, expected in ((['archer'], {300}), (['archer', 'lancer'], {300, 400}),
+                                      ([], {100, 200, 300, 400, 500})):
+                with self.subTest(prefer_full=prefer_full, classes=classes):
+                    result = planner.optimize(data, {'allowedClassKeys': classes, 'preferFullEquips': prefer_full})
+                    self.assertEqual({m['svtId'] for m in self.members(result['data']) if m}, expected)
+                    self.assertIsNone(self.members(result['data'])[5])
+                    self.assertEqual(result['data']['actions'], data['actions'])
+
+    def test_class_filter_never_uses_other_classes_when_allowed_candidates_run_out(self):
+        data = self.data()
+        planner = self.planner()
+        options = {'allowedClassKeys': ['saber']}
+        for filters in ({'excludeServantIds': [200]}, {'costLimit': 28}):
+            with self.subTest(filters=filters):
+                result = planner.optimize(data, {**options, **filters})
+                self.assertEqual(result['summary']['addedServants'], 0)
+                self.assertTrue(any('仍有4个可补槽位' in warning for warning in result['warnings']))
+        del planner.owned_servants[200]
+        self.assertEqual(planner.optimize(data, options)['summary']['addedServants'], 0)
+
+    def test_class_filter_and_servant_exclusions_apply_together_to_empty_slots(self):
+        data = self.data()
+        data['team']['onFieldSvts'][0]['svtId'] = 300
+        before = copy.deepcopy(data)
+        planner = self.planner()
+        for prefer_full in (False, True):
+            with self.subTest(prefer_full=prefer_full):
+                result = planner.optimize(data, {
+                    'allowedClassKeys': ['saber', 'archer'],
+                    'excludeServantIds': [101, 300],  # Alias of Saber 100 and the preselected Archer.
+                    'preferFullEquips': prefer_full,
+                })
+                roster = self.members(result['data'])
+                self.assertEqual(roster[0], self.members(before)[0])
+                self.assertEqual([member['svtId'] for member in roster[1:] if member], [200])
+                self.assertEqual(result['summary']['addedServants'], 1)
+                self.assertEqual(result['data']['actions'], before['actions'])
+                self.assertEqual(data, before)
+
+    def test_default_bond_cap_filter_applies_to_both_strategies_and_retains_current_members(self):
+        self.assertEqual(self.planner().settings()['inventory']['servants']['bondKnown'], 0)
+        rows = [
+            {'id':101,'bond_level':15,'bond_limit':15},  # Alias of 100.
+            {'id':200,'bond_level':10,'bond_limit':10},
+            {'id':300,'bond_level':10,'bond_limit':11},
+            {'id':400,'bond_level':0,'bond_limit':None},
+            {'id':500,'bond_level':True,'bond_limit':1},
+        ]
+        self.write('config/Inventory/player_servants.json', {
+            'schema_version':1,'kind':'servants','scan_complete':True,'count':len(rows),
+            'source':'capture','region':'CN','captured_at':'2026-08-07T21:55:50+08:00','servants':rows,
+        })
+        data = self.data()
+        own = data['team']['onFieldSvts'][0]
+        own['svtId'] = 200
+        support = {'svtId':100,'supportType':'friend'}
+        data['team']['onFieldSvts'][1] = support
+        planner = self.planner()
+        settings = planner.settings()
+        self.assertIs(settings['defaults']['excludeMaxBondServants'], True)
+        status = settings['inventory']['servants']
+        self.assertEqual((status['source'], status['region'], status['bondKnown']), ('capture', 'CN', 3))
+        self.assertEqual(status['capturedAt'], '2026-08-07T21:55:50+08:00')
+        for prefer_full in (False, True):
+            for owned_only in (False, True):
+                with self.subTest(prefer_full=prefer_full, owned_only=owned_only):
+                    options = {'ownedServantsOnly':owned_only, 'preferFullEquips':prefer_full}
+                    result = planner.optimize(data, options)
+                    roster = self.members(result['data'])
+                    self.assertEqual(roster[:2], [own, support])
+                    self.assertEqual({row['svtId'] for row in roster[2:] if row}, {300, 400, 500})
+                    self.assertTrue(any('跳过了1名已达羁绊上限的补位候选' in text for text in result['warnings']))
+                    result = planner.optimize(data, {**options, 'excludeMaxBondServants':False})
+                    self.assertEqual({row['svtId'] for row in self.members(result['data'])[2:] if row}, {100, 300, 400, 500})
+
+    def test_bond_cap_filter_keeps_servants_with_conflicting_or_invalid_progress(self):
+        planner = self.planner()
+        planner.owned_servants[100].update(bond_level=10, bond_limit=10)
+        planner.owned_servants[101] = {'id':101,'bond_level':10,'bond_limit':11}
+        planner.owned_servants[200].update(bond_level=0, bond_limit=0)
+        planner.owned_servants[300].update(bond_level=12, bond_limit=10)
+        planner.owned_servants[500].update(bond_level='10', bond_limit=10)
+        data = self.data()
+        data['team']['onFieldSvts'][0] = None
+        result = planner.optimize(data, {})
+        self.assertEqual({row['svtId'] for row in self.members(result['data']) if row}, {100, 200, 300, 400, 500})
+
+    def test_class_conflict_reports_existing_member_and_support_without_changing_team(self):
+        data = self.data()
+        data['team']['onFieldSvts'][0]['svtId'] = 101  # Alias of the Saber member.
+        data['team']['onFieldSvts'][1] = {'svtId': 500, 'supportType': 'friend'}
+        before = copy.deepcopy(data)
+        planner = self.planner()
+        with self.assertRaisesRegex(EditorError, '第1槽从者100.*第2槽从者500.*调整对应槽位'):
+            planner.optimize(data, {'allowedClassKeys': ['archer']})
+        self.assertEqual(data, before)
+        result = planner.optimize(data, {'allowedClassKeys': ['saber', 'caster']})
+        self.assertEqual(self.members(result['data'])[:2], self.members(data)[:2])
+
+    def test_class_filter_explains_unconfirmed_support(self):
+        data = self.data()
+        data['team']['onFieldSvts'][1] = {'supportType': 'friend', 'ceId': 10}
+        planner = self.planner()
+        result = planner.optimize(data, {'allowedClassKeys': ['saber']})
+        self.assertEqual(self.members(result['data'])[1], self.members(data)[1])
+        self.assertTrue(any('第2槽的助战尚未指定从者' in warning for warning in result['warnings']))
+
+        data['team']['onFieldSvts'][1]['svtId'] = 999
+        with self.assertRaisesRegex(EditorError, '无法确认第2槽从者#999的职阶'):
+            planner.optimize(data, {'allowedClassKeys': ['saber']})
 
     def test_full_equips_reserves_cost_across_multiple_empty_slots(self):
         data = self.data()
@@ -386,9 +504,18 @@ class BondEditorTests(unittest.TestCase):
             result=self.planner().optimize(self.data(),{'ownedServantsOnly':False})
             self.assertTrue(any('全图鉴' in s for s in result['warnings']))
 
+    def test_incomplete_inventory_warnings_distinguish_capture_from_scan(self):
+        planner = self.planner()
+        planner.servant_status.update(source='capture', catalogComplete=False)
+        planner.equip_status.update(source='scan', catalogComplete=False)
+        warnings = planner.optimize(self.data(), {})['warnings']
+        self.assertTrue(any('抓包中的部分卡片未纳入库存' in warning for warning in warnings))
+        self.assertTrue(any('本地礼装库可能遗漏缺模板对象' in warning for warning in warnings))
+        self.assertFalse(any('本地从者库可能遗漏缺模板对象' in warning for warning in warnings))
+
     def test_options_and_team_shape_fail_without_mutating_input(self):
         for patch in ({'costLimit':True},{'costLimit':0},{'preferredRarity':6},{'bondBase':-1},{'ownedEquipsOnly':'true'},
-                      {'preferFullEquips':'true'},
+                      {'preferFullEquips':'true'},{'excludeMaxBondServants':'true'},
                       {'reservedSupportSlot':6},{'excludeServantIds':[True]},{'unknown':1},{'currentCost':0}):
             data=self.data();before=copy.deepcopy(data)
             with self.subTest(patch=patch), self.assertRaises(EditorError): self.planner().optimize(data,patch)
@@ -396,6 +523,12 @@ class BondEditorTests(unittest.TestCase):
         for rows in ({},False,[{'svtId':''},None,None],[{'svtId':100,'supportType':'other'},None,None]):
             data=self.data();data['team']['onFieldSvts']=rows
             with self.assertRaises(EditorError): self.planner().optimize(data,{})
+
+    def test_class_filter_rejects_invalid_values_instead_of_running_unrestricted(self):
+        planner = self.planner()
+        for classes in (None, 'saber', {'saber': True}, [''], ['Saber'], ['saber', 'unlisted'], [True], [{}]):
+            with self.subTest(classes=classes), self.assertRaisesRegex(EditorError, '允许出战的职阶'):
+                planner.optimize(self.data(), {'allowedClassKeys': classes})
 
     def test_invalid_support_and_retained_cost_are_rejected(self):
         data=self.data()

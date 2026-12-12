@@ -17,7 +17,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import DEFAULT_PORT, PROTOCOL_VERSION, SERVICE_NAME
+from . import COMMON_TEAM_EVENTS_VERSION, DEFAULT_PORT, PROTOCOL_VERSION, SERVICE_NAME, uncached_python_args
+from .capture_inventory import MAX_CAPTURE_BYTES, parse_capture_inventory
 from .storage import BattleStorage, EditorError, MAX_JSON_BYTES, battle_name, decode_json, project_identity, utc_now, within
 from .validation import DEFAULTS, validate_battle
 from .screenshot_import import IMAGE_TYPES, MAX_IMAGE_BYTES, ScreenshotWorker
@@ -61,7 +62,7 @@ class EditorHTTPServer(ThreadingHTTPServer):
         self.started_at = utc_now()
         self.token = secrets.token_urlsafe(32)
         self._catalog = None
-        self._catalog_files = self._catalog_signature()
+        self._catalog_data_signature = self._data_signature()
         self._catalog_lock = threading.Lock()
         self._bond_planning = threading.BoundedSemaphore(1)
         self.team_checks = {}  # One-shot responses for live workshop previews.
@@ -77,7 +78,8 @@ class EditorHTTPServer(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", port), EditorHandler)
 
     def health(self) -> dict:
-        return {"service": SERVICE_NAME, "protocolVersion": PROTOCOL_VERSION, "projectId": project_identity(self.root), "pid": os.getpid(), "projectRoot": str(self.root), "mode": self.mode, "ownerPid": self.owner_pid, "ownerCreated": self.owner_created, "startedAt": self.started_at, "idleTimeout": self.idle_timeout, "requiresProjectBinding": self.require_project_binding}
+        return {"service": SERVICE_NAME, "protocolVersion": PROTOCOL_VERSION,
+                "commonTeamEventsVersion": COMMON_TEAM_EVENTS_VERSION, "projectId": project_identity(self.root), "pid": os.getpid(), "projectRoot": str(self.root), "mode": self.mode, "ownerPid": self.owner_pid, "ownerCreated": self.owner_created, "startedAt": self.started_at, "idleTimeout": self.idle_timeout, "requiresProjectBinding": self.require_project_binding}
 
     def capabilities(self) -> dict:
         return {"projectRoot": str(self.root), "battleDirectory": str(self.storage.battle_dir), "mode": self.mode, "idleTimeout": self.idle_timeout, "features": {"formation": True, "skills": True, "masterSkills": True, "orderChange": True, "retirement": True, "mixedCards": True, "enemyTarget": True, "drafts": True, "hashConflicts": True, "backups": True, "conditionalActions": False, "customSkillSelections": True, "applyToCurrentTask": False, "aiTeam": _has_ai_team()}, "supportedSpecialSkillFields": ["tdTypeChanges", "skillActSelectSelections"], "defaults": DEFAULTS, "npCardPreview": {"enabled": True, "regions": ["JP", "CN"], "defaultRegion": "JP", "endpoint": "/api/np-card", "faceEndpoint": "/api/command-card"}}
@@ -96,15 +98,16 @@ class EditorHTTPServer(ThreadingHTTPServer):
         finally:
             self._screenshot_worker.close()
 
-    def _catalog_signature(self):
-        """Detect new inventory scans and optional packs installed while the editor is open."""
+    def _data_signature(self):
+        """Detect changes made by the Maa scanner or an external support pack install."""
         config = self.root / "config"
+        paths = [config / "SupportCE" / name for name in ("manifest.json", "满破", "非满破", "list", "team")]
+        paths += [config / "Inventory" / f"player_{kind}.json" for kind in ("servants", "equips")]
         signature = []
         # A manual extraction can write its manifest before its PNG files.
         # Directory metadata catches referenced images added or removed later,
         # without scanning the image collection on every catalog request.
-        support_paths = (config / "SupportCE" / name for name in ("manifest.json", "满破", "非满破", "list", "team"))
-        for path in (*support_paths, config / "Inventory/player_servants.json", config / "Inventory/player_equips.json"):
+        for path in paths:
             try:
                 info = path.stat()
                 signature.append((info.st_mtime_ns, info.st_ctime_ns, info.st_size, info.st_ino))
@@ -114,11 +117,11 @@ class EditorHTTPServer(ThreadingHTTPServer):
 
     def catalog(self) -> dict:
         with self._catalog_lock:
-            signature = self._catalog_signature()
-            if self._catalog is None or signature != self._catalog_files:
+            signature = self._data_signature()
+            if self._catalog is None or signature != self._catalog_data_signature:
                 from .catalog import build_catalog
                 self._catalog = build_catalog(self.root)
-                self._catalog_files = signature
+                self._catalog_data_signature = signature
             return self._catalog
 
     def install_support_ce(self, payload):
@@ -142,31 +145,63 @@ class EditorHTTPServer(ThreadingHTTPServer):
         from .bond_optimizer import BondPlanner
         return BondPlanner(self.root, self.catalog()).settings()
 
+    def import_capture_inventory(self, raw):
+        from .inventory_storage import save_capture_inventory
+
+        if not self._bond_planning.acquire(blocking=False):
+            raise EditorError("bond_busy", "羁绊规划或抓包导入正在执行。请等当前操作结束后再导入。", 409)
+        try:
+            capture = parse_capture_inventory(raw, self.catalog())
+            inventories, backup_created = save_capture_inventory(self.root, capture)
+            with self._catalog_lock:
+                self._catalog = None
+            return {
+                "inventory": inventories,
+                "imported": {
+                    "region": capture.get("region"),
+                    "servants": len(capture["servants"]),
+                    "equips": len(capture["equips"]),
+                    "bondKnown": inventories["servants"]["bondKnown"],
+                    "unmatchedCardCount": capture.get("unmatched_card_count", 0),
+                    "backupCreated": backup_created,
+                },
+            }
+        finally:
+            self._bond_planning.release()
+
     def common_team_catalog(self):
         from .common_teams import common_team_catalog
         return common_team_catalog()
 
-    def common_team_event_catalog(self):
+    def common_team_event_catalog(self, query: str = ""):
         from .common_teams import common_team_event_catalog
-        return common_team_event_catalog()
+        try:
+            values = parse_qs(query, keep_blank_values=True, max_num_fields=2)
+        except ValueError:
+            values = None
+        if values is None or set(values) - {"region", "scope"} or any(len(items) != 1 for items in values.values()):
+            raise EditorError("common_teams_event_catalog_query", "活动筛选条件无法读取，未能获取活动列表。请重新打开“常用队伍”后重试。")
+        # 旧页面不带参数，保持原来的日服全部活动。
+        return common_team_event_catalog(values.get("region", ["JP"])[0], values.get("scope", ["all"])[0])
 
     def common_team_event_quests(self, query: str):
         from .common_teams import common_team_event_quests
         try:
-            values = parse_qs(query, keep_blank_values=True, max_num_fields=1)
+            values = parse_qs(query, keep_blank_values=True, max_num_fields=2)
         except ValueError:
             values = {}
-        if set(values) != {"eventId"}:
+        if "eventId" not in values or set(values) - {"eventId", "region"} or any(len(items) != 1 for items in values.values()):
             raise EditorError("common_teams_event_query", "无法读取所选活动，未能查询 Free 本。请在“活动名”中重新选择。")
-        return common_team_event_quests(values["eventId"][0])
+        return common_team_event_quests(values["eventId"][0], values.get("region", ["JP"])[0])
 
     def common_teams(self, query: str):
         from .common_teams import search_common_teams
         try:
-            values = parse_qs(query, keep_blank_values=True, max_num_fields=8)
+            values = parse_qs(query, keep_blank_values=True, max_num_fields=10)
         except ValueError as exc:
             raise EditorError("common_teams_query", "队伍筛选条件过多，无法查询对应副本。请重新选择副本后重试。") from exc
-        if set(values) - {"quest", "eventId", "sort", "offset"} or any(len(items) != 1 for items in values.values()):
+        if (set(values) - {"quest", "eventId", "region", "sort", "offset"} or any(len(items) != 1 for items in values.values())
+                or ("region" in values and "eventId" not in values)):
             raise EditorError("common_teams_query", "队伍筛选条件无法读取，无法查询对应副本。请重新选择副本和排序后重试。")
         quest = values.get("quest", [""])[0]
         sort = values.get("sort", ["upvotes"])[0]
@@ -174,10 +209,11 @@ class EditorHTTPServer(ThreadingHTTPServer):
         if not re.fullmatch(r"[0-9]{1,6}", offset):
             raise EditorError("common_teams_offset", "加载更多的位置无法读取，无法继续查询。请重新选择副本后重试。")
         if "eventId" in values:
-            return search_common_teams(quest, event_id=values["eventId"][0], sort=sort, offset=int(offset))
+            return search_common_teams(quest, event_id=values["eventId"][0], region=values.get("region", ["JP"])[0],
+                                       sort=sort, offset=int(offset))
         return search_common_teams(quest, sort=sort, offset=int(offset))
 
-    def optimize_bond(self, data, options, *, allowed_classes=None, prefer_owner_bond=False):
+    def optimize_bond(self, data, options, *, prefer_owner_bond=False):
         # An isolated, bounded worker keeps CPU-heavy all-catalog planning from
         # blocking heartbeats, shutdown or other editing requests. No Maa/device
         # code is loaded by this adapter and it never writes a battle file.
@@ -192,7 +228,6 @@ from battle_editor.storage import EditorError
 try:
     request = json.load(sys.stdin)
     result = BondPlanner(root).optimize(request.get('data'), request.get('options'),
-                                        allowed_classes=request.get('allowedClasses'),
                                         prefer_owner_bond=request.get('preferOwnerBond', False))
     response = {'ok': True, 'result': result}
 except EditorError as error:
@@ -201,12 +236,12 @@ print(json.dumps(response, ensure_ascii=False, allow_nan=False))
 '''
         try:
             kwargs = {'cwd':str(self.root), 'input':json.dumps({'data':data,'options':options,
-                      'allowedClasses':sorted(allowed_classes) if allowed_classes is not None else None,
                       'preferOwnerBond':prefer_owner_bond},ensure_ascii=False),
                       'capture_output':True, 'encoding':'utf-8', 'timeout':45,
                       'env':os.environ | {'PYTHONIOENCODING':'utf-8'}}
             if os.name == 'nt': kwargs['creationflags'] = subprocess.CREATE_NO_WINDOW
-            process = subprocess.run([sys.executable,'-c',worker,str(self.root)], **kwargs)
+            process = subprocess.run(
+                [sys.executable, *uncached_python_args(), "-c", worker, str(self.root)], **kwargs)
             if process.returncode or len(process.stdout.encode('utf-8')) > 8 * 1024 * 1024:
                 raise EditorError('bond_planning_failed', '羁绊规划未完成，当前方案未修改', 422)
             response = json.loads(process.stdout)
@@ -321,7 +356,8 @@ json.dump({'data': data, 'questId': qid, 'teamId': tid}, sys.stdout, ensure_asci
         if os.name == "nt":
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
         try:
-            proc = subprocess.run([sys.executable, "-c", worker, str(self.root)], **kwargs)
+            proc = subprocess.run(
+                [sys.executable, *uncached_python_args(), "-c", worker, str(self.root)], **kwargs)
         except subprocess.TimeoutExpired as exc:
             raise EditorError("import_timeout", "分享导入超时，请检查网络后重试", 504) from exc
         if proc.returncode:
@@ -355,8 +391,10 @@ class EditorHandler(BaseHTTPRequestHandler):
             raise EditorError("invalid_origin", "拒绝跨站访问本地编辑服务", 403)
         if self.headers.get("Sec-Fetch-Site", "none") not in {"same-origin", "none"}:
             raise EditorError("invalid_origin", "拒绝跨站访问本地编辑服务", 403)
-        if token and not hmac.compare_digest(self.headers.get("X-Editor-Token", ""), self.server.token):
-            raise EditorError("invalid_token", "编辑器会话已失效。请关闭当前弹窗，点击“重新连接”后重试；当前编队和编辑内容会保留。", 403)
+        if token:
+            tokens = self.headers.get_all("X-Editor-Token", [])
+            if len(tokens) != 1 or not tokens[0].isascii() or not hmac.compare_digest(tokens[0], self.server.token):
+                raise EditorError("invalid_token", "编辑器会话已失效。请关闭当前弹窗，点击“重新连接”后重试；当前编队和编辑内容会保留。", 403)
 
     def _headers(self, status, content_type, length, *, cache=False, extra_headers=None):
         self.send_response(status)
@@ -419,6 +457,8 @@ class EditorHandler(BaseHTTPRequestHandler):
                 limit = MAX_PACK_BYTES
             elif path == "/api/import-image":
                 limit = MAX_IMAGE_BYTES
+            elif path == "/api/bond/import-inventory":
+                limit = MAX_CAPTURE_BYTES
         remaining = length - self._body_read
         if length > limit or remaining <= 0:
             return
@@ -450,18 +490,31 @@ class EditorHandler(BaseHTTPRequestHandler):
         length = self._content_length()
         if length > MAX_JSON_BYTES:
             raise EditorError("too_large", "请求正文超过 4 MiB 限制", 413)
-        chunks = []
-        while self._body_read < length:
-            chunk = self.rfile.read1(min(length - self._body_read, 65536))
-            if not chunk:
-                raise EditorError("invalid_body", "请求正文未完整接收")
-            self._body_read += len(chunk)
-            chunks.append(chunk)
-        raw = b"".join(chunks)
+        raw = self._read_body_bytes(length, "请求正文未完整接收")
         value = decode_json(raw)
         if not isinstance(value, dict):
             raise EditorError("invalid_body", "请求正文必须是 JSON 对象")
         return value
+
+    def _read_body_bytes(self, length, incomplete_message):
+        chunks = []
+        while self._body_read < length:
+            chunk = self.rfile.read1(min(length - self._body_read, 65536))
+            if not chunk:
+                raise EditorError("invalid_body", incomplete_message)
+            self._body_read += len(chunk)
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+    def _capture_inventory_body(self):
+        if self.headers.get_all("Transfer-Encoding", []):
+            raise EditorError("invalid_body", "抓包文件未完整接收。请刷新编辑器，再点击‘导入抓包文件’重试。")
+        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+            raise EditorError("capture_format", "抓包格式无法读取。请通过‘导入抓包文件’选择已解码的登录 JSON。", 415)
+        length = self._content_length()
+        if not 0 < length <= MAX_CAPTURE_BYTES:
+            raise EditorError("capture_size", "抓包文件为空或超过 64 MiB，无法导入。请选择大小不超过 64 MiB 的完整登录 JSON。", 413)
+        return self._read_body_bytes(length, "抓包文件未完整接收。请重新选择该登录 JSON 后重试。")
 
     def _image_body(self):
         if self.headers.get_all('Transfer-Encoding', []):
@@ -543,8 +596,10 @@ class EditorHandler(BaseHTTPRequestHandler):
                 raise EditorError("service_stopping", "编辑服务正在停止，请重新运行启动入口", 503)
             image_request = method == 'POST' and path == '/api/import-image'
             support_ce_request = method == 'POST' and path == '/api/support-ce/install'
+            capture_request = method == 'POST' and path == '/api/bond/import-inventory'
             body = (self._support_ce_body() if support_ce_request else self._image_body()
-                    if image_request else self._body() if method in ("POST", "PUT") else None)
+                    if image_request else self._capture_inventory_body() if capture_request
+                    else self._body() if method in ("POST", "PUT") else None)
             storage = self.server.storage
             if method == "GET" and path in ("/api/np-card", "/api/command-card"):
                 preview = self.server.card_preview(urlsplit(self.path).query, card_type="np" if path == "/api/np-card" else "face")
@@ -564,13 +619,15 @@ class EditorHandler(BaseHTTPRequestHandler):
             elif method == "GET" and path == "/api/common-teams/catalog":
                 self._json(200, self.server.common_team_catalog())
             elif method == "GET" and path == "/api/common-teams/events":
-                self._json(200, self.server.common_team_event_catalog())
+                self._json(200, self.server.common_team_event_catalog(urlsplit(self.path).query))
             elif method == "GET" and path == "/api/common-teams/event-quests":
                 self._json(200, self.server.common_team_event_quests(urlsplit(self.path).query))
             elif method == "GET" and path == "/api/common-teams":
                 self._json(200, self.server.common_teams(urlsplit(self.path).query))
             elif method == 'GET' and path == '/api/bond/settings':
                 self._json(200, self.server.bond_settings())
+            elif capture_request:
+                self._json(200, self.server.import_capture_inventory(body))
             elif method == 'POST' and path == '/api/bond/optimize':
                 self._json(200, self.server.optimize_bond(body.get('data'), body.get('options')))
             elif method == "GET" and path == "/api/battles":
@@ -628,7 +685,7 @@ class EditorHandler(BaseHTTPRequestHandler):
                     result = result | {"validation": self.server.validate(result["data"])}
                 self._json(200, result)
             elif method == "POST" and path == "/api/heartbeat":
-                self._json(200, {"ok": True, "mode": self.server.mode})
+                self._json(200, {"ok": True, "mode": self.server.mode, "bondInventoryImport": True})
             elif method == "POST" and path == "/api/shutdown":
                 self._json(200, {"ok": True})
                 self.server.stop()

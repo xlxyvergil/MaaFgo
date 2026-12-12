@@ -38,6 +38,11 @@ TERMINALS = {
     "已到友情池", "结果就绪", "从者仓满", "礼装仓满", "纹章仓满", "友情点不足",
     "识别失败", "离开结果完成", "锁定完成", "原已锁定",
 }
+FREE_JP_TEXTS = {
+    "免费每日次数正文": "1日1回「無料10回召喚」が行えます。",
+    "免费开始问句": "召喚を実行しますか？",
+    "免费重置提示": "※AM0：00をすぎると、再び召喚可能になります。",
+}
 
 
 class FriendScreenController(CustomController):
@@ -51,12 +56,12 @@ class FriendScreenController(CustomController):
         self.forbidden_currency = forbidden_currency
         self.confirm_cost = confirm_cost
         self.confirm_kind = confirm_kind
-        self.free_texts = {
+        default_free_texts = FREE_JP_TEXTS if confirm_kind == "free_jp" else {
             "免费每日次数正文": "每日可免费召唤1次。",
             "免费开始问句": "是否开始召唤？",
             "免费重置提示": "※AM0：00过后，将可以再次免费召唤。",
-            **(free_texts or {}),
         }
+        self.free_texts = {**default_free_texts, **(free_texts or {})}
         self.auto_return = auto_return
         self.confirm_decide = confirm_decide
         self.name = name
@@ -85,7 +90,7 @@ class FriendScreenController(CustomController):
             self.network_kind, self.network_remaining = self.network_plan.pop(operation)
 
     def confirmation_text(self):
-        if self.confirm_kind == "free_cn":
+        if self.confirm_kind in ("free_cn", "free_jp"):
             return "\n".join(self.free_texts.values())
         if self.confirm_kind == "paid_cn":
             return f"使用{self.confirm_cost}友情点进行{self.confirm_count}次召唤。"
@@ -162,6 +167,7 @@ class FriendSummonPipelineTests(unittest.TestCase):
         Tasker.set_log_dir("")
         Tasker.set_stdout_level(LoggingLevelEnum.Off)
         cls.production = json.loads((ROOT / "assets/resource/base/pipeline/友情召唤.json").read_text("utf-8"))
+        cls.jp = json.loads((ROOT / "assets/resource/jp/pipeline/友情召唤.json").read_text("utf-8"))
         cls.daily = json.loads((ROOT / "assets/resource/base/pipeline/每日免费友情.json").read_text("utf-8"))
         cls.network = json.loads((ROOT / "assets/resource/base/pipeline/搓丸子网络.json").read_text("utf-8"))
 
@@ -178,6 +184,8 @@ class FriendSummonPipelineTests(unittest.TestCase):
                                             confirm_kind=confirm_kind, free_texts=free_texts,
                                             auto_return=auto_return, confirm_decide=confirm_decide)
         nodes = copy.deepcopy(self.production)
+        if confirm_kind == "free_jp":
+            nodes = runtime.merge(nodes, self.jp)
         nodes.update(copy.deepcopy(self.network))
         for item in ("每日免费友情-菜单", "每日免费友情-召唤"):
             nodes[item] = copy.deepcopy(self.daily[item])
@@ -242,7 +250,7 @@ class FriendSummonPipelineTests(unittest.TestCase):
                 if short == "确认出现圣晶石或呼符":
                     return (250, 180, 770, 35) if state == "confirm" and controller.forbidden_currency else None
                 if short in controller.free_texts:
-                    if (state == "confirm" and controller.confirm_kind == "free_cn"
+                    if (state == "confirm" and controller.confirm_kind in ("free_cn", "free_jp")
                             and any(re.search(pattern, controller.free_texts[short])
                                     for pattern in cfg.get("expected", []))):
                         return (480, 200, 400, 40)
@@ -452,6 +460,30 @@ class FriendSummonPipelineTests(unittest.TestCase):
                 self.assertIn(P + "免费确认安全后提交", c.executed_actions)
                 self.assertNotIn(P + "友情确认", c.executed_actions)
                 self.assertNotIn(P + "确认安全后提交", c.executed_actions)
+
+    def test_jp_free_ten_uses_observed_three_lines_and_shared_purchase_guards(self):
+        seen, controller, _ = self.run_scenario("free_pool", free_authorized=True, confirm_kind="free_jp")
+        self.assertEqual(seen, [P + "结果就绪"])
+        self.assertEqual((controller.draws, controller.confirmations), (1, 1))
+        self.assertIn(P + "已验证免费十连授权", controller.executed_actions)
+        self.assertIn(P + "免费确认安全后提交", controller.executed_actions)
+        self.assertNotIn(P + "确认安全后提交", controller.executed_actions)
+
+        rejected_cases = (
+            {"free_texts": {"免费每日次数正文": "1日1回「無料100回召喚」が行えます。"}},
+            {"free_texts": {"免费每日次数正文": "1日1回「10回召喚」が行えます。"}},
+            {"free_texts": {"免费开始问句": ""}},
+            {"free_texts": {"免费重置提示": "※AM1：00をすぎると、再び召喚可能になります。"}},
+            {"forbidden_currency": True},
+            {"auto_return": False},
+            {"confirm_decide": False},
+        )
+        for rejected in rejected_cases:
+            with self.subTest(rejected=rejected):
+                seen, controller, _ = self.run_scenario("free_pool", free_authorized=True,
+                                                         confirm_kind="free_jp", **rejected)
+                self.assertEqual(seen, [P + "识别失败"])
+                self.assertEqual(controller.confirmations, 0)
 
     def test_free_override_requires_friend_title_and_free_ten_button_before_input(self):
         for scene in ("ordinary_pool", "pool", "free_pool_without_title"):
