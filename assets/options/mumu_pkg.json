@@ -114,6 +114,17 @@
               }
             }
           }
+        },
+        {
+          "name": "360服",
+          "label": "360服",
+          "pipeline_override": {
+            "启动bbc": {
+              "attach": {
+                "mumu_pkg": "com.bilibili.fgo.qihoo"
+              }
+            }
+          }
         }
       ]
     }
