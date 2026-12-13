@@ -1,0 +1,512 @@
+{
+  "quest": {
+    "id": 94166000,
+    "phase": 1,
+    "region": "JP"
+  },
+  "team": {
+    "name": "12 月地狱的试炼 B2｜农神队·善属性生还 5T",
+    "mysticCode": {
+      "mysticCodeId": 20,
+      "level": 10
+    },
+    "onFieldSvts": [
+      {
+        "svtId": 605300,
+        "supportType": "friend",
+        "lv": 118,
+        "tdLv": 3,
+        "tdId": 605301,
+        "skillLvs": [
+          10,
+          10,
+          10
+        ],
+        "skillIds": [
+          2659550,
+          2660550,
+          2661650
+        ],
+        "grandSvt": true,
+        "equip1": {
+          "id": 9400480,
+          "limitBreak": true
+        },
+        "equip2": {
+          "id": 9311880,
+          "limitBreak": true
+        },
+        "classBoardData": {
+          "grandBondEquipSkillChange": false
+        }
+      },
+      {
+        "svtId": 106500,
+        "supportType": "none",
+        "lv": 100,
+        "tdLv": 2,
+        "tdId": 106501,
+        "skillLvs": [
+          10,
+          10,
+          10
+        ],
+        "skillIds": [
+          2583650,
+          2584550,
+          2585148
+        ],
+        "grandSvt": true,
+        "equip1": {
+          "id": 9402090,
+          "lv": 100,
+          "limitBreak": true
+        }
+      },
+      {
+        "svtId": 504500,
+        "supportType": "none",
+        "lv": 100,
+        "tdLv": 3,
+        "tdId": 504501,
+        "skillLvs": [
+          10,
+          10,
+          10
+        ],
+        "skillIds": [
+          761450,
+          762550,
+          763650
+        ],
+        "equip1": {
+          "id": 9400280,
+          "lv": 38,
+          "limitBreak": true
+        }
+      }
+    ],
+    "backupSvts": [
+      {
+        "svtId": 306400,
+        "supportType": "none",
+        "lv": 90,
+        "tdLv": 2,
+        "tdId": 306401,
+        "skillLvs": [
+          10,
+          10,
+          10
+        ],
+        "skillIds": [
+          2610350,
+          2611451,
+          2612551
+        ]
+      },
+      {
+        "svtId": 603800,
+        "supportType": "none",
+        "lv": 60,
+        "tdLv": 5,
+        "tdId": 603801,
+        "skillLvs": [
+          1,
+          1,
+          1
+        ]
+      },
+      null
+    ]
+  },
+  "actions": [
+    {
+      "type": "skill",
+      "svt": 2,
+      "skill": 0,
+      "actor": {
+        "initialSlot": 2,
+        "svtId": 504500
+      }
+    },
+    {
+      "type": "skill",
+      "svt": 2,
+      "skill": 1,
+      "actor": {
+        "initialSlot": 2,
+        "svtId": 504500
+      },
+      "options": {
+        "playerTarget": 0
+      }
+    },
+    {
+      "type": "skill",
+      "svt": 2,
+      "skill": 2,
+      "actor": {
+        "initialSlot": 2,
+        "svtId": 504500
+      },
+      "options": {
+        "playerTarget": 0
+      }
+    },
+    {
+      "type": "skill",
+      "svt": 0,
+      "skill": 0,
+      "actor": {
+        "initialSlot": 0,
+        "svtId": 605300
+      }
+    },
+    {
+      "type": "skill",
+      "svt": 0,
+      "skill": 2,
+      "actor": {
+        "initialSlot": 0,
+        "svtId": 605300
+      }
+    },
+    {
+      "type": "skill",
+      "svt": 1,
+      "skill": 0,
+      "actor": {
+        "initialSlot": 1,
+        "svtId": 106500
+      }
+    },
+    {
+      "type": "skill",
+      "svt": 0,
+      "skill": 1,
+      "actor": {
+        "initialSlot": 0,
+        "svtId": 605300
+      },
+      "options": {
+        "playerTarget": 1
+      }
+    },
+    {
+      "type": "skill",
+      "svt": 1,
+      "skill": 1,
+      "actor": {
+        "initialSlot": 1,
+        "svtId": 106500
+      }
+    },
+    {
+      "type": "attack",
+      "options": {
+        "enemyTarget": 2
+      },
+      "attacks": [
+        {
+          "svt": 2,
+          "isTD": true,
+          "actor": {
+            "initialSlot": 2,
+            "svtId": 504500
+          },
+          "card": -1
+        },
+        {
+          "svt": 0,
+          "isTD": true,
+          "actor": {
+            "initialSlot": 0,
+            "svtId": 605300
+          },
+          "card": -1
+        },
+        {
+          "svt": 0,
+          "isTD": false,
+          "actor": {
+            "initialSlot": 0,
+            "svtId": 605300
+          },
+          "card": 1,
+          "cardType": 1
+        }
+      ]
+    },
+    {
+      "type": "skill",
+      "svt": null,
+      "skill": 2
+    },
+    {
+      "type": "skill",
+      "svt": 2,
+      "skill": 0,
+      "actor": {
+        "initialSlot": 3,
+        "svtId": 306400
+      }
+    },
+    {
+      "type": "skill",
+      "svt": 2,
+      "skill": 1,
+      "actor": {
+        "initialSlot": 3,
+        "svtId": 306400
+      },
+      "options": {
+        "playerTarget": 1
+      }
+    },
+    {
+      "type": "skill",
+      "svt": 2,
+      "skill": 2,
+      "actor": {
+        "initialSlot": 3,
+        "svtId": 306400
+      }
+    },
+    {
+      "type": "skill",
+      "svt": 1,
+      "skill": 2,
+      "actor": {
+        "initialSlot": 1,
+        "svtId": 106500
+      }
+    },
+    {
+      "type": "attack",
+      "options": {
+        "enemyTarget": 1
+      },
+      "attacks": [
+        {
+          "svt": 0,
+          "isTD": true,
+          "actor": {
+            "initialSlot": 0,
+            "svtId": 605300
+          },
+          "card": -1
+        },
+        {
+          "svt": 1,
+          "isTD": true,
+          "actor": {
+            "initialSlot": 1,
+            "svtId": 106500
+          },
+          "card": -1
+        },
+        {
+          "svt": 1,
+          "isTD": false,
+          "actor": {
+            "initialSlot": 1,
+            "svtId": 106500
+          },
+          "card": 2,
+          "cardType": 2
+        }
+      ]
+    },
+    {
+      "type": "skill",
+      "svt": 0,
+      "skill": 1,
+      "actor": {
+        "initialSlot": 0,
+        "svtId": 605300
+      },
+      "options": {
+        "playerTarget": 0
+      }
+    },
+    {
+      "type": "skill",
+      "svt": 0,
+      "skill": 0,
+      "actor": {
+        "initialSlot": 0,
+        "svtId": 605300
+      }
+    },
+    {
+      "type": "attack",
+      "options": {
+        "enemyTarget": 1
+      },
+      "attacks": [
+        {
+          "svt": 0,
+          "isTD": true,
+          "actor": {
+            "initialSlot": 0,
+            "svtId": 605300
+          },
+          "card": -1
+        },
+        {
+          "svt": 1,
+          "isTD": true,
+          "actor": {
+            "initialSlot": 1,
+            "svtId": 106500
+          },
+          "card": -1
+        },
+        {
+          "svt": 1,
+          "isTD": false,
+          "actor": {
+            "initialSlot": 1,
+            "svtId": 106500
+          },
+          "card": 2,
+          "cardType": 2
+        }
+      ]
+    },
+    {
+      "type": "skill",
+      "svt": null,
+      "skill": 1,
+      "options": {
+        "enemyTarget": 0
+      }
+    },
+    {
+      "type": "skill",
+      "svt": 0,
+      "skill": 2,
+      "actor": {
+        "initialSlot": 0,
+        "svtId": 605300
+      }
+    },
+    {
+      "type": "attack",
+      "options": {
+        "enemyTarget": 0
+      },
+      "attacks": [
+        {
+          "svt": 2,
+          "isTD": true,
+          "actor": {
+            "initialSlot": 3,
+            "svtId": 306400
+          },
+          "card": -1
+        },
+        {
+          "svt": 1,
+          "isTD": true,
+          "actor": {
+            "initialSlot": 1,
+            "svtId": 106500
+          },
+          "card": -1
+        },
+        {
+          "svt": 0,
+          "isTD": false,
+          "actor": {
+            "initialSlot": 0,
+            "svtId": 605300
+          },
+          "card": 3,
+          "cardType": 2
+        }
+      ]
+    },
+    {
+      "type": "skill",
+      "svt": null,
+      "skill": 0
+    },
+    {
+      "type": "attack",
+      "options": {
+        "enemyTarget": 0
+      },
+      "attacks": [
+        {
+          "svt": 0,
+          "isTD": true,
+          "actor": {
+            "initialSlot": 0,
+            "svtId": 605300
+          },
+          "card": -1
+        },
+        {
+          "svt": 0,
+          "isTD": false,
+          "actor": {
+            "initialSlot": 0,
+            "svtId": 605300
+          },
+          "card": 0,
+          "cardType": 3
+        },
+        {
+          "svt": 0,
+          "isTD": false,
+          "actor": {
+            "initialSlot": 0,
+            "svtId": 605300
+          },
+          "card": 1,
+          "cardType": 1
+        }
+      ]
+    }
+  ],
+  "delegate": {
+    "replaceMemberIndexes": [
+      [
+        2,
+        0
+      ]
+    ]
+  },
+  "maaAdvancedStrategy": {
+    "preset": "balanced",
+    "openingHand": {
+      "enabled": false
+    },
+    "nativeStrategyOverrides": {
+      "preferred_servant_ids": [
+        "605300",
+        "106500"
+      ],
+      "np_colors_by_servant_id": {
+        "605300": "A",
+        "106500": "B",
+        "504500": "A",
+        "306400": "A",
+        "603800": "A"
+      }
+    },
+    "autoServantSkills": false,
+    "maxTurns": 5
+  },
+  "_guideNotes": {
+    "status": "2026-12-13 日服实战 5 回合胜利。任务此前已领取，按战斗截图核对。善属性领主、术呆、科黛均生还，全队零退场。天草未发动宝具。与同队 B1 的蓝卡破条、龙特性击杀等条件合并覆盖本期任务。",
+    "formation": "Cost 72。借冠位小哈桑 Lv118 宝具3，满破黑之圣杯、原效果羁绊。冠位领主 Lv100 宝具2，满破圣夜晚餐。术呆带满破虚数魔术，得墨忒耳与科黛空礼装。前排初始 NP 依次为 30%、80%、95%。",
+    "replay": "手动进入日服 12 月「無彩色の陣営」，核对冠位礼装。内置试炼入口按 11 月标题识别。JSON 记录本场选卡，复用时需核对实际 NP、手牌和敌方血条，自动补牌无法保证击杀顺序。",
+    "turn1": "B1、B2 两场均借到同一位冠位小哈桑。沿用 B1 开局，选大卫，术呆宝具、哈桑宝具、哈桑蓝卡。本场蓝卡位于第 4 张，同样是 100% 暴击。",
+    "turn2": "术呆换得墨忒耳，依次开得墨忒耳 1、2、3，其中 2 给领主。领主 3 后锁定嘲讽中的弁庆。本场尾位用领主红卡压低天草首条血量。",
+    "turn3": "天草满气但已眩晕，本场留住御主 2。若天草未被控，先用御主 2 后再切回圣乔治。哈桑 2 给自己减冷却和产星，1 充能，以宝具击倒圣乔治。领主宝具后天草首条剩 55,975 HP，领主 100% 暴击红卡破条。此处专攻生还，蓝卡破条已由 B1 独立完成。",
+    "turn4": "天草第二条满血 852,274，满气。用保留的御主 2 眩晕，再开哈桑 3。农神宝具先降防，领主宝具随后，尾位哈桑红卡。回合结束后天草剩 586,072 HP，哈桑 112% NP。若御主 2 已用或控制未命中，应按实际敌方充能、退场和手牌重新判断。",
+    "turn5": "御主 1 全队加攻。哈桑单体宝具造成 754,876 伤害，直接结束战斗。已选的哈桑绿卡和蓝卡没有出手。补善属性生还时可放开破条颜色与末击归属限制，优先用能击倒天草的组合。"
+  }
+}
