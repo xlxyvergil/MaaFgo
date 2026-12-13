@@ -32,7 +32,7 @@ class ChaldeaGateSelectionTests(FrameworkResources, unittest.TestCase):
         selector = "迦门-选择修炼场副本" if kind == "training" else "迦门-选择种火副本"
         override = dict(case["pipeline_override"])
         if level is not None:
-            levels = self.options["chaldea_gate_quest_training_level"]["cases"]
+            levels = self.options[f"chaldea_gate_quest_{kind}_level"]["cases"]
             difficulty = next(case for case in levels if case["name"] == str(level))
             override.update(difficulty["pipeline_override"])
         override.update({
@@ -66,6 +66,30 @@ class ChaldeaGateSelectionTests(FrameworkResources, unittest.TestCase):
         self.assert_selected_row(self.select(reversed_fixture, "骑剑60", "ember"), 517, 657)
         self.assertEqual(self.select(reversed_fixture, "剑骑60", "ember"), [])
 
+    def test_ember_difficulty_defaults_to_extreme(self):
+        types = self.options["chaldea_gate_quest_type"]["cases"]
+        ember = next(case for case in types if case["name"] == "种火")
+        self.assertIn("chaldea_gate_quest_ember_level", ember["option"])
+        levels = self.options["chaldea_gate_quest_ember_level"]
+        self.assertEqual(levels["default"], "60")
+        self.assertEqual([case["name"] for case in levels["cases"]], ["5", "10", "25", "40", "60"])
+
+    def test_ember_selects_the_requested_level_among_same_class_rows(self):
+        fixture = "cn_ember_5_and_10.png"
+        self.assert_selected_row(self.select(fixture, "剑骑60", "ember", level=5), 114, 255)
+        self.assert_selected_row(self.select(fixture, "剑骑60", "ember", level=10), 301, 442)
+        self.assert_selected_row(self.select(fixture, "剑骑60", "ember", level=25), 489, 630)
+        self.assertEqual(self.select(fixture, "剑骑60", "ember"), [])
+        self.assertEqual(self.select(fixture, "骑剑60", "ember", level=10), [])
+        self.assert_selected_row(self.select("cn_ember_60.png", "弓术60", "ember", level=40), 305, 446)
+        self.assertEqual(self.select("cn_ember_60.png", "弓术60", "ember", level=5), [])
+
+    def test_random_ember_does_not_use_the_adjacent_class_level(self):
+        fixture = "cn_ember_random.png"
+        self.assert_selected_row(self.select(fixture, "问号60", "ember", level=5), 396, 537)
+        self.assert_selected_row(self.select(fixture, "杀枪60", "ember"), 209, 350)
+        self.assertEqual(self.select(fixture, "问号60", "ember"), [])
+
     def test_training_selects_the_requested_level_among_same_class_rows(self):
         fixture = "cn_training_60_and_80.png"
         self.assert_selected_row(self.select(fixture, "枪80", "training"), 522, 663)
@@ -84,6 +108,8 @@ class ChaldeaGateSelectionTests(FrameworkResources, unittest.TestCase):
     def test_japanese_level_prefix_and_list_title(self):
         clicks = self.select("jp_ember_60.png", "弓术60", "ember", server="jp")
         self.assert_selected_row(clicks, 160, 301)
+        clicks = self.select("jp_ember_60.png", "枪杀60", "ember", server="jp", level=5)
+        self.assert_selected_row(clicks, 347, 488)
 
     def test_japanese_training_selects_the_requested_level(self):
         fixture = "jp_training_10_and_25.png"
