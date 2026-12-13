@@ -15,6 +15,6 @@ export function GrandBondEffectControl({member,onChange,compact=false,label='礼
   <select id={id} aria-label={label} title={grandBondEffectLabel(member)} value={value} onChange={event=>onChange(event.target.value as GrandBondEffect)}>
    <option value="any">{compact?'不限':'不限制'}</option><option value="np50">{compact?'NP50%':'使用 NP 50% 替换效果'}</option><option value="original">{compact?'原始':'保留原始效果'}</option>
   </select>
-  <small>{compact?'礼装 2 · 无需选卡':'每位从者只有一张羁绊礼装，无需选择具体礼装。'}</small>
+  <small>{compact?'礼装 2 · 无需选卡':'无需选卡，助战仅按效果筛选。'}</small>
  </div>;
 }

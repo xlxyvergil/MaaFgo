@@ -10,13 +10,13 @@ import type {CatalogSnapshot,CatalogUpdate} from './catalogRefresh';
 import {useEditorLibrary} from './useEditorLibrary';
 import {SupportCEInstall} from './SupportCEInstall';
 import {AiTeamPanel,BondOptimizer,CommonTeamsDialog,ImportDialog,LocalBattleImport,ShareImageExport,SupportCEInstallDialog,preloadEditorDialogs} from './editorDialogs';
-import {clone,allPlanActions,newBattle,assertEditable,members,setMember,turnsOf,writeTurns,rosterAt,canChange,isSwap,titleOf,colorName,colorClass,colorOf,makeCard,move,actionTitle,remapSlots,skillAt,servantFor,replaceServant,swapMembers,filterCatalog,appendSkillAt,appendSkillEntry,appendNPEntry,newServantAdvancedFilters,matchServantAdvanced,npFilterSummary,isRetire,retirementInfoAt,actionMemberAt,bindEntryActor,bindCardActor} from './model';
+import {clone,allPlanActions,newBattle,assertEditable,members,setMember,turnsOf,writeTurns,rosterAt,canChange,isSwap,titleOf,colorName,colorClass,colorOf,makeCard,move,actionTitle,remapSlots,skillAt,servantFor,replaceServant,swapMembers,filterCatalog,appendSkillEntry,appendNPEntry,newServantAdvancedFilters,matchServantAdvanced,npFilterSummary,isRetire,retirementInfoAt,actionMemberAt,bindEntryActor,bindCardActor} from './model';
 import {editExtraTurn,editTurnList,extraTurnsOf,locateExtraTurn,projectExtraTurn} from './extraTurns';
 import type {TurnEdit,TurnPosition} from './extraTurns';
 import {TurnSidebar} from './TurnSidebar';
 import type {Json,Catalog,Servant,Equip,Mystic,Entry,Turn} from './model';
 import {actionRosterAt,actionSlotLayout,resolveActionActor,resolveAllyTarget} from './actionRoster';
-import {PartyCard,SkillIcon} from './PartyCard';
+import {PartyCard} from './PartyCard';
 import {Modal} from './EditorModal';
 import {BattleStage} from './BattleStage';
 import {EnemyTargetField} from './EnemyTargetField';
@@ -58,7 +58,7 @@ import type {ServantSortKey,SortDirection} from './servantSelectorPreferences';
 import {defaultEquipSelectorPreferences,loadEquipSelectorPreferences,saveEquipSelectorPreferences} from './equipSelectorPreferences';
 import {swapEquipRequirements} from './equipDrag';
 import type {EquipDragPosition} from './equipDrag';
-import {newServantDefaults,fillMissingTaskSkillDefaults,newTeamSupportSlot,newTeamMemberDefaults,restoreNewTeamFirstSupport,hasServantIdentity,isUnspecifiedSupport,isSupportMember,memberLabel,clearSupportServantRequirement,setMemberEquipRequirement} from './model';
+import {newServantDefaults,newTeamSupportSlot,newTeamMemberDefaults,restoreNewTeamFirstSupport,hasServantIdentity,isSupportMember,memberLabel,clearSupportServantRequirement,setMemberEquipRequirement} from './model';
 import {specialSkillChoiceFor,setEntrySpecialSkillChoice,specialSkillChoiceLabel,reconcileSpecialSkillChoices} from './specialSkillChoices';
 import {SpecialSkillOptions} from './SpecialSkillOptions';
 import {AdvancedEquipFilters} from './AdvancedEquipFilters';
@@ -67,9 +67,10 @@ import {EQUIP_SORT_OPTIONS,equipAdvancedFilterCount,matchEquipAdvanced,normalize
 import type {EquipSortKey} from './equipFilters';
 import {selectableEquips,supportEquipRequirement} from './supportEquipSelection';
 import type {SupportEquipRequirement} from './supportEquipSelection';
-import {hasSupportStarMapRequirement,supportStarMapFields} from './supportStarMap';
-import type {SupportStarMapField,SupportStarMapLevels} from './supportStarMap';
-import {setMemberSupportType} from './model';
+import {hasSupportStarMapRequirement} from './supportStarMap';
+import type {SupportStarMapLevels} from './supportStarMap';
+import {updateValue} from './model';
+import {MemberSettings,NumberField,SupportStarMapFields} from './MemberSettings';
 
 const emptyCatalog:Catalog={servants:[],equips:[],mysticCodes:[]};
 const encode=(value:any)=>JSON.stringify(value);
@@ -111,34 +112,16 @@ function CatalogClassIcon({servant,catalog}:{servant:Servant;catalog:Catalog}) {
 const EVENT_REGION_KEY='maafgo-editor-event-region-v1';
 function readStoredEventRegion():string|null{try{return localStorage.getItem(EVENT_REGION_KEY);}catch{return null;}}
 function Hint({children}:{children:ReactNode}){return <div className="hint"><Info size={15}/><span>{children}</span></div>;}
-function NumberField({label,value,onChange,min=0,max=999,help,icon}:{label:string;value:any;onChange:(v:number|undefined)=>void;min?:number;max?:number;help?:string;icon?:ReactNode}){return <label className={`field ${icon?'skill-level-field':''}`}><span>{icon}{label}</span><input type="number" min={min} max={max} value={value??''} placeholder="未指定" onChange={e=>onChange(e.target.value===''?undefined:Number(e.target.value))}/>{help&&<small>{help}</small>}</label>;}
-function SupportStarMapFields({values,onChange}:{values:Json;onChange:(key:SupportStarMapField,value:number|undefined)=>void}){
- const helpId=useId();
- return <>
-  <div className="subsection-title">助战星图筛选 <small>达到填入值即可，留空不限</small></div>
-  <div className="field-row">{supportStarMapFields.map(({key,label,help})=>{
-   const value=values[key];
-   return <label className="field" key={key}><span>{label}</span>
-    <input type="text" inputMode="numeric" pattern="[0-9]{0,4}" placeholder="不限" aria-label={label} aria-describedby={helpId+key}
-     value={typeof value==='number'||typeof value==='string'?value:''}
-     onChange={e=>{
-      const text=e.target.value;
-      if(/^[0-9]{0,4}$/.test(text))onChange(key,text===''?undefined:Number(text));
-     }}/>
-    <small id={helpId+key}>{help}</small>
-   </label>;
-  })}</div>
- </>;
-}
 function NewStarMapSupport({onClose,onCreate}:{onClose:()=>void;onCreate:(levels:SupportStarMapLevels)=>void}){
  const [levels,setLevels]=useState<SupportStarMapLevels>({});
  return <Modal title="设置好友助战" onClose={onClose}>
   <form className="modal-content" onSubmit={e=>{e.preventDefault();if(hasSupportStarMapRequirement(levels))onCreate(levels);}}>
-   <SupportStarMapFields values={levels} onChange={(key,value)=>setLevels(previous=>{
+   <div className="subsection-title">助战星图筛选 <small>达到填入值即可，留空不限</small></div>
+   <div className="field-row"><SupportStarMapFields values={levels} onChange={(key,value)=>setLevels(previous=>{
     const next={...previous};
     updateValue(next,key,value);
     return next;
-   })}/>
+   })}/></div>
    <div className="modal-bottom">
     <button type="button" className="button" onClick={onClose}>取消</button>
     <button type="submit" className="button primary" disabled={!hasSupportStarMapRequirement(levels)}>确定</button>
@@ -147,7 +130,6 @@ function NewStarMapSupport({onClose,onCreate}:{onClose:()=>void;onCreate:(levels
  </Modal>;
 }
 function Chip({children,className=''}:{children:ReactNode;className?:string}){return <span className={`chip ${className}`}>{children}</span>;}
-function updateValue(object:Json,key:string,value:any){if(value===undefined)delete object[key];else object[key]=value;}
 function DownloadButton({data,name,raw}:{data:Json;name:string;raw?:string}){return <button className="button" onClick={()=>{const url=URL.createObjectURL(new Blob([raw??JSON.stringify(data,null,2)],{type:'application/json;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download=name.endsWith('.json')?name:`${name}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}}><Download size={16}/>{raw?'下载导入原文':'下载保真 JSON'}</button>;}
 
 export default function App(){
@@ -230,9 +212,8 @@ export default function App(){
  const {draggedSlot,dropSlot}=partyDrag;
 
  const dirty=encode(data)!==saved;const turns=useMemo(()=>turnsOf(data,catalog),[data,catalog]),roster=members(data),selectedMember=roster[slot];const servantById=useMemo(()=>new Map(catalog.servants.flatMap(s=>[[s.id,s] as const,...(s.aliases??[]).map(alias=>[Number(alias),s] as const)])),[catalog]);
- const selectedHasIdentity=hasServantIdentity(selectedMember),selectedUnspecifiedSupport=isUnspecifiedSupport(selectedMember);
- const classFilter=selectedMember?.supportClassFilter??'def';
- const validClassFilter=classFilter==='def'||classFilter==='all';
+ const selectedHasIdentity=hasServantIdentity(selectedMember);
+ const selectedServant=servantFor(catalog,selectedMember?.svtId,selectedMember);
  const selectedHasStarMap=hasSupportStarMapRequirement(selectedMember);
  const parentIndex=Math.min(turn,Math.max(0,turns.length-1));
  const extras=extraTurnsOf(turns[parentIndex]);
@@ -482,23 +463,11 @@ export default function App(){
     <div className="fgo-party-scroller"><div className="fgo-party-board"><div className="fgo-party-groups"><div><strong>前排成员</strong><span>STARTING MEMBERS</span></div><div><strong>候补成员</strong><span>SUB MEMBERS</span></div></div><div className="fgo-party-grid">{roster.map((m,index)=><PartyCard key={index} member={m} servant={servantFor(catalog,m?.svtId,m)} catalog={catalog} index={index} defaultSupport={index===defaultSupportSlot} selected={slot===index} dragging={draggedSlot===index} dropTarget={dropSlot===index&&draggedSlot!==index} equipDrag={equipDrag} onSelect={()=>{setSlot(index);requestAnimationFrame(()=>document.getElementById('member-details')?.scrollIntoView({behavior:'smooth',block:'start'}));}} onChoose={()=>{setSlot(index);setSelector({type:'servant',slot:index});}} onEquip={key=>{setSlot(index);setSelector({type:'equip',slot:index,equip:key});}} onClearEquip={key=>clearMemberEquip(index,key)} onClearMember={()=>clearMemberRequirement(index)} onBondEffectChange={value=>apply(d=>{const member=members(d)[index];if(member)setGrandBondEffect(member,value);})} {...partyDrag.bindCard(index)}/>)}</div></div></div>
     <div className="party-interaction-hint"><GripVertical size={15}/><span>拖动从者交换整位成员与礼装 · 拖动礼装仅调整该礼装 · 点击头像更换从者 · 点击礼装选择</span></div>
     <div className="party-footer-tools"><div className="mystic-panel"><div className="mystic-heading"><Shirt size={20}/><div><strong>御主礼装</strong><span>MASTER EQUIPMENT</span></div></div><Avatar item={catalog.mysticCodes.find(m=>m.id===data.team?.mysticCode?.mysticCodeId)}/><div className="mystic-name"><b>{catalog.mysticCodes.find(m=>m.id===data.team?.mysticCode?.mysticCodeId)?.name??(data.team?.mysticCode?.mysticCodeId?`御主礼装 #${data.team.mysticCode.mysticCodeId}`:'尚未选择御主礼装')}</b><small>{canChange(data)?'支持换人 · 可配置前排与候补交换':'请确保游戏内实际穿戴相同礼装'}</small></div><NumberField label="礼装等级" value={data.team?.mysticCode?.level} min={1} max={10} onChange={v=>apply(d=>{d.team??={};d.team.mysticCode??={};updateValue(d.team.mysticCode,'level',v);})}/><button className="button mystic-change" aria-label="更换御主礼装" onClick={()=>setSelector({type:'mystic'})}><Settings2 size={15}/>更换</button></div><div className="party-footer-actions"><button className="button bond-open-button" disabled={status!=='ready'||busy} onClick={()=>{partyDrag.cancel();setModal('bond');}}><Heart size={19}/>自动羁绊最大化</button><PartyCostDisplay summary={costSummary} limit={costLimit} loading={status==='loading'} onClick={()=>{partyDrag.cancel();equipDrag.cancel();setModal('cost');}}/></div></div><Hint>编队属性是配置记录与筛选条件。等级、技能和宝具不会因此在游戏内自动提升；助战未填写的属性保持“不限制”。</Hint>
-   </section><aside className="detail-panel member-detail-panel" id="member-details"><div className="panel-heading"><div><span className="eyebrow">MEMBER DETAILS</span><h2>槽位 {String(slot+1).padStart(2,'0')} <span>{slot<3?'前排':'候补'}</span></h2></div>{selectedMember&&<button className="icon danger" aria-label="清空当前槽位" onClick={()=>clearMemberRequirement(slot)}><Trash2 size={17}/></button>}</div>{selectedMember?<><div className="selected-servant"><Avatar item={servantFor(catalog,selectedMember.svtId,selectedMember)}/><div><h3>{memberLabel(selectedMember,catalog)}</h3><span>{selectedHasIdentity?`${servantFor(catalog,selectedMember.svtId,selectedMember)?.className??'从者'} · ID ${selectedMember.svtId}`:selectedHasStarMap?'不要求从者身份':'不要求从者身份，按礼装筛选'}</span></div><button className="text-button" onClick={()=>setSelector({type:'servant',slot})}>{selectedHasIdentity?'更换':'选择从者'}</button></div><div className="detail-scroll">
-     {selectedHasIdentity&&isSupportMember(selectedMember)&&<div className="field-row">
-      {selectedMember.supportType==='friend'&&<button className="button" onClick={()=>{editMember(clearSupportServantRequirement);setNotice('已清除助战从者要求。已有战斗动作请在检查页核对。');}}>清除从者要求</button>}
-      <label className="field"><span>职介筛选</span>
-       <select aria-label="职介筛选" value={validClassFilter?classFilter:''} onChange={e=>editMember(m=>updateValue(m,'supportClassFilter',e.target.value==='all'?'all':undefined))}>
-        {!validClassFilter&&<option disabled value="">请重新选择</option>}
-        <option value="def">默认</option><option value="all">ALL</option>
-       </select>
-       {validClassFilter&&<small>{classFilter==='all'?'只在 ALL 栏查找':'按从者所属职介查找'}</small>}
-      </label>
-     </div>}
-     {selectedUnspecifiedSupport&&<Hint>补选从者后可编排该位置的技能、宝具与指定面卡。</Hint>}<div className="field-row">{selectedHasIdentity&&servantFor(catalog,selectedMember.svtId)?.forms?.length&&<div className="member-form-control"><span>{servantFor(catalog,selectedMember.svtId,selectedMember)?.formLabel??'形态待确认'}</span><button className="button" onClick={()=>setSelector({type:'servant',slot,formFor:selectedMember.svtId})}>{selectedMember.svtId===800100?'切换马修形态':'切换形态'}</button></div>}
-     <label className="field"><span>成员类型</span><select value={selectedMember.supportType??''} onChange={e=>editMember(m=>setMemberSupportType(m,e.target.value))}><option value="" disabled={!selectedHasIdentity}>未指定</option><option value="none" disabled={!selectedHasIdentity}>自有从者</option><option value="friend">好友助战</option><option value="npc" disabled={!selectedHasIdentity}>NPC 助战</option>{selectedMember.supportType==='fixed'&&<option value="fixed">旧格式 fixed（保留）</option>}</select></label>{selectedHasIdentity&&<NumberField label={selectedMember.supportType==='friend'?'要求等级':'等级'} value={selectedMember.lv} min={1} max={120} onChange={v=>editMember(m=>updateValue(m,'lv',v))}/>}</div>
-     {selectedMember.supportType==='friend'&&<SupportStarMapFields values={selectedMember} onChange={(key,value)=>editMember(m=>updateValue(m,key,value))}/>}
-     {selectedMember.supportType==='fixed'&&<Hint>fixed 为历史表示，当前原样保留；新建建议使用 none / friend / npc。</Hint>}{selectedHasIdentity&&<><div className="field-row"><NumberField label="宝具等级" value={selectedMember.tdLv} min={1} max={5} onChange={v=>editMember(m=>updateValue(m,'tdLv',v))}/>{!servantFor(catalog,selectedMember.svtId)?.forms?.length&&<NumberField label="灵基阶段" value={selectedMember.limitCount} max={4} onChange={v=>editMember(m=>updateValue(m,'limitCount',v))}/>}</div><div className="subsection-title">主动技能等级 <small>新选默认 10；未填或 0 不限制</small><button className="text-button" title="主动默认 10/10/10，追加默认 0/0/0/0/0；仅补空项，保留已有等级" onClick={()=>editMember(fillMissingTaskSkillDefaults)}>补齐技能默认值</button></div><div className="triple-fields">{[0,1,2].map(i=><NumberField key={i} label={`技能 ${i+1}`} icon={<SkillIcon skill={skillAt(selectedMember,servantFor(catalog,selectedMember.svtId,selectedMember),i)} index={i}/>} value={selectedMember.skillLvs?.[i]} max={10} onChange={v=>editMember(m=>{m.skillLvs??=[];if(v===undefined){if(i===m.skillLvs.length-1)m.skillLvs.pop();else m.skillLvs[i]=0;}else {while(m.skillLvs.length<=i)m.skillLvs.push(0);m.skillLvs[i]=v;}})}/>)}</div><div className="subsection-title">追加技能 <small>新选五项 0；导入长度保留，0 不限制</small><button className="text-button" onClick={()=>editMember(m=>{m.appendLvs??=[];if(m.appendLvs.length<5)m.appendLvs.push(0);})} disabled={(selectedMember.appendLvs?.length??0)>=5}>添加一项</button></div><div className="append-fields">{Array.from({length:Math.max(3,selectedMember.appendLvs?.length??0)},(_,i)=><NumberField key={i} label={`追加 ${i+1}`} icon={<SkillIcon skill={appendSkillAt(servantFor(catalog,selectedMember.svtId,selectedMember),i)} index={i} append/>} value={selectedMember.appendLvs?.[i]} max={10} onChange={v=>editMember(m=>{m.appendLvs??=[];if(v===undefined){if(i===m.appendLvs.length-1)m.appendLvs.pop();else m.appendLvs[i]=0;}else {while(m.appendLvs.length<=i)m.appendLvs.push(0);m.appendLvs[i]=v;}})}/>)}</div></>}<label className="check-field"><input type="checkbox" checked={!!selectedMember.grandSvt} onChange={e=>editMember(m=>m.grandSvt=e.target.checked)}/><span>冠位从者</span><Chip>GRAND</Chip></label>
+   </section><aside className="detail-panel member-detail-panel" id="member-details"><div className="panel-heading"><div><span className="eyebrow">MEMBER DETAILS</span><h2>槽位 {String(slot+1).padStart(2,'0')} <span>{slot<3?'前排':'候补'}</span></h2></div>{selectedMember&&<button className="icon danger" aria-label="清空当前槽位" onClick={()=>clearMemberRequirement(slot)}><Trash2 size={17}/></button>}</div>{selectedMember?<><div className="selected-servant"><Avatar item={selectedServant}/><div><h3>{memberLabel(selectedMember,catalog)}</h3><span>{selectedHasIdentity?`${selectedServant?.className??'从者'} · ID ${selectedMember.svtId}`:selectedHasStarMap?'不要求从者身份':'不要求从者身份，按礼装筛选'}</span></div><button className="text-button" onClick={()=>setSelector({type:'servant',slot})}>{selectedHasIdentity?'更换':'选择从者'}</button></div><div className="detail-scroll">
+     <MemberSettings member={selectedMember} servant={selectedServant} editMember={editMember}
+      onChooseForm={()=>setSelector({type:'servant',slot,formFor:selectedMember.svtId})}
+      onClearServant={()=>{editMember(clearSupportServantRequirement);setNotice('已清除助战从者要求。已有战斗动作请在检查页核对。');}}/>
      <EquipCandidateEditor member={selectedMember} catalog={catalog} onChoose={(key,candidate)=>setSelector({type:'equip',slot,equip:key,candidate})} onClear={key=>clearMemberEquip(slot,key)} onRemove={(key,index)=>{partyDrag.cancel();equipDrag.cancel();editMember(m=>removeEquipCandidate(m,key,index));}} onUpdate={(key,index,changes)=>editMember(m=>updateEquipCandidate(m,key,index,changes))} onBondEffectChange={value=>editMember(m=>setGrandBondEffect(m,value))} onError={setError}/>
-     {selectedMember.grandSvt&&<Hint>冠位羁绊礼装只需设置效果；助战按效果筛选。当前自动编队仍跳过冠位从者的礼装修改。</Hint>}
      {selectedHasIdentity&&<details className="advanced"><summary>变体与原始属性</summary><div className="field-row"><NumberField label="宝具 ID" value={selectedMember.tdId} onChange={v=>editMember(m=>updateValue(m,'tdId',v))}/><NumberField label="变身参数" value={selectedMember.transformVal} onChange={v=>editMember(m=>updateValue(m,'transformVal',v))}/></div><label className="field"><span>技能 ID（JSON 数组）</span><input key={`${slot}-${selectedMember.svtId}-${encode(selectedMember.skillIds)}-skillIds`} defaultValue={selectedMember.skillIds?JSON.stringify(selectedMember.skillIds):''} placeholder="未指定" onBlur={e=>{if(!e.target.value){if(selectedMember.skillIds!==undefined)editMember(m=>delete m.skillIds);return;}try{const value=JSON.parse(e.target.value);if(!Array.isArray(value))throw new Error('需要数组');if(encode(value)!==encode(selectedMember.skillIds))editMember(m=>m.skillIds=value);}catch{setError('技能 ID 必须是 JSON 数组。');}}}/></label><small>其余未识别属性保持原样，可在原始 JSON 中查看或编辑。</small></details>}
     </div></>:<div className="detail-empty"><Users size={36}/><h3>为这个位置选择从者</h3><p>可选择指定从者，也可按礼装或星图等级筛选好友助战。</p><button className="button" disabled={roster.some(isSupportMember)} onClick={()=>setSelector({type:'equip',slot,equip:'equip1',createSupport:true})}>设为助战（仅要求礼装）</button><button className="button" disabled={roster.some(isSupportMember)} onClick={()=>setModal('star-map-support')}>设为助战（按星图筛选）</button><button className="button primary" onClick={()=>setSelector({type:'servant',slot})}><Plus size={16}/>选择从者</button></div>}</aside></div>}
 

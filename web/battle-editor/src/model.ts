@@ -26,6 +26,7 @@ export interface Entry {raw: any; replacement?:any; paired?:boolean; index:numbe
 export interface Turn {entries:Entry[]}
 export const clone = <T,>(v:T):T => structuredClone(v);
 export const newBattle = ():Json => ({team:{name:'未命名方案',onFieldSvts:[null,null,null],backupSvts:[null,null,null],mysticCode:{mysticCodeId:210,level:10}},actions:[],maaAdvancedStrategy:defaultAdvancedStrategy()});
+export function updateValue(object:Json,key:string,value:unknown){if(value===undefined)delete object[key];else object[key]=value;}
 export const newServantDefaults=():Json=>({supportType:'none',skillLvs:[10,10,10],appendLvs:[0,0,0,0,0]});
 export function memberLabel(member:Json|null|undefined,catalog:Catalog):string {
  if(isUnspecifiedSupport(member))return hasSupportStarMapRequirement(member)?'助战（未指定从者）':'助战（仅要求礼装）';
