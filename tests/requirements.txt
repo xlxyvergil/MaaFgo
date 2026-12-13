@@ -1,4 +1,4 @@
-maafw==5.10.4
+-r ../requirements-maafw.txt
 opencv-python-headless
 onnxruntime==1.23.2
 numpy

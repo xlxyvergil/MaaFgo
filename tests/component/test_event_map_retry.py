@@ -9,9 +9,11 @@ import unittest
 import maa
 import numpy as np
 from maa.controller import CustomController
+from maa.context import ContextEventSink
 from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
 from maa.define import LoggingLevelEnum
+from maa.event_sink import NotificationType
 from maa.library import Library
 from maa.resource import Resource
 from maa.tasker import Tasker
@@ -103,6 +105,15 @@ class EventMapRetryTests(unittest.TestCase):
         self.assertTrue(controller.post_connection().wait().succeeded)
         tasker = Tasker()
         self.assertTrue(tasker.bind(resource, controller))
+        # 5.16.1 的任务详情会省略终止任务的 StopTask，动作事件仍会报告它执行成功。
+        completed = []
+
+        class Actions(ContextEventSink):
+            def on_node_action(self, context, noti_type, detail):
+                if noti_type == NotificationType.Succeeded:
+                    completed.append(detail.name)
+
+        tasker.add_context_sink(Actions())
         try:
             job = tasker.post_task(entry)
             deadline = time.monotonic() + 10
@@ -111,7 +122,7 @@ class EventMapRetryTests(unittest.TestCase):
             self.assertTrue(job.status.done, "地图测试未能在10秒内结束")
             detail = job.get()
             self.assertTrue(job.status.succeeded, [(node.name, node.action) for node in detail.nodes][-3:])
-            seen = [node.name for node in detail.nodes]
+            seen = completed.copy()
             if outer_mode:
                 following = tasker.post_task("地图测试-后续任务").wait().get()
                 self.assertTrue(following.status.succeeded)

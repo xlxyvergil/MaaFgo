@@ -69,14 +69,13 @@ class TeapotRunner:
         self._guard()
         status = getattr(detail, "status", None)
         if status is None or not status.succeeded:
+            if name == WAIT_NODE:
+                raise TeapotUnconfirmed("未能获取新的编队画面，无法确认茶壶状态。请检查游戏画面是否正常，返回编队确认页后重试")
             raise TeapotUnconfirmed(f"茶壶流程未成功：{name}")
 
     def _capture(self):
-        self._guard()
-        # Agent 控制器的截图 job.status 偶尔挂起；等待由独立 Pipeline 节点
-        # 承载，随后读取缓存。开关状态须在同张截图中联合确认茶壶图标；
-        # 每次操作后重新截图复核，不能沿用操作前的状态作为成功依据。
-        self.controller.post_screencap()
+        # 让识别节点负责本轮截图。避免等待可能挂起的 Agent 截图 job，
+        # 也不在截图失败时读取上一次成功的缓存。
         self._act(WAIT_NODE)
         image = self.controller.cached_image
         if hasattr(image, "to_numpy"):

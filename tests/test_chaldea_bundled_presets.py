@@ -16,6 +16,8 @@ PRESET_NAMES = (
     "地狱的试炼_202610_阿兹赖尔.json",
     "地狱的试炼_202610_补贯通.json",
     "地狱的试炼_202611_天魔轰临_枪AE双核.json",
+    "地狱的试炼_202612_全任务_B1_农神队_指定击杀9T.json",
+    "地狱的试炼_202612_全任务_B2_农神队_善属性生还5T.json",
 )
 
 
@@ -67,6 +69,17 @@ class BundledBattlePresetTests(unittest.TestCase):
     def test_portable_resource_layout_resolves_from_module_location(self):
         self.preset(portable=True)
         self.assertEqual(self.fetch_without_network(PRESET_NAMES[0])[0], self.share)
+
+    def test_explicit_builtin_ignores_edited_file_and_rejects_unknown_names(self):
+        name = PRESET_NAMES[-1]
+        builtin = self.preset(name, portable=True)
+        local = {"team": {"name": "user-edited"}, "actions": []}
+        self.write(self.cache / name, local)
+        self.assertEqual(self.fetch_without_network(name)[0], local)
+        path = chaldea.bundled_battle_preset_path(name)
+        self.assertEqual(path, builtin)
+        self.assertEqual(self.fetch_without_network(str(path))[0], self.share)
+        self.assertIsNone(chaldea.bundled_battle_preset_path("../" + name))
 
     def test_all_local_filename_candidates_take_precedence_over_builtin(self):
         for local_name, source in ((PRESET_NAMES[0], PRESET_NAMES[0]),

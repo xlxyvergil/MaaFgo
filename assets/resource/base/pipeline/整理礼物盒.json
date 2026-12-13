@@ -444,6 +444,16 @@
         },
         "focus": {"Node.Recognition.Succeeded": "没有符合当前筛选条件的礼物，跳过本次领取"}
     },
+    "整理礼物盒-下滑礼物列表": {
+        "doc": "按数量保留时逐页查找，保留相邻页重叠，避免上一屏底部只显示半个勾选框的礼物被跳过。国服 390 件实测下滑十次仍远未到底，须核对礼物列表自身的滚动条，右侧道具栏的滑块与此无关。",
+        "on_error": [],
+        "action": {
+            "type": "Swipe",
+            "param": {"begin": [600, 560, 1, 1], "end": [[600, 265, 1, 1]], "duration": 440}
+        },
+        "pre_delay": 0,
+        "post_delay": 900
+    },
     "整理礼物盒-全部领取可用": {
         "recognition": {
             "type": "TemplateMatch",
@@ -489,7 +499,7 @@
             }
         },
         "focus": {
-            "Node.Recognition.Succeeded": "<span style=\"color: #FF0000;\">礼物盒已满，结束一键领取</span>"
+            "Node.Recognition.Succeeded": "<span style=\"color: #FF0000;\">背包空间不足，已停止一键领取</span>"
         },
         "next": [
             "整理礼物盒-一键领取完成"

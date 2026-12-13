@@ -59,7 +59,9 @@
 !fixtures/main_story/jp_ce_detail.png
 # Cropped daily-quest lists with account details excluded.
 !fixtures/chaldea_gate/
+!fixtures/chaldea_gate/cn_ember_5_and_10.png
 !fixtures/chaldea_gate/cn_ember_60.png
+!fixtures/chaldea_gate/cn_ember_random.png
 !fixtures/chaldea_gate/cn_reversed_60.png
 !fixtures/chaldea_gate/cn_training_10_and_25.png
 !fixtures/chaldea_gate/cn_training_60_and_80.png

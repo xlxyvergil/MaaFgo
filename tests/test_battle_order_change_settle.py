@@ -180,6 +180,19 @@ class OrderChangeSettleTests(unittest.TestCase):
         self.assert_no_commit(runtime)
         runtime.ctx.run_task.assert_not_called()
 
+    def test_slow_menu_close_still_allows_twenty_seconds_for_main_battle(self):
+        pipeline = json.loads((ROOT / 'assets/resource/base/pipeline/自动战斗_感知.json').read_text('utf-8'))
+        entry = pipeline[ACCELERATED_ENTRY]
+        acceleration = pipeline[entry['next'][0]]
+        self.assertEqual(entry['timeout'], 8000)
+        self.assertEqual(acceleration['post_delay'], 3000)
+        self.assertEqual(acceleration['timeout'], 20000)
+        self.assertEqual(acceleration['next'], [RETURNED])
+        runtime = self.runtime()
+        with patch('battle.runtime.runtime.time.monotonic', side_effect=[100, 100, 131.2]):
+            self.assertTrue(runtime._execute_skills(action()))
+        self.assertEqual(runtime.roster_servant_ids, SWAPPED)
+
     def test_shared_budget_exhaustion_blocks_pipeline_and_following_skill(self):
         runtime = self.runtime()
         with patch('battle.runtime.runtime.time.monotonic', side_effect=[100, 101 + _ORDER_CHANGE_RETURN_TIMEOUT_S]):

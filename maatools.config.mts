@@ -1,9 +1,13 @@
+import { readFileSync } from 'node:fs'
 import type { FullConfig } from '@nekosu/maa-tools'
+
+const pin = readFileSync(new URL('./requirements-maafw.txt', import.meta.url), 'utf8').trim()
+const version = /^maafw==(\d+\.\d+\.\d+)$/.exec(pin)
+if (!version) throw new Error('Expected maafw==X.Y.Z in requirements-maafw.txt')
 
 const config: FullConfig = {
   cwd: import.meta.dirname,
-  // 固定已使用的框架版本，避免 latest 漂移到预发布版或平台包发布不同步。
-  maaVersion: '5.14.3',
+  maaVersion: version[1],
   interfacePath: 'assets/interface.json',
   check: {}
 }

@@ -105,10 +105,14 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
     def test_ce_detail_requires_both_templates_and_clicks_only_close(self):
         node = "剧情奖励-礼装详情关闭"
         entry = "测试-礼装详情"
-        for server in ("cn", "jp"):
+        # 两张回放截图中关闭按钮的匹配框 (x, y, w, h)。框架在框内随机点击，国服最右列为 x=76。
+        close_boxes = {"cn": (8, 11, 69, 59), "jp": (6, 11, 69, 59)}
+        for server, close_box in close_boxes.items():
             with self.subTest(server=server):
                 resource = self.resource(server)
-                parts = resource.get_node_data(node)["recognition"]["param"]["all_of"]
+                param = resource.get_node_data(node)["recognition"]["param"]
+                self.assertEqual(param["box_index"], 1)
+                parts = param["all_of"]
                 # MaaFramework 5.10.4 直接返回子项，5.15.0 将其放在 recognition 下。
                 self.assertEqual([p.get("recognition", p)["type"] for p in parts],
                                  ["TemplateMatch", "TemplateMatch"])
@@ -133,13 +137,19 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
                             elif missing == "close":
                                 controller.image[:, :640] = 0
                             controller.clicks.clear()
-                            self.assertTrue(tasker.post_task(entry, overrides).wait().succeeded)
+                            job = tasker.post_task(entry, overrides).wait()
+                            self.assertTrue(job.succeeded)
                             if missing:
                                 self.assertEqual(controller.clicks, [])
                             else:
                                 self.assertEqual(len(controller.clicks), 1)
+                                detail = job.get().nodes[-1]
+                                self.assertEqual(detail.name, node)
+                                self.assertEqual(tuple(detail.action.box), close_box)
+                                left, top, width, height = close_box
                                 x, y = controller.clicks[0]
-                                self.assertTrue(0 <= x < 76 and 0 <= y < 85, (x, y))
+                                self.assertTrue(left <= x < left + width and top <= y < top + height,
+                                                (x, y, close_box))
                 finally:
                     tasker.post_stop().wait()
 

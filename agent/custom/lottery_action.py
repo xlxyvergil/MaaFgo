@@ -200,7 +200,7 @@ def enter_giftbox_from_lottery(context):
         return True
     if not context.tasker.stopping:
         mfaalog.error(
-            "[无限池] 礼物盒已满，未能打开礼物盒继续整理。"
+            "[无限池] 游戏提示礼物盒容量不足，未能打开礼物盒继续整理。"
             "请点击游戏内的「移动至礼物盒」，到达礼物盒后重试。"
         )
     return False

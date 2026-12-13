@@ -1,4 +1,4 @@
-maafw
+-r requirements-maafw.txt
 opencv-python-headless
 numpy
 psutil

@@ -10,6 +10,7 @@
           "label": "种火",
           "option": [
             "chaldea_gate_quest_subtype_ember",
+            "chaldea_gate_quest_ember_level",
             "team_index",
             "吃苹果",
             "battle_mode"
@@ -49,17 +50,17 @@
     },
     "chaldea_gate_quest_subtype_ember": {
       "type": "select",
-      "label": "种火副本选项",
+      "label": "种火职阶",
       "default": "剑骑60",
       "cases": [
         {
           "name": "弓术60",
-          "label": "弓术60",
+          "label": "弓术",
           "pipeline_override": {
-            "迦门-目标职阶": {
+            "迦门-种火职阶": {
               "recognition": {
                 "param": {
-                  "template": "chaldea_gate/弓术60.png"
+                  "template": "chaldea_gate/种火-弓术.png"
                 }
               }
             }
@@ -67,12 +68,12 @@
         },
         {
           "name": "剑骑60",
-          "label": "剑骑60",
+          "label": "剑骑",
           "pipeline_override": {
-            "迦门-目标职阶": {
+            "迦门-种火职阶": {
               "recognition": {
                 "param": {
-                  "template": "chaldea_gate/剑骑60.png"
+                  "template": "chaldea_gate/种火-剑骑.png"
                 }
               }
             }
@@ -80,12 +81,12 @@
         },
         {
           "name": "骑剑60",
-          "label": "骑剑60",
+          "label": "骑剑",
           "pipeline_override": {
-            "迦门-目标职阶": {
+            "迦门-种火职阶": {
               "recognition": {
                 "param": {
-                  "template": "chaldea_gate/骑剑60.png"
+                  "template": "chaldea_gate/种火-骑剑.png"
                 }
               }
             }
@@ -93,12 +94,12 @@
         },
         {
           "name": "枪杀60",
-          "label": "枪杀60",
+          "label": "枪杀",
           "pipeline_override": {
-            "迦门-目标职阶": {
+            "迦门-种火职阶": {
               "recognition": {
                 "param": {
-                  "template": "chaldea_gate/枪杀60.png"
+                  "template": "chaldea_gate/种火-枪杀.png"
                 }
               }
             }
@@ -106,12 +107,12 @@
         },
         {
           "name": "杀枪60",
-          "label": "杀枪60",
+          "label": "杀枪",
           "pipeline_override": {
-            "迦门-目标职阶": {
+            "迦门-种火职阶": {
               "recognition": {
                 "param": {
-                  "template": "chaldea_gate/杀枪60.png"
+                  "template": "chaldea_gate/种火-杀枪.png"
                 }
               }
             }
@@ -119,12 +120,12 @@
         },
         {
           "name": "术弓60",
-          "label": "术弓60",
+          "label": "术弓",
           "pipeline_override": {
-            "迦门-目标职阶": {
+            "迦门-种火职阶": {
               "recognition": {
                 "param": {
-                  "template": "chaldea_gate/术弓60.png"
+                  "template": "chaldea_gate/种火-术弓.png"
                 }
               }
             }
@@ -132,12 +133,84 @@
         },
         {
           "name": "问号60",
-          "label": "问号60",
+          "label": "随机（问号）",
           "pipeline_override": {
-            "迦门-目标职阶": {
+            "迦门-种火职阶": {
               "recognition": {
                 "param": {
-                  "template": "chaldea_gate/问号60.png"
+                  "template": "chaldea_gate/种火-问号.png"
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "chaldea_gate_quest_ember_level": {
+      "type": "select",
+      "label": "种火难度",
+      "default": "60",
+      "cases": [
+        {
+          "name": "5",
+          "label": "初级（Lv.5）",
+          "pipeline_override": {
+            "迦门-种火等级": {
+              "recognition": {
+                "param": {
+                  "expected": "^[^\\d]*5$"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "10",
+          "label": "中级（Lv.10）",
+          "pipeline_override": {
+            "迦门-种火等级": {
+              "recognition": {
+                "param": {
+                  "expected": "^[^\\d]*10$"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "25",
+          "label": "上级（Lv.25）",
+          "pipeline_override": {
+            "迦门-种火等级": {
+              "recognition": {
+                "param": {
+                  "expected": "^[^\\d]*25$"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "40",
+          "label": "超级（Lv.40）",
+          "pipeline_override": {
+            "迦门-种火等级": {
+              "recognition": {
+                "param": {
+                  "expected": "^[^\\d]*40$"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "60",
+          "label": "极级（Lv.60）",
+          "pipeline_override": {
+            "迦门-种火等级": {
+              "recognition": {
+                "param": {
+                  "expected": "^[^\\d]*60$"
                 }
               }
             }

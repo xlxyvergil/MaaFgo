@@ -31,13 +31,29 @@ class ResourceWorkflowTests(unittest.TestCase):
     def test_checker_version_and_framework_are_pinned(self):
         self.assertIn("npx --yes @nekosu/maa-tools@1.1.3 check", self.workflow)
         config = (ROOT / "maatools.config.mts").read_text("utf-8")
-        self.assertIn("maaVersion: '5.14.3'", config)
-        self.assertNotIn("maaVersion: 'latest'", config)
+        self.assertIn("requirements-maafw.txt", config)
+        self.assertIn("maaVersion: version[1]", config)
         self.assertEqual(self.workflow.count('- "maatools.config.mts"'), 2)
 
+    def test_mxu_and_regression_share_framework_pin(self):
+        pin = (ROOT / "requirements-maafw.txt").read_text("utf-8").strip()
+        self.assertRegex(pin, r"^maafw==\d+\.\d+\.\d+$")
+        for path in ("requirements.txt", "tests/requirements.txt"):
+            requirements = ROOT / path
+            entries = requirements.read_text("utf-8").splitlines()
+            includes = [(requirements.parent / line[3:]).resolve()
+                        for line in entries if line.startswith("-r ")]
+            self.assertIn(ROOT / "requirements-maafw.txt", includes)
+            self.assertFalse(any(line.startswith("maafw") for line in entries))
+        install = (ROOT / ".github/workflows/install.yml").read_text("utf-8")
+        self.assertIn("Get-Content -Raw requirements-maafw.txt", install)
+        self.assertIn("tag: v${{ env.MAAFW_VERSION }}", install)
+        self.assertIn('- "requirements-maafw.txt"', install)
+        self.assertEqual(self.workflow.count('- "requirements-maafw.txt"'), 2)
+        self.assertNotIn("maafw --pre", self.workflow)
+
     def test_schema_check_continues_after_checker_failure(self):
-        for name in ("Install maafw", "Validate JSON Schema"):
-            self.assertIn(f"- name: {name}\n        if: ${{{{ !cancelled() }}}}", self.workflow)
+        self.assertIn("- name: Validate JSON Schema\n        if: ${{ !cancelled() }}", self.workflow)
         self.assertNotIn("continue-on-error", self.workflow)
 
     @unittest.skipUnless(BASH, "bash required for workflow shell verification")

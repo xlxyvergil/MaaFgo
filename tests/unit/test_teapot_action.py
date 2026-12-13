@@ -173,17 +173,23 @@ class TeapotTests(unittest.TestCase):
                     self.assertEqual(runner._initial(), frame)
                     self.assertEqual(runner.observation_count, 3)
 
-    def test_capture_uses_pipeline_wait_and_never_waits_for_screenshot_job_status(self):
+    def test_pipeline_captures_without_a_second_screenshot_job(self):
         ctx = context()
-        job = NS(wait=Mock(side_effect=AssertionError("do not wait for screenshot job")))
         image = np.zeros((720, 1280, 3), dtype=np.uint8)
-        ctx.tasker.controller = NS(post_screencap=Mock(return_value=job), cached_image=image)
+        ctx.tasker.controller = NS(post_screencap=Mock(), cached_image=image)
         runner = t.TeapotRunner(ctx)
         actual = runner._capture()
         self.assertTrue(np.array_equal(actual, image))
         self.assertIsNot(actual, image)
-        job.wait.assert_not_called()
+        ctx.tasker.controller.post_screencap.assert_not_called()
         ctx.run_task.assert_called_once_with(t.WAIT_NODE)
+
+    def test_failed_observation_rejects_a_valid_but_stale_cached_image(self):
+        ctx = context()
+        ctx.tasker.controller.cached_image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        ctx.run_task.return_value = success(False)
+        with self.assertRaisesRegex(t.TeapotUnconfirmed, "未能获取新的编队画面"):
+            t.TeapotRunner(ctx)._capture()
 
     def test_capture_failure_is_not_interpreted_as_no_entry(self):
         ctx = context()
