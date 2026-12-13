@@ -47,11 +47,12 @@ class Executor:
         return True
 
     def _android_battle_tap(self, entry: str) -> bool:
-        """安卓战斗按钮采用经真机对照的按住时长，参数在 Pipeline 维护。"""
+        """攻击、指令卡和宝具默认按住 500 ms，启用自定义时长或后台加速时由安卓驱动补时。"""
         if self.ctx.tasker.stopping:
             return False
-        if os.environ.get("PI_CLIENT_FOCUS_TAP") == "1":
-            # 与安卓 TapHoldPolicy.BATTLE_CONTACT 配对。由驱动按焦点补时，未知时补回 500 ms。
+        # 旧版外壳仅在开启后台点击加速时下发 PI_CLIENT_FOCUS_TAP。
+        if os.environ.get("PI_CLIENT_BATTLE_TAP", os.environ.get("PI_CLIENT_FOCUS_TAP")) == "1":
+            # 与 TapHoldPolicy.BATTLE_CONTACT 配对。50 ms 后由驱动补足所选时长。
             override = {entry: {"action": {"param": {"duration": 50, "contact": 9}}}}
             detail = self.ctx.run_task(entry, pipeline_override=override)
         else:
