@@ -44,20 +44,27 @@ def detail(names):
 class NpTypeMenuRuntimeTests(unittest.TestCase):
     def test_new_np_menu_clicks_use_recognized_boxes_and_only_full_parent_gates(self):
         entry = PIPELINE[ENTRY]["next"]
-        for sid in ("2300600", "200100"):
+        for sid, slot, primary in (("2300600", 1, "TemplateMatch"), ("200100", 2, "ColorMatch")):
             group = GROUPS[sid]
             self.assertLess(entry.index(group.root), entry.index(GROUPS["1100900"].root))
-            self.assertEqual(PIPELINE[group.root]["recognition"]["type"], "And")
+            menu = PIPELINE[group.root]["recognition"]
+            self.assertEqual(menu["type"], "And")
+            self.assertEqual(menu["param"]["all_of"], ["战斗_宝具类型选择_标题", *group.options])
             for option in group.options:
-                recognition = PIPELINE[option]["recognition"]
-                self.assertEqual(recognition["type"], "OCR" if sid == "2300600" else "Or")
-                if sid == "200100":
+                with self.subTest(option=option):
+                    recognition = PIPELINE[option]["recognition"]
+                    self.assertEqual(recognition["type"], "Or")
                     choices = recognition["param"]["any_of"]
-                    self.assertEqual([item["recognition"]["type"] for item in choices], ["ColorMatch", "OCR"])
-                    self.assertEqual(choices[0]["recognition"]["param"]["method"], 4)
-                self.assertIs(PIPELINE[option]["action"]["param"]["target"], True)
+                    self.assertEqual([item["recognition"]["type"] for item in choices], [primary, "OCR"])
+                    click = PIPELINE[option]["action"]["param"]
+                    self.assertIs(click["target"], True)
+                    if sid == "2300600":
+                        # BB 的标签在卡面下方，卫宫的色带在卡面内。
+                        self.assertEqual(click["target_offset"], [0, -120, 0, 0])
+                    else:
+                        self.assertEqual(choices[0]["recognition"]["param"]["method"], 4)
+                        self.assertNotIn("target_offset", click)
             instance = runtime()
-            slot = 1 if sid == "2300600" else 2
             instance._run_special_skill_pipeline(skill=ServantSkillAction(slot, 3))
             override = instance.ctx.run_task.call_args.kwargs["pipeline_override"]
             probes = override[group.root + "_Chaldea选项检查"]["recognition"]["param"]["any_of"]
