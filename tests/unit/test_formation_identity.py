@@ -191,6 +191,18 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(reader.coverage["fallback_ids"], ["3000"])
         self.assertEqual(reader.templates["3000"][0][0], "servant_face/f_30000.png")
 
+    def test_only_identities_without_readable_primary_load_fallback_variants(self):
+        (self.root / "NarrowFigures/f_20000.png").write_bytes(b"broken")
+        for name in ("f_10000.png", "f_20000.png", "f_20001.png"):
+            image_write(self.root / "servant_face" / name, self.other)
+        with patch.object(f, "_read_image", wraps=f._read_image) as read:
+            reader = self.reader()
+        self.assertNotIn(str(self.root / "servant_face/f_10000.png"), [c.args[0] for c in read.call_args_list])
+        self.assertEqual(reader.coverage["unreadable_templates"], ["f_20000.png"])
+        self.assertEqual(reader.coverage["fallback_ids"], ["2000"])
+        self.assertEqual([name for name, _ in reader.templates["2000"]],
+                         ["servant_face/f_20000.png", "servant_face/f_20001.png"])
+
     def test_wrong_class_falls_back_and_final_frame_audits_all(self):
         reader = self.reader()
         with patch.object(reader, "_class", return_value=("caster", Confidence(.99))):

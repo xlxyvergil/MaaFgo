@@ -17,6 +17,7 @@ import sys
 import time
 import traceback
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
@@ -38,7 +39,7 @@ if _AGENT_DIR not in sys.path:
 from chaldea import fetch_share_data
 from battle.data.chaldea_roster import SUPPORT_TYPES, is_empty_member
 from mystic_code import extract_mystic_code_id, ensure_mystic_code
-from platform_waits import platform_timeout
+from platform_waits import is_android, platform_timeout
 from resource_package import resolve_resource_package
 from support_ce import resolve_external_image
 from chaldea.servant_aliases import build_servant_lookup, canonical_servants, servant_aliases
@@ -319,6 +320,23 @@ def _read_image(path):
     if not path or not os.path.isfile(path):
         return None
     return cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+
+
+def _map_portraits(function, items):
+    """只并行独立头像的解码或 OpenCV 匹配，按输入顺序返回，保留同分时的优先级。"""
+    workers = min(len(items), os.cpu_count() or 1, 2 if is_android() else 6)
+    if workers < 2 or len(items) < 3:
+        return list(map(function, items))
+    # 退出时收回所有任务，不能让工作线程在下一帧继续引用截图或使用旧缩放比例。
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        try:
+            results = pool.map(function, items)
+        except RuntimeError:
+            # 设备无法启动工作线程时串行处理整批。读取结果时的识别异常仍向上传递。
+            pass
+        else:
+            return list(results)
+    return list(map(function, items))
 
 
 def _normalized_servant_list_feature(image):
@@ -1158,26 +1176,27 @@ class AutoFormationFromChaldea(CustomAction):
 
     def _match_template_groups(self, image, groups, roi):
         """在多个从者 ID 的模板组中返回最高分 ``(score, id, template)``。"""
+        matches = _map_portraits(lambda variants: self._match_servant(image, variants, roi),
+                                 groups.values())
         best = None
-        for svt_id, templates in groups.items():
-            match = self._match_servant(image, templates, roi)
+        for svt_id, match in zip(groups, matches):
             if match is not None and (best is None or match[0] > best[0]):
                 best = (match[0], svt_id, match[2])
         return best
 
     def _rank_status_overlay_portraits(self, image, groups, roi):
-        ranked = []
-        for svt_id, templates in groups.items():
+        def match_visible(svt_id):
             scores = []
-            for name, template in templates:
+            for name, template in groups[svt_id]:
                 if template.shape[:2] != NARROW_FIGURE_SHAPE:
                     continue
                 match = self._match_template(image, template, roi, crop=STATUS_OVERLAY_PORTRAIT_CROP)
                 if match is not None and np.isfinite(match[0]):
                     scores.append((match[0], svt_id, name))
-            if scores:
-                ranked.append(max(scores))
-        return sorted(ranked, key=lambda item: (-item[0], item[1]))
+            return max(scores, default=None)
+
+        ranked = _map_portraits(match_visible, groups)
+        return sorted((row for row in ranked if row is not None), key=lambda item: (-item[0], item[1]))
 
     def _match_formation_identity(self, image, groups, roi):
         best = self._match_template_groups(image, groups, roi)
@@ -1563,12 +1582,17 @@ class AutoFormationFromChaldea(CustomAction):
     # ---------- 从者选择、筛选、替换 ----------
 
     def _replace_local_servants(self):
+        current = None
         for index, expected in enumerate(self.expected):
             if expected["kind"] != "LOCAL":
                 continue
-            current = self._detect_slots_stable()
-            if current is None:
+            if self.context.tasker.stopping:
                 return False
+            # 一次稳定识别已覆盖六槽。未操作时继续核对同一布局，换人后重新采集。
+            if current is None:
+                current = self._detect_slots_stable()
+                if current is None:
+                    return False
             if self._matches(expected, current[index]):
                 continue
             servant = self._get_servant_info(expected["svt_id"])
@@ -1591,10 +1615,12 @@ class AutoFormationFromChaldea(CustomAction):
                     return self._fail(f"servant_not_found: {servant['name']}({servant['id']})")
                 if not self._wait_for(self._in_formation_edit, 5.0):
                     return self._fail("servant_select_failed: 选择从者后未返回编队编辑页")
-                verified, current = self._wait_for_servant_replace_verify(index, expected)
+                verified, latest = self._wait_for_servant_replace_verify(index, expected)
                 if verified:
+                    # 换人复核只保证目标槽连续匹配，不能据此判定其余槽位稳定。
+                    current = None
                     break
-                actual = current[index] if current is not None else {}
+                actual = latest[index] if latest is not None else {}
                 mfaalog.warning(
                     f"[自动编队] 槽位{index + 1}第{select_attempt + 1}次换人复核未通过："
                     f"识别={actual.get('kind')} id={actual.get('svt_id')} "
@@ -2814,7 +2840,7 @@ def _cached_identity_index(catalog_path, catalog_mtime, catalog_size, manifest):
             explicit.setdefault(name, set()).add(sid)
     groups = {sid: [] for sid in records}
     unmapped, conflicts, unreadable = [], [], []
-    primary_ids, fallback_ids = set(), set()
+    primary, fallback = [], []
     for label, path, _mtime, _size in manifest:
         name = Path(label).name
         is_fallback = label.startswith("servant_face/")
@@ -2828,16 +2854,22 @@ def _cached_identity_index(catalog_path, catalog_mtime, catalog_size, manifest):
         if not owners:
             unmapped.append(label)
             continue
-        sid = next(iter(owners))
-        if is_fallback and sid in primary_ids:
-            continue
-        template = _read_image(path)
-        if template is None:
-            unreadable.append(label)
-            continue
-        template.setflags(write=False)
-        groups[sid].append((label, template))
-        (fallback_ids if is_fallback else primary_ids).add(sid)
+        (fallback if is_fallback else primary).append((next(iter(owners)), label, path))
+
+    def load(entries):
+        images = _map_portraits(_read_image, [path for _, _, path in entries])
+        for (sid, label, _), template in zip(entries, images):
+            if template is None:
+                unreadable.append(label)
+                continue
+            template.setflags(write=False)
+            groups[sid].append((label, template))
+
+    # 主模板解码完成后再决定哪些身份需要备用图，保留主图损坏时的回退。
+    load(primary)
+    missing = [entry for entry in fallback if not groups[entry[0]]]
+    load(missing)
+    fallback_ids = {sid for sid, _, _ in missing if groups[sid]}
     by_class = {}
     for sid, info in records.items():
         by_class.setdefault(info["class"], []).append(sid)
@@ -2937,15 +2969,17 @@ class FormationIdentityReader(AutoFormationFromChaldea):
                 self.multi_support_templates = self._crop_identity_templates(
                     MULTI_SUPPORT_IDENTITY_CROP, self.templates)
             templates = self.multi_support_templates
-        cache = self._frame_match_cache
+        cache = {}
+        if self._frame_match_cache is not None:
+            cache = self._frame_match_cache.setdefault((tuple(roi), cropped, multi_support_crop), {})
+        identities = tuple(identities)
+        pending = [sid for sid in identities if sid not in cache]
+        # 只给工作线程分配未匹配的身份。所有灵基仍在同一组内取最高分。
+        matches = _map_portraits(lambda sid: self._match_servant(image, templates[sid], roi),
+                                 pending)
+        cache.update(zip(pending, matches))
         for sid in identities:
-            key = (tuple(roi), cropped, multi_support_crop, sid)
-            if cache is not None and key in cache:
-                match = cache[key]
-            else:
-                match = self._match_servant(image, templates[sid], roi)
-                if cache is not None:
-                    cache[key] = match
+            match = cache[sid]
             if match is not None and np.isfinite(match[0]):
                 scores.append((match[0], sid, match[2]))
         return sorted(scores, key=lambda x: (-x[0], x[1]))

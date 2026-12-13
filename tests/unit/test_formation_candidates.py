@@ -85,6 +85,42 @@ class FastReaderTests(unittest.TestCase):
         self.assertTrue(all(slot.best_score > .99 for slot in result))
         self.assertTrue(all(slot.class_id is None for slot in result))
 
+    def test_parallel_matching_preserves_ties_and_full_ranking_after_resize(self):
+        # 自动编队同分时取先出现的身份，通用识别则必须保留第二名并拒绝歧义。
+        groups = {"3000": (("tie", self.fixture.face.copy()),), **self.reader.templates}
+        self.reader.templates = groups
+        self.reader.identity_templates = self.reader._crop_identity_templates((.1, .2, .9, .8), groups)
+        roi = f.SLOT_ROIS[0]
+        self.reader.sx = self.reader.sy = 1.5
+        image = cv2.resize(self.fixture.image, (1920, 1080))
+
+        def compare():
+            self.reader._tpl_scale_cache = {}
+            return (self.reader._match_template_groups(image, groups, roi),
+                    self.reader._rank(image, roi, groups),
+                    self.reader._rank(image, roi, groups, cropped=True))
+
+        with patch.object(f.os, "cpu_count", return_value=1):
+            serial = compare()
+        with patch.object(f.os, "cpu_count", return_value=8), patch.object(f, "is_android", return_value=True), \
+                patch.object(f, "ThreadPoolExecutor", wraps=f.ThreadPoolExecutor) as pool:
+            self.assertEqual(compare(), serial)
+            pool.assert_called_with(max_workers=2)
+        self.assertEqual(serial[0][1], "3000")
+        self.assertEqual([sid for _, sid, _ in serial[1]], ["1000", "3000", "2000"])
+        self.assertFalse(self.reader._accepted(serial[1]))
+
+    def test_worker_start_failure_retries_serially_but_match_errors_clear_frame(self):
+        self.reader.templates = {**self.reader.templates, "3000": ()}
+        with patch.object(f.os, "cpu_count", return_value=4):
+            with patch.object(f.ThreadPoolExecutor, "map", side_effect=RuntimeError("no threads")):
+                slots = self.reader.read_frame(self.fixture.image, full_audit=True)
+                self.assertTrue(all(slot.servant_id == "1000" for slot in slots))
+            with patch.object(self.reader, "_match_servant", side_effect=RuntimeError("match failed")), \
+                    self.assertRaisesRegex(RuntimeError, "match failed"):
+                self.reader.read_frame(self.fixture.image, full_audit=True)
+        self.assertIsNone(self.reader._frame_match_cache)
+
     def test_coarse_does_not_bypass_original_margin_or_score_requirements(self):
         for scores in ((.99, .98), (.94, .20)):
             with self.fast_pool(), patch.object(self.reader, "_rank", return_value=[
