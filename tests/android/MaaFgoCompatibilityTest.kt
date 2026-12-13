@@ -39,17 +39,6 @@ class MaaFgoCompatibilityTest {
         return result as RunPlanResult.Success
     }
 
-    @Test fun foregroundRecognizesGameWindowsEvenWhenLoginIsNotSelected() {
-        val definition = definition()
-        val plan = compile(definition, "构建个人从者礼装库", emptyMap()).plan
-        val packages = plan.foregroundPackages
-        assertTrue("B服需从 Activity 中提取包名", "com.bilibili.fatego" in packages)
-        assertTrue("日服包名缺失", "com.aniplex.fategrandorder" in packages)
-        assertTrue("渠道服包名缺失", "com.bilibili.fgo.huawei" in packages)
-        assertTrue(packages.all { it.isNotBlank() && '/' !in it })
-        assertFalse("不能向启动器投递操作", "com.android.launcher" in packages)
-    }
-
     private fun attachPatches(task: RuntimeTask, node: String): List<JsonObject> =
         task.pipelineOverrides.mapNotNull { it[node]?.jsonObject?.get("attach")?.jsonObject }
 

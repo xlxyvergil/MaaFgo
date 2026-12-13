@@ -16,13 +16,6 @@ ROOT = Path(__file__).resolve().parents[1]
 SHELL = ROOT / "Android/MaaFwApp"
 VERSIONS = json.loads((ROOT / "Android/versions.json").read_text(encoding="utf-8"))
 
-# 普通前台在宽屏上单独加载的覆盖层依赖基础流程的“初始化完成”和圣晶石模板。
-FOREGROUND_RESOURCES = (
-    "resource/ordinary_wide/pipeline/回主界面.json",
-    "resource/base/pipeline/回主界面.json",
-    "resource/base/image/主界面圣晶石.png",
-)
-
 
 def run(args, **kwargs):
     subprocess.run([str(arg) for arg in args], cwd=ROOT, check=True, **kwargs)
@@ -58,16 +51,14 @@ def validate_agent_assets(apk: zipfile.ZipFile):
     # bundle.zip 是 Python 运行环境，实际运行的代码和技能表由外壳打进 pi.zip。
     manifest = ROOT / "Android/out/resource-sha256.json"
     hashes = json.loads(manifest.read_text(encoding="utf-8-sig"))
-    expected = {path: digest for path, digest in hashes.items()
-                if path.startswith("agent/") or path in FOREGROUND_RESOURCES}
-    for path in ("agent/main.py", "agent/battle/data/untargeted_servant_skills.json",
-                 "agent/battle/data/servant_identity.py", "agent/battle/runtime/runtime.py",
-                 "agent/custom/auto_battle_repeat_action.py", *FOREGROUND_RESOURCES):
+    expected = {path: digest for path, digest in hashes.items() if path.startswith("agent/")}
+    for path in ("agent/battle/data/untargeted_servant_skills.json", "agent/battle/data/servant_identity.py",
+                 "agent/battle/runtime/runtime.py", "agent/custom/auto_battle_repeat_action.py"):
         if path not in expected:
             raise RuntimeError(f"安卓资源清单缺少 {path}，请检查 tools/prepare_android.py 的生成结果")
     with apk.open("assets/pi.zip") as stream, zipfile.ZipFile(stream) as pi:
         for entry in pi.infolist():
-            if entry.is_dir() or not (entry.filename.startswith("agent/") or entry.filename in FOREGROUND_RESOURCES):
+            if entry.is_dir() or not entry.filename.startswith("agent/"):
                 continue
             if expected.pop(entry.filename, None) != hashlib.sha256(pi.read(entry)).hexdigest():
                 raise RuntimeError(f"APK 中的 {entry.filename} 与本次生成的资源不一致，请检查 Gradle 资源同步")
@@ -75,26 +66,20 @@ def validate_agent_assets(apk: zipfile.ZipFile):
         raise RuntimeError(f"APK 的 assets/pi.zip 缺少 {sorted(expected)}，请检查 Android/profile.yaml 的收录范围")
 
 
-def require_files(archive: zipfile.ZipFile, required, label: str):
-    present = {entry.filename for entry in archive.infolist() if entry.file_size > 0}
-    missing = [name for name in required if name not in present]
-    if missing:
-        raise RuntimeError(f"{label} 有必要文件缺失或为空，请检查对应架构和打包资源后重新构建。缺失项为 {missing}")
-
-
 def validate_apk(apk: Path, abi="arm64-v8a"):
     with zipfile.ZipFile(apk) as zf:
+        names = set(zf.namelist())
         required = [f"lib/{abi}/" + name for name in (
-            "libMaaFramework.so", "libMaaAgentServer.so", "libMaaAgentClient.so", "libMaaAndroidNativeControlUnit.so",
-            "libonnxruntime.so", "libc++_shared.so", "libagentexec.so", "libbridge.so")]
-        required += ["assets/agent/bundle.zip", "assets/agent/agent-runtime.json", "assets/pi.zip", "assets/shizuku.apk"]
-        require_files(zf, required, "APK")
+            "libMaaFramework.so", "libMaaAgentServer.so", "libonnxruntime.so", "libc++_shared.so")]
+        required += ["assets/agent/bundle.zip", "assets/agent/agent-runtime.json", "assets/pi.zip"]
+        missing = [name for name in required if name not in names]
+        if missing:
+            raise RuntimeError(f"APK 缺少必要文件: {missing}")
         validate_agent_assets(zf)
         with zipfile.ZipFile(io.BytesIO(zf.read("assets/agent/bundle.zip"))) as bundle:
-            # 普通前台由 libagentexec 直接加载 libpython，特权模式仍需 bin/python3。
-            require_files(bundle, (f"{abi}/bin/python3", f"{abi}/prefix/lib/libpython3.13.so",
-                                   f"{abi}/site-packages/pure.zip", f"{abi}/site-packages/cv2.so"),
-                          "APK Python bundle")
+            for name in (f"{abi}/bin/python3", f"{abi}/site-packages/cv2.so"):
+                if name not in bundle.namelist():
+                    raise RuntimeError(f"APK Python bundle 缺少 {name}")
 
 
 def main():

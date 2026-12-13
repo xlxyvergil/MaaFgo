@@ -90,18 +90,6 @@ def write_json(path: Path, data):
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def ordinary_wide_home(pipeline):
-    """普通前台横向裁切时叠加此资源，保留标准屏、后台和桌面原有流程。"""
-    node = copy.deepcopy(pipeline["无弹窗"])
-    params = node["recognition"]["param"]
-    if params.get("template") == "主界面圣晶石.png" and params.get("roi") == [192, 539, 86, 85]:
-        # 720p 标准画面实测 (204,553)，P30 2340×1080 居中取景实测 (149,512)。
-        params["roi"] = [122, 490, 156, 134]
-    # 超宽屏的滚动条在取景框外，原来的归位点击会误开活动公告。
-    node["next"] = ["初始化完成"]
-    return {"无弹窗": node}
-
-
 def adapt_android_start_apps(value):
     """B服默认启动壳会将后台游戏带回主屏；安卓副本直接启动导出的游戏 Activity。"""
     if isinstance(value, dict):
@@ -310,7 +298,7 @@ def adapt_interface(data: dict, assets: Path) -> dict:
             for item in value:
                 remove_desktop_editor_links(item)
     remove_desktop_editor_links(data)
-    data["description"] = "FGO 安卓自动化助手。普通前台支持无障碍和系统录屏，后台模式需要 Shizuku 或 Root，画面固定为 1280×720。"
+    data["description"] = "FGO 安卓自动化助手；使用 Shizuku 或 Root，后台画面固定为 1280×720。"
     # APK 的更新来源由 profile.yaml 显式配置，不继承桌面更新字段。
     data.pop("mirrorchyan_rid", None)
     data.pop("mirrorchyan_multiplatform", None)
@@ -441,10 +429,7 @@ def prepare(root: Path = ROOT, output: Path = OUTPUT) -> dict:
         adapt_android_start_apps(pipeline)
         adapt_wait_freezes(pipeline)
         adapt_screencap_focus(pipeline)
-        relative_path = path.relative_to(output / "resource").as_posix()
-        if relative_path == "base/pipeline/回主界面.json":
-            write_json(output / "resource/ordinary_wide/pipeline/回主界面.json", ordinary_wide_home(pipeline))
-        adapt_transition_timeouts(pipeline, relative_path)
+        adapt_transition_timeouts(pipeline, path.relative_to(output / "resource").as_posix())
         if pipeline != original:
             write_json(path, pipeline)
 

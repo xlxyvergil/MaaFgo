@@ -89,64 +89,41 @@ class AndroidApkTests(unittest.TestCase):
                 zf.writestr(path, content)
         return data.getvalue()
 
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
-        self.pi = {
-            "agent/main.py": b"main",
-            "agent/battle/data/" + android.UNTARGETED_SKILLS_FILE: b'[["704700",1]]',
-            "agent/custom/auto_battle_repeat_action.py": b"repeat",
-            "agent/battle/data/servant_identity.py": b"identity",
-            "agent/battle/runtime/runtime.py": b"runtime",
-            "resource/base/image/主界面圣晶石.png": b"template",
-            "resource/base/pipeline/回主界面.json": b"base",
-            "resource/ordinary_wide/pipeline/回主界面.json": b"wide",
-        }
-        self.manifest = {path: hashlib.sha256(data).hexdigest() for path, data in self.pi.items()}
+    def test_final_apk_rejects_missing_skill_table_and_stale_agent(self):
+        skill_file = "agent/battle/data/" + android.UNTARGETED_SKILLS_FILE
+        repeat = "agent/custom/auto_battle_repeat_action.py"
+        agent = {skill_file: b'[["704700",1]]', repeat: b"repeat",
+                 "agent/battle/data/servant_identity.py": b"identity",
+                 "agent/battle/runtime/runtime.py": b"runtime"}
+        manifest = {path: hashlib.sha256(data).hexdigest() for path, data in agent.items()}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(build, "ROOT", Path(tmp)):
+            apk = Path(tmp) / "test.apk"
+            hashes = Path(tmp) / "Android/out/resource-sha256.json"
+            for abi in ("arm64-v8a", "x86_64"):
+                files = {f"lib/{abi}/{name}": b"" for name in (
+                    "libMaaFramework.so", "libMaaAgentServer.so", "libonnxruntime.so", "libc++_shared.so")}
+                files["assets/agent/agent-runtime.json"] = b"{}"
+                files["assets/agent/bundle.zip"] = self.archive(
+                    {f"{abi}/bin/python3": b"", f"{abi}/site-packages/cv2.so": b""})
 
-    def validate(self, abi, *, pi=None, manifest=None, omit=None, empty=None):
-        def package(entries):
-            return self.archive({k: b"" if k == empty else v for k, v in entries.items() if k != omit})
+                def validate(contents, expected=manifest):
+                    android.write_json(hashes, expected)
+                    files["assets/pi.zip"] = self.archive(contents)
+                    apk.write_bytes(self.archive(files))
+                    build.validate_apk(apk, abi)
 
-        files = {f"lib/{abi}/{name}": b"lib" for name in (
-            "libMaaFramework.so", "libMaaAgentServer.so", "libMaaAgentClient.so", "libMaaAndroidNativeControlUnit.so",
-            "libonnxruntime.so", "libc++_shared.so", "libagentexec.so", "libbridge.so")}
-        files["assets/shizuku.apk"] = b"shizuku"
-        files["assets/agent/agent-runtime.json"] = b"{}"
-        files["assets/agent/bundle.zip"] = package({f"{abi}/{name}": b"runtime" for name in (
-            "bin/python3", "site-packages/cv2.so", "site-packages/pure.zip", "prefix/lib/libpython3.13.so")})
-        files["assets/pi.zip"] = package(self.pi if pi is None else pi)
-        android.write_json(self.root / "Android/out/resource-sha256.json",
-                           self.manifest if manifest is None else manifest)
-        apk = self.root / "test.apk"
-        apk.write_bytes(package(files))
-        with patch.object(build, "ROOT", self.root):
-            build.validate_apk(apk, abi)
-
-    def test_final_apk_requires_foreground_native_libraries_and_python_runtime(self):
-        for abi in ("arm64-v8a", "x86_64"):
-            self.validate(abi)
-            for path in (f"lib/{abi}/libagentexec.so", f"lib/{abi}/libbridge.so",
-                         f"lib/{abi}/libMaaAgentClient.so", f"lib/{abi}/libMaaAndroidNativeControlUnit.so",
-                         f"{abi}/prefix/lib/libpython3.13.so", f"{abi}/site-packages/pure.zip", "assets/shizuku.apk"):
-                with self.subTest(abi=abi, path=path):
-                    with self.assertRaisesRegex(RuntimeError, path):
-                        self.validate(abi, omit=path)
-                    with self.assertRaisesRegex(RuntimeError, path):
-                        self.validate(abi, empty=path)
-
-    def test_final_apk_rejects_missing_or_stale_agent_and_foreground_resources(self):
-        for abi in ("arm64-v8a", "x86_64"):
-            for path in self.pi:
-                with self.subTest(abi=abi, path=path):
-                    with self.assertRaisesRegex(RuntimeError, path):
-                        self.validate(abi, pi={**self.pi, path: b"old"})
-                    with self.assertRaisesRegex(RuntimeError, path):
-                        self.validate(abi, omit=path)
-                    # 资源准备和打包同时漏掉同一必需文件也要拦截。
-                    with self.assertRaisesRegex(RuntimeError, path):
-                        self.validate(abi, omit=path, manifest={k: v for k, v in self.manifest.items() if k != path})
+                with self.subTest(abi=abi):
+                    validate(agent)
+                    with self.assertRaisesRegex(RuntimeError, repeat):
+                        validate({**agent, repeat: b"old"})
+                    with self.assertRaisesRegex(RuntimeError, skill_file):
+                        validate({**agent, skill_file: b"[]"})
+                    missing = {k: v for k, v in agent.items() if k != skill_file}
+                    with self.assertRaisesRegex(RuntimeError, skill_file):
+                        validate(missing)
+                    # 即使资源准备和打包同时漏掉了技能表，也不能当作成功。
+                    with self.assertRaisesRegex(RuntimeError, skill_file):
+                        validate(missing, {k: v for k, v in manifest.items() if k != skill_file})
 
 
 class AndroidInterfaceTests(unittest.TestCase):
@@ -160,22 +137,6 @@ class AndroidInterfaceTests(unittest.TestCase):
         self.assertEqual(converted["default_case"], "first_support")
         self.assertNotIn("default", converted)
         self.assertEqual(source["option"]["native_setting"]["default"], "first_support")
-
-    def test_home_roi_contains_standard_and_wide_phone_markers(self):
-        pipeline = android.read_json(ROOT / "assets/resource/base/pipeline/回主界面.json")
-        before = json.loads(json.dumps(pipeline))
-        wide = android.ordinary_wide_home(pipeline)
-        self.assertEqual(pipeline, before)
-        self.assertEqual(list(wide), ["无弹窗"])
-        self.assertEqual(wide["无弹窗"]["next"], ["初始化完成"])
-        self.assertIn("初始化完成", pipeline)
-        param = wide["无弹窗"]["recognition"]["param"]
-        x, y, width, height = param["roi"]
-        for left, top in ((204, 553), (149, 512)):
-            self.assertTrue(x <= left and y <= top)
-            self.assertTrue(left + 57 <= x + width and top + 58 <= y + height)
-        param["roi"] = before["无弹窗"]["recognition"]["param"]["roi"]
-        self.assertEqual(wide["无弹窗"]["recognition"], before["无弹窗"]["recognition"])
 
     def test_direct_hit_wait_has_an_explicit_area(self):
         nodes = {
