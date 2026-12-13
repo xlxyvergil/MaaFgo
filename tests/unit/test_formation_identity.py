@@ -312,6 +312,14 @@ class IdentityTests(unittest.TestCase):
         self.assertTrue(any(name.endswith("f_11000.png")
                             for name, _image in reader.templates["1000"]))
 
+    def test_unreadable_plan_and_missing_roster_have_distinct_messages(self):
+        for cls in (f.AutoFormationFromChaldea, f.ValidateFormationFromChaldea):
+            action = cls()
+            for data, message in [(None, "未能加载方案"), ({"actions": []}, "没有可用的编队")]:
+                with self.subTest(cls=cls, data=data), patch.object(action, "_fail") as fail:
+                    self.assertIsNone(action._build_expected(data))
+                    self.assertIn(message, fail.call_args.args[0])
+
     def test_prelati_chaldea_id_uses_both_form_images(self):
         action = f.AutoFormationFromChaldea()
         servant = action._get_servant_info(505700)
