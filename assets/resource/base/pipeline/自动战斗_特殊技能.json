@@ -1,10 +1,10 @@
 {
     "战斗_BB迪拜3技能_宝具类型选择": {
-        "doc": "BB迪拜S3：以宝具类型标题及攻击/防御两项按钮文字共同正向确认；选项依据Atlas JP技能2403650的selectTreasureDeviceInfo。Runtime必须按当前释放者路由，显式或临时默认Dispatcher仅接所选项。无配置默认攻击型。2026-11-14日服MaaMCP使用Runtime生成的局部路由，标题和两项OCR均命中，按tdTypeChanges=2点击防御型后成功释放G.G.G.；国服待实机。点击OCR框，不猜坐标，可参考战斗_卫宫3技能_宝具类型选择的图卡门禁。",
+        "doc": "由Runtime确认BB迪拜S3后，同帧核对标题、左侧攻击与右侧防御。默认攻击，指定选项只接对应分支。国服黄金BB与日服各用本服标签图，避开灵基立绘与当前类型边框。",
         "recognition": {"type": "And", "param": {"all_of": [
-            {"sub_name": "base/自动战斗_特殊技能/战斗_BB迪拜3技能_宝具类型选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [200, 130, 880, 130], "expected": ["どのタイプに変更するか|变更为何种类型|變更為何種類型|宝具.*类型|寶具.*類型"]}}},
-            {"sub_name": "base/自动战斗_特殊技能/战斗_BB迪拜3技能_宝具类型选择/OCR2", "recognition": {"type": "OCR", "param": {"roi": [120, 300, 1040, 260], "expected": ["攻撃タイプ|攻击类型|攻击型|攻擊類型|攻擊型"]}}},
-            {"sub_name": "base/自动战斗_特殊技能/战斗_BB迪拜3技能_宝具类型选择/OCR3", "recognition": {"type": "OCR", "param": {"roi": [120, 300, 1040, 260], "expected": ["防御タイプ|防御类型|防御型|防禦類型|防禦型"]}}}
+            "战斗_宝具类型选择_标题",
+            "战斗_BB迪拜3技能_攻击宝具选择",
+            "战斗_BB迪拜3技能_防御宝具选择"
         ]}},
         "action": {"type": "DoNothing"},
         "timeout": 5000,
@@ -12,17 +12,23 @@
         "on_error": []
     },
     "战斗_BB迪拜3技能_攻击宝具选择": {
-        "doc": "tdTypeChanges=1，攻击型C.C.C.（2300601）；实际卡色为Arts。只在宝具菜单正向确认后点击OCR结果，尚待实机验收。",
-        "recognition": {"type": "OCR", "param": {"roi": [120, 300, 1040, 260], "expected": ["攻撃タイプ|攻击类型|攻击型|攻擊類型|攻擊型"]}},
-        "action": {"type": "Click", "param": {"target": true}},
+        "doc": "tdTypeChanges=1，攻击型C.C.C.（2300601），Arts。识别标签后向上点击同侧卡面。日服实测直接点防御标签后未进入冷却，改点卡面才切换成功。可参考战斗_BB迪拜3技能_宝具类型选择。",
+        "recognition": {"type": "Or", "param": {"any_of": [
+            {"sub_name": "base/自动战斗_特殊技能/战斗_BB迪拜3技能_攻击宝具选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [385, 490, 200, 60], "template": "battle/skill/BB迪拜技能_3技能_攻击类型.png", "threshold": 0.83}}},
+            {"sub_name": "base/自动战斗_特殊技能/战斗_BB迪拜3技能_攻击宝具选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [385, 490, 200, 60], "expected": ["攻撃タイプ|攻击类型|攻击型|攻擊類型|攻擊型"]}}}
+        ]}},
+        "action": {"type": "Click", "param": {"target": true, "target_offset": [0, -120, 0, 0]}},
         "post_delay": 100,
         "next": ["战斗_技能末步加速"],
         "on_error": []
     },
     "战斗_BB迪拜3技能_防御宝具选择": {
-        "doc": "tdTypeChanges=2，防御型G.G.G.（2300698）；选择值2不表示Buster，实际仍是Arts。2026-11-14日服MaaMCP在完整父门禁后命中防御类型OCR并点击，选卡和宝具释放已验证；国服待实机。类型变化标签会遮挡选卡图的下部射线，正式合成卡识别对已标定身份屏蔽该HUD，保持0.80阈值。",
-        "recognition": {"type": "OCR", "param": {"roi": [120, 300, 1040, 260], "expected": ["防御タイプ|防御类型|防御型|防禦類型|防禦型"]}},
-        "action": {"type": "Click", "param": {"target": true}},
+        "doc": "tdTypeChanges=2，防御型G.G.G.（2300698），仍是Arts。2026-11-14日服实机已验证防御宝具释放。识别标签后向上点击同侧卡面。日服实测直接点防御标签后未进入冷却，改点卡面才切换成功。可参考战斗_BB迪拜3技能_宝具类型选择。",
+        "recognition": {"type": "Or", "param": {"any_of": [
+            {"sub_name": "base/自动战斗_特殊技能/战斗_BB迪拜3技能_防御宝具选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [697, 490, 200, 60], "template": "battle/skill/BB迪拜技能_3技能_防御类型.png", "threshold": 0.83}}},
+            {"sub_name": "base/自动战斗_特殊技能/战斗_BB迪拜3技能_防御宝具选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [697, 490, 200, 60], "expected": ["防御タイプ|防御类型|防御型|防禦類型|防禦型"]}}}
+        ]}},
+        "action": {"type": "Click", "param": {"target": true, "target_offset": [0, -120, 0, 0]}},
         "post_delay": 100,
         "next": ["战斗_技能末步加速"],
         "on_error": []
@@ -30,7 +36,7 @@
     "战斗_卫宫3技能_宝具类型选择": {
         "doc": "仅强化S3回路连接EX（754650）产生两张宝具卡菜单；94349、263550无菜单。2026-11-14日服MaaMCP现场没有Arts/Buster文字，故复用下列两项的NP色带识别并保留文字回退；标题及两张卡必须同时命中。已用Runtime局部路由按tdTypeChanges=1点击Arts并释放，第2回合恢复Buster；国服尚未实机。必须由Runtime确认释放者/技能后保留本分支，身份不明交宝具类型守卫停止。无配置默认Arts，旧技能直接施法保留无覆盖层路径。",
         "recognition": {"type": "And", "param": {"all_of": [
-            {"sub_name": "base/自动战斗_特殊技能/战斗_卫宫3技能_宝具类型选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [200, 130, 880, 130], "expected": ["どのタイプに変更するか|变更为何种类型|變更為何種類型|宝具.*类型|寶具.*類型"]}}},
+            "战斗_宝具类型选择_标题",
             "战斗_卫宫3技能_Arts宝具选择",
             "战斗_卫宫3技能_Buster宝具选择"
         ]}},
@@ -61,31 +67,26 @@
         "next": ["战斗_技能末步加速"],
         "on_error": []
     },
+    "战斗_宝具类型选择_标题图": {
+        "doc": "只截第二行，避开第一行随从者及灵基变化的名称。",
+        "recognition": {"type": "TemplateMatch", "param": {"roi": [345, 159, 590, 69], "template": "battle/skill/宝具类型选择_变更类型.png", "threshold": 0.83}}
+    },
+    "战斗_宝具类型选择_标题": {
+        "recognition": {"type": "Or", "param": {"any_of": ["战斗_宝具类型选择_标题图", "战斗_宝具类型选择_身份未确认"]}}
+    },
     "战斗_宝具类型选择_身份未确认": {
-        "doc": "Runtime置于普通目标选择之前的非点击守卫：未能确认当前从者菜单时，不将宝具类型标题中的‘選択’当作我方目标。命中后Python明确停止；不猜测当前从者、不消费选项队列。",
-        "recognition": {"type": "OCR", "param": {"roi": [200, 130, 880, 130], "expected": ["どのタイプに変更するか|变更为何种类型|變更為何種類型|宝具.*类型|寶具.*類型"]}},
+        "doc": "BB迪拜和卫宫的标题复用此OCR回退。Runtime单独命中本节点时停止，避免把宝具菜单当作我方目标。",
+        "recognition": {"type": "OCR", "param": {"roi": [200, 130, 880, 130], "expected": ["どのタイプに変更するか|变更为哪一种类型|变更为何种类型|變更為何種類型|宝具.*类型|寶具.*類型"]}},
         "action": {"type": "DoNothing"},
         "next": [],
         "on_error": []
     },
     "战斗_仇凛2技能_色卡选择": {
         "doc": "已标定：识别文案（变更为何种类型）+ ROI [366,151,563,94]；Q(327,402) A(650,399) B(943,393)。无配置时默认 A；Chaldea tdTypeChanges 按 1=Arts、2=Buster、3=Quick 由本次局部路由指定唯一选项。2026-10-29日服MaaMCP两场5AP已验证[2]命中选B、[3]命中选Q；子选项为DirectHit，必须先经本标题正向门禁，不能把子项放进菜单识别的Or。可参考战斗_梵高矿工1技能_Buster选择的同场独立队列验证。",
-        "recognition": {
-            "type": "OCR",
-            "param": {
-                "roi": [
-                    366,
-                    151,
-                    563,
-                    94
-                ],
-                "expected": [
-                    "变更为何种类型",
-                    "どのタイプに変更するか選択してください",
-                    "変更する"
-                ]
-            }
-        },
+        "recognition": {"type": "Or", "param": {"any_of": [
+            "战斗_宝具类型选择_标题图",
+            {"sub_name": "base/自动战斗_特殊技能/战斗_仇凛2技能_色卡选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [366, 151, 563, 94], "expected": ["变更为哪一种类型", "变更为何种类型", "どのタイプに変更するか選択してください", "変更する"]}}}
+        ]}},
         "timeout": 5000,
         "next": [
             "战斗_仇凛2技能_选A",
@@ -133,7 +134,7 @@
         "next": ["战斗_技能末步加速"]
     },
     "战斗_岸波白野3技能_天之力选择": {
-        "doc": "岸波白野3技能「天之力」选项：模板识别（ROI [428,386,221,77]，点识别位置）。命中即选天之力并关闭子屏；后续如需其他力选项（地之力等），新增对应模板节点挂入入口 next，顺序即优先级",
+        "doc": "岸波白野S3默认天之力。日服实测中文模板在三项上均低于0.29，base仅取日文属性后缀，cn保留中文裁图。可参考战斗_岸波白野3技能_地之力选择。",
         "recognition": {
             "type": "TemplateMatch",
             "param": {
@@ -160,7 +161,7 @@
         ]
     },
     "战斗_巴格斯特3技能_全体宝具选择": {
-        "doc": "巴格斯特3技能「全体宝具」选项：模板识别（ROI [487,375,311,93]，点识别位置）。模板在 cn/image（国服特有资源，与库库尔坎旧例同层）；后续如需其他宝具类型（单体等），新增对应模板节点挂入入口 next，顺序即优先级",
+        "doc": "巴格斯特S3默认不单体化。日服实拍左右按钮都有「単体化」前缀，必须保留完整否定词并分区。可参考战斗_巴格斯特3技能_单体宝具选择。",
         "recognition": {
             "type": "TemplateMatch",
             "param": {
@@ -326,7 +327,7 @@
                             "param": {
                                 "roi": [200, 130, 880, 130],
                                 "expected": [
-                                    "どのタイプに変更するか|变更为何种类型|變更為何種類型|宝具.*类型|寶具.*類型",
+                                    "どのタイプに変更するか|变更为哪一种类型|变更为何种类型|變更為何種類型|宝具.*类型|寶具.*類型",
                                     "選択してください|请选择|請選擇"
                                 ]
                             }
@@ -481,7 +482,7 @@
         ]
     },
     "战斗_玉兔2技能_宝具类型选择": {
-        "doc": "玉圖2技能宝具类型子屏：模板识别「全体宝具」选项（ROI [489,381,302,83]，点识别位置）。命中即选中全体宝具并关闭子屏；后续如需其他宝具类型选项（单体等），新增对应模板节点挂入入口 next，顺序即优先级",
+        "doc": "玉兔S2默认月下（全体），与右侧日轮分开识别。",
         "recognition": {
             "type": "TemplateMatch",
             "param": {
@@ -508,7 +509,7 @@
         ]
     },
     "战斗_静希草十郎3技能_红卡选择": {
-        "doc": "静希草十郎3技能「红卡」选项：模板识别（ROI [886,377,224,86]，点识别位置）。命中即选红卡并关闭子屏；后续如需其他卡色选项（蓝卡/绿卡等），新增对应模板节点挂入入口 next，顺序即优先级",
+        "doc": "静希草十郎S3默认Buster，右侧按钮。",
         "recognition": {
             "type": "TemplateMatch",
             "param": {
@@ -572,7 +573,7 @@
                 "threshold": 0.8
             }
         },
-        "action": {"type": "Click", "param": {"target": true}},
+        "action": {"type": "Click", "param": {"target": [537, 422]}},
         "post_delay": 600,
         "next": ["战斗_技能目标子屏", "战斗_技能末步加速"]
     },
@@ -586,7 +587,7 @@
                 "threshold": 0.8
             }
         },
-        "action": {"type": "Click", "param": {"target": true}},
+        "action": {"type": "Click", "param": {"target": [769, 422]}},
         "post_delay": 600,
         "next": ["战斗_技能目标子屏", "战斗_技能末步加速"]
     },
@@ -600,7 +601,7 @@
                 "threshold": 0.8
             }
         },
-        "action": {"type": "Click", "param": {"target": true}},
+        "action": {"type": "Click", "param": {"target": [1000, 422]}},
         "post_delay": 600,
         "next": ["战斗_技能目标子屏", "战斗_技能末步加速"]
     },
@@ -661,32 +662,32 @@
         "next": ["战斗_技能目标子屏", "战斗_技能末步加速"]
     },
     "战斗_夏洛特3技能_Arts选择": {
-        "doc": "夏洛特 S3 固定默认：Arts 强化（SelectAddInfo index 0）。本机从者 S3 未解锁，先按 Chaldea 日文按钮 OCR 识别。",
-        "recognition": {
-            "type": "OCR",
-            "param": {"roi": [416, 386, 223, 72], "expected": ["Artsアップ"]}
-        },
-        "action": {"type": "Click", "param": {"target": [527, 422]}},
+        "doc": "夏洛特 S3 固定默认：Arts 强化（SelectAddInfo index 0）。日服强化后三项均实测命中按钮文字模板，宝具威力已实测释放。",
+        "recognition": {"type": "Or", "param": {"any_of": [
+            {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_Arts选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [425, 380, 224, 84], "template": "battle/skill/夏洛特技能_3技能_Arts.png", "threshold": 0.85}}},
+            {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_Arts选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [425, 380, 224, 84], "expected": ["Artsアップ"]}}}
+        ]}},
+        "action": {"type": "Click", "param": {"target": [537, 422]}},
         "post_delay": 600,
         "next": ["战斗_技能目标子屏", "战斗_技能末步加速"]
     },
     "战斗_夏洛特3技能_暴击威力选择": {
         "doc": "夏洛特 S3 备选：暴击威力强化（index 1），未挂入默认入口。",
-        "recognition": {
-            "type": "OCR",
-            "param": {"roi": [658, 386, 223, 72], "expected": ["クリティカル威力アップ"]}
-        },
-        "action": {"type": "Click", "param": {"target": [770, 422]}},
+        "recognition": {"type": "Or", "param": {"any_of": [
+            {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_暴击威力选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [657, 380, 224, 84], "template": "battle/skill/夏洛特技能_3技能_暴击威力.png", "threshold": 0.85}}},
+            {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_暴击威力选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [657, 380, 224, 84], "expected": ["クリティカル威力アップ"]}}}
+        ]}},
+        "action": {"type": "Click", "param": {"target": [769, 422]}},
         "post_delay": 600,
         "next": ["战斗_技能目标子屏", "战斗_技能末步加速"]
     },
     "战斗_夏洛特3技能_宝具威力选择": {
         "doc": "夏洛特 S3 备选：宝具威力强化（index 2），未挂入默认入口。",
-        "recognition": {
-            "type": "OCR",
-            "param": {"roi": [900, 386, 221, 72], "expected": ["宝具威力アップ"]}
-        },
-        "action": {"type": "Click", "param": {"target": [1010, 422]}},
+        "recognition": {"type": "Or", "param": {"any_of": [
+            {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_宝具威力选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [888, 380, 224, 84], "template": "battle/skill/夏洛特技能_3技能_宝具威力.png", "threshold": 0.85}}},
+            {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_宝具威力选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [888, 380, 224, 84], "expected": ["宝具威力アップ"]}}}
+        ]}},
+        "action": {"type": "Click", "param": {"target": [1000, 422]}},
         "post_delay": 600,
         "next": ["战斗_技能目标子屏", "战斗_技能末步加速"]
     },
@@ -778,60 +779,66 @@
         "on_error": []
     },
     "战斗_玉兔2技能_单体宝具选择": {
-        "doc": "SelectAddInfo index 1：日輪(単体タイプ)。索引依据 Atlas JP 技能2535550，使用按钮文字OCR；尚无本次实机验收。",
-        "recognition": {"type": "OCR", "param": {
-            "roi": [120, 350, 1040, 150], "expected": ["日輪|日轮|単体タイプ|单体宝具|單體寶具"]
-        }},
+        "doc": "日轮，国服使用缩放后的单体按钮，日服使用日轮实图。",
+        "recognition": {"type": "Or", "param": {"any_of": [
+            {"sub_name": "base/自动战斗_特殊技能/战斗_玉兔2技能_单体宝具选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [792, 370, 337, 105], "template": "battle/skill/玉兔技能_2技能_单体宝具.png", "threshold": 0.83}}},
+            {"sub_name": "base/自动战斗_特殊技能/战斗_玉兔2技能_单体宝具选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [792, 370, 337, 105], "expected": ["日輪|日轮|単体タイプ|单体宝具|單體寶具|单体类型|單體類型"]}}}
+        ]}},
         "action": {"type": "Click"},
         "post_delay": 600,
         "next": ["战斗_技能目标子屏", "战斗_技能末步加速"],
         "on_error": []
     },
     "战斗_岸波白野3技能_地之力选择": {
-        "doc": "SelectAddInfo index 1：威力アップ〔地の力〕。按原始按钮文案OCR，尚无本次实机验收。",
-        "recognition": {"type": "OCR", "param": {
-            "roi": [120, 350, 1040, 150], "expected": ["地の力|地之力"]
-        }},
+        "doc": "地之力，只检查中间选项。",
+        "recognition": {"type": "Or", "param": {"any_of": [
+            {"sub_name": "base/自动战斗_特殊技能/战斗_岸波白野3技能_地之力选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [654, 375, 226, 94], "template": "battle/skill/岸波白野技能_3技能_地之力.png", "threshold": 0.83}}},
+            {"sub_name": "base/自动战斗_特殊技能/战斗_岸波白野3技能_地之力选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [654, 375, 226, 94], "expected": ["地の力|地之力"]}}}
+        ]}},
         "action": {"type": "Click"},
         "post_delay": 600,
         "next": ["战斗_技能目标子屏", "战斗_技能末步加速"],
         "on_error": []
     },
     "战斗_岸波白野3技能_人之力选择": {
-        "doc": "SelectAddInfo index 2：威力アップ〔人の力〕。按原始按钮文案OCR，尚无本次实机验收。",
-        "recognition": {"type": "OCR", "param": {
-            "roi": [120, 350, 1040, 150], "expected": ["人の力|人之力"]
-        }},
+        "doc": "人之力，只检查最右选项。",
+        "recognition": {"type": "Or", "param": {"any_of": [
+            {"sub_name": "base/自动战斗_特殊技能/战斗_岸波白野3技能_人之力选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [884, 375, 239, 94], "template": "battle/skill/岸波白野技能_3技能_人之力.png", "threshold": 0.83}}},
+            {"sub_name": "base/自动战斗_特殊技能/战斗_岸波白野3技能_人之力选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [884, 375, 239, 94], "expected": ["人の力|人之力"]}}}
+        ]}},
         "action": {"type": "Click"},
         "post_delay": 600,
         "next": ["战斗_技能目标子屏", "战斗_技能末步加速"],
         "on_error": []
     },
     "战斗_静希草十郎3技能_绿卡选择": {
-        "doc": "SelectAddInfo index 0：Quick。按按钮文字OCR，尚无本次实机验收。",
-        "recognition": {"type": "OCR", "param": {
-            "roi": [120, 350, 1040, 150], "expected": ["^Quick$|绿卡|綠卡"]
-        }},
+        "doc": "Quick，只检查第一个色卡按钮。",
+        "recognition": {"type": "Or", "param": {"any_of": [
+            {"sub_name": "base/自动战斗_特殊技能/战斗_静希草十郎3技能_绿卡选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [410, 375, 238, 94], "template": "battle/skill/静希草十郎技能_3技能_绿卡.png", "threshold": 0.83}}},
+            {"sub_name": "base/自动战斗_特殊技能/战斗_静希草十郎3技能_绿卡选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [410, 375, 238, 94], "expected": ["^Quick$|绿卡|綠卡"]}}}
+        ]}},
         "action": {"type": "Click"},
         "post_delay": 600,
         "next": ["战斗_技能目标子屏", "战斗_技能末步加速"],
         "on_error": []
     },
     "战斗_静希草十郎3技能_蓝卡选择": {
-        "doc": "SelectAddInfo index 1：Arts。按按钮文字OCR，尚无本次实机验收。",
-        "recognition": {"type": "OCR", "param": {
-            "roi": [120, 350, 1040, 150], "expected": ["^Arts$|蓝卡|藍卡"]
-        }},
+        "doc": "Arts，只检查第二个色卡按钮。日服三色模板均命中，已实测选择 Quick 和 Arts。",
+        "recognition": {"type": "Or", "param": {"any_of": [
+            {"sub_name": "base/自动战斗_特殊技能/战斗_静希草十郎3技能_蓝卡选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [654, 375, 226, 94], "template": "battle/skill/静希草十郎技能_3技能_蓝卡.png", "threshold": 0.83}}},
+            {"sub_name": "base/自动战斗_特殊技能/战斗_静希草十郎3技能_蓝卡选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [654, 375, 226, 94], "expected": ["^Arts$|蓝卡|藍卡"]}}}
+        ]}},
         "action": {"type": "Click"},
         "post_delay": 600,
         "next": ["战斗_技能目标子屏", "战斗_技能末步加速"],
         "on_error": []
     },
     "战斗_巴格斯特3技能_单体宝具选择": {
-        "doc": "SelectAddInfo index 1：単体化する。按按钮完整文案OCR避免命中‘単体化しない’，尚无本次实机验收。",
-        "recognition": {"type": "OCR", "param": {
-            "roi": [120, 350, 1040, 150], "expected": ["^単体化する$|^单体宝具$|^單體寶具$"]
-        }},
+        "doc": "只检查右侧单体化按钮。文字回退必须整行匹配，排除左侧不单体化。",
+        "recognition": {"type": "Or", "param": {"any_of": [
+            {"sub_name": "base/自动战斗_特殊技能/战斗_巴格斯特3技能_单体宝具选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [798, 375, 322, 94], "template": "battle/skill/巴格斯特技能_3技能_单体.png", "threshold": 0.83}}},
+            {"sub_name": "base/自动战斗_特殊技能/战斗_巴格斯特3技能_单体宝具选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [798, 375, 322, 94], "expected": ["^单体化$|^單體化$|^単体化する$|^单体宝具$|^單體寶具$"]}}}
+        ]}},
         "action": {"type": "Click"},
         "post_delay": 600,
         "next": ["战斗_技能目标子屏", "战斗_技能末步加速"],
