@@ -123,6 +123,7 @@ class TrialGrandScopeTests(unittest.TestCase):
                 ({"native_battle_trial_profile": "hellish_202611"}, False),
                 ({"native_battle_trial_profile": "other", "trial_grand_slot_repair": True}, False),
                 ({"native_battle_trial_profile": "hellish_202611", "trial_grand_slot_repair": "true"}, False),
+                ({"native_battle_trial_profile": "hellish_202612", "trial_grand_slot_repair": True}, True),
                 ({"native_battle_trial_profile": "hellish_202611", "trial_grand_slot_repair": True}, True)):
             with self.subTest(attach=attach):
                 action = f.AutoFormationFromChaldea()

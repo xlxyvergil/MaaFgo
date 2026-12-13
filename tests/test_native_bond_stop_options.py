@@ -51,7 +51,8 @@ class NativeBondOptionTests(unittest.TestCase):
     def test_all_five_native_entry_points_expose_bond_before_advanced(self):
         entries = [
             read("assets/tasks/原生自动战斗.json")["task"][0]["option"],
-            read("assets/tasks/地狱的试炼.json")["task"][0]["option"],
+            next(c["option"] for c in read("assets/options/地狱的试炼.json")["option"]["地狱的试炼-关卡"]["cases"]
+                 if c["name"] == "current"),
         ]
         for path, name in (("战斗方式", "battle_mode"), ("自动推主线", "主线-战斗方式"),
                            ("自动清free本", "Free-战斗方式")):

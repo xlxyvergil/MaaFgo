@@ -39,7 +39,7 @@ class NativeTeapotOptionTests(unittest.TestCase):
                     self.assertNotIn("trial_no_auto_items", attach)
                     self.assertNotIn("native_battle_trial_profile", attach)
         trial = read("assets/tasks/地狱的试炼.json")["task"][0]["pipeline_override"]
-        self.assertEqual(trial["原生自动战斗入口"]["attach"]["native_battle_trial_profile"], "hellish_202611")
+        self.assertEqual(trial[CONFIG]["attach"], {"use_teapot": "skip"})
         self.assertIs(trial["执行自动编队"]["attach"]["trial_grand_slot_repair"], True)
 
     def test_task_option_defaults_to_skipping_teapot_detection(self):
@@ -80,10 +80,11 @@ class NativeTeapotOptionTests(unittest.TestCase):
         self.assertTrue({"battle_mode", "主线-战斗方式", "Free-战斗方式"} <= found)
 
     def test_native_only_tasks_expose_teapot_without_chaldea_dependency(self):
-        for path in ("assets/tasks/原生自动战斗.json", "assets/tasks/地狱的试炼.json"):
-            for task in read(path)["task"]:
-                with self.subTest(task=task["name"]):
-                    self.assertEqual(task["option"].count(OPTION), 1)
+        for task in read("assets/tasks/原生自动战斗.json")["task"]:
+            self.assertEqual(task["option"].count(OPTION), 1)
+        stages = read("assets/options/地狱的试炼.json")["option"]["地狱的试炼-关卡"]["cases"]
+        custom = next(c for c in stages if c["name"] == "current")
+        self.assertEqual(custom["option"].count(OPTION), 1)
         chaldea = read("assets/options/Chaldea导入手动输入.json")["option"]
         for case in chaldea["原生自动战斗使用Chaldea队伍"]["cases"]:
             self.assertNotIn(OPTION, case.get("option", []))

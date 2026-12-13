@@ -1,14 +1,371 @@
 {
   "option": {
+    "地狱的试炼-关卡": {
+      "type": "select",
+      "label": "关卡",
+      "description": "指定月份会核对游戏中的关卡名称。新月份还没有内置方案时，选「当前开放关卡（自定义）」并填写自己的方案。",
+      "default_case": "202612",
+      "cases": [
+        {
+          "name": "202612",
+          "label": "2026 年 12 月 · 無彩色の陣営",
+          "option": [
+            "地狱的试炼-202612方案来源"
+          ],
+          "pipeline_override": {
+            "地狱的试炼-本期关卡标题": {
+              "recognition": {
+                "type": "TemplateMatch",
+                "param": {
+                  "template": "battle/hellish_trial/quest_202612_musaishoku.png",
+                  "roi": [
+                    720,
+                    130,
+                    390,
+                    78
+                  ],
+                  "threshold": 0.92
+                }
+              }
+            },
+            "原生自动战斗入口": {
+              "attach": {
+                "native_battle_trial_profile": "hellish_202612"
+              }
+            },
+            "执行自动编队": {
+              "attach": {
+                "native_battle_trial_profile": "hellish_202612"
+              }
+            }
+          }
+        },
+        {
+          "name": "202611",
+          "label": "2026 年 11 月 · 天魔轟臨",
+          "option": [
+            "地狱的试炼-202611方案来源"
+          ],
+          "pipeline_override": {
+            "地狱的试炼-本期关卡标题": {
+              "recognition": {
+                "type": "TemplateMatch",
+                "param": {
+                  "template": "battle/hellish_trial/quest_202611_tenma_gourin.png",
+                  "roi": [
+                    720,
+                    130,
+                    390,
+                    78
+                  ],
+                  "threshold": 0.92
+                }
+              }
+            },
+            "原生自动战斗入口": {
+              "attach": {
+                "native_battle_trial_profile": "hellish_202611"
+              }
+            },
+            "执行自动编队": {
+              "attach": {
+                "native_battle_trial_profile": "hellish_202611"
+              }
+            }
+          }
+        },
+        {
+          "name": "202610",
+          "label": "2026 年 10 月 · バトル・オブ・アイギス",
+          "option": [
+            "地狱的试炼-202610方案来源"
+          ],
+          "pipeline_override": {
+            "地狱的试炼-本期关卡标题": {
+              "recognition": {
+                "type": "TemplateMatch",
+                "param": {
+                  "template": "battle/hellish_trial/quest_202610_battle_of_aegis.png",
+                  "roi": [
+                    720,
+                    130,
+                    390,
+                    78
+                  ],
+                  "threshold": 0.92
+                }
+              }
+            },
+            "原生自动战斗入口": {
+              "attach": {
+                "native_battle_trial_profile": "hellish_202610"
+              }
+            },
+            "执行自动编队": {
+              "attach": {
+                "native_battle_trial_profile": "hellish_202610"
+              }
+            }
+          }
+        },
+        {
+          "name": "current",
+          "label": "当前开放关卡（自定义）",
+          "option": [
+            "地狱的试炼-队伍方案",
+            "地狱的试炼-挑战次数",
+            "Chaldea编队方式",
+            "原生自动战斗处理编队限制",
+            "原生自动战斗是否使用茶壶",
+            "原生自动战斗助战方式",
+            "原生自动战斗羁绊满停止",
+            "原生自动战斗高级策略"
+          ],
+          "pipeline_override": {
+            "地狱的试炼-本期关卡标题": {
+              "recognition": {
+                "type": "And",
+                "param": {
+                  "all_of": [
+                    "地狱的试炼-关卡前景文字"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "地狱的试炼-202612方案来源": {
+      "type": "select",
+      "label": "方案来源",
+      "default_case": "builtin",
+      "cases": [
+        {
+          "name": "builtin",
+          "label": "内置方案",
+          "option": [
+            "地狱的试炼-202612内置方案"
+          ]
+        },
+        {
+          "name": "custom",
+          "label": "自定义",
+          "option": [
+            "地狱的试炼-队伍方案",
+            "地狱的试炼-挑战次数",
+            "Chaldea编队方式",
+            "原生自动战斗处理编队限制",
+            "原生自动战斗是否使用茶壶",
+            "原生自动战斗助战方式",
+            "原生自动战斗羁绊满停止",
+            "原生自动战斗高级策略"
+          ]
+        }
+      ]
+    },
+    "地狱的试炼-202612内置方案": {
+      "type": "select",
+      "label": "内置方案",
+      "description": "自动编队并装备礼装，助战和高级策略使用方案配置。找不到指定助战时停止。需好友冠位小哈桑、自有冠位洛格雷斯、术呆、得墨忒耳和科黛，御主装备迦勒底战斗服。两场方案按顺序各打一次，不检查任务是否已完成。",
+      "default_case": "B1_B2",
+      "cases": [
+        {
+          "name": "B1_B2",
+          "label": "得墨忒耳队 · 指定击杀 9T → 善属性生还 5T（2 场）",
+          "pipeline_override": {
+            "地狱的试炼-入口": {
+              "attach": {
+                "battle_count": 2,
+                "trial_presets": [
+                  "地狱的试炼_202612_全任务_B1_农神队_指定击杀9T.json",
+                  "地狱的试炼_202612_全任务_B2_农神队_善属性生还5T.json"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "B1",
+          "label": "得墨忒耳队 · 指定击杀 9T（1 场）",
+          "pipeline_override": {
+            "地狱的试炼-入口": {
+              "attach": {
+                "battle_count": 1,
+                "trial_presets": [
+                  "地狱的试炼_202612_全任务_B1_农神队_指定击杀9T.json"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "B2",
+          "label": "得墨忒耳队 · 善属性生还 5T（1 场）",
+          "pipeline_override": {
+            "地狱的试炼-入口": {
+              "attach": {
+                "battle_count": 1,
+                "trial_presets": [
+                  "地狱的试炼_202612_全任务_B2_农神队_善属性生还5T.json"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "地狱的试炼-202611方案来源": {
+      "type": "select",
+      "label": "方案来源",
+      "default_case": "builtin",
+      "cases": [
+        {
+          "name": "builtin",
+          "label": "内置方案",
+          "option": [
+            "地狱的试炼-202611内置方案"
+          ]
+        },
+        {
+          "name": "custom",
+          "label": "自定义",
+          "option": [
+            "地狱的试炼-队伍方案",
+            "地狱的试炼-挑战次数",
+            "Chaldea编队方式",
+            "原生自动战斗处理编队限制",
+            "原生自动战斗是否使用茶壶",
+            "原生自动战斗助战方式",
+            "原生自动战斗羁绊满停止",
+            "原生自动战斗高级策略"
+          ]
+        }
+      ]
+    },
+    "地狱的试炼-202611内置方案": {
+      "type": "select",
+      "label": "内置方案",
+      "description": "自动编队并装备礼装，助战和高级策略使用方案配置。找不到指定助战时停止。",
+      "default_case": "枪AE双核",
+      "cases": [
+        {
+          "name": "枪AE双核",
+          "label": "枪 AE 双核（1 场）",
+          "pipeline_override": {
+            "地狱的试炼-入口": {
+              "attach": {
+                "battle_count": 1,
+                "trial_presets": [
+                  "地狱的试炼_202611_天魔轰临_枪AE双核.json"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "冠妖兰莉莉丝",
+          "label": "冠妖兰＋莉莉丝（1 场）",
+          "pipeline_override": {
+            "地狱的试炼-入口": {
+              "attach": {
+                "battle_count": 1,
+                "trial_presets": [
+                  "地狱的试炼_202611_天魔轰临_冠妖兰莉莉丝.json"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "阶段续航",
+          "label": "冠妖兰＋莉莉丝 · 阶段续航（1 场）",
+          "pipeline_override": {
+            "地狱的试炼-入口": {
+              "attach": {
+                "battle_count": 1,
+                "trial_presets": [
+                  "地狱的试炼_202611_天魔轰临_阶段续航.json"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "地狱的试炼-202610方案来源": {
+      "type": "select",
+      "label": "方案来源",
+      "default_case": "builtin",
+      "cases": [
+        {
+          "name": "builtin",
+          "label": "内置方案",
+          "option": [
+            "地狱的试炼-202610内置方案"
+          ]
+        },
+        {
+          "name": "custom",
+          "label": "自定义",
+          "option": [
+            "地狱的试炼-队伍方案",
+            "地狱的试炼-挑战次数",
+            "Chaldea编队方式",
+            "原生自动战斗处理编队限制",
+            "原生自动战斗是否使用茶壶",
+            "原生自动战斗助战方式",
+            "原生自动战斗羁绊满停止",
+            "原生自动战斗高级策略"
+          ]
+        }
+      ]
+    },
+    "地狱的试炼-202610内置方案": {
+      "type": "select",
+      "label": "内置方案",
+      "description": "自动编队并装备礼装，助战和高级策略使用方案配置。找不到指定助战时停止。",
+      "default_case": "阿兹赖尔",
+      "cases": [
+        {
+          "name": "阿兹赖尔",
+          "label": "阿兹赖尔（1 场）",
+          "pipeline_override": {
+            "地狱的试炼-入口": {
+              "attach": {
+                "battle_count": 1,
+                "trial_presets": [
+                  "地狱的试炼_202610_阿兹赖尔.json"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "name": "补贯通",
+          "label": "补贯通（1 场）",
+          "pipeline_override": {
+            "地狱的试炼-入口": {
+              "attach": {
+                "battle_count": 1,
+                "trial_presets": [
+                  "地狱的试炼_202610_补贯通.json"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
     "地狱的试炼-队伍方案": {
       "type": "input",
       "label": "编队与逐回合方案",
-      "description": "默认名称可直接加载本期天魔轰临的枪AE双核视频示例；历史示例仍可通过文件名加载。示例可修改后另存到 config/Battle；本地同名方案优先，不会被内置示例覆盖。也可选择编辑器保存的其他 JSON，或填写 Chaldea 分享链接。方案中明确的技能、宝具和面卡顺序优先执行；isAuto 空位与未抽到的面卡交给补牌策略。",
+      "description": "选择本地 JSON、输入 config/Battle 下的文件名或填写 Chaldea 分享链接。请使用与所选关卡对应的方案。本地同名文件优先。",
       "inputs": [
         {
           "name": "chaldea_import_source",
           "label": "本地方案 / Chaldea 分享",
-          "default": "地狱的试炼_202611_天魔轰临_枪AE双核.json",
+          "default": "",
           "verify": ".*",
           "input_type": "file",
           "file_dialog_dir": "config/Battle",
@@ -59,7 +416,7 @@
     "地狱的试炼-挑战次数": {
       "type": "input",
       "label": "重复挑战次数",
-      "description": "默认1次，范围1～999。每次通关并返回活动页后重新进入本期关卡，可分次补齐任务。这里只统计完成挑战的次数，不代表15项任务已全部达成；战败、识别失败或手动停止时终止，不自动退出重试。",
+      "description": "重复使用同一份自定义方案，范围 1～999 次。通关返回活动页后再进本，战败或识别失败时停止。次数不代表已达成的任务数。",
       "inputs": [
         {
           "name": "battle_count",

@@ -13,12 +13,16 @@ def load(relative):
 PIPELINE = load("assets/resource/base/pipeline/地狱的试炼.json")
 TASK = load("assets/tasks/地狱的试炼.json")["task"][0]
 OPTIONS = load("assets/options/地狱的试炼.json")["option"]
+STAGES = {c["name"]: c for c in OPTIONS["地狱的试炼-关卡"]["cases"]}
+CUSTOM = STAGES["current"]["option"]
 CONFIG_NODE = "原生自动战斗-高级策略配置"
 
 
 class HellishTrialConfigTests(unittest.TestCase):
     def test_trial_retains_source_and_formation_options_then_shared_strategy(self):
-        self.assertEqual(TASK["option"], [
+        self.assertEqual(TASK["option"], ["地狱的试炼-关卡"])
+        self.assertEqual(OPTIONS[TASK["option"][0]]["default_case"], "202612")
+        self.assertEqual(CUSTOM, [
             "地狱的试炼-队伍方案", "地狱的试炼-挑战次数", "Chaldea编队方式", "原生自动战斗处理编队限制",
             "原生自动战斗是否使用茶壶", "原生自动战斗助战方式",
             "原生自动战斗羁绊满停止", "原生自动战斗高级策略",
@@ -26,10 +30,42 @@ class HellishTrialConfigTests(unittest.TestCase):
         self.assertEqual(TASK["resource"], ["日服"])
         self.assertIn(TASK["entry"], PIPELINE)
 
+    def test_monthly_builtins_have_consistent_sources_and_defaults(self):
+        base = TASK["pipeline_override"]
+        self.assertEqual(base["进本-编队处理"]["next"], ["执行自动编队"])
+        self.assertTrue(base["执行自动编队"]["attach"]["auto_equip"])
+        self.assertEqual(base[CONFIG_NODE]["attach"]["native_battle_strategy_source"], "editor")
+        support = load("assets/options/原生自动战斗助战方式.json")["option"]["原生自动战斗助战方式"]
+        expected = next(c for c in support["cases"] if c["name"] == "使用Chaldea配置")
+        self.assertEqual(base["进本流程"], expected["pipeline_override"]["进本流程"])
+        self.assertEqual(set(STAGES), {"202610", "202611", "202612", "current"})
+        for month in ("202610", "202611", "202612"):
+            mode = OPTIONS[STAGES[month]["option"][0]]
+            cases = {c["name"]: c for c in mode["cases"]}
+            self.assertEqual(mode["default_case"], "builtin")
+            self.assertEqual(cases["custom"]["option"], CUSTOM)
+            listing = OPTIONS[cases["builtin"]["option"][0]]
+            self.assertEqual(listing["default_case"], listing["cases"][0]["name"])
+            for case in listing["cases"]:
+                settings = case["pipeline_override"][TASK["entry"]]["attach"]
+                names = settings["trial_presets"]
+                self.assertEqual(len(names), settings["battle_count"])
+                self.assertEqual(len(names), 2 if case["name"] == "B1_B2" else 1)
+                for name in names:
+                    self.assertTrue(name.startswith("地狱的试炼_" + month + "_"))
+                    data = load("assets/resource/base/battle_presets/" + name)
+                    team = data["team"]
+                    servants = team["onFieldSvts"] + team["backupSvts"]
+                    self.assertEqual(sum(s.get("supportType") == "friend" for s in servants if s), 1)
+
     def test_trial_points_to_shared_settings_and_keeps_its_error_exit(self):
         entry = TASK["pipeline_override"]["原生自动战斗入口"]
         self.assertEqual(entry["attach"]["native_battle_config_node"], CONFIG_NODE)
-        self.assertEqual(entry["attach"]["native_battle_trial_profile"], "hellish_202611")
+        self.assertNotIn("native_battle_trial_profile", entry["attach"])
+        for month in ("202610", "202611", "202612"):
+            for name in ("原生自动战斗入口", "执行自动编队"):
+                self.assertEqual(STAGES[month]["pipeline_override"][name]["attach"]["native_battle_trial_profile"],
+                                 "hellish_" + month)
         self.assertEqual(entry["on_error"], ["地狱的试炼-运行失败判分"])
         self.assertIn(entry["on_error"][0], PIPELINE)
         self.assertEqual(TASK["pipeline_override"]["执行战斗结束_不回主界面"]["next"],
@@ -46,7 +82,7 @@ class HellishTrialConfigTests(unittest.TestCase):
 
     def test_trial_no_longer_installs_servant_specific_global_defaults(self):
         self.assertNotIn("地狱的试炼-战斗配置", PIPELINE)
-        self.assertEqual(set(OPTIONS), {"地狱的试炼-队伍方案", "地狱的试炼-挑战次数"})
+        self.assertNotIn("地狱的试炼-战斗配置", OPTIONS)
         for document in (PIPELINE, TASK):
             text = json.dumps(document, ensure_ascii=False)
             for field in ("preferred_servant_ids", "np_colors_by_servant_id", "native_strategy_overrides"):
@@ -55,7 +91,7 @@ class HellishTrialConfigTests(unittest.TestCase):
 
     def test_trial_source_is_not_replaced_by_strategy_options(self):
         source = OPTIONS["地狱的试炼-队伍方案"]
-        self.assertEqual(source["inputs"][0]["default"], "地狱的试炼_202611_天魔轰临_枪AE双核.json")
+        self.assertEqual(source["inputs"][0]["default"], "")
         param = source["pipeline_override"]["原生自动战斗入口"]["action"]["param"]["custom_action_param"]
         self.assertEqual(param, {"chaldea_import_source": "{chaldea_import_source}"})
         shared = load("assets/options/原生自动战斗高级策略.json")
@@ -108,7 +144,7 @@ class HellishTrialConfigTests(unittest.TestCase):
             for case in support["cases"]:
                 self.assertIn("[JumpBack]" + alias, case["pipeline_override"]["进本流程"]["next"])
                 self.assertNotIn(alias, case["pipeline_override"])
-        for leaf, count in ((aliases["进本-攻略提示关闭"], 3), (aliases["进本-编成条件提示"], 5)):
+        for leaf, count in ((aliases["进本-攻略提示关闭"], 2), (aliases["进本-编成条件提示"], 5)):
             combined = PIPELINE[leaf]["recognition"]["param"]
             self.assertEqual(len(combined["all_of"]), count)
             self.assertEqual(combined["box_index"], count - 1)
@@ -123,8 +159,8 @@ class HellishTrialConfigTests(unittest.TestCase):
     def test_trial_and_continuous_battle_share_default_off_restriction_switch(self):
         name = "原生自动战斗处理编队限制"
         continuous = load("assets/tasks/原生自动战斗.json")["task"][0]
-        for task in (TASK, continuous):
-            self.assertEqual(task["option"].count(name), 1)
+        for names in (CUSTOM, continuous["option"]):
+            self.assertEqual(names.count(name), 1)
         option = load(f"assets/options/{name}.json")["option"][name]
         self.assertEqual(option["type"], "switch")
         self.assertEqual(option["label"], "自动处理编队限制情况")

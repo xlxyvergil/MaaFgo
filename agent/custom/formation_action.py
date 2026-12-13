@@ -433,7 +433,7 @@ class AutoFormationFromChaldea(CustomAction):
             attach = node.get("attach") or {}
             # 仅试炼任务显式启用；其他任务保留原来的编队/冠位行为。
             self.trial_grand_slot_repair_enabled = (
-                attach.get("native_battle_trial_profile") == "hellish_202611"
+                attach.get("native_battle_trial_profile") in ("hellish_202611", "hellish_202612")
                 and attach.get("trial_grand_slot_repair") is True
             )
             # 单一输入框: 链接/ID/本地文件路径合用 chaldea_import_source,

@@ -155,6 +155,18 @@ def _is_battle_document(data: object) -> bool:
     )
 
 
+def bundled_battle_preset_path(name: str) -> Optional[Path]:
+    """内置列表只读随包资源，避免被 config/Battle 中的同名编辑稿覆盖。"""
+    if name not in _BUNDLED_BATTLE_PRESETS:
+        return None
+    root = Path(__file__).resolve().parents[2]
+    for folder in (root / "assets/resource/base", root / "resource/base"):
+        preset = folder / "battle_presets" / name
+        if preset.is_file():
+            return preset
+    return None
+
+
 def _load_local_file(source: str) -> Optional[dict]:
     """尝试把输入当作本地文件路径/文件名加载 BattleShareData。
 
@@ -198,17 +210,13 @@ def _load_local_file(source: str) -> Optional[dict]:
     # 用户的同名文件即使损坏也不能被示例静默替代；显式路径不做回退。
     if is_explicit_path or local_exists:
         return None
-    project_root = Path(__file__).resolve().parents[2]
-    for resource_root in (project_root / "assets/resource/base", project_root / "resource/base"):
-        for name in names:
-            if name not in _BUNDLED_BATTLE_PRESETS:
-                continue
-            preset = resource_root / "battle_presets" / name
-            if preset.is_file():
-                data = _load_cache_file(str(preset))
-                if _is_battle_document(data):
-                    mfaalog.info(f"[Chaldea] 使用内置试炼示例（可另存为本地方案）: {preset}")
-                    return data
+    for name in names:
+        preset = bundled_battle_preset_path(name)
+        if preset is not None:
+            data = _load_cache_file(str(preset))
+            if _is_battle_document(data):
+                mfaalog.info(f"[Chaldea] 使用内置试炼示例（可另存为本地方案）: {preset}")
+                return data
     return None
 
 

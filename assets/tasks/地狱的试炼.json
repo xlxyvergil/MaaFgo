@@ -3,7 +3,7 @@
     {
       "name": "地狱的试炼",
       "label": "🔥 地狱的试炼",
-      "description": "日服2026年11月「天魔轟臨」。可从主界面、试炼入口或本期关卡内启动，结束后停在活动页核对进度。\n\n[启动编队与战斗编辑器](./打开编队编辑器.cmd) · [打开已启动的编辑器](http://127.0.0.1:18765/)",
+      "description": "日服。默认挑战 2026 年 12 月「無彩色の陣営」，先打指定击杀，再补善属性生还。可从主界面、廟或试炼活动页开始，结束后停在活动页。请先核对队伍、冠位和礼装，随机发牌会影响任务完成情况。\n\n[启动编队与战斗编辑器](./打开编队编辑器.cmd) · [打开已启动的编辑器](http://127.0.0.1:18765/)",
       "entry": "地狱的试炼-入口",
       "controller": [
         "安卓设备"
@@ -12,26 +12,19 @@
         "日服"
       ],
       "option": [
-        "地狱的试炼-队伍方案",
-        "地狱的试炼-挑战次数",
-        "Chaldea编队方式",
-        "原生自动战斗处理编队限制",
-        "原生自动战斗是否使用茶壶",
-        "原生自动战斗助战方式",
-        "原生自动战斗羁绊满停止",
-        "原生自动战斗高级策略"
+        "地狱的试炼-关卡"
       ],
       "pipeline_override": {
         "执行自动编队": {
           "attach": {
-            "native_battle_trial_profile": "hellish_202611",
-            "trial_grand_slot_repair": true
+            "trial_grand_slot_repair": true,
+            "auto_equip": true,
+            "use_support_substitution": false
           }
         },
         "原生自动战斗入口": {
           "attach": {
             "native_battle_config_node": "原生自动战斗-高级策略配置",
-            "native_battle_trial_profile": "hellish_202611",
             "native_battle_preset_fallback": true
           },
           "on_error": [
@@ -125,6 +118,51 @@
             "param": {
               "target": true
             }
+          }
+        },
+        "进本-编队处理": {
+          "next": [
+            "执行自动编队"
+          ]
+        },
+        "自动编队完成": {
+          "next": [
+            "进本-点击队伍确认"
+          ]
+        },
+        "进本流程": {
+          "next": [
+            "[JumpBack]进本-关闭告知弹窗",
+            "Chaldea助战action",
+            "[JumpBack]进本-自动编队确认",
+            "[JumpBack]进本-编成条件提示",
+            "[JumpBack]进本-攻略提示关闭",
+            "进本-队伍确认",
+            "进本-战斗主界面已出现",
+            "[JumpBack]跳过剧情-强制选项",
+            "[JumpBack]跳过剧情-灰色继续",
+            "[JumpBack]进本-盲点跳过剧情"
+          ]
+        },
+        "原生自动战斗-高级策略配置": {
+          "attach": {
+            "native_battle_strategy_source": "editor"
+          }
+        },
+        "进本-编队限制配置": {
+          "attach": {
+            "managed_formation_restrictions": true,
+            "auto_handle_restrictions": false
+          }
+        },
+        "原生战斗-茶壶配置": {
+          "attach": {
+            "use_teapot": "skip"
+          }
+        },
+        "执行羁绊补齐自动编队": {
+          "attach": {
+            "bond_completion_enabled": false
           }
         }
       },

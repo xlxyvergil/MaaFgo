@@ -46,6 +46,7 @@ from bond_stop_action import save_bond_stop
 
 # pipeline 节点名
 _NODE_REPEAT = "原生自动战斗_多次入口"
+_NODE_TRIAL = "地狱的试炼-入口"
 _NODE_FIRST_BATTLE = "原生自动战斗_多次_第一场"
 _NODE_NEXT_BATTLE = "原生自动战斗_多次_下一场"
 _NODE_LAST_BATTLE = "原生自动战斗_多次_最后一场"
@@ -113,17 +114,23 @@ class AutoBattleRepeatAction(CustomAction):
         # 次数 option 通过当前入口的 attach 注入 battle_count（attach 与 action
         # 是不同字段, 不会被 "Chaldea导入" 等 option 对 action 的 override 覆盖）。
         # 优先级: custom_action_param > 节点 attach。
-        if "battle_count" not in param:
+        attach = {}
+        if "battle_count" not in param or entry_node == _NODE_TRIAL:
             try:
                 node_data = context.get_node_data(entry_node or _NODE_REPEAT) or {}
                 attach = node_data.get("attach") or {}
-                if "battle_count" in attach:
+                if "battle_count" in attach and "battle_count" not in param:
                     param["battle_count"] = attach["battle_count"]
                     mfaalog.info(f"[auto_battle_repeat] battle_count 来自节点 attach: {attach['battle_count']}")
             except Exception as e:
+                if entry_node == _NODE_TRIAL:
+                    raise ValueError("未能读取试炼方案和挑战次数，无法开始挑战。请重新选择「关卡」和方案后重试。") from e
                 mfaalog.warning(f"[auto_battle_repeat] 读取节点 attach 失败: {e}")
 
         battle_count = _parse_battle_count(param)
+        presets = []
+        if entry_node == _NODE_TRIAL and "trial_presets" in attach:
+            presets = _trial_presets(attach["trial_presets"], battle_count)
         reset_hit_nodes = _parse_reset_hit_nodes(param)
         battle_entry = param.get("battle_entry_node")
         if battle_entry is not None and (not isinstance(battle_entry, str) or not battle_entry.strip()):
@@ -196,6 +203,15 @@ class AutoBattleRepeatAction(CustomAction):
                     "focus": {"Node.Action.Starting": f"当前第{current}场战斗。"},
                 },
             }
+            if presets:
+                preset = presets[i]
+                source = {"chaldea_import_source": str(preset)}
+                round_override.update(_build_battle_override(source))
+                for name in ("Chaldea助战action", "执行自动编队", "执行手动编队检查", "执行羁绊补齐自动编队"):
+                    round_override[name] = {"attach": source}
+                round_override[entry]["focus"]["Node.Action.Starting"] = (
+                    f"试炼第 {current}/{battle_count} 场，使用内置方案「{preset.stem}」。"
+                )
             try:
                 if entry in (_NODE_NEXT_BATTLE, _NODE_LAST_BATTLE):
                     round_override.update(_continuous_entry_override(context))
@@ -394,6 +410,21 @@ def _reset_hit_counts(context: Context, node_names: list[str]) -> None:
         context.clear_hit_count(node_name)
     
     mfaalog.debug(f"[auto_battle_repeat] 已重置 {len(node_names)} 个节点的命中计数")
+
+
+def _trial_presets(names, battle_count):
+    """开战前检查整个序列，避免第一场结束才发现缺少第二份方案。"""
+    from chaldea import bundled_battle_preset_path
+
+    if not isinstance(names, list) or len(names) != battle_count:
+        raise ValueError("内置方案数量与挑战次数不一致，无法按顺序进本。请更新资源后重新选择「内置方案」。")
+    paths = []
+    for name in names:
+        path = bundled_battle_preset_path(name) if isinstance(name, str) else None
+        if path is None:
+            raise ValueError(f"找不到内置方案「{name}」，无法开始试炼。请更新资源后重新选择「内置方案」。")
+        paths.append(path)
+    return paths
 
 
 def _build_battle_override(inner_param: dict) -> dict:
