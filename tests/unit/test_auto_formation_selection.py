@@ -151,6 +151,45 @@ class ServantSelectionTests(unittest.TestCase):
         action._enter_servant_select = Mock(return_value=True)
         action._filter_servant_list = Mock(return_value=True)
 
+    def test_matching_locals_share_one_stable_layout(self):
+        action = self.make_action()
+        self.prepare_replace(action)
+        action.expected.extend({"kind": "LOCAL", "svt_id": sid} for sid in (100100, 200100))
+        action._detect_slots_stable.return_value = list(action.expected)
+        self.assertTrue(action._replace_local_servants())
+        action._detect_slots_stable.assert_called_once_with()
+        action._enter_servant_select.assert_not_called()
+
+    def test_replacement_requires_fresh_stable_layout_for_remaining_locals(self):
+        action = self.make_action()
+        self.prepare_replace(action)
+        action.expected.append({"kind": "LOCAL", "svt_id": 100100})
+        first = action.expected[0]
+        other = {"kind": "OTHER", "svt_id": None}
+        action._detect_slots_stable.side_effect = [[other, other], list(action.expected)]
+        action._find_and_select_servant = Mock(return_value=True)
+        # 换人复核只确认了第一槽，第二槽仍在加载，不能据此再次进入选人页。
+        action._wait_for_servant_replace_verify = Mock(return_value=(True, [first, other]))
+        self.assertTrue(action._replace_local_servants())
+        self.assertEqual(action._detect_slots_stable.call_count, 2)
+        action._enter_servant_select.assert_called_once_with(0)
+        action._wait_for_servant_replace_verify.assert_called_once_with(0, first)
+
+    def test_stop_between_locals_prevents_selection_on_reused_layout(self):
+        action = self.make_action()
+        self.prepare_replace(action)
+        action.expected.append({"kind": "LOCAL", "svt_id": 100100})
+        action._detect_slots_stable.return_value = [action.expected[0], {"kind": "OTHER", "svt_id": None}]
+
+        def stop_after_match(expected, actual):
+            action.context.tasker.stopping = True
+            return expected == actual
+
+        action._matches = Mock(side_effect=stop_after_match)
+        self.assertFalse(action._replace_local_servants())
+        action._enter_servant_select.assert_not_called()
+        action._fail.assert_not_called()
+
     def test_replace_caller_does_not_overwrite_duplicate_error_as_not_found(self):
         action = self.make_action()
         self.prepare_replace(action)

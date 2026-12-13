@@ -422,6 +422,8 @@ def _servant_forms(root: Path, source: dict, skill_variants: dict, np_variants: 
         forms.append({"key": key, "label": label, "limitCount": limit, "limitCounts": list(aliases),
                       "rarity": rarity, "cost": cost, "skillIds": list(ids), "tdId": td_id,
                       "defaultForLimit": item.get("defaultForLimit") is True,
+                      **{field: item[field] for field in ("supportName", "supportNameJp")
+                         if isinstance(item.get(field), str) and item[field]},
                       "image": _image(root, "servant", [item.get("image")], cache),
                       # Only the exact per-form UI mapping may supply full artwork.
                       "portrait": portrait, "portraitWidth": portrait_width, "portraitHeight": portrait_height,

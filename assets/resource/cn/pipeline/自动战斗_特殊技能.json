@@ -1,0 +1,94 @@
+{
+    "战斗_国服技能三选一布局": {
+        "doc": "同帧确认取消和全部三个选项的亮态左缘，排除技能确认、灰态与其他按钮数量。不能独立作为点击依据。",
+        "recognition": {"type": "And", "param": {"all_of": [
+            {"sub_name": "cn/自动战斗_特殊技能/战斗_国服技能三选一布局/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [144, 376, 62, 94], "template": "battle/skill/技能选项_白色按钮左缘.png", "threshold": 0.86, "method": 10001}}},
+            {"sub_name": "cn/自动战斗_特殊技能/战斗_国服技能三选一布局/Template2", "recognition": {"type": "TemplateMatch", "param": {"roi": [403, 376, 62, 94], "template": "battle/skill/技能选项_白色按钮左缘.png", "threshold": 0.86, "method": 10001}}},
+            {"sub_name": "cn/自动战斗_特殊技能/战斗_国服技能三选一布局/Template3", "recognition": {"type": "TemplateMatch", "param": {"roi": [634, 376, 62, 94], "template": "battle/skill/技能选项_白色按钮左缘.png", "threshold": 0.86, "method": 10001}}},
+            {"sub_name": "cn/自动战斗_特殊技能/战斗_国服技能三选一布局/Template4", "recognition": {"type": "TemplateMatch", "param": {"roi": [865, 376, 62, 94], "template": "battle/skill/技能选项_白色按钮左缘.png", "threshold": 0.86, "method": 10001}}}
+        ]}}
+    },
+    "战斗_国服技能二选一布局": {
+        "doc": "同帧确认取消和两个选项的亮态左缘，排除技能确认、灰态与其他按钮数量。不能独立作为点击依据。",
+        "recognition": {"type": "And", "param": {"all_of": [
+            {"sub_name": "cn/自动战斗_特殊技能/战斗_国服技能二选一布局/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [144, 376, 62, 94], "template": "battle/skill/技能选项_白色按钮左缘.png", "threshold": 0.86, "method": 10001}}},
+            {"sub_name": "cn/自动战斗_特殊技能/战斗_国服技能二选一布局/Template2", "recognition": {"type": "TemplateMatch", "param": {"roi": [467, 376, 62, 94], "template": "battle/skill/技能选项_白色按钮左缘.png", "threshold": 0.86, "method": 10001}}},
+            {"sub_name": "cn/自动战斗_特殊技能/战斗_国服技能二选一布局/Template3", "recognition": {"type": "TemplateMatch", "param": {"roi": [787, 376, 62, 94], "template": "battle/skill/技能选项_白色按钮左缘.png", "threshold": 0.86, "method": 10001}}}
+        ]}}
+    },
+    "战斗_梵高矿工1技能_国服弹窗图标": {
+        "doc": "国服技能 2435450 的 skill_00317。仅检查弹窗大图标，另须核对整排按钮。",
+        "recognition": {"type": "TemplateMatch", "param": {"roi": [156, 220, 158, 156], "template": "battle/skill/梵高矿工技能_1技能_图标.png", "threshold": 0.88, "method": 5}}
+    },
+    "战斗_梵高矿工1技能_Quick选择": {
+        "doc": "国服 SelectAddInfo[0]「迅提升」。",
+        "recognition": {"type": "And", "param": {"all_of": ["战斗_梵高矿工1技能_国服弹窗图标", "战斗_国服技能三选一布局"]}},
+        "action": {"type": "Click", "param": {"target": [537, 422]}}
+    },
+    "战斗_梵高矿工1技能_Arts选择": {
+        "doc": "国服 SelectAddInfo[1]「技提升」。",
+        "recognition": {"type": "And", "param": {"all_of": ["战斗_梵高矿工1技能_国服弹窗图标", "战斗_国服技能三选一布局"]}},
+        "action": {"type": "Click", "param": {"target": [769, 422]}}
+    },
+    "战斗_梵高矿工1技能_Buster选择": {
+        "doc": "国服 SelectAddInfo[2]「力提升」。",
+        "recognition": {"type": "And", "param": {"all_of": ["战斗_梵高矿工1技能_国服弹窗图标", "战斗_国服技能三选一布局"]}},
+        "action": {"type": "Click", "param": {"target": [1000, 422]}}
+    },
+    "战斗_夏洛特3技能_国服弹窗图标": {
+        "doc": "国服技能 2379350 的 skill_00301。仅检查弹窗大图标，另须核对整排按钮。",
+        "recognition": {"type": "TemplateMatch", "param": {"roi": [156, 220, 158, 156], "template": "battle/skill/夏洛特技能_3技能_图标.png", "threshold": 0.88, "method": 5}}
+    },
+    "战斗_夏洛特3技能_国服选项确认": {
+        "doc": "夏洛特与岸波白野的技能图标和三选一布局相同。仅在两项图像检查通过后，核对第一个选项的完整文字。",
+        "recognition": {"type": "OCR", "param": {"roi": [450, 390, 175, 65], "expected": ["^技提升$"]}}
+    },
+    "战斗_夏洛特3技能_Arts选择": {
+        "doc": "国服 SelectAddInfo[0]「技提升」。",
+        "recognition": {"type": "And", "param": {"all_of": ["战斗_夏洛特3技能_国服弹窗图标", "战斗_国服技能三选一布局", "战斗_夏洛特3技能_国服选项确认"]}},
+        "action": {"type": "Click", "param": {"target": [537, 422]}}
+    },
+    "战斗_夏洛特3技能_暴击威力选择": {
+        "doc": "国服 SelectAddInfo[1]「暴击威力提升」。",
+        "recognition": {"type": "And", "param": {"all_of": ["战斗_夏洛特3技能_国服弹窗图标", "战斗_国服技能三选一布局", "战斗_夏洛特3技能_国服选项确认"]}},
+        "action": {"type": "Click", "param": {"target": [769, 422]}}
+    },
+    "战斗_夏洛特3技能_宝具威力选择": {
+        "doc": "国服 SelectAddInfo[2]「宝具威力提升」。",
+        "recognition": {"type": "And", "param": {"all_of": ["战斗_夏洛特3技能_国服弹窗图标", "战斗_国服技能三选一布局", "战斗_夏洛特3技能_国服选项确认"]}},
+        "action": {"type": "Click", "param": {"target": [1000, 422]}}
+    },
+    "战斗_安哥拉曼纽3技能_国服弹窗图标": {
+        "doc": "国服技能 458900 的 skill_00314。仅检查弹窗大图标，另须核对整排按钮。",
+        "recognition": {"type": "TemplateMatch", "param": {"roi": [156, 220, 158, 156], "template": "battle/skill/安哥拉曼纽技能_3技能_图标.png", "threshold": 0.88, "method": 5}}
+    },
+    "战斗_安哥拉曼纽3技能_无毅力选择": {
+        "doc": "国服 SelectAddInfo[0]「不付与毅力」。",
+        "recognition": {"type": "And", "param": {"all_of": ["战斗_安哥拉曼纽3技能_国服弹窗图标", "战斗_国服技能三选一布局"]}},
+        "action": {"type": "Click", "param": {"target": [537, 422]}}
+    },
+    "战斗_安哥拉曼纽3技能_50%毅力选择": {
+        "doc": "国服 SelectAddInfo[1]「毅力回复50%」。",
+        "recognition": {"type": "And", "param": {"all_of": ["战斗_安哥拉曼纽3技能_国服弹窗图标", "战斗_国服技能三选一布局"]}},
+        "action": {"type": "Click", "param": {"target": [769, 422]}}
+    },
+    "战斗_安哥拉曼纽3技能_1HP毅力选择": {
+        "doc": "国服 SelectAddInfo[2]「毅力回复1」。",
+        "recognition": {"type": "And", "param": {"all_of": ["战斗_安哥拉曼纽3技能_国服弹窗图标", "战斗_国服技能三选一布局"]}},
+        "action": {"type": "Click", "param": {"target": [1000, 422]}}
+    },
+    "战斗_但丁2技能_国服弹窗图标": {
+        "doc": "国服技能 2468551 的 skill_00603。仅检查弹窗大图标，另须核对整排按钮。",
+        "recognition": {"type": "TemplateMatch", "param": {"roi": [156, 220, 158, 156], "template": "battle/skill/但丁技能_2技能_图标.png", "threshold": 0.88, "method": 5}}
+    },
+    "战斗_但丁2技能_天国Arts选择": {
+        "doc": "国服 SelectAddInfo[0]「天堂化(技强化)」。",
+        "recognition": {"type": "And", "param": {"all_of": ["战斗_但丁2技能_国服弹窗图标", "战斗_国服技能二选一布局"]}},
+        "action": {"type": "Click", "param": {"target": [640, 422]}}
+    },
+    "战斗_但丁2技能_地狱Buster选择": {
+        "doc": "国服 SelectAddInfo[1]「地狱化(力强化)」。",
+        "recognition": {"type": "And", "param": {"all_of": ["战斗_但丁2技能_国服弹窗图标", "战斗_国服技能二选一布局"]}},
+        "action": {"type": "Click", "param": {"target": [960, 422]}}
+    }
+}

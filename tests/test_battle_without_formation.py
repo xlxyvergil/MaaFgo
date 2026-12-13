@@ -36,7 +36,7 @@ AVAILABLE = [key for key in SKILL_NODES if key not in COOLDOWN]
 def context():
     cooldown_nodes = {SKILL_NODES[key] for key in COOLDOWN}
     return NS(tasker=NS(stopping=False), run_recognition=Mock(
-        side_effect=lambda node, _: NS(
+        side_effect=lambda node, _, pipeline_override=None: NS(
             hit=node == "战斗_主界面" or node in cooldown_nodes,
             best_result=NS(score=.99),
         )))
@@ -117,7 +117,7 @@ class WithoutFormationTests(unittest.TestCase):
             })
 
     @patch("battle.runtime.runtime.time.sleep")
-    def test_opening_battle_resolves_hidden_formation_member_only_if_still_unmatched(self, _sleep):
+    def test_planned_battle_resolves_hidden_formation_member_only_if_still_unmatched(self, _sleep):
         initial = InitialFormation(
             slots=(FormationSlot(1, "identified", "504500"),
                    FormationSlot(2, "unknown", reason="hidden_servant"),
@@ -133,7 +133,8 @@ class WithoutFormationTests(unittest.TestCase):
             (2, ((1, 2, 3),), False, False),
         ):
             with self.subTest(battle=battle, occupied_frames=occupied_frames, candidate_hit=candidate_hit):
-                rt = runtime(initial_formation=initial, formation_battle=battle)
+                rt = runtime(initial_formation=initial, formation_battle=battle,
+                             plan=BattlePlan((TurnPlan(np_order=(1,)),)))
                 image = NS(ndim=3)
                 rt.controller.post_screencap.return_value.wait.return_value.get.return_value = image
                 first = FrontlineIdentity(1, "504500", Confidence(.95))
@@ -152,6 +153,71 @@ class WithoutFormationTests(unittest.TestCase):
                                  ("504500", "100100" if should_scan or candidate_hit else None, None))
                 self.assertEqual(tuple(member.slot for member in state.servants),
                                  (1, 2) if should_scan or candidate_hit else (1,))
+
+    @patch("battle.runtime.runtime.time.sleep")
+    def test_auto_rechecks_unidentified_guest_but_not_known_or_empty_slots(self, _sleep):
+        initial = InitialFormation(
+            slots=(FormationSlot(1, "identified", "504500"),
+                   FormationSlot(2, "unknown", is_support=True),
+                   *(FormationSlot(slot, "empty", is_support=False) for slot in range(3, 7))),
+            task_id=1, session_id="guest", revision=1, captured_at="", captured_battle=1,
+        )
+        rt = runtime(initial_formation=initial)
+        first = FrontlineIdentity(1, "504500", Confidence(.95))
+        guest = FrontlineIdentity(2, "100100", Confidence(.97))
+        rt.servant_recognizer = NS(detect=Mock(return_value=(first,)))
+        with patch.object(perception, "occupied_frontline_slots", side_effect=[(1,), (1, 2, 3)]) as gauges, \
+                patch.object(rt, "_match_frontline_catalog", return_value={2: guest}) as match:
+            rt._observe(settle_main=True)
+            match.assert_not_called()
+            state = rt._observe(settle_main=True)
+            match.assert_called_once_with(rt._observation_image, slots=(2,))
+            self.assertEqual(rt.roster_servant_ids[:3], ("504500", "100100", None))
+            self.assertIn("100100", rt.candidate_servant_ids)
+            self.assertIsNone(rt._semantic_roster()[1])
+            self.assertFalse(rt._use_positional_skills)
+            self.assertEqual([s.slot for s in state.servants], [1, 2])
+            rt.servant_recognizer.detect.return_value = (first, guest)
+            rt._observe(settle_main=True)
+            self.assertEqual(gauges.call_count, 2)
+            self.assertEqual(match.call_count, 1)
+
+    @patch("battle.runtime.runtime.time.sleep")
+    @patch.object(perception, "occupied_frontline_slots", return_value=(2,))
+    def test_empty_startup_scan_retries_only_on_later_main_frames_and_stops(self, occupied, _sleep):
+        rt = runtime()
+        frames = [object() for _ in range(8)]
+        rt.controller.post_screencap.return_value.wait.return_value.get.side_effect = frames
+        with patch.object(rt, "_match_frontline_catalog", return_value={}) as match:
+            for _ in range(4):
+                state = rt._observe(settle_main=True)
+                self.assertEqual([s.servant_id for s in state.servants], [None] * 3)
+            self.assertEqual(match.call_args_list, [
+                call(frames[1]), call(frames[3], slots=(2,)),
+                call(frames[5], slots=(2,)),
+            ])
+            self.assertEqual(occupied.call_count, 2)
+            self.assertEqual(rt.controller.post_screencap.call_count, 8)
+            rt.controller.post_click.assert_not_called()
+
+    @patch("battle.runtime.runtime.time.sleep")
+    @patch.object(perception, "occupied_frontline_slots", return_value=(2,))
+    def test_late_first_identity_keeps_positional_cooldowns_and_reaches_card_matching(self, occupied, _sleep):
+        rt = runtime()
+        guest = FrontlineIdentity(2, "100100", Confidence(.97))
+        with patch.object(rt, "_match_frontline_catalog", side_effect=[{}, {2: guest}]):
+            rt._observe(settle_main=True)
+            state = rt._observe(settle_main=True)
+        self.assertEqual([s.servant_id for s in state.servants], [None, "100100", None])
+        self.assertEqual([(s.servant_slot, s.skill_index) for s in rt.decider.decide(state).servant_skills],
+                         AVAILABLE)
+        self.assertEqual(rt._semantic_roster(), (None,) * 6)
+        self.assertEqual(rt.candidate_servant_ids, (None,) * 6)
+        with patch.object(perception, "_detect_scene", return_value=(Scene.COMMAND_SELECTION, 1.0)), \
+                patch.object(perception.ComposedCardRecognizer, "default") as composer:
+            composer.return_value.detect_all.return_value = ((), ())
+            rt._observe()
+            composer.return_value.detect_all.assert_called_once_with(rt._observation_image, (None, "100100", None))
 
     @patch("battle.runtime.runtime.time.sleep")
     def test_extra_turn_identifies_deferred_reserve_when_it_reaches_frontline(self, _sleep):
@@ -316,7 +382,7 @@ class WithoutFormationTests(unittest.TestCase):
 
     @patch("battle.runtime.runtime.time.sleep")
     @patch("battle.runtime.runtime.StatusCatalogRecognizer")
-    def test_startup_portrait_failure_falls_back_and_is_not_retried(self, catalog, _sleep):
+    def test_startup_portrait_failure_does_not_retry_without_visible_gauges(self, catalog, _sleep):
         for failure in ("exception", "no_match"):
             with self.subTest(failure=failure):
                 catalog.reset_mock(side_effect=True)

@@ -3,10 +3,12 @@
 from .game_data import get_equip_name
 
 try:  # The action and editor can import from different package roots.
+    from ..battle.data.support_forms import OLGA_ID, support_form_for
     from ..battle.data.chaldea_roster import (
         SUPPORT_STAR_MAP_FIELDS, SUPPORT_TYPES, is_empty_member, is_star_map_level,
     )
 except ImportError:
+    from battle.data.support_forms import OLGA_ID, support_form_for
     from battle.data.chaldea_roster import (
         SUPPORT_STAR_MAP_FIELDS, SUPPORT_TYPES, is_empty_member, is_star_map_level,
     )
@@ -223,6 +225,7 @@ def build_support_criteria(share_data, servant_map, resolve_name=get_equip_name)
         "servant_id": "" if any_servant else str(servant["id"]),
         "class_name": class_name,
         "images": [] if any_servant else servant["images"],
+        **({"support_form": support_form_for(support)} if not any_servant and servant_id == OLGA_ID else {}),
         # Keep the existing first-choice view for legacy callers; the executor
         # consumes ce_groups so alternatives never become cross-cell ANDs.
         "ce_specs": [group["candidates"][0] for group in groups],

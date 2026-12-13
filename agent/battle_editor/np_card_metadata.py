@@ -144,15 +144,15 @@ def _shared(data: dict, region: str, color: str) -> dict:
     return entry
 
 
-def _mash_costume_limit(sid: int, servant: dict, limit: int | None) -> int | None:
-    """Accept Mash's Chaldea costume numbers using exact sidecar bindings.
+def _form_costume_limit(sid: int, servant: dict, limit: int | None) -> int | None:
+    """Accept Mash and Olga's Chaldea costume numbers using exact sidecar bindings.
 
     Chaldea may retain the costume number (12) instead of its battle character
-    ID (800140). Only Mash has this compatibility rule; a registered costume
+    ID (800140). A registered costume
     portrait supplies the relation, so unknown numbers never become defaults.
     The normalized value is local to preview resolution, not saved plan data.
     """
-    if sid != 800100 or limit is None or limit <= 4:
+    if sid not in (800100, 4000100) or limit is None or limit <= 4:
         return limit
     portraits = servant.get("portraits", [])
     if not isinstance(portraits, list):
@@ -248,7 +248,7 @@ def resolve_np_card(project_root: Path | str, *, svt_id: int, td_id: int, region
         raise NpMetadataError("invalid_np_card_parameter", "region 只支持 JP 或 CN", 400)
     data, metadata_digest = _metadata(Path(project_root).resolve())
     sid, servant, regional = _servant(data, sid, region, transform, require_region=True)
-    limit = _mash_costume_limit(sid, servant, limit)
+    limit = _form_costume_limit(sid, servant, limit)
     nps = regional.get("nps", {})
     np = nps.get(str(td)) if isinstance(nps, dict) else None
     if not isinstance(np, dict):
@@ -292,7 +292,7 @@ def resolve_face_card(project_root: Path | str, *, svt_id: int, region: str, col
         raise NpMetadataError("invalid_np_card_parameter", "指令卡地区或颜色不受支持", 400)
     data, metadata_digest = _metadata(Path(project_root).resolve())
     sid, servant, _ = _servant(data, sid, region, transform, require_region=False)
-    limit = _mash_costume_limit(sid, servant, limit)
+    limit = _form_costume_limit(sid, servant, limit)
     portrait, source = _portrait(servant, variant, limit)
     shared = _shared(data, region, color)
     pack = "base" if region == "JP" else "cn"

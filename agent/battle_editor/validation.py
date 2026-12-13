@@ -12,12 +12,14 @@ from .special_choices import match_special_skill
 try:  # Both packaged ``battle_editor`` and repository ``agent.battle_editor``.
     from ..battle.core.advanced_strategy import default_advanced_strategy, validate_advanced_strategy
     from ..battle.data.extra_turns import extra_turn_actions, extra_turns_of
+    from ..battle.data.support_forms import OLGA_ID, support_form_for
     from ..battle.data.chaldea_roster import (
         SUPPORT_STAR_MAP_FIELDS, is_empty_member, is_star_map_level, laplace_team_order,
     )
 except ImportError:
     from battle.core.advanced_strategy import default_advanced_strategy, validate_advanced_strategy
     from battle.data.extra_turns import extra_turn_actions, extra_turns_of
+    from battle.data.support_forms import OLGA_ID, support_form_for
     from battle.data.chaldea_roster import (
         SUPPORT_STAR_MAP_FIELDS, is_empty_member, is_star_map_level, laplace_team_order,
     )
@@ -233,6 +235,11 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
                 error(path + ".supportType", "invalid_support", "助战类型应为 none / friend / npc", **loc)
             if support_type in ("friend", "npc", "fixed"):
                 supports += 1
+                if member.get("svtId") == OLGA_ID:
+                    try:
+                        support_form_for(member)
+                    except ValueError as exc:
+                        error(path, "invalid_support_form", str(exc), **loc)
             if support_type == "fixed":
                 warning(path + ".supportType", "legacy_support", "保留历史 fixed 助战类型；Chaldea 官方类型为 none / friend / npc", **loc)
             for key, label in SUPPORT_STAR_MAP_FIELDS.items():

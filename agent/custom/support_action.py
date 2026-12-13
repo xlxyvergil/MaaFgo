@@ -39,6 +39,7 @@ import os
 import re
 import sys
 import time
+import unicodedata
 from functools import lru_cache
 
 import numpy as np
@@ -60,6 +61,7 @@ from chaldea.support_criteria import build_support_criteria
 from battle.runtime.formation_session import context_session, restriction_settings, sessions
 from battle.core.models import Confidence
 from battle.data.servant_identity import canonical_servant_id
+from battle.data.support_forms import OLGA_FORMS, OLGA_ID
 from support_ce import extension_entries, resolve_external_templates
 
 # ---------------- 路径常量 ----------------
@@ -101,6 +103,12 @@ FEN_VALUE = (960, 150, 104, 26)    # x,y,w,h; 可容纳 3 位数分值, 右侧�
 # 宝具: x200-780 y74-178。日服贞德 Lv.4 的底部超出旧 y168 边界，
 # 向下保留 10px 余量，避免完整模板被裁断；阈值和多尺度匹配规则不变。
 NP_ROI = (200, 74, 580, 104)
+# 普通/冠位的从者名起点不同。有好友留言时名称与宝具行一起下移 14px。
+NAME_X = {"normal": 325, "grand": 438}
+NAME_Y = 95
+NAME_W = 330
+NAME_H = 31
+NAME_SHIFT = 14
 VIEW_ROI = (782, 102, 138, 39)     # 视图判断: 技能卡 x782-920 y102-141 (相对框, 与 skill/主动|被动.png 匹配)
 
 # ---------------- 框内参照物坐标重新定位 ----------------
@@ -131,6 +139,14 @@ OCR_EN_DIR = (_PACKAGED_OCR_DIR if os.path.isdir(_PACKAGED_OCR_DIR)
               else os.path.join(_ROOT_DIR, "assets", "resource", "base", "model", "ocr"))
 OCR_REC_ONNX = os.path.join(OCR_EN_DIR, "rec.onnx")
 OCR_REC_KEYS = os.path.join(OCR_EN_DIR, "keys.txt")
+
+
+def _normalized_support_name(text):
+    # 日服的全角连字符常读成片假名长音，末尾长音也可能被读成横杠。
+    value = unicodedata.normalize("NFKC", text or "").upper().replace("奧", "奥")
+    # 国服全角 U 和横杠间的空白有时解码为 ?。仍须完整匹配 U 或姓氏。
+    value = re.sub(r"[\s·・.\-‐‑–—−ー一]", "", value)
+    return re.sub(r"^U\?{1,2}(?=奥)", "U", value)
 
 
 def _image_dir(package, *parts):
@@ -551,6 +567,36 @@ class SupportAction(CustomAction):
                 self._matched_face_evidence = (s, f)
                 return True
         return False
+
+    def _match_support_name(self, img, bx, by, support_type, expected):
+        """Only check the name of a row whose portrait and other filters passed."""
+        import cv2
+        x = NAME_X[support_type]
+        top, bottom = SUPPORT_LIST_Y
+        if bx + x < 0 or by + NAME_Y < top:
+            return False
+        area = _roi(img, bx, by, x, NAME_Y, NAME_W, NAME_H + NAME_SHIFT)
+        if area is None or area.shape[1] != NAME_W or area.shape[0] < NAME_H:
+            return False
+        gray = cv2.cvtColor(area, cv2.COLOR_BGR2GRAY)
+        # 无留言时，名称上半行已有黑色描边；有留言时这里是蓝底。
+        offset = 0 if np.count_nonzero(gray[7:15] < 80) >= 24 else NAME_SHIFT
+        if len(gray) < offset + NAME_H or by + NAME_Y + offset + NAME_H > bottom:
+            return False
+        line = gray[offset:offset + NAME_H]
+        # 去掉短名称右侧的空白，避免按长名称宽度缩放时压扁文字。
+        ink = np.flatnonzero((line < 80).any(axis=0))
+        if not ink.size:
+            return False
+        raw = self._ocr_run(line[:, :ink[-1] + 5], 2)
+        if raw is None:
+            raise ValueError(
+                "助战名称识别模型未能加载，无法确认奥尔加玛丽的形态。"
+                "请检查 MaaFGO 资源是否完整，重新启动后再试。"
+            )
+        matched = _normalized_support_name(raw) == _normalized_support_name(expected)
+        mfaalog.diagnostic(f"[SupportAction] 助战形态 名称={raw!r} 期望={expected} 匹配={matched}")
+        return matched
 
     # ---------- 礼装匹配 ----------
     def _match_ce(self, img, ce_dir, bx, by, ce_name, anchor, ce_sub="", ce_size=CE_ROI):
@@ -1254,6 +1300,7 @@ class SupportAction(CustomAction):
                 return CustomAction.RunResult(success=False)
             check_npc_only = bool(token and restriction_settings(context).get("auto_handle_restrictions") is True)
             skip_servant = False
+            support_form = ""
             self._ce_ids = {}
             if source_mode == "chaldea":
                 if attach.get("chaldea_enabled") is not True:
@@ -1281,6 +1328,7 @@ class SupportAction(CustomAction):
                 skip_servant = class_name == "any"
                 class_all = "def"
                 servant_id = criteria["servant_id"]
+                support_form = criteria.get("support_form", "")
                 ce_bond = criteria["ce_bond"]
                 groups = criteria.get("ce_groups")
                 if groups is None:
@@ -1321,6 +1369,8 @@ class SupportAction(CustomAction):
                 class_all = str(attach["class_all"]).strip()     # all=ALL 阶, def=按职介
                 skip_servant = class_name == "any"
                 servant_id = "" if skip_servant else str(attach["servant"]).strip()
+                if servant_id == str(OLGA_ID):
+                    support_form = attach.get("olga_form", "")
                 # 新配置逐格保存状态；旧配置仍兼容共用的 礼装状态 字段。
                 ce_status = str(attach["礼装状态"]).strip()
                 if support_type == "grand":
@@ -1357,6 +1407,14 @@ class SupportAction(CustomAction):
                          f"每轮最多滑动={max_swipes_before_refresh}")
 
             pkg = _resolve_resource_package(context)
+            expected_name = None
+            if support_form:
+                form = next((item for item in OLGA_FORMS if item.key == support_form), None)
+                if not form:
+                    mfaalog.error("无法确定要借用的奥尔加玛丽形态。请在“自定义助战”中重新选择“奥尔加玛丽形态”后重试。")
+                    return CustomAction.RunResult(success=False)
+                expected_name = form.name if pkg == "cn" else form.name_jp
+                mfaalog.info(f"[SupportAction] 助战形态：{form.label}（{expected_name}）")
             base_dir = _image_dir(pkg)
             # 英灵头像/礼装固定放 base, 不用 pkg 区分
             face_dir = _image_dir("base", "servant_face")
@@ -1472,6 +1530,8 @@ class SupportAction(CustomAction):
                         if fen_expect is not None and not self._match_fen(image, bx, by, *fen_expect):
                             continue
                         if not skip_servant and np_level > 0 and not self._match_np(image, np_dir, bx, by, np_level):
+                            continue
+                        if expected_name and not self._match_support_name(image, bx, by, support_type, expected_name):
                             continue
                         yield (bx, by, bx2, by2), self._matched_face_evidence
 

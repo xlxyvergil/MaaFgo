@@ -62,6 +62,7 @@
                 }
             }
         },
+        "post_delay": 0,
         "on_error": [],
         "next": [
             "进本-实际点击队伍确认"
@@ -76,12 +77,15 @@
         "on_error": []
     },
     "编队身份-第1帧": {
+        "doc": "保留采样前的等待。身份识别完成后该节点没有操作，直接返回采集结果，下一步仍重新识别开始按钮。",
         "recognition": {
             "type": "Custom",
             "param": {
                 "custom_recognition": "formation_identity_frame"
             }
         },
+        "pre_delay": 0,
+        "post_delay": 0,
         "timeout": 60000,
         "on_error": []
     },

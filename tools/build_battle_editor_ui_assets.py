@@ -317,11 +317,24 @@ class AssetBuilder:
             self.manifest["missing"]["skillIcons"].append(filename)
         return result
 
-    def formation_portrait(self, sid: int, data: dict, record: dict) -> None:
+    def form_portraits(self, sid: int, data: dict, servant: dict, record: dict) -> None:
+        for form in servant.get("forms", []):
+            stage = form.get("portraitAscension")
+            if stage not in (1, 2, 3, 4):
+                continue
+            if record.get("formationPortraitAscension") == stage and record.get("formationPortrait"):
+                record.setdefault("formPortraits", {})[form["key"]] = record["formationPortrait"]
+                continue
+            card = {"portraitAscension": stage}
+            self.formation_portrait(sid, data, card, exact=True)
+            if "formationPortrait" in card:
+                record.setdefault("formPortraits", {})[form["key"]] = card["formationPortrait"]
+
+    def formation_portrait(self, sid: int, data: dict, record: dict, *, exact=False) -> None:
         ascensions = data.get("extraAssets", {}).get("charaGraph", {}).get("ascension", {})
         ascensions = ascensions if isinstance(ascensions, dict) else {}
         preferred = str(record.get("portraitAscension", 3))
-        for ascension in dict.fromkeys((preferred, "3", "1", "2", "4")):
+        for ascension in ((preferred,) if exact else dict.fromkeys((preferred, "3", "1", "2", "4"))):
             url = ascensions.get(ascension, "")
             mapped = atlas_formation_source(url, self.source, sid, source_kind=self.source_kind)
             if mapped is None:
@@ -401,6 +414,7 @@ class AssetBuilder:
             if not portrait_source:
                 self.manifest["missing"]["portraits"].append(sid)
             self.formation_portrait(sid, data, record)
+            self.form_portraits(sid, data, servant, record)
             # Use NarrowFigure metadata to preserve the same ascension, but
             # only materialize its narrow fallback when no complete card exists.
             if "formationPortrait" not in record and portrait_source:

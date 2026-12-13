@@ -1,6 +1,9 @@
 .servant-form-picker{padding:16px 24px;overflow-y:auto;max-height:calc(90vh - 100px)}
 .servant-form-picker>.hint{margin:0 0 12px;padding:0}
 .servant-form-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.servant-form-grid:where(:has(>:nth-child(2):last-child)){grid-template-columns:repeat(2,minmax(0,1fr))}
+.servant-form-names{display:grid;gap:2px;padding:8px 0;border-block:1px solid var(--line);font-size:14px}
+.servant-form-names [lang=ja]{font-size:12px;color:var(--muted)}
 .servant-form-card{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px solid var(--line);border-radius:6px;background:var(--surface-2);color:var(--text);text-align:left;cursor:pointer;min-width:0}
 .servant-form-card:hover,.servant-form-card:focus-visible{border-color:var(--purple);box-shadow:0 0 0 2px var(--purple-bg)}
 .servant-form-card.selected{border:2px solid var(--purple);padding:9px;box-shadow:inset 3px 0 var(--gold)}
@@ -21,4 +24,4 @@
 .member-form-control{display:flex;flex-wrap:wrap;align-items:center;gap:10px;padding:12px;background:var(--surface-2);border:1px solid var(--line);border-radius:5px}
 .member-form-control>span{flex:1;font-size:13px;min-width:120px}
 @media(max-width:850px){.servant-form-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:520px){.servant-form-grid{grid-template-columns:1fr}.servant-form-picker{padding:16px}}
+@media(max-width:520px){.servant-form-picker .servant-form-grid{grid-template-columns:1fr}.servant-form-picker{padding:16px}}

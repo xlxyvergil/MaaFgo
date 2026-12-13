@@ -10,8 +10,40 @@ import {shareImageModel} from './shareImageModel';
 
 const bundled=JSON.parse(readFileSync(new URL('../../../agent/battle_editor/data/catalog.json',import.meta.url),'utf8'));
 const mash:Servant={...bundled.servants.find((item:Json)=>item.id===800100),name:'玛修·基列莱特'};
+const olga:Servant={...bundled.servants.find((item:Json)=>item.id===4000100),name:'Ｕ－奥尔加玛丽'};
 const catalog:Catalog={servants:[mash,{id:100100,name:'阿尔托莉雅',cost:16,rarity:5}],equips:[{id:9400010,name:'测试礼装',cost:12}],mysticCodes:[]};
 const owned=():Json=>({svtId:800100,supportType:'none',skillLvs:[10,9,8],lv:80,equip1:{id:9400010,limitBreak:true},future:{nested:[null,false,5]}});
+
+test('Olga switches both sets of skill IDs and names without changing support, CE or combat identity',()=>{
+ const member:Json={...owned(),svtId:olga.id,supportType:'friend'};
+ const before=clone(member);
+ assert.equal(projectServantForm(olga,member)?.formLabel,'助战不限形态');
+ assert.deepEqual(member,before);
+ assert.equal(olga.forms?.length,2);
+ for(const [key,limitCount,skillIds,name] of [
+  ['u-olga',2,[2516650,2517450,2518650],'Ｕ－奥尔加玛丽'],
+  ['olga',4,[2512650,2513450,2514650],'奥尔加玛丽·阿尼姆斯菲亚'],
+ ] as const){
+  setServantForm(member,olga,key);
+  assert.deepEqual(member,{...before,limitCount,skillIds,tdId:4000101});
+  const view=projectServantForm(olga,member)!;
+  assert.equal(view.name,name);
+  assert.equal(view.cost,16);assert.equal(view.rarity,5);
+  assert.deepEqual(view.skills?.map(skill=>skill.id),skillIds);
+  assert.equal(npAt(member,olga)?.id,4000101);
+  assert.equal(selectedServantForm(olga,JSON.parse(JSON.stringify(member)))?.key,key);
+ }
+});
+
+test('imported Olga stages, costume and partial skill choices resolve without rewriting the plan',()=>{
+ for(const limitCount of [0,1,2,11,4000130])assert.equal(selectedServantForm(olga,{limitCount})?.key,'u-olga');
+ for(const limitCount of [3,4])assert.equal(selectedServantForm(olga,{limitCount})?.key,'olga');
+ const member={svtId:olga.id,supportType:'friend',skillIds:[null,2517450,0]};
+ assert.equal(selectedServantForm(olga,member)?.key,'u-olga');
+ assert.equal(selectedServantForm(olga,{...member,limitCount:4}),undefined);
+ assert.equal(selectedServantForm(olga,{...member,skillIds:[null,0,0]}),undefined);
+ assert.equal('limitCount' in member,false);
+});
 
 const paladin=():Json=>{const member=owned();setServantForm(member,mash,'paladin');return member;};
 const npAttack=(svt?:number):Json=>({type:'attack',attacks:svt==null?[]:[{svt,isTD:true,card:-1}]});
