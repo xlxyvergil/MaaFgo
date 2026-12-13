@@ -18,6 +18,7 @@
                     "icon": "resource/base/image/servant_face/f_40001000.png",
                     "option": [
                         "助战信息-4000100",
+                        "奥尔加玛丽形态",
                         "宝具等级"
                     ]
                 },
@@ -96,6 +97,30 @@
                     }
                 }
             }
+        },
+        "奥尔加玛丽形态": {
+            "type": "select",
+            "label": "奥尔加玛丽形态",
+            "description": "按助战列表的从者名称筛选。第一、二阶段和「地球大总统」灵衣同名。战斗内所有形态共用指令卡和宝具识别。",
+            "default": "不限",
+            "cases": [
+                {
+                    "name": "不限",
+                    "pipeline_override": {"助战action": {"attach": {"olga_form": ""}}}
+                },
+                {
+                    "name": "第一、二阶段",
+                    "label": "第一、二阶段 · Ｕ－奥尔加玛丽",
+                    "icon": "resource/base/image/servant_face/f_40001001.png",
+                    "pipeline_override": {"助战action": {"attach": {"olga_form": "u-olga"}}}
+                },
+                {
+                    "name": "第三阶段",
+                    "label": "第三阶段 · 奥尔加玛丽·阿尼姆斯菲亚",
+                    "icon": "resource/base/image/servant_face/f_40001002.png",
+                    "pipeline_override": {"助战action": {"attach": {"olga_form": "olga"}}}
+                }
+            ]
         },
         "助战信息-4000100": {
             "type": "input",

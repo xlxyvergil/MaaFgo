@@ -43,6 +43,7 @@ from battle_editor.ai_team.knowledge.compiler import (
     compact_skill, compile_knowledge, compile_mystic_skills, compile_np_metadata as compact_np, skill_target,
 )
 from battle.core.special_skills import SPECIAL_SKILL_GROUPS
+from battle.data.support_forms import OLGA_FORMS, OLGA_ID
 
 API = "https://api.atlasacademy.io"
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
@@ -252,6 +253,30 @@ def update_mash_forms(catalog: dict, exports: dict) -> bool:
     return changed
 
 
+def apply_olga_forms(target: dict, record: dict) -> None:
+    """Project only verified JP skill slots, stage names and artwork into the catalog."""
+    skills = {s["id"]: s["num"] for s in record["skills"]}
+    names = record["ascensionAdd"]["overWriteServantName"]["ascension"]
+    faces = record["extraAssets"]["faces"]["ascension"]
+    forms = []
+    aliases = set(target.get("searchAliases", []))
+    for form in OLGA_FORMS:
+        if (record["id"] != OLGA_ID or target["id"] != OLGA_ID
+                or [skills.get(i) for i in form.skills] != [1, 2, 3]
+                or not any(np["id"] == 4000101 for np in record["noblePhantasms"])
+                or names.get(str(form.limit), record["name"]) != form.name_jp):
+            raise ValueError(f"Check Olga's cached skill, NP and name data for {form.label}")
+        aliases.update((form.name, form.name_jp, "所长"))
+        face = faces[str(form.portrait)]
+        forms.append({"key": form.key, "label": form.label, "limitCount": form.limit,
+                      "limitCounts": list(form.limits), "rarity": record["rarity"], "cost": record["cost"],
+                      "skillIds": list(form.skills), "tdId": 4000101, "defaultForLimit": True,
+                      "supportName": form.name, "supportNameJp": form.name_jp,
+                      "portraitAscension": form.portrait,
+                      "image": Path(urllib.parse.urlsplit(face).path).name})
+    target.update(forms=forms, defaultFormKey="olga", searchAliases=sorted(aliases))
+
+
 def compile_catalog(exports: dict, local_servants: list[dict]) -> tuple[dict, dict[str, str]]:
     """Pure transformation used by tests as well as the maintenance command."""
     jp = {str(item["id"]): item for item in exports["JP/nice_servant"]}
@@ -292,6 +317,8 @@ def compile_catalog(exports: dict, local_servants: list[dict]) -> tuple[dict, di
         })
         if int(sid) == 800100:
             servants[-1].update({"forms": compile_mash_forms(record), "defaultFormKey": "normal"})
+        elif int(sid) == OLGA_ID:
+            apply_olga_forms(servants[-1], record)
     equips = {}
     for region in ("JP", "CN"):
         for item in exports.get(f"{region}/basic_equip", []):

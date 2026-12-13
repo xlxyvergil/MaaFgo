@@ -63,6 +63,7 @@ def main():
         (root / "agent/battle/data").mkdir()
         shutil.copy2(ROOT / "agent/battle/data/chaldea_roster.py", root / "agent/battle/data")
         shutil.copy2(ROOT / "agent/battle/data/extra_turns.py", root / "agent/battle/data")
+        shutil.copy2(ROOT / "agent/battle/data/support_forms.py", root / "agent/battle/data")
         (root / "web/battle-editor").mkdir(parents=True)
         (root / "web/battle-editor/index.html").write_text("<!doctype html><title>Integration</title>")
         bundle = root / "resource"

@@ -16,6 +16,8 @@
 !support_bond/*.png
 # Anonymous support portrait crops for polygon masking and level-text occlusion.
 !support_face/*.png
+# Only the servant name line, without player information.
+!support_name/jp_u_olga.png
 # Anonymous two-card JP servant-list last row, including the selected-card overlay.
 !servant_list/*.png
 # Retained JP loot header/button patches on a blank frame; no account values.

@@ -19940,6 +19940,43 @@
         "input_mode": "RGB",
         "alpha": "discardBeforeResizePreserveRGB"
       }
+    },
+    "formation_4000100_3642fdef9d1d0ea6.webp": {
+      "width": 358,
+      "height": 507,
+      "sha256": "f384db659cd399ae66eb48db66e90a52ee12777e6cf43bbe1bd6da9a4938d673",
+      "source": {
+        "kind": "fgo-dump",
+        "path": "从者立绘/CharaGraph/4000100/4000100a.png",
+        "sha256": "4aad82881daaa6f5576d0ff86ceb91a9d137663697e21f55ac8c96c7a11bda2c",
+        "width": 1024,
+        "height": 1024,
+        "crop": [
+          512,
+          0,
+          1024,
+          724
+        ],
+        "resize": {
+          "width": 358,
+          "height": 507,
+          "scale": 0.7,
+          "resample": "LANCZOS",
+          "mode": "RGB"
+        },
+        "atlasURL": "https://static.atlasacademy.io/JP/CharaGraph/4000100/4000100a@2.png",
+        "ascension": 2
+      },
+      "mode": "RGB",
+      "encoding": {
+        "format": "WEBP",
+        "lossless": false,
+        "quality": 90,
+        "method": 6,
+        "libwebp_version": "1.6.0",
+        "input_mode": "RGB",
+        "alpha": "discardBeforeResizePreserveRGB"
+      }
     }
   },
   "servants": {
@@ -51277,7 +51314,11 @@
       ],
       "portraitAscension": 3,
       "formationPortrait": "formation_4000100_106d0714fc0b1c12.webp",
-      "formationPortraitAscension": 3
+      "formationPortraitAscension": 3,
+      "formPortraits": {
+        "u-olga": "formation_4000100_3642fdef9d1d0ea6.webp",
+        "olga": "formation_4000100_106d0714fc0b1c12.webp"
+      }
     },
     "705400": {
       "activeSkills": [
@@ -51898,9 +51939,9 @@
     "appendSkillMappings": 2375,
     "classes": 17,
     "classVariantMappings": 102,
-    "mediaFiles": 650,
-    "mediaBytes": 31251726,
-    "formPortraitMappings": 6,
-    "formPortraitImages": 3
+    "mediaFiles": 651,
+    "mediaBytes": 31307360,
+    "formPortraitMappings": 8,
+    "formPortraitImages": 4
   }
 }
