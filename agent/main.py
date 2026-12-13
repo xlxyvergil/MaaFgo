@@ -11,7 +11,7 @@ if os.path.exists(CUSTOM_PATH) and CUSTOM_PATH not in sys.path:
 
 # ================= 2. 导入核心模块 =================
 from maa.agent.agent_server import AgentServer
-from maa.toolkit import Toolkit
+from maa.tasker import Tasker
 
 # 导入自定义 Action (从 custom 目录)
 import mfaalog
@@ -62,8 +62,8 @@ def main():
         os.chdir(project_root_dir)
         mfaalog.debug(f"[Agent] Working directory changed to: {project_root_dir}")
 
-    # 初始化 MaaToolkit 选项
-    Toolkit.init_option("./")
+    # AgentServer 只需设置日志目录。
+    Tasker.set_log_dir("debug")
 
     if len(sys.argv) < 2:
         mfaalog.error("Agent 启动缺少连接参数，无法连接客户端。请从 MaaFGO 客户端启动任务，不要直接运行 agent/main.py。")
