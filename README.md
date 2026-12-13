@@ -243,6 +243,8 @@ MaaFgo 默认使用**原生自动战斗**，无需安装或启动 BBchannel。�
 
 ## Android / APK 快速开始
 
+> **如果手机支持，建议将系统升级到 Android 14 或更高版本。** 后台刷本时，如果你同时使用其他应用，FGO 可能会失去焦点，漏掉下一次点击。从 Android 14 起，MaaFGO 可以为游戏虚拟屏申请独立焦点，减少这类干扰。实际效果取决于手机系统和权限。[查看实测与兼容性说明](./Android/TESTING.md#后台点击与焦点切换)
+
 ### 1. 下载并安装 APK
 
 打开 [Releases](https://github.com/xlxyvergil/MaaFgo/releases)，在对应版本的 **Assets** 中选择 APK，下载后直接安装：
