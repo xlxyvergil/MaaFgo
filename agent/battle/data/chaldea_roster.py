@@ -5,6 +5,19 @@ SUPPORT_STAR_MAP_FIELDS = {"starMapLevel": "星图等级", "grandStarMapLevel": 
 SUPPORT_STAR_MAP_MAX_LEVEL = 9999
 
 
+def support_class_filter(member: dict) -> str:
+    """Match the native support selector. ALL is a single tab, distinct from MIX."""
+    value = member.get("supportClassFilter")
+    if value is None:
+        return "def"
+    if value not in ("def", "all"):
+        raise ValueError(
+            "无法识别助战的“职介筛选”，无法确定在哪一栏查找从者。"
+            "请在编队与战斗编辑器中选中助战，将“职介筛选”改为“默认”或“ALL”，保存方案后重试。"
+        )
+    return value
+
+
 def is_star_map_level(value: object) -> bool:
     return type(value) is int and 0 <= value <= SUPPORT_STAR_MAP_MAX_LEVEL
 

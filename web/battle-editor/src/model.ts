@@ -35,12 +35,15 @@ export function memberLabel(member:Json|null|undefined,catalog:Catalog):string {
 /** Explicitly remove identity requirements, retaining CE, star-map limits and unrelated fields. */
 export function clearSupportServantRequirement(member:Json):void {
  if(member?.supportType!=='friend')throw new Error('仅好友助战支持不要求从者。');
- for(const key of ['svtId','limitCount','transformVal','skillLvs','skillIds','appendLvs','tdId','tdLv','lv','atkFou','hpFou','fixedAtk','fixedHp','cardStrengthens','commandCodeIds','disabledExtraSkills','allowedExtraSkills','customPassives','customPassiveLvs'])delete member[key];
+ for(const key of ['svtId','supportClassFilter','limitCount','transformVal','skillLvs','skillIds','appendLvs','tdId','tdLv','lv','atkFou','hpFou','fixedAtk','fixedHp','cardStrengthens','commandCodeIds','disabledExtraSkills','allowedExtraSkills','customPassives','customPassiveLvs'])delete member[key];
 }
 export function setMemberSupportType(member:Json,type:string):void {
  if(type)member.supportType=type;
  else delete member.supportType;
- if(!type||type==='none')for(const {key} of supportStarMapFields)delete member[key];
+ if(!type||type==='none'){
+  delete member.supportClassFilter;
+  for(const {key} of supportStarMapFields)delete member[key];
+ }
 }
 export function setMemberEquipRequirement(data:Json,slot:number,key:string,id:number,newTeamDefault=false,createSupport=false):void {
  if(!Number.isInteger(slot)||slot<0||slot>=6||!['equip1','equip2','equip3'].includes(key)||!Number.isSafeInteger(id)||id<=0)throw new Error('礼装或槽位无效，请重新选择。');

@@ -103,6 +103,28 @@
               }
             }
           }
+        },
+        {
+          "name": "OPPO服",
+          "label": "OPPO服",
+          "pipeline_override": {
+            "启动bbc": {
+              "attach": {
+                "mumu_pkg": "com.bilibili.fgo.nearme.gamecenter"
+              }
+            }
+          }
+        },
+        {
+          "name": "360服",
+          "label": "360服",
+          "pipeline_override": {
+            "启动bbc": {
+              "attach": {
+                "mumu_pkg": "com.bilibili.fgo.qihoo"
+              }
+            }
+          }
         }
       ]
     }

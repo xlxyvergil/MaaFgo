@@ -10,6 +10,7 @@ from __future__ import annotations
 from . import coords
 from ..core.models import OLGA_TARGETS
 
+import os
 import time
 from platform_waits import is_android
 
@@ -49,7 +50,12 @@ class Executor:
         """安卓战斗按钮采用经真机对照的按住时长，参数在 Pipeline 维护。"""
         if self.ctx.tasker.stopping:
             return False
-        detail = self.ctx.run_task(entry)
+        if os.environ.get("PI_CLIENT_FOCUS_TAP") == "1":
+            # 与安卓 TapHoldPolicy.BATTLE_CONTACT 配对。由驱动按焦点补时，未知时补回 500 ms。
+            override = {entry: {"action": {"param": {"duration": 50, "contact": 9}}}}
+            detail = self.ctx.run_task(entry, pipeline_override=override)
+        else:
+            detail = self.ctx.run_task(entry)
         return bool(detail and detail.status.succeeded and not self.ctx.tasker.stopping)
 
     def select_enemy(self, slot: int, *, double_row: bool = False) -> bool:

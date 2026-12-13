@@ -1,6 +1,7 @@
 """MIX searches every support slot without weakening servant filters; no device."""
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -9,6 +10,9 @@ from unittest.mock import Mock, call, patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_support_fallback import Context
 import support_action as support
+from battle_editor.storage import BattleStorage
+from battle_editor.validation import validate_battle
+from chaldea.bbc_formatter import chaldea_to_bbc
 
 ROOT = Path(__file__).resolve().parents[1]
 FLAG = "search_all_support_slots"
@@ -119,9 +123,51 @@ class SupportClassTabActionTests(unittest.TestCase):
         self.assertEqual(self.action._tap.call_args_list[:3],
                          [call(self.context.tasker.controller, 629, 130)] * 3)
 
+    def test_editor_class_filter_survives_save_and_selects_only_requested_tab(self):
+        self.context.attach["chaldea_enabled"] = True
+        for grand, value, mix, tab in (
+            (False, "all", False, "ALL"), (True, "all", False, "ALL"),
+            (False, "def", False, "OTHER"), (True, "all", True, "MIX"),
+        ):
+            with self.subTest(grand=grand, value=value, mix=mix), tempfile.TemporaryDirectory() as folder:
+                friend = {"supportType": "friend", "svtId": 1000200, "grandSvt": grand,
+                          "supportClassFilter": value, "skillLvs": [10, 0, 0]}
+                data = {"team": {"onFieldSvts": [{"svtId": 100100}, None, None], "backupSvts": [friend, None, None]},
+                        "actions": []}
+                report = validate_battle(data)
+                self.assertTrue(report["valid"], report)
+                self.assertNotIn("preserved_field", {issue["code"] for issue in report["issues"]})
+                store = BattleStorage(folder)
+                saved = store.save_battle("职介筛选.json", data, create=True)
+                self.assertEqual(store.read_battle(saved["name"])["data"], data)
+                self.context.attach.update(chaldea_import_source=str(store.battle_dir / saved["name"]),
+                                           search_all_support_slots=mix)
+                self.action._tap.reset_mock()
+                self.action._match_servant.reset_mock()
+                self.action._check_active_skills.reset_mock()
+                self.assertTrue(self.run_search(chaldea=True).success)
+                controller = self.context.tasker.controller
+                self.assertEqual(self.action._tap.call_args_list,
+                                 [call(controller, *support.CLASS_TABS[tab])] * 3 + [call(controller, 50, 230)])
+                self.action._match_servant.assert_called()
+                self.assertEqual(self.action._check_active_skills.call_args.args[-1], [10, 0, 0])
+
+    def test_invalid_class_filter_is_reported_and_bbc_cannot_drop_all(self):
+        data = self.share()
+        friend = data["team"]["onFieldSvts"][0]
+        friend["supportClassFilter"] = "mix"
+        self.assertIn("invalid_support_class_filter", {i["code"] for i in validate_battle(data)["issues"]})
+        with self.assertRaisesRegex(ValueError, "职介筛选"):
+            support.build_support_criteria(data, self.servant_map)
+        friend["supportClassFilter"] = "all"
+        with self.assertRaisesRegex(ValueError, "ALL"):
+            chaldea_to_bbc(data)
+
     def test_chaldea_any_friend_keeps_current_tab_with_flag(self):
         self.context.attach.update({FLAG: True, "chaldea_enabled": True, "chaldea_import_source": "fixture"})
-        with patch.object(support, "fetch_share_data", return_value=(self.share(any_servant=True), None, None)), \
+        data = self.share(any_servant=True)
+        data["team"]["onFieldSvts"][0]["supportClassFilter"] = "all"
+        with patch.object(support, "fetch_share_data", return_value=(data, None, None)), \
                 patch.object(support.os.path, "isfile", return_value=True):
             self.assertTrue(self.run_search(chaldea=True).success)
         self.assertEqual(self.action._tap.call_args_list, [call(self.context.tasker.controller, 50, 230)])

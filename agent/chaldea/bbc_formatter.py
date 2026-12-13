@@ -72,6 +72,9 @@ def _candidate_assist_settings(team_data: dict) -> Optional[dict]:
         for key in ("equip1", "equip2", "equip3")) for member in members)
     supports = [(index, member) for index, member in enumerate(members)
                 if isinstance(member, dict) and member.get("supportType") in ("friend", "fixed", "npc")]
+    if any(member.get("svtId") and member.get("supportClassFilter") == "all" for _, member in supports):
+        raise ValueError("这份方案要求只在 ALL 栏查找助战，当前 BBC 转换无法保留这项要求。"
+                         "请将“战斗方式”改为“原生自动战斗（推荐）”，再导入这份方案。")
     has_grand_support = any(member.get("grandSvt") is True for _, member in supports)
     if not has_extension and not has_grand_support:
         return None

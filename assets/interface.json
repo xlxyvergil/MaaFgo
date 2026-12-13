@@ -23,7 +23,7 @@
   "resource": [
     {
       "name": "B服(小米/应用宝服)",
-      "label": "B服(小米/应用宝/享游服)",
+      "label": "国服（登录选渠道）",
       "path": [
         "resource/base",
         "resource/cn"
