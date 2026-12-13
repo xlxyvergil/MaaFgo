@@ -10,10 +10,13 @@ import cv2
 import numpy as np
 
 from ..core.models import Confidence
-from .card_owner import _load_servant_templates, _normalize_image, VISIBLE_TEMPLATE_TOP
+from .card_owner import (_load_servant_templates, _normalize_image,
+                         VISIBLE_TEMPLATE_BOTTOM, VISIBLE_TEMPLATE_TOP)
 
-# A support ribbon can cross the upper hairline of the status portrait.
-# Keep the full original band first; only a failed match may use this crop.
+# 256×256 头像坐标。国日服助战角标覆盖右上角，状态图标和层数可能压住下沿。
+STATUS_PORTRAIT_BOTTOM = 112
+_SUPPORT_LEFT = 140
+_SUPPORT_BOTTOM = 50
 _SUPPORT_FALLBACK_TOP = 45
 
 
@@ -43,11 +46,14 @@ def _prepared_templates(roots, servant_id, scales, sx, sy, visible_top=VISIBLE_T
         for scale in scales:
             size = (round(item.bgr.shape[1] * scale * sx),
                     round(item.bgr.shape[0] * scale * sy))
-            prepared.append((
-                cv2.resize(item.bgr, size, interpolation=cv2.INTER_CUBIC),
-                cv2.resize(item.mask, size, interpolation=cv2.INTER_NEAREST),
-                item.relative_path,
-            ))
+            # 缩放后再裁，保持原有采样对齐，不改写与指令卡共用的原图或遮罩。
+            pixels = cv2.resize(item.bgr, size, interpolation=cv2.INTER_CUBIC)
+            mask = cv2.resize(item.mask, size, interpolation=cv2.INTER_NEAREST)
+            scale_y = size[1] / (VISIBLE_TEMPLATE_BOTTOM - visible_top)
+            bottom = round((STATUS_PORTRAIT_BOTTOM - visible_top) * scale_y)
+            mask[:round((_SUPPORT_BOTTOM - visible_top) * scale_y), round(_SUPPORT_LEFT * size[0] / 256):] = 0
+            if cv2.countNonZero(mask[:bottom]) >= 100:
+                prepared.append((pixels[:bottom], mask[:bottom], item.relative_path))
     return tuple(prepared)
 
 
@@ -130,9 +136,7 @@ class FrontlineServantRecognizer:
             identified = score >= self.min_score and margin >= self.min_margin
             crop_tops = dict.fromkeys(candidates, VISIBLE_TEMPLATE_TOP)
             if not identified:
-                # Do not lower the global score or margin. Compare every
-                # candidate with the same reduced hairline so a similar wrong
-                # portrait can still veto a cropped match by its margin.
+                # Keep the same support mask and thresholds on the narrower band.
                 fallback = {candidate: _prepared_templates(
                     self.roots, candidate, self.scales, sx, sy, _SUPPORT_FALLBACK_TOP,
                 ) for candidate in candidates}

@@ -35,10 +35,10 @@ class FrontlineSupportTests(unittest.TestCase):
         self.recognizer = frontline.FrontlineServantRecognizer(**CONFIG)
         self.image = image()
 
-    def test_full_band_remains_primary_and_support_crop_recovers_target_at_original_threshold(self):
+    def test_default_mask_recognizes_support_without_a_second_pass(self):
         result = self.recognizer.detect(self.image, ROSTER)
         self.assertEqual([item.servant_id for item in result], list(ROSTER[:3]))
-        self.assertEqual([item.visible_top for item in result], [35, 45, 35])
+        self.assertEqual([item.visible_top for item in result], [35, 35, 35])
         self.assertEqual(self.recognizer.min_score, .8)
         self.assertEqual(self.recognizer.min_margin, .05)
         self.assertGreater(result[1].confidence.value, .93)
@@ -51,6 +51,24 @@ class FrontlineSupportTests(unittest.TestCase):
             self.image, tuple(sid for sid in (*ROSTER, *RIVALS) if sid != "605300"))
         self.assertIsNone(without_target[1].servant_id)
         self.assertLess(without_target[1].confidence.value, .8)
+
+    def test_default_catalog_and_known_roster_ignore_both_overlays(self):
+        changed = self.image.copy()
+        for x in (0, 318, 636):
+            changed[385:421, x + 181:x + 306] = 0
+        changed[496:545, :954] = 255
+        for recognize in (
+            lambda frame: frontline.FrontlineServantRecognizer(**CONFIG).detect(frame, ROSTER),
+            lambda frame: tuple(AutoBattleRuntime._match_frontline_catalog(frame).values()),
+        ):
+            original, modified = recognize(self.image), recognize(changed)
+            self.assertEqual([item.servant_id for item in original], list(ROSTER[:3]))
+            self.assertEqual([item.servant_id for item in modified], list(ROSTER[:3]))
+            self.assertGreater(original[1].confidence.value, .94)
+            for before, after in zip(original, modified):
+                self.assertAlmostEqual(before.confidence.value, after.confidence.value, places=5)
+        animation = image("jp_np_animation_no_hud_20261031.png")
+        self.assertEqual(AutoBattleRuntime._match_frontline_catalog(animation, slots=(2,)), {})
 
     def test_np_animation_and_blank_rois_remain_unidentified(self):
         for frame in (image("jp_np_animation_no_hud_20261031.png"), np.zeros_like(self.image)):

@@ -25,13 +25,14 @@ import numpy as np
 from custom.platform_waits import is_android
 from ..core.models import is_slot
 from ..data.servant_identity import servant_template_ids
-from .frontline import _status_roots
+from .frontline import STATUS_PORTRAIT_BOTTOM, _status_roots
 
 
 BASE_SIZE = (1280, 720)
 ANALYSIS_SCALE = 0.5
-STATUS_ROIS = tuple((28 + 318 * index, 427, 279, 88) for index in range(3))
-TEMPLATE_CROP = (16, 55, 240, 130)  # left, top, right, bottom in a 256x256 asset
+# 搜索带从助战角标下方开始，在状态图标上方结束。粗筛和精排使用同一段头像。
+STATUS_ROIS = tuple((28 + 318 * index, 427, 279, 68) for index in range(3))
+TEMPLATE_CROP = (16, 55, 240, STATUS_PORTRAIT_BOTTOM)
 TEMPLATE_SCALES = (1.1125, 1.125, 1.1375)
 FEATURE_SIZE = (20, 20)
 SEARCH_STRIDE = 4

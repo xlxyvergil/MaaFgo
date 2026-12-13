@@ -153,7 +153,7 @@ class AutoBattleRuntime:
     _startup_frontline_failure = ""
     _use_positional_skills = False
     _last_seen_frontline_ids: tuple[str | None, ...] = (None,) * 3
-    _hidden_frontline_pending: frozenset[int] = frozenset()
+    _unidentified_frontline: frozenset[int] = frozenset()
     _scene_confirmation: tuple[Scene, float] | None = None
     _reads_cooldowns_after_observation = False
     _extra: _ExtraTurns | None = None
@@ -197,15 +197,21 @@ class AutoBattleRuntime:
         self.servant_recognizer = None
         self._startup_frontline_pending = True
         self._startup_frontline_failure = ""
-        if initial_formation is not None and not self.initial_formation_reused:
-            self._hidden_frontline_pending = frozenset(
-                slot.slot for slot in initial_formation.slots[:3]
-                if slot.status == "unknown" and slot.reason == "hidden_servant"
+        self._turn_index = 0
+        # 默认战斗也要补查未标为隐藏的客将。固定方案保留原有的隐藏成员处理。
+        auto = type(decider) is RuleDecider and not self._has_active_plan()
+        if initial_formation is None and auto:
+            self._unidentified_frontline = frozenset(
+                slot for slot in FRONTLINE_SLOTS if not self.roster_servant_ids[slot - 1]
             )
-        self._hidden_frontline_checks_left = _STARTUP_FRONTLINE_ATTEMPTS
+        elif initial_formation is not None and not self.initial_formation_reused:
+            self._unidentified_frontline = frozenset(
+                slot.slot for slot in initial_formation.slots[:3]
+                if slot.status == "unknown" and (auto or slot.reason == "hidden_servant")
+            )
+        self._frontline_checks_left = _STARTUP_FRONTLINE_ATTEMPTS
         self._frontline_recovery_attempts: Counter[int] = Counter()
         self.executor = Executor(context, controller)
-        self._turn_index = 0
         self._selection_cards = ()
         self._selection_in_flight = False
 
@@ -867,7 +873,7 @@ class AutoBattleRuntime:
                 unmatched_startup = (self._startup_frontline_pending and self.initial_formation is None
                                      and any(candidates) and not any(s.servant_id for s in result.servants))
                 self._startup_frontline_pending = False
-                if ((scan or self._use_positional_skills or any(candidates) or self._hidden_frontline_pending)
+                if ((scan or self._use_positional_skills or any(candidates) or self._unidentified_frontline)
                         and not self.ctx.tasker.stopping):
                     if unmatched_startup:
                         result = self._identify_unmatched_startup_frontline(result, img, read_immediately)
@@ -974,6 +980,8 @@ class AutoBattleRuntime:
         self._startup_frontline_pending = False
         self._use_positional_skills = True
         self._last_seen_frontline_ids = frontline
+        self._unidentified_frontline = frozenset(slot for slot, sid in enumerate(frontline, 1) if not sid)
+        self._frontline_checks_left = _FRONTLINE_RECOVERY_LIMIT
 
     def _observe_frontline(self, state: BattleState, image, scan: bool,
                            read_skill_cooldowns: bool) -> BattleState:
@@ -991,17 +999,17 @@ class AutoBattleRuntime:
         missing = tuple(slot for slot, old in enumerate(self._last_seen_frontline_ids, 1)
                         if old and slot not in seen
                         and self._frontline_recovery_attempts[slot] < _FRONTLINE_RECOVERY_LIMIT)
-        hidden = ()
-        if self._hidden_frontline_pending:
-            self._hidden_frontline_pending = self._hidden_frontline_pending.difference(seen)
-            # 开局战斗界面可能先于血条和头像出现。只在有限次数的主界面观察中补查。
-            if self._hidden_frontline_pending and not scan:
-                hidden = tuple(slot for slot in perception.occupied_frontline_slots(self.ctx, image)
-                               if slot in self._hidden_frontline_pending)
-            self._hidden_frontline_checks_left -= 1
-            if self._hidden_frontline_checks_left <= 0:
-                self._hidden_frontline_pending = frozenset()
-        recovery_slots = tuple(dict.fromkeys((*missing, *hidden)))
+        unidentified = ()
+        if self._unidentified_frontline:
+            self._unidentified_frontline = self._unidentified_frontline.difference(seen)
+            # 首帧已扫全库时不重复扫描。后续只用正常观察的新帧，血条框确认在场后再查头像。
+            if self._unidentified_frontline and not scan:
+                unidentified = tuple(slot for slot in perception.occupied_frontline_slots(self.ctx, image)
+                                     if slot in self._unidentified_frontline)
+            self._frontline_checks_left -= 1
+            if self._frontline_checks_left <= 0:
+                self._unidentified_frontline = frozenset()
+        recovery_slots = tuple(dict.fromkeys((*missing, *unidentified)))
         if recovery_slots and not self.ctx.tasker.stopping:
             self._frontline_recovery_attempts.update(missing)
             matches = self._match_frontline_catalog(image, slots=recovery_slots)
@@ -1010,8 +1018,11 @@ class AutoBattleRuntime:
             state = self._apply_frontline_matches(state, image, replacements, read_skill_cooldowns)
             seen = {servant.slot: servant.servant_id for servant in state.servants if servant.servant_id}
             recovered = replacements.keys() & seen.keys()
-            self._hidden_frontline_pending = self._hidden_frontline_pending.difference(recovered)
-            if recovered.intersection(hidden) and not any(self.candidate_servant_ids):
+            self._unidentified_frontline = self._unidentified_frontline.difference(recovered)
+            if unidentified:
+                mfaalog.diagnostic(f"[战斗内头像] 补查未知前排 {unidentified}，"
+                                  f"本次确认 {tuple(slot for slot in unidentified if slot in recovered)}")
+            if recovered.intersection(unidentified) and not any(self.candidate_servant_ids):
                 self._use_positional_skills = True
             for slot in recovered:
                 sid = seen[slot]
