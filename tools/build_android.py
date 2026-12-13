@@ -53,7 +53,8 @@ def validate_agent_assets(apk: zipfile.ZipFile):
     hashes = json.loads(manifest.read_text(encoding="utf-8-sig"))
     expected = {path: digest for path, digest in hashes.items() if path.startswith("agent/")}
     for path in ("agent/battle/data/untargeted_servant_skills.json", "agent/battle/data/servant_identity.py",
-                 "agent/battle/runtime/runtime.py", "agent/custom/auto_battle_repeat_action.py"):
+                 "agent/battle/runtime/runtime.py", "agent/battle/execution/executor.py",
+                 "agent/custom/auto_battle_repeat_action.py"):
         if path not in expected:
             raise RuntimeError(f"安卓资源清单缺少 {path}，请检查 tools/prepare_android.py 的生成结果")
     with apk.open("assets/pi.zip") as stream, zipfile.ZipFile(stream) as pi:

@@ -28,6 +28,24 @@ class AndroidBattleTapTests(unittest.TestCase):
                          ["战斗_安卓点击攻击", "战斗_安卓选择指令卡3", "战斗_安卓选择宝具2"])
         self.controller.post_click.assert_not_called()
 
+    @patch.dict("os.environ", {"PI_CLIENT_FOCUS_TAP": "1"})
+    def test_opt_in_marks_only_android_battle_buttons_for_focus_compensation(self):
+        with patch("battle.execution.executor.is_android", return_value=True):
+            self.assertTrue(self.executor.open_command_cards())
+            self.assertTrue(self.executor.select_card(3))
+            self.assertTrue(self.executor.select_np(2))
+        self.assertEqual(self.ctx.run_task.call_count, 3)
+        for call in self.ctx.run_task.call_args_list:
+            self.assertEqual(call.kwargs["pipeline_override"], {
+                call.args[0]: {"action": {"param": {"duration": 50, "contact": 9}}},
+            })
+
+    @patch.dict("os.environ", {"PI_CLIENT_FOCUS_TAP": "0"})
+    def test_opt_out_leaves_pipeline_durations_intact(self):
+        with patch("battle.execution.executor.is_android", return_value=True):
+            self.assertTrue(self.executor.open_command_cards())
+        self.ctx.run_task.assert_called_once_with("战斗_安卓点击攻击")
+
     def test_desktop_preserves_existing_coordinates_and_clicks(self):
         with patch("battle.execution.executor.is_android", return_value=False):
             self.assertTrue(self.executor.open_command_cards())

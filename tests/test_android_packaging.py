@@ -92,7 +92,9 @@ class AndroidApkTests(unittest.TestCase):
     def test_final_apk_rejects_missing_skill_table_and_stale_agent(self):
         skill_file = "agent/battle/data/" + android.UNTARGETED_SKILLS_FILE
         repeat = "agent/custom/auto_battle_repeat_action.py"
+        executor = "agent/battle/execution/executor.py"
         agent = {skill_file: b'[["704700",1]]', repeat: b"repeat",
+                 executor: b"executor",
                  "agent/battle/data/servant_identity.py": b"identity",
                  "agent/battle/runtime/runtime.py": b"runtime"}
         manifest = {path: hashlib.sha256(data).hexdigest() for path, data in agent.items()}
@@ -114,16 +116,15 @@ class AndroidApkTests(unittest.TestCase):
 
                 with self.subTest(abi=abi):
                     validate(agent)
-                    with self.assertRaisesRegex(RuntimeError, repeat):
-                        validate({**agent, repeat: b"old"})
-                    with self.assertRaisesRegex(RuntimeError, skill_file):
-                        validate({**agent, skill_file: b"[]"})
-                    missing = {k: v for k, v in agent.items() if k != skill_file}
-                    with self.assertRaisesRegex(RuntimeError, skill_file):
-                        validate(missing)
-                    # 即使资源准备和打包同时漏掉了技能表，也不能当作成功。
-                    with self.assertRaisesRegex(RuntimeError, skill_file):
-                        validate(missing, {k: v for k, v in manifest.items() if k != skill_file})
+                    for path in (repeat, skill_file, executor):
+                        with self.assertRaisesRegex(RuntimeError, path):
+                            validate({**agent, path: b"old"})
+                        missing = {k: v for k, v in agent.items() if k != path}
+                        with self.assertRaisesRegex(RuntimeError, path):
+                            validate(missing)
+                        # 资源准备和打包同时漏掉必需文件时也要报错。
+                        with self.assertRaisesRegex(RuntimeError, path):
+                            validate(missing, {k: v for k, v in manifest.items() if k != path})
 
 
 class AndroidInterfaceTests(unittest.TestCase):
