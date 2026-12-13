@@ -1,5 +1,5 @@
 import {useId} from 'react';
-import {Crown,Layers,Plus,SlidersHorizontal,UserRound,UserRoundMinus,Zap} from 'lucide-react';
+import {Layers,Plus,SlidersHorizontal,UserRound,UserRoundMinus,Zap} from 'lucide-react';
 import {SkillIcon} from './PartyCard';
 import {appendSkillAt,fillMissingTaskSkillDefaults,hasServantIdentity,isSupportMember,isUnspecifiedSupport,setMemberSupportType,skillAt,updateValue} from './model';
 import type {Json,Servant} from './model';
@@ -86,10 +86,6 @@ export function MemberSettings({member,servant,editMember,onClearServant,onChoos
    <section className="member-group" aria-label="基础属性">
     <div className="member-group-heading">
      <strong><UserRound size={15}/>基础属性</strong>
-     <label className="member-grand">
-      <input type="checkbox" checked={!!member.grandSvt} onChange={e=>editMember(m=>m.grandSvt=e.target.checked)}/>
-      <Crown size={15}/>冠位从者
-     </label>
     </div>
     <div className="member-attributes">
      <label className="field"><span>成员类型</span>

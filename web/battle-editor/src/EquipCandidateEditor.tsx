@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-import {ArrowRightLeft,GalleryHorizontalEnd,Image as ImageIcon,Info,Plus,X} from 'lucide-react';
+import {ArrowRightLeft,Crown,GalleryHorizontalEnd,Image as ImageIcon,Info,Plus,X} from 'lucide-react';
 import type {Catalog,Json} from './model';
 import {MAX_EQUIP_CANDIDATES,equipCandidatesForDisplay,hasStoredEquipRequirement,supportsEquipCandidates} from './equipRequirements';
 import {GrandBondEffectControl} from './GrandBondEffectControl';
@@ -12,17 +12,24 @@ function CandidateAvatar({src,name}:{src?:string|null;name:string}) {
  return <span className="equip-candidate-avatar">{src&&!failed?<img src={src} alt={name} onError={()=>setFailed(true)}/>:<ImageIcon size={20}/>}</span>;
 }
 
-export function EquipCandidateEditor({member,catalog,onChoose,onRemove,onClear,onUpdate,onBondEffectChange,onError}:{
+export function EquipCandidateEditor({member,catalog,onChoose,onRemove,onClear,onUpdate,onGrandChange,onBondEffectChange,onError}:{
  member:Json;catalog:Catalog;onChoose:(key:string,index:number)=>void;onRemove:(key:string,index:number)=>void;onClear:(key:string)=>void;
  onUpdate:(key:string,index:number,changes:Json)=>void;onError:(message:string)=>void;
- onBondEffectChange:(value:GrandBondEffect)=>void;
+ onGrandChange:(checked:boolean)=>void;onBondEffectChange:(value:GrandBondEffect)=>void;
 }) {
  const grand=member.grandSvt===true;
  const keys=grand||member.equip2||member.equip3?['equip1','equip2','equip3']:['equip1'];
  const support=supportsEquipCandidates(member,'equip1');
  const safely=(fn:()=>void)=>{try{fn();}catch(error){onError((error as Error).message);}};
  return <section className="equip-candidates-editor" aria-label="概念礼装候选设置">
-  <div className="subsection-title"><strong><GalleryHorizontalEnd size={15}/>概念礼装</strong>{support&&<small>每格最多 {MAX_EQUIP_CANDIDATES} 张，匹配其中一张即可</small>}</div>
+  <div className="subsection-title">
+   <strong><GalleryHorizontalEnd size={15}/>概念礼装</strong>
+   {support&&<small>每格最多 {MAX_EQUIP_CANDIDATES} 张，匹配其中一张即可</small>}
+   <label className="member-grand">
+    <input type="checkbox" checked={grand} onChange={e=>onGrandChange(e.target.checked)}/>
+    <Crown size={15}/>冠位从者
+   </label>
+  </div>
   <div className="equip-slots">
    {keys.map((key,slotIndex)=>{
     const slot=slotIndex+1,bond=grand&&key==='equip2';

@@ -1,6 +1,22 @@
 .member-detail-panel .detail-scroll>.equip-candidates-editor{
  grid-column:1/-1;min-width:0;container:equip-editor / inline-size;
 }
+.equip-candidates-editor>.subsection-title strong{
+ display:flex;align-items:center;gap:6px;font-size:14px;font-weight:600;color:var(--text);white-space:nowrap;
+}
+.equip-candidates-editor>.subsection-title strong svg{color:var(--purple)}
+.member-grand{
+ display:flex;align-items:center;gap:6px;margin-left:12px;min-height:28px;
+ font-size:12px;cursor:pointer;white-space:nowrap;
+}
+.member-grand input{margin:0 2px 0 0}
+.member-grand svg{color:var(--muted)}
+.member-grand:has(:checked) svg{color:var(--gold);fill:var(--gold-light)}
+@container equip-editor (max-width:410px){
+ .equip-candidates-editor>.subsection-title{flex-wrap:wrap;row-gap:2px}
+ .equip-candidates-editor>.subsection-title small{order:3;flex-basis:100%}
+ .member-grand{margin-left:auto}
+}
 .equip-slots{border-top:1px solid var(--line)}
 .equip-candidate-slot{
  display:grid;grid-template-columns:135px minmax(0,1fr);gap:0 10px;
