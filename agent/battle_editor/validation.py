@@ -14,14 +14,14 @@ try:  # Both packaged ``battle_editor`` and repository ``agent.battle_editor``.
     from ..battle.data.extra_turns import extra_turn_actions, extra_turns_of
     from ..battle.data.support_forms import OLGA_ID, support_form_for
     from ..battle.data.chaldea_roster import (
-        SUPPORT_STAR_MAP_FIELDS, is_empty_member, is_star_map_level, laplace_team_order,
+        SUPPORT_STAR_MAP_FIELDS, is_empty_member, is_star_map_level, laplace_team_order, support_class_filter,
     )
 except ImportError:
     from battle.core.advanced_strategy import default_advanced_strategy, validate_advanced_strategy
     from battle.data.extra_turns import extra_turn_actions, extra_turns_of
     from battle.data.support_forms import OLGA_ID, support_form_for
     from battle.data.chaldea_roster import (
-        SUPPORT_STAR_MAP_FIELDS, is_empty_member, is_star_map_level, laplace_team_order,
+        SUPPORT_STAR_MAP_FIELDS, is_empty_member, is_star_map_level, laplace_team_order, support_class_filter,
     )
 
 ORDER_CHANGE_IDS = {20, 210, 440}
@@ -188,6 +188,7 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
     supports = 0
     servant_keys = {"svtId", "limitCount", "transformVal", "skillLvs", "skillIds", "appendLvs", "tdId", "tdLv", "lv", "atkFou", "hpFou", "fixedAtk", "fixedHp", "ceId", "ceLimitBreak", "ceLv", "equip1", "equip2", "equip3", "supportType", "cardStrengthens", "commandCodeIds", "disabledExtraSkills", "allowedExtraSkills", "customPassives", "customPassiveLvs", "grandSvt", "classBoardData"}
     servant_keys.update(SUPPORT_STAR_MAP_FIELDS)
+    servant_keys.add("supportClassFilter")
     for group in ("onFieldSvts", "backupSvts"):
         raw_slots = team.get(group)
         if not isinstance(raw_slots, list) or len(raw_slots) != 3:
@@ -235,6 +236,11 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
                 error(path + ".supportType", "invalid_support", "助战类型应为 none / friend / npc", **loc)
             if support_type in ("friend", "npc", "fixed"):
                 supports += 1
+                if not unspecified_friend:
+                    try:
+                        support_class_filter(member)
+                    except ValueError as exc:
+                        error(path + ".supportClassFilter", "invalid_support_class_filter", str(exc), **loc)
                 if member.get("svtId") == OLGA_ID:
                     try:
                         support_form_for(member)

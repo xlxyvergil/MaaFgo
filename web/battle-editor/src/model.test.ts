@@ -54,6 +54,19 @@ test('a star-map-only support occupies the slot and retains both filters when mo
   assert.deepEqual(owned,{svtId:1,future:null,...(type?{supportType:type}:{})});
  }
 });
+test('support class filter follows the member until the support role or identity is cleared',()=>{
+ const data=newBattle(),member:Json={supportType:'friend',svtId:1,supportClassFilter:'all',equip1:{id:10}};
+ setMember(data,0,member);swapMembers(data,0,4);
+ const replaced=replaceServant(members(data)[4],2,catalog);
+ assert.equal(replaced.supportClassFilter,'all');
+ for(const type of ['','none']){
+  const owned=clone(replaced);
+  setMemberSupportType(owned,type);
+  assert.equal('supportClassFilter' in owned,false);
+ }
+ clearSupportServantRequirement(replaced);
+ assert.deepEqual(replaced,{supportType:'friend',equip1:{id:10}});
+});
 test('only the default new support can receive its first CE before a servant is chosen',()=>{
  const data=newBattle();setMemberEquipRequirement(data,0,'equip1',10,true);
  assert.deepEqual(members(data)[0],{supportType:'friend',equip1:{id:10}});

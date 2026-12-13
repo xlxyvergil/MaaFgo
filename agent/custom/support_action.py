@@ -1326,7 +1326,7 @@ class SupportAction(CustomAction):
                 support_type = criteria["support_type"]
                 class_name = criteria["class_name"]
                 skip_servant = class_name == "any"
-                class_all = "def"
+                class_all = criteria.get("class_all", "def")
                 servant_id = criteria["servant_id"]
                 support_form = criteria.get("support_form", "")
                 ce_bond = criteria["ce_bond"]
@@ -1473,7 +1473,8 @@ class SupportAction(CustomAction):
                 if attach.get("search_all_support_slots") is True:
                     mfaalog.info(f"[SupportAction] 点击 MIX 跨全部助战栏查找指定英灵: {class_name} @ {tab}")
                 else:
-                    mfaalog.info(f"[SupportAction] 点击职介筛选: {class_name} @ {tab}")
+                    tab_name = "ALL" if tab == CLASS_TABS["ALL"] else class_name
+                    mfaalog.info(f"[SupportAction] 点击职介筛选: {tab_name} @ {tab}")
 
             # 识别一次: 截图->YOLO检测->逐个框判定; 命中点击条目并返回 True(未命中 False)
             def try_match():

@@ -5,12 +5,12 @@ from .game_data import get_equip_name
 try:  # The action and editor can import from different package roots.
     from ..battle.data.support_forms import OLGA_ID, support_form_for
     from ..battle.data.chaldea_roster import (
-        SUPPORT_STAR_MAP_FIELDS, SUPPORT_TYPES, is_empty_member, is_star_map_level,
+        SUPPORT_STAR_MAP_FIELDS, SUPPORT_TYPES, is_empty_member, is_star_map_level, support_class_filter,
     )
 except ImportError:
     from battle.data.support_forms import OLGA_ID, support_form_for
     from battle.data.chaldea_roster import (
-        SUPPORT_STAR_MAP_FIELDS, SUPPORT_TYPES, is_empty_member, is_star_map_level,
+        SUPPORT_STAR_MAP_FIELDS, SUPPORT_TYPES, is_empty_member, is_star_map_level, support_class_filter,
     )
 
 _FULLWIDTH_ALNUM = str.maketrans({
@@ -224,6 +224,7 @@ def build_support_criteria(share_data, servant_map, resolve_name=get_equip_name)
         "support_type": "grand" if grand else "normal",
         "servant_id": "" if any_servant else str(servant["id"]),
         "class_name": class_name,
+        "class_all": "def" if any_servant else support_class_filter(support),
         "images": [] if any_servant else servant["images"],
         **({"support_form": support_form_for(support)} if not any_servant and servant_id == OLGA_ID else {}),
         # Keep the existing first-choice view for legacy callers; the executor
