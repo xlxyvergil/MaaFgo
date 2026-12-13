@@ -68,7 +68,8 @@ _SKILL_ANIM_TIMEOUT_S = 60.0        # 施放技能后动画结束回到主界面
 _PLANNED_SKILL_RETURN_TIMEOUT_S = platform_timeout(4.0, 8.0)
 _MASTER_SKILL_RETURN_TIMEOUT_S = platform_timeout(10.0, 20.0)  # 御主技能后回主界面或进换人界面
 _ORDER_CHANGE_OPEN_TIMEOUT_S = platform_timeout(10.0, 20.0)    # 换人界面出现
-_ORDER_CHANGE_RETURN_TIMEOUT_S = platform_timeout(25.0, 45.0)  # 换人完成后回主界面
+_ORDER_CHANGE_RETURN_TIMEOUT_S = platform_timeout(35.0, 45.0)  # 关菜单 8 秒、加速后等待 3 秒、识别主界面 20 秒及操作开销
+_RETIREMENT_RETURN_TIMEOUT_S = platform_timeout(25.0, 45.0)    # 自然退场后确认候补入场
 _PLANNED_SWAP_CONFIRM_TIMEOUT_S = platform_timeout(3.0, 8.0)
 _ENEMY_TARGET_READY_TIMEOUT_S = platform_timeout(5.0, 20.0)   # 动画收尾后敌方目标可确认
 _SPECIAL_SKILL_GROUP_BY_ROOT = {group.root: group for group in SPECIAL_SKILL_GROUPS}
@@ -1574,7 +1575,7 @@ class AutoBattleRuntime:
         self.servant_recognizer = None
         self._selection_cards = ()
         self._selection_np_cards = ()
-        deadline = time.monotonic() + _ORDER_CHANGE_RETURN_TIMEOUT_S
+        deadline = time.monotonic() + _RETIREMENT_RETURN_TIMEOUT_S
         while not self.ctx.tasker.stopping and time.monotonic() < deadline:
             if not self._wait_order_change_settled(timeout=max(0.0, deadline - time.monotonic())):
                 return False
