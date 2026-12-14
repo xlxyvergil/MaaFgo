@@ -16,6 +16,8 @@ from collections import Counter
 from dataclasses import dataclass, replace
 from functools import cache
 
+import numpy as np
+
 from ..core.decider import Decider, RuleDecider
 from ..core.special_skills import SPECIAL_SKILL_GROUPS, TD, SpecialSkillChoiceError, SpecialSkillChoices
 from . import BATTLE_ENTRY_TIMEOUT_S
@@ -2076,6 +2078,7 @@ class AutoBattleRuntime:
             scenes is _KNOWN_SCENES or waiting_for_cards)
         reopen_cards = False
         local_misses = 0
+        last_animation_miss = None
         while (now := time.monotonic()) < deadline:
             if self.ctx.tasker.stopping:
                 mfaalog.info("[AutoBattle] _wait_until() detected stop signal, aborting wait")
@@ -2090,6 +2093,14 @@ class AutoBattleRuntime:
                 continue
             # 普通出卡后优先查右下角。连续两次未识别到场景或接近超时时，全屏查找异位按钮。
             local_only = local_victory and local_misses < 2 and time.monotonic() + 1.5 < deadline
+            # 只复用上次没有动作的演出空帧。仍逐帧取图，按原次数切换到全屏检查。
+            if (last_animation_miss is not None and local_only == last_animation_miss[0]
+                    and np.array_equal(img, last_animation_miss[1])):
+                if local_only:
+                    local_misses += 1
+                time.sleep(0.5)
+                continue
+            last_animation_miss = None
             if skill_wait:
                 self._count_wait("skill_frames")
                 if now < full_check_at:
@@ -2208,6 +2219,8 @@ class AutoBattleRuntime:
             # 仅查过局部时暂不盲点，避免漏过异位的「下一步」。剧情由前面的分支处理。
             if tap_close and not story_seen and not local_only:
                 self.executor.tap_top_right_close()
+            elif handle_story and not story_seen and scene is Scene.UNKNOWN and isinstance(img, np.ndarray):
+                last_animation_miss = local_only, img.copy()
             time.sleep(0.5)
         mfaalog.info(f"[AutoBattle] _wait_until() timed out")
         return False
