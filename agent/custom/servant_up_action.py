@@ -632,9 +632,11 @@ class ExecuteServantUp(CustomAction):
         if not expected:
             return False
 
-        def name_matches(node, image):
+        def name_matches(node, image, card_name=None):
+            # 国服部分卡面带有资料页不显示的称号。只在卡面接受目录记录的完整名称。
+            patterns = [*expected, "^" + re.escape(card_name) + "$"] if card_name else expected
             result = self._context.run_recognition(node, image, pipeline_override={
-                node: {"recognition": {"param": {"expected": expected}}}
+                node: {"recognition": {"param": {"expected": patterns}}}
             })
             return result is not None and result.hit
 
@@ -649,7 +651,7 @@ class ExecuteServantUp(CustomAction):
             time.sleep(0.5)
         else:
             return False
-        if name_matches("搓丸子-已选从者名称", image):
+        if name_matches("搓丸子-已选从者名称", image, servant.get("card_name")):
             return True
 
         # 卡面小字不可读时用现有资料页流程读大字，确认姓名后才关闭。

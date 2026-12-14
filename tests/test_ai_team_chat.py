@@ -55,6 +55,10 @@ def reply(text="这是我的答复。"):
     return assistant(text=text)
 
 
+def queue(*steps):
+    return {"expected": [s["task"] for s in steps], "changes": [{"op": "add", "step": s} for s in steps]}
+
+
 @dataclass
 class FakeSettings:
     model: str = "fixture"
@@ -113,6 +117,113 @@ class ChatTests(unittest.TestCase):
         self.assertEqual(saved.keys() - {"id", "turns", "plan", "searched"}, set())
         self.assertEqual(saved["turns"][0]["tools"], [])
         self.assertEqual(saved["turns"][0]["calls"][0]["usage"], {"total_tokens": 38})
+
+    def test_mxu_workflow_asks_first_and_emits_one_final_list_without_a_battle_edit(self):
+        catalog = chat_tools.TaskCatalog(Path(__file__).resolve().parents[1])
+        self.enterContext(patch.object(chat_tools, "TaskCatalog", return_value=catalog))
+        first = dict(self.events("我想强化几个角色", reply("请告诉 BB 名字和各自的目标等级。")))
+        self.assertNotIn("mxuTasks", first)
+        cid = first["conversation"]["conversationId"]
+        step = {"task": "强化从者", "servant": "梅林", "level": 80, "options": []}
+        events = list(self.events("梅林和光之高扬斯卡娅分别到80和90级",
+            assistant(tool("inspect_mxu_task", {"task": None, "option": None, "query": None, "page": 1})),
+            assistant(tool("plan_mxu_tasks", queue(step, dict(step, servant=604200, level=90)), "call_2")),
+            reply("请核对任务后导入。"), conversation=cid))
+        self.assertEqual([k for k, _ in events][-3:], ["mxuTasks", "reply", "done"])
+        self.assertNotIn("plan", dict(events))
+        self.assertNotIn("training", dict(events))
+        plan = dict(events)["mxuTasks"]
+        self.assertIn("梅林", plan["tasks"][0]["title"])
+        self.assertIn("Lv.90", plan["tasks"][1]["title"])
+        self.assertIn("MaaFgo://tab-sharing/v1/", plan["text"])
+        self.assertEqual(self.result()["tasks"], plan["tasks"])
+        self.assertNotIn("tab-sharing", json.dumps(self.record(cid)))
+        self.assertNotIn("tab-sharing", json.dumps(self.settings.requests))
+        edited = dict(self.events("只要梅林，改成90",
+            assistant(tool("plan_mxu_tasks", {"expected": ["强化从者"], "changes": [
+                {"op": "remove", "id": 2}, {"op": "set", "id": 1, "servant": None, "level": 90, "options": []}]})),
+            reply(), conversation=cid))
+        self.assertEqual(len(edited["mxuTasks"]["tasks"]), 1)
+        self.assertIn("Lv.90", edited["mxuTasks"]["tasks"][0]["title"])
+        self.assertNotEqual(edited["mxuTasks"]["text"], plan["text"])
+
+    def test_invalid_mxu_revision_never_offers_an_earlier_list_or_model_defined_actions(self):
+        catalog = chat_tools.TaskCatalog(Path(__file__).resolve().parents[1])
+        self.enterContext(patch.object(chat_tools, "TaskCatalog", return_value=catalog))
+        step = {"task": "截图", "servant": None, "level": None, "options": []}
+        for attempt in (dict(queue(step), preActions=[]), queue(dict(step, task="假的任务"))):
+            with self.subTest(attempt=attempt):
+                events = dict(self.events("安排任务", assistant(tool("plan_mxu_tasks", queue(step))),
+                    assistant(tool("plan_mxu_tasks", attempt, "bad")), reply()))
+                self.assertIn("error", self.result())
+                self.assertNotIn("mxuTasks", events)
+                self.assertNotIn("mxuDraft", self.record(events["conversation"]["conversationId"]))
+
+    def test_mxu_draft_survives_unrelated_turns_failed_updates_and_reissue(self):
+        catalog = chat_tools.TaskCatalog(Path(__file__).resolve().parents[1])
+        self.enterContext(patch.object(chat_tools, "TaskCatalog", return_value=catalog))
+        first = {"task": "强化从者", "servant": "梅林", "level": 90, "options": []}
+        shot = {"task": "截图", "servant": None, "level": None, "options": []}
+        request = queue(first, shot)
+        incomplete = dict(request, changes=request["changes"][:1])
+        events = dict(self.events("梅林升到90，然后截一张图",
+            assistant(tool("plan_mxu_tasks", incomplete)), assistant(tool("plan_mxu_tasks", request, "fix")), reply()))
+        state = json.loads(self.settings.requests[0][0][0]["content"].split("会话状态（JSON）：")[1])
+        self.assertIn("截图", state["mxuCatalog"]["noOptions"])
+        self.assertIn("技能升级", state["mxuCatalog"]["withOptions"])
+        self.assertIn("可导入", state["mxuCatalog"]["notes"]["技能升级"])
+        self.assertIn("顺序", self.result(-2)["error"]["message"])
+        cid = events["conversation"]["conversationId"]
+        draft = self.record(cid)["mxuDraft"]
+        self.assertEqual([t["task"] for t in draft["tasks"]], ["强化从者", "截图"])
+        how = dict(self.events("这段文本在哪里粘贴？", assistant(tool("show_mxu_import", {"includeDraft": False})),
+                               reply(), conversation=cid))
+        self.assertEqual(how["reply"]["mxuGuide"], events["mxuTasks"]["guide"])
+        self.assertEqual(how["reply"]["mxuGuide"], state["mxuImportGuide"])
+        self.assertIn("MXU 客户端新建空白标签页", state["mxuImportGuide"])
+        self.assertIn("从剪贴板导入配置", state["mxuImportGuide"])
+        self.assertNotIn("mxuTasks", how)
+        wrong = {"expected": ["强化从者"], "changes": [{"op": "remove", "id": 2},
+                 {"op": "set", "id": 1, "servant": None, "level": 121, "options": []}]}
+        failed = dict(self.events("梅林改成121，删掉最后一项", assistant(tool("plan_mxu_tasks", wrong)),
+            assistant(tool("show_mxu_import", {"includeDraft": True}, "old")), reply(), conversation=cid))
+        self.assertNotIn("mxuTasks", failed)
+        self.assertEqual(self.record(cid)["mxuDraft"], draft)
+        show = dict(self.events("重发清单", assistant(tool("show_mxu_import", {"includeDraft": True})),
+                                reply(), conversation=cid))
+        self.assertEqual(show["mxuTasks"], events["mxuTasks"])
+        self.assertNotIn("mxuGuide", show["reply"])
+        self.assertNotIn("tab-sharing", json.dumps(self.settings.requests))
+        self.assertNotIn("tab-sharing", json.dumps(self.record(cid)))
+        other = dict(self.events("重发", assistant(tool("show_mxu_import", {"includeDraft": True})), reply()))
+        self.assertNotIn("mxuTasks", other)
+        self.assertIn("error", self.result())
+
+    def test_interrupted_mxu_answer_does_not_replace_last_complete_draft(self):
+        catalog = chat_tools.TaskCatalog(Path(__file__).resolve().parents[1])
+        self.enterContext(patch.object(chat_tools, "TaskCatalog", return_value=catalog))
+        shot = {"task": "截图", "servant": None, "level": None, "options": []}
+        first = dict(self.events("截屏", assistant(tool("plan_mxu_tasks", queue(shot))), reply()))
+        cid = first["conversation"]["conversationId"]
+        with closing(self.events("再截一次", assistant(tool("plan_mxu_tasks", dict(queue(shot), expected=["截图", "截图"]))),
+                                 reply(), conversation=cid)) as stream:
+            for event, data in stream:
+                if event == "mxuTasks":
+                    self.assertEqual(len(data["tasks"]), 2)
+                    break
+        saved = self.record(cid)
+        self.assertEqual(saved["turns"][-1]["status"], "interrupted")
+        self.assertEqual(len(saved["mxuDraft"]["tasks"]), 1)
+
+    def test_servant_search_distinguishes_collection_number_from_internal_id(self):
+        data = {"servants": [
+            {"id": 705100, "collectionNo": 440, "name": "莉莉丝", "className": "狂"},
+            {"id": 405900, "collectionNo": 478, "name": "莉莉丝", "className": "骑"},
+        ]}
+        tools = chat_tools.WorkshopTools(self.root, {"turns": []}, data, EMPTY_PLAN, 117)
+        result, _ = tools.search("servant", "莉莉丝", 1)
+        self.assertCountEqual([(r["collectionNo"], r["id"], r["className"]) for r in result["results"]],
+                              [(440, 705100, "狂"), (478, 405900, "骑")])
 
     def test_quest_search_lists_candidates_and_binds_nothing(self):
         events = list(self.events("光狐的幕间",

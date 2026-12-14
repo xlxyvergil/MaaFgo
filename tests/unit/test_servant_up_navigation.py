@@ -154,6 +154,32 @@ class ServantUpNavigationTests(unittest.TestCase):
                 else:
                     self.action._levelup_loop.assert_not_called()
 
+    def test_card_title_matches_only_the_exact_catalogue_entry_and_only_on_the_card(self):
+        # 国服剑阶 234 号在卡面写「剪舌麻雀红阎魔」，资料页只写「红阎魔」。
+        for sid, card, profile, matches in (
+            ("103700", "剪舌麻雀红阎魔", "", True),
+            ("103700", "红阎魔", "", True),
+            ("103700", "剪舌麻雀", "红阎魔", True),
+            ("103700", "剪舌麻雀", "剪舌麻雀红阎魔", False),
+            ("103700", "其他红阎魔", "", False),
+            ("705300", "剪舌麻雀红阎魔", "", False),
+        ):
+            with self.subTest(sid=sid, card=card, profile=profile):
+                def recognize(node, image, pipeline_override=None):
+                    if node == "搓丸子-从者强化已选页面":
+                        return NS(hit=True)
+                    params = pipeline_override[node]["recognition"]["param"]
+                    self.assertEqual(set(params), {"expected"})
+                    text = card if node == "搓丸子-已选从者名称" else profile
+                    return NS(hit=any(re.fullmatch(pattern, text) for pattern in params["expected"]))
+
+                self.action._context.run_recognition.side_effect = recognize
+                self.action._run_selection_step = Mock(return_value=True)
+                servant = self.action._resolve_servant(sid)
+                self.assertEqual(self.action._verify_servant_name(servant), matches)
+                if matches and not profile:
+                    self.action._run_selection_step.assert_not_called()
+
     def test_profile_name_tolerates_ocr_square_brackets_but_requires_full_name(self):
         servant = {"name": "爱丽丝菲尔〔天之衣〕", "name_jp": "アイリスフィール〔天の衣〕"}
         for observed, matches in (("爱丽丝菲尔〔天之衣]", True), ("アイリスフィール[天の衣]", True),

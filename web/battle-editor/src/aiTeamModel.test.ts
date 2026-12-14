@@ -20,6 +20,47 @@ test('the AI team empty state and chat input use the BB copy',()=>{
  assert.ok(source.includes('placeholder="跟 BB 说说要打哪关，或者直接描述编队和回合"'));
 });
 
+test('MXU lists are copyable only after a complete reply and never become a formation preview',()=>{
+ const plan={title:'强化从者',tasks:[{task:'强化从者',title:'摩根 → Lv.90',settings:['获得EXP 2倍及以上 · 关闭'],resources:[]}],
+  notes:['核对目标等级'],guide:'在 MXU 中导入',text:'[MXU] MaaFgo · 强化从者\nMaaFgo://tab-sharing/v1/level/demo'};
+ const parse=(data:unknown)=>new EventStreamReader().feed(frame('mxuTasks',data))[0];
+ const state=beginTurn(initialAiTeamState(),'摩根升到90');
+ const response=applyAiTeamEvent(state,parse(plan));
+ assert.deepEqual(response.messages,state.messages);
+ assert.equal(endTurn(response,'interrupted').taskDraft,undefined);
+ const reply=applyAiTeamEvent(response,{event:'reply',data:{text:'请核对',recommend:[],substitutions:[]}});
+ const done=applyAiTeamEvent(reply,{event:'done',data:{}});
+ assert.deepEqual(done.messages.map(item=>item.role),['user','mxuTasks','assistant']);
+ assert.deepEqual(done.messages[1],{role:'mxuTasks',plan});
+ assert.deepEqual(applyAiTeamEvent({...reply,error:'失败'},{event:'done',data:{}}).messages,reply.messages);
+ assert.throws(()=>parse({...plan,text:'模型直接返回的正文'}),/mxuTasks/);
+ assert.throws(()=>parse({...plan,tasks:[]}),/mxuTasks/);
+ assert.throws(()=>parse({...plan,tasks:[{task:'截图'}]}),/mxuTasks/);
+});
+
+test('MXU consumption warnings stay with the affected row and require both title and message',()=>{
+ const warning={title:'圣晶石消耗提醒',message:'体力不足时会消耗圣晶石恢复体力。'};
+ const task={task:'日常战斗',title:'日常战斗',settings:[],resources:[]};
+ const parse=(value:unknown)=>new EventStreamReader().feed(frame('mxuTasks',{
+  title:'任务编排',tasks:[task,{...task,warning:value}],notes:[],guide:'核对后导入',
+  text:'[MXU] MaaFgo · 任务编排\nMaaFgo://tab-sharing/v1/queue/demo'
+ }))[0];
+ const state=applyAiTeamEvent(initialAiTeamState(),parse(warning));
+ assert.deepEqual(state.taskDraft?.tasks.map(t=>t.warning),[undefined,warning]);
+ assert.throws(()=>parse({title:warning.title}),/mxuTasks/);
+ assert.throws(()=>parse('彩苹果'),/mxuTasks/);
+});
+
+test('the MXU import guide also works on its own without inventing a task list',()=>{
+ const parse=(mxuGuide:unknown)=>new EventStreamReader().feed(frame('reply',{text:'看这里',recommend:[],substitutions:[],mxuGuide}))[0];
+ const state=beginTurn(initialAiTeamState(),'清单贴在哪？');
+ const guide='在 MXU 中导入';
+ const answer=applyAiTeamEvent(state,parse(guide));
+ assert.deepEqual(answer.messages.at(-1),{role:'assistant',text:'看这里',mxuGuide:guide});
+ assert.equal(answer.taskDraft,undefined);
+ assert.throws(()=>parse(true),/reply/);
+});
+
 test('status keeps scan state and hides an empty model problem',()=>{
  const scan={available:true,scanComplete:false,count:12,generatedAt:'2026-12-03T21:10:00+08:00'};
  const status=readAiTeamStatus({inventory:{servants:scan,equips:{...scan,count:3}},training:{count:2},model:{configured:true,model:'deepseek-flash',thinking:'disabled',problem:''}});
