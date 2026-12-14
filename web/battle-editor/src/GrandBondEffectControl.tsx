@@ -3,7 +3,6 @@ import {Heart,Zap} from 'lucide-react';
 import type {Json} from './model';
 import {grandBondEffect,grandBondEffectLabel} from './grandBondEffect';
 import type {GrandBondEffect} from './grandBondEffect';
-import './grandBondEffect.css';
 
 export function GrandBondEffectControl({member,onChange,compact=false,label='礼装 2 羁绊礼装效果'}:{
  member:Json;onChange:(value:GrandBondEffect)=>void;compact?:boolean;label?:string;

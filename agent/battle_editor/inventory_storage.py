@@ -1,4 +1,4 @@
-"""Replace the two scanner-compatible inventories with a minimal capture projection."""
+"""Validate inventory snapshots and atomically replace them on capture import."""
 from __future__ import annotations
 
 import os
@@ -7,11 +7,52 @@ import shutil
 import tempfile
 
 from .storage import EditorError, encode_json, utc_now, within
-from .bond_optimizer import inventory_document_status
 try:
     from inventory_lock import inventory_lock
 except ModuleNotFoundError:
     from ..inventory_lock import inventory_lock
+
+
+def positive_id(value):
+    if type(value) is int and value > 0:
+        return value
+    if isinstance(value, str) and value.isascii() and value.isdecimal() and int(value) > 0:
+        return int(value)
+    return None
+
+
+def bond_progress(row):
+    level, limit = row.get('bond_level'), row.get('bond_limit')
+    if type(level) is int and type(limit) is int and limit > 0 and 0 <= level <= limit:
+        return level, limit
+    return None
+
+
+def inventory_document_status(document, kind):
+    """Validate one inventory snapshot and return UI status and rows by ID."""
+    if (not isinstance(document, dict) or document.get('schema_version') != 1
+            or document.get('kind') != kind or document.get('scan_complete') is not True):
+        raise ValueError('需要完成扫描的schema v1本地库')
+    rows = document.get(kind)
+    if not isinstance(rows, list) or len(rows) > 10000:
+        raise ValueError('对象数组无效')
+    ids = [positive_id(row.get('id')) if isinstance(row, dict) else None for row in rows]
+    if None in ids or len(set(ids)) != len(ids) or type(document.get('count')) is not int or document['count'] != len(ids):
+        raise ValueError('ID或count校验失败')
+    status = {'available':True, 'count':len(ids), 'generatedAt':document.get('generated_at'),
+              'catalogComplete':document.get('catalog_complete') is not False,
+              'mlbKnown':all(row.get('limit_break_known') is True for row in rows) if kind == 'equips' else None}
+    source = document.get('source')
+    if source in ('capture', 'scan'):
+        status['source'] = source
+    if source == 'capture':
+        if document.get('region') in ('CN', 'JP'):
+            status['region'] = document['region']
+        if isinstance(document.get('captured_at'), str):
+            status['capturedAt'] = document['captured_at']
+    if kind == 'servants':
+        status['bondKnown'] = sum(bond_progress(row) is not None for row in rows)
+    return status, dict(zip(ids, rows))
 
 
 def save_capture_inventory(root: Path, capture: dict) -> tuple[dict, bool]:

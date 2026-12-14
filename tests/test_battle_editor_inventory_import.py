@@ -115,6 +115,29 @@ class CaptureInventoryHTTPTests(unittest.TestCase):
         servants = json.loads((inventory / SERVANTS).read_bytes())['servants']
         self.assertEqual((servants[0]['bond_level'], servants[0]['bond_limit']), (9, 10))
 
+    def test_catalog_refresh_replaces_bond_levels_after_capture_and_scan(self):
+        custom = self.root / 'agent/custom'
+        custom.mkdir(parents=True)
+        (custom / 'servant_list.json').write_text(json.dumps(self.catalog()), encoding='utf-8')
+        self.assertEqual(self.post(self.capture(rank=0))[0], 200)
+        initial = self.server.initial_catalog()
+        self.assertEqual(initial['catalog']['inventory']['servantBondLevels'], {'100100': 0})
+        full = self.server.catalog_update(initial['revision'])
+        self.assertEqual(full['changes']['inventory']['servantBondLevels'], {'100100': 0})
+
+        self.assertEqual(self.post(self.capture(rank=9))[0], 200)
+        refreshed = self.server.catalog_update(full['revision'])
+        self.assertEqual(refreshed['catalog']['inventory']['servantBondLevels'], {'100100': 9})
+
+        # An external scan replaces the file without notifying the editor.
+        inventory = self.root / 'config/Inventory' / SERVANTS
+        inventory.write_text(json.dumps({
+            'schema_version': 1, 'kind': 'servants', 'scan_complete': True, 'source': 'scan',
+            'count': 1, 'servants': [{'id': '100100', 'bond_level': 0, 'bond_limit': None}],
+        }), encoding='utf-8')
+        self.assertEqual(self.server.initial_catalog()['catalog']['inventory']['servantBondLevels'], {})
+        self.assertEqual(self.server.catalog_update(refreshed['revision'])['catalog']['inventory']['servantBondLevels'], {})
+
     def test_import_accepts_percent_encoded_base64_capture(self):
         # The final whitespace is part of the JSON and ensures Base64 padding.
         capture = self.capture(rank=8)

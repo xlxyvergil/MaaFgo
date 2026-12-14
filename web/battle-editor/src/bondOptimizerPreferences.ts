@@ -50,7 +50,7 @@ export function loadBondOptimizerPreferences(storage?:Pick<Storage,'getItem'>|nu
   return raw?normalizeBondOptimizerPreferences(JSON.parse(raw)):defaultBondOptimizerPreferences();
  }catch{return defaultBondOptimizerPreferences();}
 }
-/** Call only after the user executes; canceled dialogs must never save a draft. */
+/** Save reusable preferences only. The editor decides when each field is committed. */
 export function saveBondOptimizerPreferences(preferences:BondOptimizerPreferences,storage?:Pick<Storage,'setItem'>|null):boolean {
  try {
   const target=storage===undefined?browserStorage():storage;

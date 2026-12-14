@@ -1,16 +1,17 @@
-import {ServantFormPicker} from './ServantFormPicker';
+import {Avatar} from './Avatar';
+import {ServantBrowser} from './ServantBrowser';
 import {setServantForm} from './servantForms';
 import type {ServantForm} from './servantForms';
 import {useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
-import {Swords,Users,Layers,CheckCheck,Save,Undo2,Redo2,Plus,Search,ChevronDown,ChevronUp,ArrowLeft,ArrowRight,ArrowUp,ArrowDown,Copy,Trash2,X,Upload,Download,FileJson,Sun,Moon,ExternalLink,FolderOpen,AlertTriangle,CheckCircle2,ArrowLeftRight,GripVertical,Link as LinkIcon,RefreshCw,Settings2,Shield,Shirt,Heart,Play,Power,Clipboard,ClipboardCopy,Info,BookOpen,Image as ImageIcon,Sparkles} from 'lucide-react';
+import {Swords,Users,Layers,CheckCheck,Save,Undo2,Redo2,Plus,Search,ChevronDown,ChevronUp,ArrowLeft,ArrowRight,ArrowUp,ArrowDown,Copy,Trash2,X,Upload,Download,FileJson,Sun,Moon,ExternalLink,FolderOpen,AlertTriangle,CheckCircle2,ArrowLeftRight,GripVertical,Link as LinkIcon,RefreshCw,Settings2,Shirt,Heart,Play,Power,Clipboard,ClipboardCopy,Info,BookOpen,Image as ImageIcon,Sparkles} from 'lucide-react';
 import {api,session,ApiError,apiSupportCE,apiPNG} from './api';
 import {LatestRequest,completeCatalog} from './catalogRefresh';
 import type {CatalogSnapshot,CatalogUpdate} from './catalogRefresh';
 import {useEditorLibrary} from './useEditorLibrary';
 import {SupportCEInstall} from './SupportCEInstall';
 import {AiTeamPanel,BondOptimizer,CommonTeamsDialog,ImportDialog,LocalBattleImport,ShareImageExport,SupportCEInstallDialog,preloadEditorDialogs} from './editorDialogs';
-import {clone,allPlanActions,newBattle,assertEditable,members,setMember,turnsOf,writeTurns,rosterAt,canChange,isSwap,titleOf,colorName,colorClass,colorOf,makeCard,move,actionTitle,remapSlots,skillAt,servantFor,replaceServant,swapMembers,filterCatalog,appendSkillEntry,appendNPEntry,newServantAdvancedFilters,matchServantAdvanced,npFilterSummary,isRetire,retirementInfoAt,actionMemberAt,bindEntryActor,bindCardActor} from './model';
+import {clone,allPlanActions,newBattle,assertEditable,members,setMember,turnsOf,writeTurns,rosterAt,canChange,isSwap,titleOf,colorName,colorClass,colorOf,makeCard,move,actionTitle,remapSlots,skillAt,servantFor,replaceServant,swapMembers,filterCatalog,appendSkillEntry,appendNPEntry,isRetire,retirementInfoAt,actionMemberAt,bindEntryActor,bindCardActor} from './model';
 import {editExtraTurn,editTurnList,extraTurnsOf,locateExtraTurn,projectExtraTurn} from './extraTurns';
 import type {TurnEdit,TurnPosition} from './extraTurns';
 import {TurnSidebar} from './TurnSidebar';
@@ -38,7 +39,6 @@ import type {NamingSource} from './battleFileName';
 import {BattleSaveDialog} from './BattleSaveDialog';
 import {battleSourceRecord,prepareBattleSave,preparedSaveMatches,battleSaveRequest} from './battleSave';
 import type {BattleSource,PreparedBattleSave} from './battleSave';
-import {AdvancedServantFilters} from './AdvancedServantFilters';
 import {encodeOfflinePlan} from './offlinePlan';
 import {prepareImportedBattle} from './chaldeaImport';
 import {initialEventRegion} from './commonTeamsModel';
@@ -48,14 +48,12 @@ import {planTarget,previewPlan} from './aiPlanModel';
 import type {Plan,PlanOutcome} from './aiPlanModel';
 import {substituteMember} from './aiTeamModel';
 import type {Substitution} from './aiTeamModel';
-import {ServantClassButtons} from './ServantClassButtons';
 import {PartyCostDisplay,PartyCostSettings} from './PartyCostPanel';
 import {partyCost,partyCostLimitWarning,loadPartyCostLimit,savePartyCostLimit} from './partyCost';
 import {bondResultTeam} from './bondOptimizerModel';
 import {usePartyPointerDrag} from './usePartyPointerDrag';
 import {useEquipPointerDrag} from './useEquipPointerDrag';
-import {SERVANT_SORT_OPTIONS,defaultServantSelectorPreferences,loadServantSelectorPreferences,saveServantSelectorPreferences,sortServants} from './servantSelectorPreferences';
-import type {ServantSortKey,SortDirection} from './servantSelectorPreferences';
+import type {SortDirection} from './servantSelectorPreferences';
 import {defaultEquipSelectorPreferences,loadEquipSelectorPreferences,saveEquipSelectorPreferences} from './equipSelectorPreferences';
 import {swapEquipRequirements} from './equipDrag';
 import type {EquipDragPosition} from './equipDrag';
@@ -100,16 +98,6 @@ function AddExtraTurnButton({afterExtra,onAdd}:{afterExtra:boolean;onAdd:()=>voi
  </span>;
 }
 
-function Avatar({item,size='normal'}:{item?:{image?:string|null;name?:string;id?:number};size?:string}){const [failed,setFailed]=useState(false);useEffect(()=>setFailed(false),[item?.image]);return <div className={`avatar ${size}`} aria-label={item?.name}>{item?.image&&!failed?<img src={item.image} alt={item.name??''} loading="lazy" onError={()=>setFailed(true)}/>:<span>{item?.name?.slice(0,1)||'◇'}</span>}</div>;}
-function CatalogRarity({rarity}:{rarity?:number}) {
- const known=typeof rarity==='number'&&Number.isInteger(rarity)&&rarity>=0&&rarity<=5,label=known?`${rarity}星`:'星级未知';
- return <span className={`catalog-rarity ${known?'':'unknown'}`} role="img" aria-label={label} title={label}>{known?(rarity===0?'☆':'★'.repeat(rarity)):'—'}</span>;
-}
-function CatalogClassIcon({servant,catalog}:{servant:Servant;catalog:Catalog}) {
- const src=servant.classIcon||catalog.uiAssets?.classes?.[servant.classKey??''];
- const [failed,setFailed]=useState(false);useEffect(()=>setFailed(false),[src]);
- return <span className="catalog-class-icon" title={servant.className??'职阶'} aria-hidden="true">{src&&!failed?<img src={src} alt="" loading="lazy" draggable={false} onError={()=>setFailed(true)}/>:<Shield size={22}/>}</span>;
-}
 const EVENT_REGION_KEY='maafgo-editor-event-region-v1';
 function readStoredEventRegion():string|null{try{return localStorage.getItem(EVENT_REGION_KEY);}catch{return null;}}
 function Hint({children}:{children:ReactNode}){return <div className="hint"><Info size={15}/><span>{children}</span></div>;}
@@ -571,14 +559,17 @@ export default function App(){
  </div>;
 }
 
-function Selector({type,catalog,identityOnly=false,servantTitle,supportRequirement=null,excludedIds=[],initialFormServant,currentMember,onInstallSupportCE,extensionInstalling,extensionInstallDisabled,onRefreshCatalog,catalogRefreshing,catalogRefreshError,onSelect,onClose}:{type:'servant'|'equip'|'mystic';catalog:Catalog;identityOnly?:boolean;servantTitle?:string;supportRequirement?:SupportEquipRequirement|null;excludedIds?:number[];initialFormServant?:Servant;currentMember?:Json|null;onInstallSupportCE:(file:File)=>Promise<string>;extensionInstalling:boolean;extensionInstallDisabled:boolean;onRefreshCatalog:()=>Promise<boolean>;catalogRefreshing:boolean;catalogRefreshError:string;onSelect:(item:Servant|Equip|Mystic,form?:ServantForm)=>void;onClose:()=>void}){
- const [formServant,setFormServant]=useState<Servant|null>(()=>initialFormServant??null);
- const [remembered]=useState(()=>type==='servant'?loadServantSelectorPreferences(catalog.servants.length?catalog.servants.flatMap(s=>s.classKey?[s.classKey]:[]):undefined):defaultServantSelectorPreferences());
+type SelectorProps={type:'servant'|'equip'|'mystic';catalog:Catalog;identityOnly?:boolean;servantTitle?:string;supportRequirement?:SupportEquipRequirement|null;excludedIds?:number[];initialFormServant?:Servant;currentMember?:Json|null;onInstallSupportCE:(file:File)=>Promise<string>;extensionInstalling:boolean;extensionInstallDisabled:boolean;onRefreshCatalog:()=>Promise<boolean>;catalogRefreshing:boolean;catalogRefreshError:string;onSelect:(item:Servant|Equip|Mystic,form?:ServantForm)=>void;onClose:()=>void};
+function Selector(props:SelectorProps){
+ if(props.type==='servant')return <ServantBrowser mode="pick" catalog={props.catalog} title={props.servantTitle} identityOnly={props.identityOnly} initialFormServant={props.initialFormServant} currentMember={props.currentMember} onSelect={props.onSelect} onClose={props.onClose}/>;
+ return <ItemSelector {...props} type={props.type}/>;
+}
+
+function ItemSelector({type,catalog,supportRequirement=null,excludedIds=[],onInstallSupportCE,extensionInstalling,extensionInstallDisabled,onRefreshCatalog,catalogRefreshing,catalogRefreshError,onSelect,onClose}:SelectorProps&{type:'equip'|'mystic'}){
  const [equipRemembered]=useState(()=>type==='equip'?loadEquipSelectorPreferences(undefined,catalog):defaultEquipSelectorPreferences());
- const [query,setQuery]=useState(''),[classKey,setClassKey]=useState(remembered.classKey),[rarity,setRarity]=useState(type==='equip'?equipRemembered.rarity:remembered.rarity),[owned,setOwned]=useState(type==='equip'?equipRemembered.owned:false),[common,setCommon]=useState(type==='equip'?equipRemembered.common:false),[page,setPage]=useState(0);
- const [sortKey,setSortKey]=useState<ServantSortKey>(remembered.sortKey),[direction,setDirection]=useState<SortDirection>(type==='equip'?equipRemembered.direction:remembered.direction);
+ const [query,setQuery]=useState(''),[rarity,setRarity]=useState(type==='equip'?equipRemembered.rarity:''),[owned,setOwned]=useState(type==='equip'?equipRemembered.owned:false),[common,setCommon]=useState(type==='equip'?equipRemembered.common:false),[page,setPage]=useState(0);
+ const [direction,setDirection]=useState<SortDirection>(type==='equip'?equipRemembered.direction:'asc');
  const [equipKind,setEquipKind]=useState(equipRemembered.kind),[equipSource,setEquipSource]=useState(equipRemembered.source),[equipAdvanced,setEquipAdvanced]=useState(()=>normalizeEquipAdvancedFilters(equipRemembered.advanced,catalog)),[equipSortKey,setEquipSortKey]=useState<EquipSortKey>(equipRemembered.sortKey),[equipDetail,setEquipDetail]=useState<Equip|null>(null);
- const [advanced,setAdvanced]=useState(newServantAdvancedFilters);
  const [supportOnly,setSupportOnly]=useState(true);
  const [extensionDialogOpen,setExtensionDialogOpen]=useState(false);
  const supportSelection=type==='equip'&&supportRequirement!==null;
@@ -587,21 +578,18 @@ function Selector({type,catalog,identityOnly=false,servantTitle,supportRequireme
  const hasInventory=Array.isArray(ownIds)&&(ownIds.length>0||(inventoryStatus?.available===true&&inventoryStatus?.scanComplete===true));
  const ownedActive=owned&&hasInventory;
  const inventorySummary=[inventoryStatus?.available!==true?'库存未扫描':inventoryStatus.scanComplete!==true?'库存部分扫描':'库存完整扫描',inventoryStatus?.generatedAt?`扫描时间 ${time(inventoryStatus.generatedAt)}`:null,inventoryStatus?.scanComplete!==true?'仅显示已记录项目，未出现不代表未持有':null,type==='equip'?'礼装满破状态未知':null].filter(Boolean).join(' · ');
- const searchFilters={query,classKey,rarity,owned:ownedActive,common,advanced,equipKind,equipSource,equipAdvanced:type==='equip'?equipAdvanced:undefined};
+ const searchFilters={query,rarity,owned:ownedActive,common,equipKind,equipSource,equipAdvanced:type==='equip'?equipAdvanced:undefined};
  const matches=type==='equip'?selectableEquips(catalog,searchFilters,supportRequirement,supportOnly,excludedIds):filterCatalog(type,catalog,searchFilters);
- const filtered=type==='servant'?sortServants(matches as Servant[],sortKey,direction):type==='equip'?sortEquips(matches as Equip[],equipSortKey,direction):matches;
+ const filtered=type==='equip'?sortEquips(matches as Equip[],equipSortKey,direction):matches;
  const withoutCommon=type==='equip'&&common?selectableEquips(catalog,{...searchFilters,common:false},supportRequirement,supportOnly,excludedIds).length:0;
- useEffect(()=>setPage(0),[query,classKey,rarity,owned,ownedActive,common,advanced,sortKey,direction,equipKind,equipSource,equipAdvanced,equipSortKey,supportOnly,supportRequirement]);
- useEffect(()=>{if(type==='servant')saveServantSelectorPreferences({version:1,classKey,rarity,sortKey,direction});},[type,classKey,rarity,sortKey,direction]);
+ useEffect(()=>setPage(0),[query,rarity,owned,ownedActive,common,direction,equipKind,equipSource,equipAdvanced,equipSortKey,supportOnly,supportRequirement]);
  useEffect(()=>{if(type==='equip')saveEquipSelectorPreferences({version:equipRemembered.version,rarity,common,owned,kind:equipKind,source:equipSource,advanced:equipAdvanced,sortKey:equipSortKey,direction});},[type,equipRemembered.version,rarity,common,owned,equipKind,equipSource,equipAdvanced,equipSortKey,direction]);
  useEffect(()=>{if(type!=='equip'||!catalog.equipFilters)return;if(equipKind&&!catalog.equipFilters.kinds.some(option=>option.id===equipKind))setEquipKind('');if(equipSource&&!catalog.equipFilters.sources.some(option=>option.id===equipSource))setEquipSource('');const normalized=normalizeEquipAdvancedFilters(equipAdvanced,catalog);if(JSON.stringify(normalized)!==JSON.stringify(equipAdvanced))setEquipAdvanced(normalized);},[type,catalog.equipFilters]);
- useEffect(()=>{if(type==='servant'&&catalog.servants.length&&classKey&&!catalog.servants.some(s=>s.classKey===classKey))setClassKey('');},[type,catalog.servants,classKey]);
  const pageSize=60,shown=filtered.slice(page*pageSize,(page+1)*pageSize);
- const clearFilters=()=>{setQuery('');setClassKey('');setRarity('');setOwned(false);setAdvanced(newServantAdvancedFilters());if(type==='equip'){setCommon(false);setEquipKind('');setEquipSource('');setEquipAdvanced(newEquipAdvancedFilters());}};
- if(type==='servant'&&!identityOnly&&formServant)return <ServantFormPicker servant={formServant} member={currentMember?.svtId===formServant.id?currentMember:null} onSelect={form=>onSelect(formServant,form)} onBack={()=>setFormServant(null)} onClose={onClose}/>;
+ const clearFilters=()=>{setQuery('');setRarity('');setOwned(false);if(type==='equip'){setCommon(false);setEquipKind('');setEquipSource('');setEquipAdvanced(newEquipAdvancedFilters());}};
  if(type==='equip'&&equipDetail)return <EquipDetails equip={equipDetail} catalog={catalog} basis={equipAdvanced.basis} onClose={()=>setEquipDetail(null)} onSelect={()=>onSelect(equipDetail)}/>;
  if(type==='equip'&&extensionDialogOpen)return <SupportCEInstallDialog busy={extensionInstalling} disabled={extensionInstallDisabled} common={common} onInstall={onInstallSupportCE} onClose={()=>setExtensionDialogOpen(false)}/>;
- return <Modal wide title={type==='servant'?(servantTitle??'选择从者'):type==='equip'?'选择概念礼装':'选择御主礼装'} onClose={onClose}><div className="selector-body">
+ return <Modal wide title={type==='equip'?'选择概念礼装':'选择御主礼装'} onClose={onClose}><div className="selector-body">
   <div className="selector-filters"><label className="search-field"><Search size={18}/><input autoFocus value={query} onChange={e=>setQuery(e.target.value)} placeholder={type==='equip'?'礼装名 / 羁绊从者 / ID / 图鉴编号':'中文 / 日文 / 别名 / ID / 图鉴编号'} aria-label="搜索图鉴"/></label>
    {type==='equip'&&<label className="check-field common-filter"><input type="checkbox" checked={common} onChange={e=>setCommon(e.target.checked)}/>常用礼装</label>}
    {supportSelection&&<label className="check-field" title="按当前候选的满破要求检查本地助战模板；关闭后仍受其他筛选条件限制。"><input type="checkbox" checked={supportOnly} onChange={e=>setSupportOnly(e.target.checked)}/>仅显示助战可识别礼装</label>}
@@ -609,17 +597,6 @@ function Selector({type,catalog,identityOnly=false,servantTitle,supportRequireme
   </div>
   {supportSelection&&!supportOnly&&<Hint>已关闭助战识别限制；缺少对应模板的礼装可能导致助战查找失败。此开关不修改已有方案，列表仍受“常用礼装”等其他条件限制。</Hint>}
   {supportSelection&&supportOnly&&catalog.equips.every(e=>e.supportRecognition===undefined)&&<Hint>当前本地服务尚未提供助战模板状态。请重新启动编辑器服务，或临时关闭“仅显示助战可识别礼装”查看完整列表。</Hint>}
-  {type==='servant'&&<div className="catalog-direct-filters">
-   <ServantClassButtons catalog={catalog} selectedKeys={classKey?[classKey]:[]} onToggle={key=>setClassKey(classKey===key?'':key)} onClear={()=>setClassKey('')}/>
-   <div className={type==='servant'?'servant-filter-row':undefined}>
-    <div className="rarity-filters" role="group" aria-label="星级筛选"><span>星级</span><button className={!rarity?'selected':''} aria-pressed={!rarity} onClick={()=>setRarity('')}>全部</button>{[0,1,2,3,4,5].map(n=><button key={n} className={rarity===String(n)?'selected':''} aria-pressed={rarity===String(n)} onClick={()=>setRarity(rarity===String(n)?'':String(n))}>★{n}</button>)}</div>
-    {type==='servant'&&<div className="servant-sort-controls" role="group" aria-label="从者排序">
-     <label className="servant-sort-key" title={sortKey==='id'?'按内部从者 ID 排序（例如 100100）':sortKey==='collectionNo'?'按图鉴编号（No.）排序':'按从者星级排序'}><Settings2 size={14} aria-hidden="true"/><select aria-label="从者排序依据" value={sortKey} onChange={e=>setSortKey(e.target.value as ServantSortKey)}>{SERVANT_SORT_OPTIONS.map(option=><option key={option.key} value={option.key}>{option.label}顺</option>)}</select><ChevronDown size={13} aria-hidden="true"/></label>
-     <button type="button" className="servant-sort-direction" aria-label={`排序方向：${direction==='asc'?'升序，切换为降序':'降序，切换为升序'}`} title={`切换为${direction==='asc'?'降序':'升序'}`} onClick={()=>setDirection(value=>value==='asc'?'desc':'asc')}>{direction==='asc'?<ArrowUp size={15}/>:<ArrowDown size={15}/>}<span>{direction==='asc'?'升序':'降序'}</span></button>
-    </div>}
-   </div>
-  </div>}
-  {type==='servant'&&<AdvancedServantFilters value={advanced} onChange={setAdvanced}/>}
   {type==='equip'&&<>
    <section className="equip-quick-filters" aria-label="礼装星级与来源快捷筛选">
     <div className="equip-facet-row" role="group" aria-label="礼装星级筛选"><span>星级</span><div><button type="button" className={!rarity?'selected':''} aria-pressed={!rarity} onClick={()=>setRarity('')}>全部</button>{[0,1,2,3,4,5].map(star=><button type="button" key={star} className={rarity===String(star)?'selected':''} aria-pressed={rarity===String(star)} onClick={()=>setRarity(rarity===String(star)?'':String(star))}>★{star}</button>)}</div></div>
@@ -635,15 +612,10 @@ function Selector({type,catalog,identityOnly=false,servantTitle,supportRequireme
    <button type="button" className="text-button support-ce-catalog-refresh" disabled={catalogRefreshing||extensionInstalling||extensionInstallDisabled} onClick={()=>void onRefreshCatalog()}><RefreshCw size={14} className={catalogRefreshing?'support-ce-install-spinner':undefined} aria-hidden="true"/>{catalogRefreshing?'正在刷新礼装…':'刷新礼装列表'}</button>
    {catalogRefreshError&&<span className="support-ce-catalog-error" role="alert">{catalogRefreshError}</span>}
   </span>}</span>{type!=="mystic"&&<span>{inventorySummary}</span>}</div>
-  <div className={`catalog-grid ${type==='servant'?'servant-catalog':''} ${type==='mystic'?'mystic-grid':''} ${type==='equip'?'equip-catalog':''}`}>{shown.map(item=>{if(type==='equip'){const equip=item as Equip;return <EquipCatalogCard key={equip.id} equip={equip} catalog={catalog} basis={equipAdvanced.basis} conditionalOnly={matchEquipAdvanced(equip,equipAdvanced).conditionalOnly} onSelect={()=>onSelect(equip)} onDetails={()=>setEquipDetail(equip)}/>;}const advancedMatch=type==='servant'?matchServantAdvanced(item as Servant,advanced):null;const npSummary=type==='servant'?npFilterSummary(item as Servant):'';return <button className="catalog-card" key={item.id} onClick={()=>type==='servant'&&!identityOnly&&(item as Servant).forms?.length?setFormServant(item as Servant):onSelect(item)}>
-   {type==='mystic'?<Avatar item={item} size="catalog"/>:<div className="catalog-visual">
-    <Avatar item={item} size="catalog"/>
-    {type==='servant'&&(item as Servant).id===800100&&(item as Servant).forms?.length?<span className="catalog-form-rarity" role="img" aria-label="多形态：3至5星">★3–5</span>:<CatalogRarity rarity={(item as Servant|Equip).rarity}/>}
-   </div>}
-   <div><strong title={item.name}>{item.name}</strong>
-    <small className={type==='servant'?'catalog-servant-class':undefined}>{type==='servant'&&<CatalogClassIcon servant={item as Servant} catalog={catalog}/>}<span>{(item as Servant).className??'御主礼装'}</span></small>
-    {npSummary&&<small className="np-filter-summary" title={npSummary}>{npSummary}</small>}{advancedMatch?.conditionalOnly&&<em className="conditional-form-match" title={advancedMatch.matchedForms.join(' · ')}>部分灵基 / 灵衣</em>}<code>{(item as Servant).collectionNo?`No.${(item as Servant).collectionNo} · `:''}{item.id}</code>
-   </div>{type==='mystic'&&(item as Mystic).orderChange&&<Chip>换人</Chip>}
+  <div className={`catalog-grid ${type==='mystic'?'mystic-grid':''} ${type==='equip'?'equip-catalog':''}`}>{shown.map(item=>{if(type==='equip'){const equip=item as Equip;return <EquipCatalogCard key={equip.id} equip={equip} catalog={catalog} basis={equipAdvanced.basis} conditionalOnly={matchEquipAdvanced(equip,equipAdvanced).conditionalOnly} onSelect={()=>onSelect(equip)} onDetails={()=>setEquipDetail(equip)}/>;}return <button className="catalog-card" key={item.id} onClick={()=>onSelect(item)}>
+   <Avatar item={item} size="catalog"/>
+   <div><strong title={item.name}>{item.name}</strong><small>御主礼装</small><code>{item.id}</code></div>
+   {(item as Mystic).orderChange&&<Chip>换人</Chip>}
   </button>;})}</div>
   {!shown.length&&<div className="large-empty"><Search size={32}/><h3>没有找到匹配项目</h3><p>{supportSelection&&supportOnly?'仅显示满足当前满破要求的助战模板礼装；缺模板的项目已隐藏。可缩短关键词，或关闭“仅显示助战可识别礼装”并取消其他限制查看完整列表。':type==='equip'&&common?'取消“常用礼装”可浏览工程保留的可识别礼装，或清除其他筛选条件。':'尝试缩短关键词或清除筛选条件。'}</p>{type==='equip'&&common&&withoutCommon>0&&<button type="button" className="button primary equip-source-empty-action" onClick={()=>setCommon(false)}>取消常用限制，显示 {withoutCommon} 件礼装</button>}<button className="button" onClick={clearFilters}>清除筛选</button></div>}
   </div>

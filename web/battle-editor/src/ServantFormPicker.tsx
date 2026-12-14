@@ -4,7 +4,6 @@ import {SkillIcon} from './PartyCard';
 import {projectServantForm,selectedServantForm} from './servantForms';
 import type {ServantForm} from './servantForms';
 import type {Json,Servant} from './model';
-import './servantForms.css';
 
 export function ServantFormPicker({servant,member,onSelect,onBack,onClose}:{servant:Servant;member?:Json|null;onSelect:(form:ServantForm)=>void;onBack:()=>void;onClose:()=>void}) {
  const selected=member?selectedServantForm(servant,member):undefined;

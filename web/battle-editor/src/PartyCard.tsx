@@ -8,7 +8,6 @@ import type {EquipDragPosition} from './equipDrag';
 import {GrandBondEffectControl} from './GrandBondEffectControl';
 import {hasSupportStarMapRequirement} from './supportStarMap';
 import type {GrandBondEffect} from './grandBondEffect';
-import './candidateCarousel.css';
 
 export function SkillIcon({skill,index,append=false}:{skill?:Json;index:number;append?:boolean}) {
  const [failed,setFailed]=useState(false);useEffect(()=>setFailed(false),[skill?.icon]);

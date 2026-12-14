@@ -180,6 +180,7 @@ python -X utf8 tools/build_battle_editor_ui_assets.py --source-root "F:\Game_AUT
 | `servants[].skills`、`skillVariants[].icon` | 精确主动技能及变体图标 |
 | `servants[].appendSkills[{id,num,name,icon}]` | 每名从者第 1～5 项的准确追加技能 |
 | `servants[].bond` | CSV 已归档的基础羁绊属性、灵基和灵衣条件，仅用于筛选 |
+| `inventory.servantBondLevels` | 本地库存中按规范从者 ID 索引的羁绊等级。仅返回已知的 0–15 级，缺键表示未知，0 级有效 |
 | `servants[].npFilter.{types,cards,variants}` | CSV 宝具类型/色卡及准确配对记录，与 Atlas 战斗变体分开 |
 | `equips[].imageWidth/imageHeight` | 实际 PNG 比例，前端完整显示 |
 | `equips[].common/commonSources` | 是否由运行清单标记为重要礼装，以及来源标记 `["important"]` |
@@ -396,9 +397,15 @@ CD 预览的每个原始槽位使用 `initial:0`～`initial:5` 身份，换人�
 
 ### 羁绊规划实现与验收
 
-已实现上述方案。`agent/battle_editor/bond_optimizer.py`是离线适配层，直接复用`agent/custom/bond_matcher.py`的星级顺序、从者排序、礼装束搜索与羁绊打分纯函数，不导入Maa动作或连接设备。新增候选同时经过本安装COST索引、识别模板和可选持有库检查；现有成员固定，助战不计本地COST/得分。默认不更换已有礼装，只为未配置位置选择常驻羁绊礼装；可显式允许重配普通已有礼装。冠位三礼装固定，并要求输入当前实际COST。固定但不支持效果计算的礼装保留并按零加成保守估算；固定未满破礼装采用已知基础效果，不套满破数值。新增礼装按满破效果计分时写入`limitBreak:true`，高级开关可进一步限制到库存已确认满破者。
+`agent/battle_editor/bond_optimizer.py` 离线复用 `agent/custom/bond_matcher.py` 的星级顺序、从者排序、礼装束搜索与羁绊打分函数，不导入 Maa 动作或连接设备。新增候选须通过本安装 COST 索引、识别模板和可选持有库检查。现有成员固定，助战不计本地 COST 和个人得分。默认只为空位选择常驻羁绊礼装，可显式允许重配普通已有礼装。冠位三礼装固定，自动计算 COST 时只计自有从者和普通礼装。固定礼装的未知效果按零加成估算，未满破时采用已知基础效果。新增礼装按满破效果计分时写入 `limitBreak:true`，可在礼装设置中限制只选库存已确认满破的礼装。
 
-前端`BondOptimizer.tsx`与`bondOptimizer.css`负责弹窗，`bondOptimizerModel.ts`负责结果边界校验。入口位于`.party-footer-tools`中御主礼装右侧，窄屏换行；选项包括默认117/1200/5、两类仅持有开关、预留助战槽、允许重配礼装、已确认满破限制和从者排除。库存显示扫描时间与覆盖范围；不合法库不自动回退全图鉴。结果区自动滚动至摘要并显示条件估算与持有假设。
+前端 `BondOptimizer.tsx` 与 `bondOptimizer.css` 负责弹窗，`bondOptimizerModel.ts` 负责结果边界校验。“规划设置”页可展开“允许出战的职阶”，满破限制归入礼装设置。`allowedClassKeys` 约束已有成员、助战和补入人选，空数组不限职阶。`excludeServantIds` 仅排除补入人选。库存不可用时不自动回退全图鉴。成功后切到“规划结果”页，展示摘要、估算条件和羁绊明细。
+
+“排除补入从者”页复用编队选人的职阶、星级、高级筛选、排序和搜索。该页的“仅持有”和“只看已排除”只过滤列表。“全选排除”与“批量移出”按全部筛选结果增删名单，保留未命中项。“重置筛选”保留名单。切页保留临时条件，不改普通选人偏好或 MXU 配置。
+
+“补入从者”和“礼装搭配”下的六个布尔选项及排除名单在修改时立即写入 `maafgo.battleEditor.bondOptimizer.v1`，关闭或取消也会保留。合并时沿用上次保存的其他参数，避免带入尚未执行的编队条件和职阶限制。点击执行才保存整套规划设置，并同步编队 COST 上限。
+
+两处共用 `ServantBrowser.tsx`，读取 `catalog.inventory.servantBondLevels`。仅采信完整库存里等级和上限有效的记录，扫描占位值 `0/null` 和同一从者别名间冲突的等级均按未知处理。排除页默认展示已知等级，普通编队仅在勾选“仅持有”且库存有羁绊记录时展示等级和筛选项。最低、最高羁绊均含边界，同值精确匹配。未知等级不显示，设置任一边界后不匹配。
 
 `GET /api/bond/settings`和`POST /api/bond/optimize`沿用会话及同源保护。服务端每次最多运行一个独立计算子进程，45秒超时后停止计算并返回明确错误；不会阻塞HTTP心跳或部分提交结果。接口只返回克隆方案，不写库存、正式战斗文件或自动记忆。前端提交前核对发起时方案对象引用，拒绝过期结果，只将返回team作为一次历史编辑应用，保留当前动作、深层未知字段和原有自动草稿机制；一次撤销/重做可完整往返。条件灵基/灵衣加成沿用现有匹配器的估算上界，网页不替用户确定实际形态；不模拟活动、实时满羁绊、助战礼装或冠位特殊效果，不宣称全局最优。
 

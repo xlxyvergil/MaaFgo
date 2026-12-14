@@ -13,12 +13,13 @@ export interface ServantSelectorPreferences {
  version:1;
  classKey:string;
  rarity:string;
+ owned:boolean;
  sortKey:ServantSortKey;
  direction:SortDirection;
 }
 
 export function defaultServantSelectorPreferences():ServantSelectorPreferences {
- return {version:1,classKey:'',rarity:'',sortKey:'id',direction:'asc'};
+ return {version:1,classKey:'',rarity:'',owned:false,sortKey:'id',direction:'asc'};
 }
 
 /** Undefined classes means the catalog is not ready; an empty list is authoritative. */
@@ -32,6 +33,7 @@ export function normalizeServantSelectorPreferences(value:unknown,validClassKeys
   version:1,
   classKey:validClassKeys===undefined||validClassKeys.includes(classKey)?classKey:'',
   rarity:typeof candidate.rarity==='string'&&/^[0-5]$/.test(candidate.rarity)?candidate.rarity:'',
+  owned:candidate.owned===true,
   sortKey:SERVANT_SORT_OPTIONS.some(option=>option.key===candidate.sortKey)?candidate.sortKey as ServantSortKey:defaults.sortKey,
   direction:candidate.direction==='asc'||candidate.direction==='desc'?candidate.direction:defaults.direction,
  };

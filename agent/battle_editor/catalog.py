@@ -18,6 +18,7 @@ from urllib.parse import quote, unquote
 
 from .special_choices import special_skill_catalog
 from .equip_filters import catalog_filter_metadata, equip_filter_facts, read_equip_filters
+from .inventory_storage import bond_progress, inventory_document_status
 try:
     from inventory_lock import inventory_lock
 except ModuleNotFoundError:
@@ -336,7 +337,23 @@ def _support_equip_recognition(name, templates: dict, extension_states: dict) ->
             for key, state in (("limitBreak", "满破"), ("nonLimitBreak", "非满破"))}
 
 
-def _inventory(root: Path, kind: str, aliases: dict[int, int]) -> tuple[list[int], dict]:
+def _servant_bond_levels(document: dict, aliases: dict[int, int]) -> dict[str, int]:
+    """Only report verified progress. Scanned portraits use 0 with an unknown limit."""
+    try:
+        _, rows = inventory_document_status(document, "servants")
+    except ValueError:
+        return {}
+    levels: dict[int, set[int]] = {}
+    for identity, row in rows.items():
+        canonical = aliases.get(identity)
+        progress = bond_progress(row)
+        if canonical is not None and progress is not None and progress[1] <= 15:
+            levels.setdefault(canonical, set()).add(progress[0])
+    # Conflicting alias levels give no reliable value, regardless of inventory order.
+    return {str(sid): level for sid, values in levels.items() if len(values) == 1 for level in values}
+
+
+def _inventory(root: Path, kind: str, aliases: dict[int, int]) -> dict:
     path = root / "config" / "Inventory" / f"player_{kind}.json"
     data = _read(path, {})
     if not isinstance(data, dict):
@@ -356,7 +373,10 @@ def _inventory(root: Path, kind: str, aliases: dict[int, int]) -> tuple[list[int
         "catalogCount": _int(data.get("catalog_count")),
         "limitBreakKnown": False,
     }
-    return sorted(found), status
+    result = {kind: sorted(found), f"{kind}Status": status}
+    if kind == "servants":
+        result["servantBondLevels"] = _servant_bond_levels(data, aliases)
+    return result
 
 
 def _np_filter(item: dict) -> dict:
@@ -474,7 +494,7 @@ def _build_catalog(project_root: Path | str, *, initial: bool) -> dict:
             continue
         extra = extras.get(str(sid), {})
         alt_ids = sorted({_int(alias) for alias in item.get("aliases", []) if _int(alias) is not None})
-        aliases.update({alias: sid for alias in alt_ids})
+        aliases.update({alias: sid for alias in [sid, *alt_ids]})
         cost = next((servant_costs[str(identity)] for identity in [sid, *alt_ids]
                      if str(identity) in servant_costs), None)
         # Alias forms share one selector entry, but their imported skillIds / tdId
@@ -597,14 +617,12 @@ def _build_catalog(project_root: Path | str, *, initial: bool) -> dict:
         code["skills"] = [_skill(root, skill, media_cache) for skill in item.get("skills", [])]
         mystics.append(code)
     with inventory_lock(root / "config/Inventory"):
-        owned_servants, servant_status = _inventory(root, "servants", aliases)
-        owned_equips, equip_status = _inventory(root, "equips", {})
+        inventory = _inventory(root, "servants", aliases) | _inventory(root, "equips", {})
     return {
         "servants": servants, "equips": equips, "mysticCodes": mystics,
         "specialSkillChoices": special_skill_catalog(),
         "equipFilters": catalog_filter_metadata(equip_filter_index),
-        "inventory": {"servants": owned_servants, "equips": owned_equips,
-                      "servantsStatus": servant_status, "equipsStatus": equip_status},
+        "inventory": inventory,
         "commonEquips": common_status,
         "supportExtension": {"installed": len(installed)},
         "uiAssets": {
