@@ -74,6 +74,31 @@ class CnDefeatFrameworkTests(FrameworkResources, unittest.TestCase):
         self.assertTrue(settled)
         self.assertTrue(180 <= box[0] < 490 and 270 <= box[1] < 375, box)
 
+    def test_no_continue_dialog_ends_attack_wait_without_clicking(self):
+        image = self.fixture("interlude/cn_defeat_no_continue.png")
+
+        def callback(context, controller):
+            runtime = AutoBattleRuntime.__new__(AutoBattleRuntime)
+            runtime.ctx, runtime.controller = context, controller
+            with patch("battle.runtime.runtime._ANIMATION_TIMEOUT_S", 3):
+                settled = runtime._wait_turn_settled()
+            return settled, runtime._post_attack_terminal
+
+        self.assertEqual(self.probe(image, callback), (True, Scene.DEFEAT))
+
+    def test_no_continue_requires_foreground_title_message_and_close(self):
+        dialog = self.fixture("interlude/cn_defeat_no_continue.png")
+        negatives = [(dialog * .55).astype(np.uint8)]
+        for top, bottom in ((90, 170), (245, 425), (510, 610)):
+            partial = dialog.copy()
+            partial[top:bottom] = 0
+            negatives.append(partial)
+
+        def callback(context, controller):
+            return [detect_scene(context, frame) == Scene.DEFEAT for frame in negatives]
+
+        self.assertEqual(self.probe(dialog, callback), [False] * len(negatives))
+
     def test_foreground_confirmation_and_dimmed_continue_are_not_defeat(self):
         continue_image = self.fixture("interlude/cn_defeat_continue.png")
         spirit_image = self.fixture("interlude/cn_defeat_spirit_continue.png")
