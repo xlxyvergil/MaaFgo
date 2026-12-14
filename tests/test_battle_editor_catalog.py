@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "agent"))
-from battle_editor.catalog import _dimensions, build_catalog, resolve_media
+from battle_editor.catalog import _dimensions, build_catalog, build_initial_catalog, resolve_media
 
 SPEC = importlib.util.spec_from_file_location("editor_catalog_build", ROOT / "tools/build_battle_editor_catalog.py")
 builder = importlib.util.module_from_spec(SPEC)
@@ -100,6 +100,7 @@ class EditorCatalogTests(unittest.TestCase):
         self.assertEqual(servant["image"], "/media/servant/f_1000.png")
         self.assertEqual(servant["skills"][0]["icon"], "/media/skill/skill_1.png")
         self.assertEqual(result["inventory"]["servants"], [100])
+        self.assertEqual(result["inventory"]["servantBondLevels"], {})
         self.assertTrue(result["inventory"]["servantsStatus"]["scanComplete"])
         self.assertFalse(result["inventory"]["equipsStatus"]["available"])
         equips = {e["id"]: e for e in result["equips"]}
@@ -110,6 +111,39 @@ class EditorCatalogTests(unittest.TestCase):
         self.assertIsNone(equips[901]["image"])
         self.assertEqual(equips[902]["name"], "未实装礼装")
         self.assertFalse(equips[902]["recognizable"])
+
+    def test_inventory_bond_levels_are_verified_and_keyed_by_canonical_id(self):
+        def row(sid, level, limit):
+            return {"id": sid, "bond_level": level, "bond_limit": limit}
+
+        for rows, expected in (
+            ([row("200", 0, 10)], {"100": 0}),
+            ([row(100, 15, 15), row(200, 15, 15)], {"100": 15}),
+            ([row(100, 0, None), row(200, 8, 10)], {"100": 8}),
+            ([row(100, 7, 10), row(200, 8, 10)], {}),
+            ([row(200, 8, 10), row(100, 7, 10)], {}),
+            ([row(100, 0, None), row(999, 9, 10)], {}),
+            *[([row(100, level, limit)], {}) for level, limit in (
+                (True, 10), ("9", 10), (-1, 10), (11, 10), (0, 0), (8, None), (16, 16),
+            )],
+        ):
+            self.write("config/Inventory/player_servants.json", {
+                "schema_version": 1, "kind": "servants", "scan_complete": True,
+                "catalog_complete": False, "count": len(rows), "servants": rows,
+            })
+            for build in (build_initial_catalog, build_catalog):
+                with self.subTest(rows=rows, build=build.__name__):
+                    self.assertEqual(build(self.root)["inventory"]["servantBondLevels"], expected)
+
+    def test_unverified_inventory_keeps_owned_filter_but_never_supplies_bond(self):
+        document = {"schema_version": 1, "kind": "servants", "scan_complete": True, "count": 1,
+                    "servants": [{"id": 200, "bond_level": 9, "bond_limit": 10}]}
+        for overrides in ({"scan_complete": False}, {"count": 2}, {"kind": "equips"}, {"schema_version": 2}):
+            with self.subTest(overrides=overrides):
+                self.write("config/Inventory/player_servants.json", document | overrides)
+                inventory = build_initial_catalog(self.root)["inventory"]
+                self.assertEqual(inventory["servants"], [100])
+                self.assertEqual(inventory["servantBondLevels"], {})
 
     def test_cost_index_exposes_zero_and_canonical_facts_without_expanding_selection(self):
         self.write("agent/custom/bond_completion_costs.json", {

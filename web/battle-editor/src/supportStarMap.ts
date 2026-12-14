@@ -1,8 +1,8 @@
 import type {Json} from './model';
 
 export const supportStarMapFields = [
- {key:'starMapLevel',label:'星图等级',help:'分值斜杠前'},
- {key:'grandStarMapLevel',label:'冠位星图等级',help:'分值斜杠后，须有冠位分值'},
+ {key:'starMapLevel',label:'星图等级',help:'斜杠前的分值'},
+ {key:'grandStarMapLevel',label:'冠位星图等级',help:'斜杠后，需有冠位分值'},
 ] as const;
 
 export type SupportStarMapField = typeof supportStarMapFields[number]['key'];

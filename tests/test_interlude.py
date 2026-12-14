@@ -12,7 +12,7 @@ sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 
 from battle.runtime.bond_stop_state import bond_stops
 from interlude_action import InterludeRunner, recognition_detail
-from main_story_action import StoryStopped
+from main_story_action import StoryStopped, _SUPPORT_CHECK
 from test_main_story_restricted_formation import CloneContext
 
 
@@ -89,6 +89,26 @@ class ConfigurationTests(unittest.TestCase):
         self.assertTrue(all(set(value) == {"幕间-配置"} for value in overrides))
         self.assertNotIn("主线-战斗方式", options)
 
+    def test_defeat_retry_is_opt_in_and_limit_is_nested(self):
+        order = load("assets/tasks/自动幕间副本.json")["task"][0]["option"]
+        options = load("assets/options/自动幕间副本.json")["option"]
+        name = "幕间-战败后自动退出重进"
+        self.assertEqual(order[order.index("幕间-自动处理编队限制") + 1], name)
+        switch = options[name]
+        self.assertEqual(switch["default_case"], "No")
+        cases = {case["name"]: case for case in switch["cases"]}
+        self.assertNotIn("option", cases["No"])
+        self.assertEqual(cases["Yes"]["option"], ["幕间-战败重进次数上限"])
+        self.assertTrue(cases["Yes"]["pipeline_override"]["幕间-配置"]["attach"]["retry_on_defeat"])
+        count = options["幕间-战败重进次数上限"]["inputs"][0]
+        self.assertEqual((count["default"], count["pipeline_type"]), ("5", "int"))
+        runtime, _ = runner(main_config={"defeat_retry_limit": 2})
+        self.assertFalse(runtime.retry_on_defeat)
+        self.assertEqual(runtime.defeat_retry_limit, 5)
+        for value in (0, -1, 1000, True, "5"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "战败重进次数上限"):
+                runner(config={"retry_on_defeat": True, "defeat_retry_limit": value})
+
     def test_default_limit_is_999_and_restrictions_are_enabled(self):
         options = load("assets/options/自动幕间副本.json")["option"]
         self.assertEqual(options["幕间-挑战次数上限"]["inputs"][0]["default"], "999")
@@ -129,6 +149,89 @@ class ConfigurationTests(unittest.TestCase):
         report = {"row_count": 2, "uncertain_count": 1}
         response = NS(best_result=NS(detail=json.dumps(report)), detail={"uncertain_count": 0})
         self.assertEqual(recognition_detail(response), report)
+
+
+class DefeatRetryTests(unittest.TestCase):
+    defeat = {"战斗失败_不回主界面", "战斗_失败_常规"}
+    confirm = {"幕间-撤退确认"}
+    config = {"quest_limit": 1, "retry_on_defeat": True, "defeat_retry_limit": 1,
+              "transition_timeout": 10}
+
+    def test_defeat_from_selected_quest_restarts_selection_and_counts_only_success(self):
+        for page in (LIST, MAP, CLOSE_MAP):
+            with self.subTest(page=page):
+                frames = [{"进本-队伍确认"}, self.defeat, self.confirm, page, set(), page, page,
+                          page, LIST, LIST]
+                runtime, context = runner(frames, self.config)
+
+                def scan(image, map_mode=False):
+                    self.assertEqual(image, page)
+                    self.assertEqual(map_mode, page != LIST)
+                    self.assertTrue(runtime._skip_next_reset)
+                    self.assertFalse(runtime.current_restricted)
+                    self.assertEqual((runtime.completed, runtime.battles, runtime._defeat_retries), (0, 0, 1))
+                    return TARGET
+
+                def fight():
+                    runtime.current_restricted = True
+
+                with patch.object(runtime, "scan_entries", side_effect=scan) as search, \
+                     patch.object(runtime, "enter", return_value="battle") as enter, \
+                     patch.object(runtime, "fight", side_effect=fight) as battle:
+                    runtime.run()
+                search.assert_called_once()
+                enter.assert_called_once_with(TARGET)
+                self.assertEqual(battle.call_count, 2)
+                self.assertEqual([n for n, _ in context.actions], ["战斗失败_不回主界面", "幕间-撤退确认"])
+                self.assertEqual((runtime.completed, runtime.battles, runtime._defeat_retries), (1, 1, 0))
+                self.assertEqual(context.frames, [])
+
+    def test_default_allows_five_retries_and_story_progress_resets_budget(self):
+        attempts = [self.defeat, self.confirm, LIST, LIST]
+        runtime, context = runner([{"进本-队伍确认"}, *attempts * 6, LIST, LIST],
+                                  {"quest_limit": 2, "retry_on_defeat": True})
+        with patch.object(runtime, "locate", return_value=TARGET), \
+             patch.object(runtime, "enter", side_effect=["battle"] * 4 + ["story", "battle", "battle"]), \
+             patch.object(runtime, "fight") as battle:
+            runtime.run()
+        self.assertEqual(battle.call_count, 7)
+        self.assertEqual([n for n, _ in context.actions].count("幕间-撤退确认"), 6)
+        self.assertEqual((runtime.completed, runtime.battles, runtime._defeat_retries), (2, 1, 0))
+
+    def test_limit_retains_second_defeat_even_after_reentering_stage_map(self):
+        runtime, context = runner([{"主线-助战界面"}, self.defeat, self.confirm, LIST, LIST,
+                                   self.defeat], self.config)
+        with patch.object(runtime, "locate", return_value=TARGET), \
+             patch.object(runtime, "enter", side_effect=["map", "battle"]), \
+             patch.object(runtime, "fight") as battle, self.assertRaisesRegex(StoryStopped, "已自动重进1次"):
+            runtime.run()
+        self.assertEqual(battle.call_count, 2)
+        self.assertEqual((runtime.completed, runtime.battles), (0, 0))
+        self.assertEqual([n for n, _ in context.actions], ["战斗失败_不回主界面", "幕间-撤退确认"])
+
+    def test_disabled_uncertain_or_stopped_never_clicks(self):
+        for config, image, stopped in (({}, self.defeat, False),
+                                       (self.config, {"失败2_不回主界面"}, False),
+                                       (self.config, self.defeat, True)):
+            with self.subTest(image=image, stopped=stopped):
+                runtime, context = runner(config=config)
+                context.tasker.stopping = stopped
+                with self.assertRaises(StoryStopped):
+                    runtime.failure(image)
+                self.assertEqual(context.actions, [])
+
+    def test_unconfirmed_retreat_or_return_stops_without_search(self):
+        for frames, message, clicks in (
+            ([{"失败2_不回主界面", "主线-灵脉石确认"}], "未确认退出提示", 1),
+            ([self.confirm, LIST, {"主线-副本列表信息"}], "未识别到幕间列表", 2),
+        ):
+            runtime, context = runner([{"进本-队伍确认"}, self.defeat, *frames], self.config)
+            with patch.object(runtime, "fight"), patch.object(runtime, "locate") as search, \
+                 self.assertRaisesRegex(StoryStopped, message):
+                runtime.run()
+            search.assert_not_called()
+            self.assertEqual(len(context.actions), clicks)
+            self.assertEqual((runtime.completed, runtime.battles, runtime._defeat_retries), (0, 0, 0))
 
 
 class ForcedStoryChoiceTests(unittest.TestCase):
@@ -199,7 +302,9 @@ class FormationHandoffTests(unittest.TestCase):
                 self.assertFalse(any(name.startswith((
                     "剧情奖励-", "结算-奖励详情返回", "主线-剧情选择-", "跳过剧情-",
                 )) for name in context.recognitions))
-                self.assertEqual([name for name, _ in context.actions], expected_actions)
+                self.assertEqual(context.actions, [])
+                self.assertEqual([override[name]["next"][0] for name, override in context.tasks
+                                  if name == _SUPPORT_CHECK], expected_actions)
 
     def test_popup_with_start_button_is_handled_before_confirming_formation(self):
         formation = "进本-队伍确认"
@@ -215,7 +320,9 @@ class FormationHandoffTests(unittest.TestCase):
         runtime, context = runner([{support, pick}, {reward}, {story}, {battle}])
         context.nodes["进本流程"]["next"] = [pick]
         runtime.reach_formation()
-        self.assertEqual([name for name, _ in context.actions], [pick, reward, story])
+        self.assertEqual([name for name, _ in context.actions], [reward, story])
+        self.assertEqual([name for name, _ in context.tasks], [_SUPPORT_CHECK])
+        self.assertIn(pick, context.tasks[0][1])
 
     def test_npc_marker_without_support_title_keeps_reward_check(self):
         reward = "剧情奖励-展示继续"

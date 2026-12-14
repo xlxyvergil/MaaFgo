@@ -691,8 +691,17 @@ class AutoFormationFromChaldea(CustomAction):
         )
 
     def _build_expected(self, share_data):
-        if not isinstance(share_data, dict) or not isinstance(share_data.get("team"), dict):
-            self._fail("invalid_chaldea_team: 导入数据缺少 team")
+        if not isinstance(share_data, dict):
+            self._fail(
+                "未能加载方案，无法核对编队。请检查任务中填写的分享链接、队伍 ID 或方案文件名，"
+                "也可以重新导入原方案后重试。"
+            )
+            return None
+        if not isinstance(share_data.get("team"), dict):
+            self._fail(
+                "已读取方案，但其中没有可用的编队。请在 Chaldea 或编队与战斗编辑器中"
+                "补齐队伍，重新导出并导入后再试。"
+            )
             return None
         team = share_data["team"]
         raw_slots = []

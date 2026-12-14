@@ -3,8 +3,106 @@ import assert from 'node:assert/strict';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {BondBreakdown} from './BondBreakdown';
+import {ServantBrowser} from './ServantBrowser';
 import {bondResultTeam,reservedBondSupport} from './bondOptimizerModel';
 import {newBattle} from './model';
+import {getBondLevel,hasBondLevels,matchesBondRange,updateBondExclusions} from './servantBondFilter';
+
+const browserCatalog=(servantBondLevels?:Record<string,number>)=>({
+ servants:[{id:100,name:'甲从者',aliases:['101']},{id:200,name:'乙从者'},{id:300,name:'丙从者'}],
+ equips:[],mysticCodes:[],inventory:{servants:[100,200],servantBondLevels},
+});
+const renderExclusions=(catalog:ReturnType<typeof browserCatalog>,excluded:number[]=[])=>
+ renderToStaticMarkup(createElement(ServantBrowser,{mode:'exclude',catalog,excluded,onChange:()=>{}}));
+const visibleText=(html:string)=>html.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
+const exclusionCards=(html:string)=>html.match(/<button\b[^>]*role="checkbox"[^>]*>.*?<\/button>/gs)??[];
+
+test('the formation picker hides inventory bond data until owned-only is enabled',()=>{
+ const catalog=browserCatalog({100:0,200:15});
+ const html=renderToStaticMarkup(createElement(ServantBrowser,{mode:'pick',catalog,onSelect:()=>{},onClose:()=>{}}));
+ for(const text of ['仅持有','甲从者','乙从者','丙从者'])assert.ok(visibleText(html).includes(text));
+ assert.doesNotMatch(html,/羁绊等级|羁绊\s*\d+|只看已排除/);
+});
+
+test('the exclusion browser shows both bond bounds, zero and maximum levels but no unknown badge',()=>{
+ const html=renderExclusions(browserCatalog({101:0,200:15}));
+ for(const label of ['最低羁绊等级','最高羁绊等级'])assert.ok(html.includes(label));
+ const cards=exclusionCards(html).map(visibleText);
+ assert.ok(cards.some(text=>/甲从者.*羁绊 0\b/.test(text)));
+ assert.ok(cards.some(text=>/乙从者.*羁绊 15\b/.test(text)));
+ assert.ok(cards.some(text=>text.includes('丙从者')&&!text.includes('羁绊')));
+});
+
+test('the exclusion browser omits bond controls and card levels without usable records',()=>{
+ const inventories:(Record<string,number>|undefined)[]=[undefined,{}, {100:-1,200:16}];
+ for(const levels of inventories){
+  const html=renderExclusions(browserCatalog(levels));
+  assert.match(visibleText(html),/甲从者/);
+  assert.doesNotMatch(html,/羁绊等级|羁绊\s*\d+/);
+ }
+});
+
+test('old exclusions select a single canonical servant and keep missing IDs visible for removal',()=>{
+ for(const ids of [[101,999],[101,100,999]]){
+  const html=renderExclusions(browserCatalog(),ids);
+  const checked=exclusionCards(html).filter(card=>card.includes('aria-checked="true"')).map(visibleText);
+  assert.equal(checked.length,2);
+  assert.ok(checked.some(card=>card.includes('甲从者')));
+  assert.ok(checked.some(card=>card.includes('#999')));
+  assert.doesNotMatch(visibleText(html),/#101/);
+  assert.match(visibleText(html),/批量移出 2\b/);
+ }
+});
+
+test('bond levels accept zero through fifteen and do not infer a level from ownership or invalid records',()=>{
+ const servant={id:100,name:'测试'};
+ for(const levels of [undefined,{}, {100:-1}, {100:16}, {100:3.5}, {100:NaN}, {100:'12'} as any, {0:10}, {pending:5}]){
+  assert.equal(hasBondLevels(levels),false);
+  assert.equal(getBondLevel(levels,servant),undefined);
+ }
+ for(const level of [0,1,10,15]){
+  assert.equal(hasBondLevels({100:level}),true);
+  assert.equal(getBondLevel({100:level},servant),level);
+ }
+});
+
+test('bond levels use known alternate IDs but conflicting valid values remain unknown',()=>{
+ const servant={id:100,name:'测试',aliases:[101,'102']};
+ assert.equal(getBondLevel({101:0},servant),0);
+ assert.equal(getBondLevel({102:11},servant),11);
+ assert.equal(getBondLevel({100:8,101:8,102:8},servant),8);
+ assert.equal(getBondLevel({100:0,101:8},servant),undefined);
+ assert.equal(getBondLevel({101:8,102:9},servant),undefined);
+ assert.equal(getBondLevel({100:16,102:10},servant),10);
+});
+
+test('bond bounds are inclusive, work independently and exclude unknown levels only when active',()=>{
+ assert.equal(matchesBondRange(undefined,{}),true);
+ for(const range of [{min:0},{max:15},{min:0,max:15}])assert.equal(matchesBondRange(undefined,range),false);
+ const levels=[undefined,0,4,5,6,15];
+ assert.deepEqual(levels.filter(level=>matchesBondRange(level,{max:0})),[0]);
+ assert.deepEqual(levels.filter(level=>matchesBondRange(level,{min:6})),[6,15]);
+ assert.deepEqual(levels.filter(level=>matchesBondRange(level,{min:4,max:6})),[4,5,6]);
+ assert.deepEqual(levels.filter(level=>matchesBondRange(level,{min:5,max:5})),[5]);
+ assert.deepEqual(levels.filter(level=>matchesBondRange(level,{min:6,max:4})),[]);
+});
+
+test('bulk exclusions cover all matches once and preserve other choices on add and remove',()=>{
+ const matches=Array.from({length:500},(_,i)=>({id:i+1,name:String(i+1)}));
+ const excluded=[800,3,900,3],before=structuredClone(excluded);
+ const all=updateBondExclusions(excluded,[...matches,matches[0]],true);
+ assert.deepEqual(all,[800,3,900,...matches.map(s=>s.id).filter(id=>id!==3)]);
+ assert.deepEqual(updateBondExclusions(all,matches,true),all);
+ assert.deepEqual(updateBondExclusions(all,matches,false),[800,900]);
+ assert.deepEqual(updateBondExclusions(all,[],false),all);
+ assert.deepEqual(excluded,before);
+});
+
+test('bulk exclusions replace old alias IDs with the canonical ID and remove both together',()=>{
+ const matches=[{id:100,name:'测试',aliases:[101,'102']}];
+ assert.deepEqual(updateBondExclusions([5,101,102],matches,true),[5,100]);
+ assert.deepEqual(updateBondExclusions([5,100,101,102],matches,false),[5]);
+});
 
 test('reserve last empty slot but follow an explicitly selected support',()=>{
  const d=newBattle();assert.equal(reservedBondSupport(d),5);

@@ -40,12 +40,34 @@ class AndroidBattleTapTests(unittest.TestCase):
                 call.args[0]: {"action": {"param": {"duration": 50, "contact": 9}}},
             })
 
-    @patch.dict("os.environ", {"PI_CLIENT_FOCUS_TAP": "0"})
+    @patch.dict("os.environ", {"PI_CLIENT_BATTLE_TAP": "1"})
+    def test_duration_override_only_marks_the_nine_battle_buttons(self):
+        with patch("battle.execution.executor.is_android", return_value=True):
+            self.assertTrue(self.executor.open_command_cards())
+            for i in range(1, 6):
+                self.assertTrue(self.executor.select_card(i))
+            for i in range(1, 4):
+                self.assertTrue(self.executor.select_np(i))
+            self.assertTrue(self.executor.cast_servant_skill(1, 1))
+            self.assertTrue(self.executor.select_skill_target(1))
+            self.assertTrue(self.executor.select_enemy(1))
+        expected = ["战斗_安卓点击攻击"]
+        expected.extend(f"战斗_安卓选择指令卡{i}" for i in range(1, 6))
+        expected.extend(f"战斗_安卓选择宝具{i}" for i in range(1, 4))
+        self.assertEqual([c.args[0] for c in self.ctx.run_task.call_args_list], expected)
+        for call in self.ctx.run_task.call_args_list:
+            self.assertEqual(call.kwargs["pipeline_override"], {
+                call.args[0]: {"action": {"param": {"duration": 50, "contact": 9}}},
+            })
+        self.assertEqual(self.controller.post_click.call_count, 3)
+
+    @patch.dict("os.environ", {"PI_CLIENT_BATTLE_TAP": "0", "PI_CLIENT_FOCUS_TAP": "1"})
     def test_opt_out_leaves_pipeline_durations_intact(self):
         with patch("battle.execution.executor.is_android", return_value=True):
             self.assertTrue(self.executor.open_command_cards())
         self.ctx.run_task.assert_called_once_with("战斗_安卓点击攻击")
 
+    @patch.dict("os.environ", {"PI_CLIENT_BATTLE_TAP": "1"})
     def test_desktop_preserves_existing_coordinates_and_clicks(self):
         with patch("battle.execution.executor.is_android", return_value=False):
             self.assertTrue(self.executor.open_command_cards())

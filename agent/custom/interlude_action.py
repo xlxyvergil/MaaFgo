@@ -12,7 +12,7 @@ import mfaalog
 from battle.runtime.bond_stop_state import bond_stops
 from bond_stop_action import BondStopReached
 from interlude_recognition import green_row_tops, row_candidates
-from main_story_action import StoryRunner, StoryStopped
+from main_story_action import StoryQuestRetry, StoryRunner, StoryStopped
 
 
 _FRONTLINE_SHORTAGE = "幕间-先发成员不足"
@@ -97,6 +97,17 @@ class InterludeRunner(StoryRunner):
         if type(self.timeout) is not int or not 10 <= self.timeout <= 600:
             raise ValueError("幕间界面等待时间无法读取。请恢复任务默认设置后重试。")
         self.auto_handle_restrictions = self.config.get("auto_handle_restrictions", True) is True
+        self.retry_on_defeat = self.config.get("retry_on_defeat", False) is True
+        self.defeat_retry_limit = self.config.get("defeat_retry_limit", 5)
+        if self.retry_on_defeat and (type(self.defeat_retry_limit) is not int
+                                     or not 1 <= self.defeat_retry_limit <= 999):
+            raise ValueError("自动重进次数无法读取，幕间任务无法开始。请将“战败重进次数上限”设为1至999的整数后重试。")
+        if self.retry_on_defeat and self.config.get("server") == "jp":
+            # 只在幕间的独立上下文中让原生战斗与撤退复核使用同一组前景按钮。
+            if not isolated.override_pipeline({"战斗_失败_常规": {
+                "recognition": {"type": "Or", "param": {"any_of": ["幕间-日服续关撤退"]}},
+            }}):
+                raise ValueError("未能加载日服续关页识别，无法自动撤退。请检查日服资源，或关闭“战败后自动退出重进”后重试。")
         self._map_opened_at = None
         self._skip_next_reset = False
         self._reentered_at = None
@@ -150,6 +161,28 @@ class InterludeRunner(StoryRunner):
     def _returned_to_list(self):
         self._map_opened_at = None
         self._skip_next_reset = False
+
+    def failure(self, image):
+        if not self.retry_on_defeat:
+            return super().failure(image)
+        if not self.is_defeat(image):
+            return
+        # 通用决定按钮也可能出现在道具消费弹窗中，只允许点击续关页上确认过的撤退框。
+        retreat = self.reco("战斗_失败_常规", image)
+        if not retreat:
+            raise StoryStopped("未能确认续关页的“撤退”按钮，已停止自动重进。请检查当前弹窗，手动处理后重新启动任务。")
+        if self._defeat_retries >= self.defeat_retry_limit:
+            raise StoryStopped(
+                f"本关已自动重进{self._defeat_retries}次，仍未通关，已停在续关页。"
+                "请手动处理战败，调整队伍或战斗方案后重试，也可修改“战败重进次数上限”。"
+            )
+        if not self._withdraw_to_selection(retreat, "幕间-撤退确认"):
+            raise StoryStopped("已确认撤退，但未识别到幕间列表或故事舞台，无法重新选关。请手动回到“幕间物语”列表后重新启动任务。")
+        self._defeat_retries += 1
+        raise StoryQuestRetry(
+            f"战败撤退后已返回幕间选关界面，本关第{self._defeat_retries}/{self.defeat_retry_limit}次自动重进，"
+            f"已完成 {self.completed}/{self.limit} 个小关"
+        )
 
     def _wait_navigation(self, node, message):
         deadline = self.clock() + self.timeout
@@ -430,23 +463,30 @@ class InterludeRunner(StoryRunner):
             if selected_quest:
                 # 只接管启动时已选的小关；结算后仍须经幕间列表或故事舞台选关。
                 selected_quest = False
-                kind = "battle"
+                target = None
                 mfaalog.info("[自动幕间副本] 从助战或编队确认页继续当前小关，结算返回幕间列表或故事舞台后自动选关")
             else:
                 target = self.locate()
                 if target is None:
                     return f"已扫描幕间列表，没有可挑战的已开启幕间；完成 {self.completed} 个小关，其中战斗 {self.battles} 场。"
-                kind = self.enter(target)
-            if kind == "map":
+            try:
+                kind = "battle" if target is None else self.enter(target)
+                if kind == "map":
+                    continue
+                if kind == "battle":
+                    # 未到小关上限时允许下场复核，结算后由选关流程确认是否还有可打关卡。
+                    bond_stops.battle_started(self.ctx.get_task_job().job_id, self.battles + 1,
+                        another_battle_planned=self.completed + 1 < self.limit)
+                    self.fight()
+                    self.settle()
+                    self.battles += 1
+            except StoryQuestRetry as exc:
+                mfaalog.info(f"[{self.task_name}] {exc}")
+                self._map_opened_at = None
+                self._skip_next_reset = True
                 continue
-            if kind == "battle":
-                # 未到小关上限时允许下场复核，结算后由选关流程确认是否还有可打关卡。
-                bond_stops.battle_started(self.ctx.get_task_job().job_id, self.battles + 1,
-                    another_battle_planned=self.completed + 1 < self.limit)
-                self.fight()
-                self.settle()
-                self.battles += 1
             self.completed += 1
+            self._defeat_retries = 0
             self._skip_next_reset = True
             mfaalog.info(f"[自动幕间副本] 已完成 {self.completed}/{self.limit} 个小关，战斗 {self.battles} 场")
         return f"达到挑战次数上限：完成 {self.completed} 个小关，其中战斗 {self.battles} 场。"
