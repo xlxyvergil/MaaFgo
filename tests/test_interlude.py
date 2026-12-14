@@ -12,7 +12,7 @@ sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 
 from battle.runtime.bond_stop_state import bond_stops
 from interlude_action import InterludeRunner, recognition_detail
-from main_story_action import StoryStopped
+from main_story_action import StoryStopped, _SUPPORT_CHECK
 from test_main_story_restricted_formation import CloneContext
 
 
@@ -302,7 +302,9 @@ class FormationHandoffTests(unittest.TestCase):
                 self.assertFalse(any(name.startswith((
                     "剧情奖励-", "结算-奖励详情返回", "主线-剧情选择-", "跳过剧情-",
                 )) for name in context.recognitions))
-                self.assertEqual([name for name, _ in context.actions], expected_actions)
+                self.assertEqual(context.actions, [])
+                self.assertEqual([override[name]["next"][0] for name, override in context.tasks
+                                  if name == _SUPPORT_CHECK], expected_actions)
 
     def test_popup_with_start_button_is_handled_before_confirming_formation(self):
         formation = "进本-队伍确认"
@@ -318,7 +320,9 @@ class FormationHandoffTests(unittest.TestCase):
         runtime, context = runner([{support, pick}, {reward}, {story}, {battle}])
         context.nodes["进本流程"]["next"] = [pick]
         runtime.reach_formation()
-        self.assertEqual([name for name, _ in context.actions], [pick, reward, story])
+        self.assertEqual([name for name, _ in context.actions], [reward, story])
+        self.assertEqual([name for name, _ in context.tasks], [_SUPPORT_CHECK])
+        self.assertIn(pick, context.tasks[0][1])
 
     def test_npc_marker_without_support_title_keeps_reward_check(self):
         reward = "剧情奖励-展示继续"

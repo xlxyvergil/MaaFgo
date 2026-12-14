@@ -18,6 +18,7 @@ from maa.tasker import Tasker
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 from main_story_action import MainStoryAction, StoryRunner, StoryStopped, map_swipes, next_names
+from main_story_action import _select_support_once
 from main_story_recognition import MainStoryNext
 
 
@@ -329,14 +330,23 @@ class FrameworkTests(FrameworkResources, unittest.TestCase):
                 try:
                     runner = StoryRunner(ctx.clone())
                     for name in ("助战action", "Chaldea助战action"):
-                        runner.task(name, {name: {
-                            "recognition": {"type": "DirectHit"},
+                        runner.ctx.override_pipeline({name: {
                             "action": {"type": "Custom", "param": {
                                 "custom_action": "story_support_probe"
                             }},
-                            "next": [],
-                            "on_error": [],
                         }})
+                        # 外层命中过助战，但框架重新截图时已切到编队页。不得执行筛选。
+                        for file, x, y, expected in (
+                            ("battle/开始任务.png", 1101, 649, False),
+                            ("助战选择界面标记.png", 1035, 4, True),
+                        ):
+                            path = ROOT / "assets/resource/cn/image" / file
+                            template = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+                            h, w = template.shape[:2]
+                            controller.image.fill(0)
+                            controller.image[y:y+h, x:x+w] = template
+                            if _select_support_once(runner, name) != expected:
+                                raise AssertionError((name, file))
                     return True
                 except Exception as exc:
                     errors.append(repr(exc))

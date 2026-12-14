@@ -25,6 +25,9 @@ _BATTLE_RESET = (
 )
 _CUSTOM_SUPPORT_NODES = ("助战action", "Chaldea助战action")
 _SUPPORT_NODES = ("进本-选择助战", *_CUSTOM_SUPPORT_NODES)
+_SUPPORT_RETRY_DELAY = 4.0
+_SUPPORT_CHECK = "助战交接-复核"
+_SUPPORT_MISS = "助战交接-未命中"
 _FORMATION_POPUP_FEATURES = {
     "进本-编成条件提示": "进本-编成条件提示特征",
     "进本-自动编队确认": "进本-自动编队确认特征",
@@ -52,6 +55,25 @@ class StoryMapTargetNotFound(StoryStopped):
 def next_names(node):
     """Maa get_node_data 返回规范化 edge 对象，源 JSON 也允许字符串。"""
     return [edge if isinstance(edge, str) else edge["name"] for edge in node.get("next", [])]
+
+
+def _select_support_once(runner, name):
+    """在框架的新截图上复核一次。未命中立即返回，已启动的助战筛选仍可正常刷新。"""
+    runner.check_stop()
+    # Custom 动作需要 run_task 提供 reco_id。将助战放在 next 首位，末尾用空动作
+    # 接住转场帧，避免直接以助战为入口时单独等待该界面 300 秒。
+    detail = runner.ctx.run_task(_SUPPORT_CHECK, pipeline_override={
+        _SUPPORT_CHECK: {"next": [name, _SUPPORT_MISS], "on_error": [],
+                         "pre_delay": 0, "post_delay": 0, "timeout": 2000},
+        name: {"next": [], "on_error": []},
+        _SUPPORT_MISS: {"pre_delay": 0, "post_delay": 0, "next": [], "on_error": []},
+    })
+    runner.check_stop()
+    if detail is not None and detail.status.succeeded:
+        for node in detail.nodes:
+            if node.completed and node.name in (name, _SUPPORT_MISS):
+                return node.name == name
+    raise StoryStopped("未能完成助战选择。请检查游戏画面和上方的助战提示，处理后重新启动任务。")
 
 
 def _recover_touch_prompt(runner):
@@ -774,6 +796,8 @@ class StoryRunner:
         support_name = support_nodes[0]
         deadline = self.clock() + self.timeout
         support_clicks = 0
+        retry_after = 0
+        support_seen = False
         formation_since = None
         # 限制编队确认后留出时间重新截图并确认开始按钮；普通助战仍使用原超时。
         while True:
@@ -783,6 +807,8 @@ class StoryRunner:
                     raise StoryStopped("助战后未确认进入编队或战斗画面。请处理当前提示，回到队伍确认页后重新启动任务。")
                 deadline = self.clock() + _FORMATION_POPUP_RETRY_TIMEOUT
                 formation_since = None
+                support_seen = False
+            can_retry = self.clock() >= retry_after
             image = self.frame()
             confirmed_page = None
             # 已保存限制编队且看到开始按钮时，只检查限制编队自身的弹窗和卡位。
@@ -794,6 +820,7 @@ class StoryRunner:
                 interrupted, confirmed_page = self._check_formation_handoff(image)
             if interrupted:
                 formation_since = None
+                support_seen = False
                 self.pause()
                 continue
             if confirmed_page == "进本-战斗主界面已出现" or (
@@ -803,6 +830,7 @@ class StoryRunner:
             if formation_confirmed or confirmed_page == "进本-队伍确认" or (
                 confirmed_page is None and self.reco("进本-队伍确认", image)
             ):
+                support_seen = False
                 if formation_since is None:
                     formation_since = self.clock()
                 if self.clock() - formation_since >= 1:
@@ -810,25 +838,30 @@ class StoryRunner:
                 self.pause()
                 continue
             formation_since = None
-            support = self.reco(support_name, image)
-            if support:
-                if support_clicks >= 2:
-                    raise StoryStopped("选择助战后仍停留在助战页")
-                if support_name in _CUSTOM_SUPPORT_NODES:
-                    # run_action 单独执行 Custom 节点时 reco_id=0，Agent 无法读取识别详情。
-                    # 单节点任务重新识别并执行动作；清空 next，避免进入通用进本流程。
-                    self.task(support_name, {support_name: {"next": [], "on_error": []}})
-                    if getattr(self, "auto_handle_restrictions", False) and not self.current_restricted:
-                        root, token = context_session(self.ctx)
-                        if sessions.valid(root, token) and sessions.restricted(root, token):
-                            self._mark_restricted("助战列表仅有 NPC 助战")
-                    # 自定义筛选可能刷新多次；返回后仍需给编队页面完整的等待时间。
-                    deadline = self.clock() + self.timeout
-                else:
-                    self.action(support_name, support)
-                support_clicks += 1
-                self.pause(1.5)
+            # 保护期内仍处理弹窗、编队和战斗。期满后连续两张新截图仍在助战页才补选。
+            if not can_retry or not self.reco(support_name, image):
+                support_seen = False
+                self.pause()
                 continue
+            if support_clicks and not support_seen:
+                support_seen = True
+                self.pause()
+                continue
+            support_seen = False
+            if support_clicks >= 2:
+                raise StoryStopped("已选择助战两次，仍停留在“助战选择”页。请手动选择助战，进入“队伍确认”页后重新启动任务。")
+            if not _select_support_once(self, support_name):
+                self.pause()
+                continue
+            if support_name in _CUSTOM_SUPPORT_NODES:
+                if getattr(self, "auto_handle_restrictions", False) and not self.current_restricted:
+                    root, token = context_session(self.ctx)
+                    if sessions.valid(root, token) and sessions.restricted(root, token):
+                        self._mark_restricted("助战列表仅有 NPC 助战")
+                # 自定义筛选可能刷新多次；返回后仍需给编队页面完整的等待时间。
+                deadline = self.clock() + self.timeout
+            support_clicks += 1
+            retry_after = self.clock() + _SUPPORT_RETRY_DELAY
             self.pause()
 
     def fight(self):

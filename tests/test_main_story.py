@@ -12,7 +12,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
-from main_story_action import StoryRunner, StoryStopped, map_swipes
+from main_story_action import StoryRunner, StoryStopped, map_swipes, _SUPPORT_CHECK, _SUPPORT_MISS
 from main_story_recognition import load_templates, match_next
 from battle.runtime.formation_session import sessions
 
@@ -59,7 +59,13 @@ class Context:
 
     def run_task(self, name, pipeline_override=None):
         self.tasks.append((name, pipeline_override))
-        return NS(status=NS(succeeded=True))
+        return self.task_result(name, pipeline_override)
+
+    def task_result(self, name, override, succeeded=True):
+        nodes = []
+        if name == _SUPPORT_CHECK and succeeded:
+            nodes.append(NS(name=override[name]["next"][0], completed=True))
+        return NS(status=NS(succeeded=succeeded), nodes=nodes)
 
     def clear_hit_count(self, name):
         self.cleared.append(name)
@@ -229,8 +235,9 @@ class RoutingTests(unittest.TestCase):
         r.fight()
         self.assertNotIn("主线-编制限制", c.recognitions)
         self.assertFalse(r.current_restricted)
-        self.assertEqual([n for n, _ in c.actions], ["进本-选择助战"])
-        self.assertEqual([n for n, _ in c.tasks], ["进本流程", "原生自动战斗入口"])
+        self.assertEqual(c.actions, [])
+        self.assertEqual([n for n, _ in c.tasks], [_SUPPORT_CHECK, "进本流程", "原生自动战斗入口"])
+        self.assertIn("进本-选择助战", c.tasks[0][1])
 
     def test_disabled_restriction_processing_does_not_close_unknown_dialog(self):
         popup = {"主线-编制限制", "进本-队伍确认", "进本-编成条件提示",
@@ -299,15 +306,62 @@ class RoutingTests(unittest.TestCase):
                                {"进本-战斗主界面已出现"}])
                 c.nodes["进本流程"]["next"] = [support_name, "进本-队伍确认"]
                 r.fight()
-                custom = support_name in ("助战action", "Chaldea助战action")
-                self.assertEqual([n for n, _ in c.actions], [] if custom else [support_name])
+                self.assertEqual(c.actions, [])
                 self.assertEqual([n for n, _ in c.tasks],
-                                 ([support_name] if custom else [])
-                                 + ["进本流程", "原生自动战斗入口"])
-                if custom:
-                    self.assertEqual(c.tasks[0][1], {
-                        support_name: {"next": [], "on_error": []}
-                    })
+                                 [_SUPPORT_CHECK, "进本流程", "原生自动战斗入口"])
+                override = c.tasks[0][1]
+                self.assertEqual(override[_SUPPORT_CHECK]["next"], [support_name, _SUPPORT_MISS])
+                self.assertEqual(override[support_name], {"next": [], "on_error": []})
+
+    def test_support_transition_keeps_checking_popups_and_formation_without_reselecting(self):
+        support, popup = "助战action", "进本-攻略提示关闭"
+        r, c = runner([{support}] * 5 + [{popup, support}, {"进本-队伍确认"}],
+                      {"auto_handle_restrictions": False})
+        c.nodes["进本流程"]["next"] = [support]
+        r.reach_formation()
+        self.assertEqual([n for n, _ in c.tasks], [_SUPPORT_CHECK])
+        self.assertEqual([n for n, _ in c.actions], [popup])
+        self.assertEqual(c.recognitions.count(support), 1)
+
+    def test_support_retry_needs_consecutive_fresh_frames_after_grace(self):
+        for support in ("进本-选择助战", "助战action", "Chaldea助战action"):
+            with self.subTest(support=support):
+                r, c = runner([{support}] * 9 + [set(), {support}, {"进本-战斗主界面已出现"}])
+                c.nodes["进本流程"]["next"] = [support]
+                r.reach_formation()
+                self.assertEqual([n for n, _ in c.tasks], [_SUPPORT_CHECK])
+                self.assertEqual(c.frames, [])
+
+    def test_stuck_support_retries_once_then_stops_after_second_grace(self):
+        support = "Chaldea助战action"
+        r, c = runner([{support}], {"transition_timeout": 10})
+        c.nodes["进本流程"]["next"] = [support]
+        with self.assertRaisesRegex(StoryStopped, "已选择助战两次"):
+            r.reach_formation()
+        self.assertEqual([n for n, _ in c.tasks], [_SUPPORT_CHECK] * 2)
+        self.assertGreaterEqual(r.clock(), 9)
+
+    def test_support_recheck_miss_does_not_extend_timeout_or_count_as_selection(self):
+        support = "助战action"
+        r, c = runner([{support}], {"transition_timeout": 10})
+        c.nodes["进本流程"]["next"] = [support]
+        def miss(name, pipeline_override):
+            r.sleep(1)
+            self.assertLess(r.clock(), 15)
+            return NS(status=NS(succeeded=True), nodes=[NS(name=_SUPPORT_MISS, completed=True)])
+        with patch.object(c, "run_task", side_effect=miss), \
+             self.assertRaisesRegex(StoryStopped, "助战后未确认"):
+            r.reach_formation()
+        self.assertLess(r.clock(), 12)
+
+    def test_support_search_failure_is_not_treated_as_transition(self):
+        support = "助战action"
+        r, c = runner([{support}, {"进本-队伍确认"}])
+        c.nodes["进本流程"]["next"] = [support]
+        with patch.object(c, "run_task", return_value=NS(status=NS(succeeded=False))), \
+             self.assertRaisesRegex(StoryStopped, "未能完成助战选择"):
+            r.reach_formation()
+        self.assertEqual(c.frames, [{"进本-队伍确认"}])
 
     def test_auto_formation_popup_has_priority_over_visible_formation(self):
         popup = "进本-自动编队确认"
@@ -686,19 +740,19 @@ class RoutingTests(unittest.TestCase):
         r, c = runner([{"助战action"}, formation, formation, formation,
                        {"进本-战斗主界面已出现"}], {"transition_timeout": 10})
         c.nodes["进本流程"]["next"] = ["助战action", "进本-队伍确认"]
-        original = r.task
+        original = Context.run_task
         tokens = []
-        def task(name, override=None):
+        def task(ctx, name, pipeline_override=None):
             token = r.ctx.override["编队身份-会话"]["attach"]["session_id"]
-            if name == "助战action":
+            if name == _SUPPORT_CHECK:
                 tokens.append(token)
                 sessions.set_support_fallback(c.get_task_job().job_id, token, True)
                 r.sleep(60)
             elif name == "原生自动战斗入口":
                 self.assertEqual(token, tokens[0])
                 self.assertTrue(sessions.support_fallback(c.get_task_job().job_id, token))
-            return original(name, override)
-        with patch.object(r, "task", side_effect=task):
+            return original(ctx, name, pipeline_override)
+        with patch.object(Context, "run_task", task):
             r.fight()
         self.assertFalse(sessions.valid(c.get_task_job().job_id, tokens[0]))
 

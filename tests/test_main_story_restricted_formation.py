@@ -3,12 +3,11 @@ import copy
 import json
 from pathlib import Path
 import re
-from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
 
 from test_main_story import Context
-from main_story_action import StoryRunner, StoryStopped
+from main_story_action import StoryRunner, StoryStopped, _SUPPORT_CHECK
 from battle.runtime.bond_stop_state import bond_stops
 from battle.runtime.formation_session import context_session, sessions
 from bond_stop_action import CONFIG_NODE
@@ -49,7 +48,7 @@ class CloneContext(Context):
         merge(effective, pipeline_override or {})
         self.tasks.append((name, copy.deepcopy(pipeline_override)))
         self.executions.append((name, effective))
-        return NS(status=NS(succeeded=name not in self.fail_tasks))
+        return self.task_result(name, pipeline_override, succeeded=name not in self.fail_tasks)
 
 
 def runner(frames=(), config=None):
@@ -476,14 +475,14 @@ class RestrictedContextIsolationTests(unittest.TestCase):
         original = CloneContext.run_task
 
         def select_npc(ctx, name, pipeline_override=None):
-            if name == support:
+            if name == _SUPPORT_CHECK and support in pipeline_override:
                 sessions.mark_restricted(*context_session(ctx))
             return original(ctx, name, pipeline_override)
 
         with patch.object(CloneContext, "run_task", select_npc):
             runtime.fight()
 
-        self.assertEqual([name for name, _ in context.tasks], [support, "进本流程", "原生自动战斗入口"])
+        self.assertEqual([name for name, _ in context.tasks], [_SUPPORT_CHECK, "进本流程", "原生自动战斗入口"])
         _, entry, battle = (nodes for _, nodes in context.executions)
         self.assertEqual(entry["进本-编队处理"]["next"], ["进本-点击队伍确认"])
         self.assertTrue(battle["原生自动战斗入口"]["attach"]["native_battle_formation_restricted"])
