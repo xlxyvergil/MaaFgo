@@ -355,7 +355,7 @@ MaaFgo/
 - **核心框架**：[MaaFramework](https://github.com/MaaXYZ/MaaFramework) — 图像识别与自动化流程
 - **桌面客户端**：[MXU](https://github.com/MistEO/MXU) — 基于 Tauri 2 + React 的通用 GUI
 - **安卓客户端**：[MaaFwApp](https://github.com/Aliothmoon/MaaFwApp) — Shizuku / Root 控制与前后台运行
-- **战斗执行**：共享 Python 原生自动战斗；Windows 另支持 [BBchannel](https://github.com/Meowcolm024/FGO-Automata)
+- **战斗执行**：共享 Python 原生自动战斗；Windows 另支持 [BBchannel](https://www.bilibili.com/opus/604724682244937153)
 - **编队与战斗编辑器**：本地 Python 服务与 React / TypeScript / Vite 前端，使用 Chaldea JSON 保存方案
 - **地图导航**：基于 YOLO / ONNX 的地图目标检测与轮巡导航
 
@@ -408,7 +408,7 @@ Windows MXU 打包、回归测试和资源检查共用根目录的 `requirements
 | [**MXU**](https://github.com/MistEO/MXU) | 轻量级跨平台通用 GUI |
 | [**MaaFwApp**](https://github.com/Aliothmoon/MaaFwApp) / [**MaaAgentCoreAndroid**](https://github.com/Aliothmoon/MaaAgentCoreAndroid) | 安卓客户端与 Python 运行环境 |
 | [**MaaEnd**](https://github.com/MaaEnd/MaaEnd) | 安卓打包接入参考 |
-| [**BBchannel**](https://github.com/Meowcolm024/FGO-Automata) | FGO 自动化战斗核心 |
+| [**BBchannel**](https://www.bilibili.com/opus/604724682244937153) | FGO 自动化战斗核心 |
 | [**FGO-py**](https://github.com/hgjazhgj/FGO-py) | 地图导航图像匹配算法参考 |
 
 [![Contributors](https://contrib.rocks/image?repo=xlxyvergil/MaaFgo&max=1000)](https://github.com/xlxyvergil/MaaFgo/graphs/contributors)
