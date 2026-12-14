@@ -94,6 +94,7 @@ def validate_editor_bundle(root, *, packaged=False):
         "agent/battle_editor/common_teams.py",
         "agent/battle_editor/ai_team/http.py", "agent/battle_editor/ai_team/chat.py",
         "agent/battle_editor/ai_team/chat_tools.py", "agent/battle_editor/ai_team/settings.py",
+        "agent/battle_editor/ai_team/mxu_tasks.py",
         "agent/battle_editor/ai_team/openai_compat.py", "agent/battle_editor/ai_team/mxu_secret.py",
         "docs/AI组队使用说明.md",
         "agent/battle_editor/bbc_import.py", "agent/chaldea/bbc_importer.py", "agent/chaldea/bbc_special_skills.py", "agent/chaldea/servant_types.py",

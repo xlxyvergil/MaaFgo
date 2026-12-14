@@ -63,8 +63,8 @@ class PlanNames:
             return in_roster
         return ids
 
-    def resolve(self, kind, spelling):
-        ids = self._matches(kind, spelling, prefer_roster=True)
+    def resolve(self, kind, spelling, *, prefer_roster=True):
+        ids = self._matches(kind, spelling, prefer_roster=prefer_roster)
         if len(ids) == 1:
             return next(iter(ids)), None
         candidates = self._candidates(kind, ids)

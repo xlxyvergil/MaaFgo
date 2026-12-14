@@ -1,12 +1,13 @@
 import {Fragment,useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import type {ReactNode} from 'react';
 import type {FormEvent} from 'react';
-import {AlertTriangle,CheckCircle2,ChevronRight,LoaderCircle,MapPin,MessageSquarePlus,Search,Send,Sparkles,Square,ThumbsUp,Upload,UserRound,X} from 'lucide-react';
+import {AlertTriangle,CheckCircle2,ChevronRight,Copy,ListOrdered,LoaderCircle,MapPin,MessageSquarePlus,Search,Send,Sparkles,Square,ThumbsUp,Upload,UserRound,X} from 'lucide-react';
 import {api,apiEventStream} from './api';
 import {RosterSlot,useCommonTeamLookups} from './CommonTeamsDialog';
 import type {RosterMark} from './CommonTeamsDialog';
 import {CHOICE_LETTERS,TRAINING_STEP,THINKING_LEVELS,THINKING_SHORT,choiceStatus,pickChoice,applyAiTeamEvent,beginTurn,chatRequestBody,chatThinking,endTurn,readChatStream,FIT_LABEL,initialAiTeamState,loadThinkingLevel,mergeSteps,readAiQuests,readAiTeamStatus,readRankedPage,saveThinkingLevel,splitRunningSteps,trainingNeeds} from './aiTeamModel';
 import type {AiChoice,AiQuest,AiTeamState,AiTeamStatus,ChatMessage,Constraints,RankedPage,RankedTeam,ScanStatus,Substitution,ThinkingLevel,TrainingNeeds} from './aiTeamModel';
+import type {MxuTaskPlan} from './aiTeamModel';
 import {bondTeamSnapshot,planMemberLines,planSummary,planTurnLines,previewPlan,previewRoster,workshopCheck} from './aiPlanModel';
 import type {Plan,PlanOutcome} from './aiPlanModel';
 import {members} from './model';
@@ -61,7 +62,55 @@ const needLabel=(need:TrainingNeeds)=>[need.np!==null?`宝${need.np}`:'',need.sk
 type TrainingBody={np?:number;skills?:number[]};
 
 const GREETING='前辈，告诉 BB 主输出是谁，或者直接指定前排吧♪ 局部修改会直接写入草稿，可以撤销。多人换阵或补位时，先看预览再点「应用」。';
-const SUGGESTIONS=['打狂冠位战，用摩根 + 水 C 呆 + 助战水 C 呆，剩下的位置按羁绊最大化配','梅林强不强？','帮我找 90++ 的 3T 周回队'];
+const SUGGESTIONS=['打狂冠位战，用摩根 + 水 C 呆 + 助战水 C 呆，剩下的位置按羁绊最大化配','排一组 MXU 任务，摩根升到 90 级，水 C 呆升到 80 级','梅林强不强？','帮我找 90++ 的 3T 周回队'];
+
+function MxuImportGuide({guide}:{guide:string}){
+ return <p className="ai-mxu-guide">{guide}</p>;
+}
+
+function TaskPlanCard({plan}:{plan:MxuTaskPlan}){
+ const [copy,setCopy]=useState<'idle'|'ok'|'manual'>('idle');
+ const details=useRef<HTMLDetailsElement>(null),area=useRef<HTMLTextAreaElement>(null);
+ const copyText=async()=>{
+  try{
+   await navigator.clipboard.writeText(plan.text);
+   setCopy('ok');
+  }catch{
+   setCopy('manual');
+   if(details.current)details.current.open=true;
+   area.current?.focus();
+   area.current?.select();
+  }
+ };
+ return <section className="ai-mxu" aria-label="MXU 任务编排">
+  <header><ListOrdered size={16} aria-hidden="true"/><strong>MXU 任务编排</strong><span>{plan.tasks.length} 项 · 待导入</span></header>
+  <ol>{plan.tasks.map((row,i)=><li key={i}>
+   <span className="ai-mxu-index">{i+1}</span>
+   <div><strong>{row.title}</strong>
+    {row.task!==row.title&&<small>{row.task}</small>}
+    {row.resources.length>0&&<small>适用资源 · {row.resources.join('、')}</small>}
+    {row.settings.length>0&&<details><summary>任务设置 · {row.settings.length}</summary>
+     {row.settings.map((setting,j)=><small key={j}>{setting}</small>)}
+    </details>}
+   </div>
+  </li>)}</ol>
+  {plan.notes.map(note=><p key={note}>{note}</p>)}
+  {plan.tasks.map((row,i)=>row.warning&&<div key={i} className="ai-mxu-warning" role="note">
+   <AlertTriangle size={16} aria-hidden="true"/>
+   <div><strong>{row.warning.title}</strong>{plan.tasks.length>1&&<span> · 第 {i+1} 项</span>}
+    <p>{row.warning.message}</p>
+   </div>
+  </div>)}
+  <button type="button" className="button primary" onClick={copyText}>
+   {copy==='ok'?<CheckCircle2 size={15}/>:<Copy size={15}/>}{copy==='ok'?'已复制 MXU 导入文本':'复制 MXU 导入文本'}
+  </button>
+  <details ref={details}><summary>查看导入文本</summary>
+   <textarea ref={area} aria-label="MXU 导入文本" rows={3} readOnly spellCheck={false} value={plan.text} onFocus={event=>event.target.select()}/>
+  </details>
+  {copy==='manual'&&<p role="alert">浏览器未允许复制。请选中上面的整段文本，按 Ctrl+C 复制。</p>}
+  <MxuImportGuide guide={plan.guide}/>
+ </section>;
+}
 
 /** The service keeps the three skills together, so a skill confirmation asks for all three explicit levels. */
 function TrainingConfirm({need,name,busy,onSave}:{need:TrainingNeeds;name:string;busy:boolean;onSave:(body:TrainingBody)=>void}){
@@ -287,12 +336,15 @@ export function AiTeamPanel({open,onClose,catalog,data,costLimit,disabled,onOpen
      {item.role==='choice'
       ?<li><ChoiceCard choice={item.choice} picked={item.picked} status={choiceStatus(state.messages,index)} locked={waiting}
         onPick={option=>{const pick=pickChoice(state,index,option);if(pick){setState(pick.state);void send(pick.message);}}}/></li>
+      :item.role==='mxuTasks'
+      ?<li><TaskPlanCard plan={item.plan}/></li>
       :item.role==='plan'
       ?item.outcome&&item.base&&<li><PlanPreview plan={item.plan} data={item.base} catalog={catalog} busy={busy||state.running} outcome={item.outcome} onApply={pending===item?()=>deliver(item.plan,true):undefined}/></li>
       :item.role==='user'
       ?<li className="ai-team-bubble user"><p>{item.text}</p></li>
       :<li className="ai-team-turn assistant"><BBAvatar bb={bb}/><div className="ai-team-bubble assistant">
        <ReplyText text={item.text} animate={open&&index===messages.length-1&&(state.running||state.done)} streaming={!!state.partial&&index===messages.length-1}>
+        {item.mxuGuide&&<MxuImportGuide guide={item.mxuGuide}/>}
         {item.note&&<small title={item.sent?.map(summary=>`发给模型：${summary}`).join('\n')}>{item.note}</small>}
        </ReplyText>
       </div></li>}
