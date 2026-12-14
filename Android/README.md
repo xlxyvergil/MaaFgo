@@ -74,7 +74,9 @@
 
 安卓仅提供原生自动战斗，保留技能、宝具、指令卡策略与 Chaldea 参数转换；桌面版仍可使用 BBC。原生策略不保证逐张复现分享队伍中指定的面卡顺序，请先验证目标关卡。
 
-自定义助战礼装使用标准图片文件列表，选择已有礼装和满破条件即可，不依赖修改版 MXU。列表来自 APK 内置模板；桌面上的目录刷新和大图预览未移植，添加自定义图片需要重新打包。模型已随包提供，但 ARM64 的模型加载和离线推理通过不等于所有助战条件的实屏筛选均已验收。
+APK 已内置礼装扩展包中的助战识别图片，无需另行下载。在“自定义助战”中选好满破状态，将“选择方式”改为“扩展礼装（可多选）”即可使用。普通助战和冠位两格都支持。每格勾选多张时，匹配其中一张即可，不勾选表示不限。原有“单选”“多选”仍显示基础列表。
+
+导入方案中的助战也能使用这些图片。扩展包里的自动编队图和仓库识别图不随 APK 提供。模型加载和离线推理已通过测试，实机筛选仍需按具体条件验证。
 
 ### 导入队伍方案
 
@@ -131,6 +133,7 @@ Android 对 `Android/data` 的访问限制因系统而异；这些是手机数�
 ```powershell
 git submodule sync -- Android/MaaFwApp
 git submodule update --init Android/MaaFwApp assets/MaaCommonAssets
+python -m pip install -r extras/support-ce/requirements.txt
 sdkmanager --install "platforms;android-37.0" "build-tools;37.0.0" "cmake;3.22.1" "ndk;29.0.14206865"
 python tools/build_android.py --check-env
 # ARM64 手机
@@ -152,7 +155,7 @@ python tools/build_android.py --skip-runtime
 python tools/build_android.py --abi x86_64 --skip-runtime
 ```
 
-上述命令每次都会重新生成安卓资源，包括从编队编辑器的从者目录提取的无目标技能清单。即使使用 `--skip-runtime`，也会核对 APK 内 `assets/pi.zip` 的全部 `agent/` 文件与本次生成的 `Android/out/resource-sha256.json`。缺少技能清单、打入旧代码或文件范围不一致时，构建会停止，原有输出包不会更新。直接运行 Gradle 会跳过这两步，修改战斗代码或技能资料后请使用 `tools/build_android.py`。
+上述命令每次都会重新生成安卓资源，包括从编队编辑器的从者目录提取的无目标技能清单，以及从 `extras/support-ce` 生成的助战模板。即使使用 `--skip-runtime`，也会对照 `Android/out/resource-sha256.json` 核对 APK 内 `assets/pi.zip` 的全部 `agent/` 和 `resource/SupportCE/` 文件。缺少清单、打入旧代码或文件范围不一致时，构建会停止，原有输出包不会更新。直接运行 Gradle 会跳过这两步，修改战斗代码或识别资料后请使用 `tools/build_android.py`。
 
 正式签名包使用 `python tools/build_android.py --release`，需设置 `KEYSTORE_PATH`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`。tag 构建通过 GitHub Secrets 使用固定正式密钥，签名及验证说明见 [signing/README.md](signing/README.md)。`profile.yaml` 中的 `update.mirrorchyanRid` 固定为 `MaaFgo_exec`，APK 原样上传，不套 ZIP。Windows 上传到 `MaaFgo`，Android ARM64 / x86_64 上传到 `MaaFgo_exec`；更新日志也分别同步两个项目。安卓稳定版上传到 stable，alpha / beta / rc / dev / ci 预发布上传到 beta。
 

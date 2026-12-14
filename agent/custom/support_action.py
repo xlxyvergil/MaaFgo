@@ -54,6 +54,7 @@ if _custom_dir not in sys.path:
     sys.path.insert(0, _custom_dir)
 
 import mfaalog
+from platform_waits import is_android
 from resource_package import resolve_resource_package
 from chaldea import fetch_share_data
 from chaldea.servant_aliases import build_servant_lookup
@@ -282,19 +283,25 @@ def _ce_builtin_names():
         return {}
 
 
+def _ce_pack_sources():
+    # 安卓先查随版本更新的资源，再兼容手动安装的 config/SupportCE。
+    return (True, False) if is_android() else (False,)
+
+
 def _support_ce_name(equip_id):
     name = _ce_builtin_names().get(str(equip_id))
     if name:
         return name
-    for entry in extension_entries(_ROOT_DIR):
-        if str(entry["id"]) == str(equip_id):
-            return entry["name"]
+    for bundled in _ce_pack_sources():
+        for entry in extension_entries(_ROOT_DIR, bundled=bundled):
+            if str(entry["id"]) == str(equip_id):
+                return entry["name"]
     from chaldea.game_data import get_equip_name
     return get_equip_name(equip_id)
 
 
 def _ce_template_paths(ce_dir, ce_name, status, equip_id=None):
-    """Each state uses its built-in template first, then the optional config pack."""
+    """基础模板优先，安卓再查随包助战图，最后兼容手动安装的扩展。"""
     statuses = CE_SUB_SWAP if status == "任意" else (status,)
     paths = []
     if isinstance(ce_name, str) and ce_name.startswith("support-ce:"):
@@ -312,8 +319,25 @@ def _ce_template_paths(ce_dir, ce_name, status, equip_id=None):
         if os.path.basename(ce_name) != ce_name or "\\" in ce_name or ":" in ce_name:
             continue
         paths.append(os.path.join(ce_dir, sub, ce_name) if sub else os.path.join(ce_dir, ce_name))
-        external.extend(str(path) for path in resolve_external_templates(_ROOT_DIR, ce_name, sub, equip_id))
+        for bundled in _ce_pack_sources():
+            templates = resolve_external_templates(_ROOT_DIR, ce_name, sub, equip_id, bundled=bundled)
+            if templates:
+                external.extend(map(str, templates))
+                break
     return paths + external
+
+
+def _missing_ce_help():
+    if is_android():
+        return (
+            "请在“自定义助战”中将礼装的选择方式改为“扩展礼装（可多选）”，选择列表中的礼装。"
+            "如使用导入方案，请在编队编辑器或 Chaldea 中更换助战礼装，重新导出并导入。"
+        )
+    return (
+        "请打开编队编辑器，点击编队中的礼装位置，在“选择概念礼装”窗口点击“安装礼装扩展”，"
+        "按窗口指引下载包含该礼装的扩展包，再点击“选择扩展包 ZIP”安装，完成后重新运行任务；"
+        "也可重新选择已有识别图片的礼装。"
+    )
 
 
 def _custom_ce_candidates(attach, key):
@@ -612,8 +636,7 @@ class SupportAction(CustomAction):
         if tpl is None:
             mfaalog.warning(
                 f"[SupportAction] 找不到礼装「{ce_name}」的{ce_sub}助战图片，无法识别该礼装。"
-                "请打开编队编辑器，点击编队中的礼装位置，在“选择概念礼装”窗口点击“安装礼装扩展”，"
-                "按窗口指引下载包含该礼装的扩展包，再点击“选择扩展包 ZIP”安装，完成后重新运行任务。"
+                f"{_missing_ce_help()}"
                 f"（查找目录：{'/'.join(os.path.dirname(path) for path in tpl_paths)}）"
             )
             return False
@@ -1431,9 +1454,7 @@ class SupportAction(CustomAction):
                             display_name = f"{_ce_builtin_names().get(eid, '礼装')}（ID {eid}）"
                         mfaalog.error(
                             f"[SupportAction] 找不到礼装「{display_name}」的{status}助战图片，无法按此条件选择助战。"
-                            "请打开编队编辑器，点击编队中的礼装位置，在“选择概念礼装”窗口点击“安装礼装扩展”，"
-                            "按窗口指引下载包含该礼装的扩展包，再点击“选择扩展包 ZIP”安装，完成后重新运行任务；"
-                            "也可重新选择已有识别图片的礼装。"
+                            f"{_missing_ce_help()}"
                         )
                         return CustomAction.RunResult(success=False)
             np_dir = os.path.join(base_dir, "nplevel")   # 宝具模板按 pkg 动态选择(base/cn)

@@ -45,8 +45,8 @@ def normalized_name(value):
     return str(value).translate(_ALNUM).replace("/", "／").replace("\\", "＼")
 
 
-def extension_directory(root):
-    return Path(root).resolve() / "config" / "SupportCE"
+def extension_directory(root, *, bundled=False):
+    return Path(root).resolve() / ("resource" if bundled else "config") / "SupportCE"
 
 
 def _safe_relative(value):
@@ -128,8 +128,8 @@ def _cached_manifest(path, modified, size, changed, identity):
         return {}
 
 
-def read_manifest(root):
-    directory = extension_directory(root)
+def read_manifest(root, *, bundled=False):
+    directory = extension_directory(root, bundled=bundled)
     path = directory / "manifest.json"
     try:
         if not directory.resolve().is_relative_to(Path(root).resolve()) or directory.is_symlink():
@@ -144,16 +144,16 @@ def read_manifest(root):
         return {}
 
 
-def _installed_path(root, relative):
-    directory = extension_directory(root)
+def _installed_path(root, relative, *, bundled=False):
+    directory = extension_directory(root, bundled=bundled)
     path = directory.joinpath(*_safe_relative(relative).parts)
     if path.is_file() and path.resolve().is_relative_to(directory.resolve()):
         return path
     return None
 
 
-def extension_entries(root):
-    return read_manifest(root).get("equips", [])
+def extension_entries(root, *, bundled=False):
+    return read_manifest(root, bundled=bundled).get("equips", [])
 
 
 def extension_snapshot(root):
@@ -195,13 +195,13 @@ def resolve_external_image(root, equip_id, kind):
     return None
 
 
-def resolve_external_templates(root, ce_name, status, equip_id=None):
+def resolve_external_templates(root, ce_name, status, equip_id=None, *, bundled=False):
     states = STATES if status == "任意" else (status,)
     if equip_id is None and isinstance(ce_name, str) and re.fullmatch(r"support-ce:[1-9][0-9]{0,9}", ce_name):
         equip_id = ce_name.split(":", 1)[1]
     filename = normalized_name(ce_name)
     matches = []
-    for entry in extension_entries(root):
+    for entry in extension_entries(root, bundled=bundled):
         if equip_id is not None:
             if str(entry["id"]) != str(equip_id):
                 continue
@@ -213,7 +213,7 @@ def resolve_external_templates(root, ce_name, status, equip_id=None):
         return []
     return [path for entry in matches for state_name in states
             if (relative := entry["templates"].get(state_name))
-            and (path := _installed_path(root, relative)) is not None]
+            and (path := _installed_path(root, relative, bundled=bundled)) is not None]
 
 
 def _validate_image(raw, name):

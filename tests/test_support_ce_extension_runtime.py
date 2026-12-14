@@ -151,6 +151,33 @@ class InstalledSupportCERuntimeTests(unittest.TestCase):
                 self.assertFalse(self.matches(frame, name, support.CE_SUB_SWAP[actual]))
                 self.assertFalse(self.matches(frame, f"support-ce:{self.ids[1]}", "任意"))
 
+    def test_android_bundled_templates_work_offline_without_desktop_install(self):
+        bundled = self.root / "resource/SupportCE"
+        bundled.parent.mkdir()
+        (self.root / "config/SupportCE").rename(bundled)
+        eid, other = self.ids
+        frame = self.frame([(support.CE_ANCHOR_NORMAL, eid, "满破")])
+        with patch.object(support, "is_android", return_value=False):
+            self.assertFalse(self.matches(frame, f"support-ce:{eid}", "满破"))
+        with patch.object(support, "is_android", return_value=True), \
+                patch("chaldea.game_data.get_equip_name", side_effect=AssertionError("offline")):
+            self.assertEqual(support._support_ce_name(eid), "同名礼装")
+            self.assertTrue(self.matches(frame, f"support-ce:{eid}", "满破"))
+            self.assertFalse(self.matches(frame, f"support-ce:{eid}", "非满破"))
+            self.assertFalse(self.matches(frame, f"support-ce:{other}", "任意"))
+            groups = [{"slot": 1, "candidates": [self.spec(eid)]},
+                      {"slot": 2, "candidates": [self.spec(other, "非满破")]}]
+            grand = self.frame([(support.CE_ANCHOR_GRAND[0], eid, "满破"),
+                                (support.CE_ANCHOR_GRAND[1], other, "非满破")])
+            self.assertTrue(self.search(grand, groups, grand=True)[0].success)
+            (bundled / f"满破/f_{eid}0.png").unlink()
+            self.assertFalse(self.search(grand, groups, grand=True)[0].success)
+            message = support.mfaalog.error.call_args.args[0]
+            self.assertIn("扩展礼装（可多选）", message)
+            self.assertNotIn("安装礼装扩展", message)
+            self.install([(eid, "手动安装", ("满破",))])
+            self.assertTrue(self.search(grand, groups, grand=True)[0].success)
+
     def test_chaldea_stable_id_survives_a_different_translated_name(self):
         frame = self.frame([(support.CE_ANCHOR_NORMAL, self.ids[0], "满破")])
         groups = [{"slot": 1, "candidates": [self.spec(self.ids[0], name="另一种旧译名.png")]}]

@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
@@ -93,8 +94,12 @@ class AndroidApkTests(unittest.TestCase):
         skill_file = "agent/battle/data/" + android.UNTARGETED_SKILLS_FILE
         repeat = "agent/custom/auto_battle_repeat_action.py"
         executor = "agent/battle/execution/executor.py"
-        agent = {skill_file: b'[["704700",1]]', repeat: b"repeat",
+        agent = {skill_file: b'[["704700",1]]', repeat: b"repeat", "interface.json": b"{}",
                  executor: b"executor",
+                 "agent/custom/support_action.py": b"support",
+                 "agent/support_ce.py": b"resolver",
+                 "resource/SupportCE/manifest.json": b"manifest",
+                 "resource/SupportCE/满破/f_1020.png": b"image",
                  "agent/battle/data/servant_identity.py": b"identity",
                  "agent/battle/runtime/runtime.py": b"runtime"}
         manifest = {path: hashlib.sha256(data).hexdigest() for path, data in agent.items()}
@@ -116,7 +121,7 @@ class AndroidApkTests(unittest.TestCase):
 
                 with self.subTest(abi=abi):
                     validate(agent)
-                    for path in (repeat, skill_file, executor):
+                    for path in (repeat, skill_file, executor, "resource/SupportCE/manifest.json", "interface.json"):
                         with self.assertRaisesRegex(RuntimeError, path):
                             validate({**agent, path: b"old"})
                         missing = {k: v for k, v in agent.items() if k != path}
@@ -125,9 +130,63 @@ class AndroidApkTests(unittest.TestCase):
                         # 资源准备和打包同时漏掉必需文件时也要报错。
                         with self.assertRaisesRegex(RuntimeError, path):
                             validate(missing, {k: v for k, v in manifest.items() if k != path})
+                    image = "resource/SupportCE/满破/f_1020.png"
+                    with self.assertRaisesRegex(RuntimeError, image):
+                        validate({**agent, image: b"stale"})
+                    with self.assertRaisesRegex(RuntimeError, image):
+                        validate({k: v for k, v in agent.items() if k != image})
+                    for folder in ("resource/SupportCE/list", "resource/SupportCE/team", "config/SupportCE"):
+                        with self.assertRaisesRegex(RuntimeError, "误收录"):
+                            validate({**agent, f"{folder}/f_1020.png": b"unexpected"})
 
 
 class AndroidInterfaceTests(unittest.TestCase):
+    def test_apk_includes_only_support_templates_and_filters_by_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.write_prepare_support(root)
+            inputs = root / "extras/support-ce"
+            (inputs / "sources").mkdir(parents=True)
+            source = next((ROOT / "extras/support-ce/sources").glob("*.png"))
+            shutil.copyfile(source, inputs / "sources/f_1020.png")
+            shutil.copyfile(ROOT / "extras/support-ce/limit-star.png", inputs / "limit-star.png")
+            android.write_json(inputs / "builtin.json", {
+                "已有.png": {"source": "f_1010.png", "limit_break_only": True}})
+            android.write_json(inputs / "missing.json", [{"id": 103, "name": "缺图", "expected": "f_1030.png"}])
+            android.write_json(root / "agent/custom/equip_list.json", {"equips": [
+                {"id": 101, "name": "已有"}, {"id": 102, "name": "新增", "resource": "dlc"},
+                {"id": 103, "name": "缺图"}]})
+            (root / "agent/custom/support_action.py").touch()
+            data = self.fixture()
+            keys = [f"{slot}-{state}-扩展候选" for slot in ("普通助战-礼装", "冠位助战-1号礼装", "冠位助战-2号礼装")
+                    for state in ("满破", "非满破")]
+            data["task"][0]["option"] = keys
+            for key in keys:
+                data["option"][key] = {"type": "checkbox", "description": "安装礼装扩展",
+                                       "cases": [{"name": f"support-ce:{eid}"} for eid in (101, 102, 103)]}
+            android.write_json(root / "assets/interface.json", data)
+            output = root / "Android/assets"
+            converted = android.prepare(root, output)
+            self.assertEqual(android.read_json(root / "assets/interface.json"), data)
+            self.assertFalse((root / "assets/resource/SupportCE").exists())
+            self.assertFalse((output / "config").exists())
+            pack = output / "resource/SupportCE"
+            self.assertEqual({p.name for p in pack.iterdir()}, {"满破", "非满破", "manifest.json"})
+            manifest = android.read_json(pack / "manifest.json")
+            self.assertEqual([row["id"] for row in manifest["equips"]], [102])
+            self.assertNotIn("images", manifest["equips"][0])
+            hashes = android.read_json(root / "Android/out/resource-sha256.json")
+            for state in ("满破", "非满破"):
+                relative = f"{state}/f_1020.png"
+                digest = hashlib.sha256((pack / relative).read_bytes()).hexdigest()
+                self.assertEqual(manifest["sha256"][relative], digest)
+                self.assertEqual(hashes[f"resource/SupportCE/{relative}"], digest)
+            for key in keys:
+                option = converted["option"][key]
+                self.assertNotIn("安装礼装扩展", option["description"])
+                expected = [102] if "-非满破-" in key else [101, 102]
+                self.assertEqual([case["name"] for case in option["cases"]], [f"support-ce:{eid}" for eid in expected])
+
     def test_mxu_defaults_become_pi_default_case(self):
         source = self.fixture()
         source["option"]["native_setting"] = {

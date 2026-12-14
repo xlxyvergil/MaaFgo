@@ -51,15 +51,19 @@ def validate_agent_assets(apk: zipfile.ZipFile):
     # bundle.zip 是 Python 运行环境，实际运行的代码和技能表由外壳打进 pi.zip。
     manifest = ROOT / "Android/out/resource-sha256.json"
     hashes = json.loads(manifest.read_text(encoding="utf-8-sig"))
-    expected = {path: digest for path, digest in hashes.items() if path.startswith("agent/")}
+    prefixes = ("agent/", "resource/SupportCE/", "interface.json")
+    expected = {path: digest for path, digest in hashes.items() if path.startswith(prefixes)}
     for path in ("agent/battle/data/untargeted_servant_skills.json", "agent/battle/data/servant_identity.py",
                  "agent/battle/runtime/runtime.py", "agent/battle/execution/executor.py",
-                 "agent/custom/auto_battle_repeat_action.py"):
+                 "agent/custom/auto_battle_repeat_action.py", "agent/custom/support_action.py",
+                 "agent/support_ce.py", "interface.json", "resource/SupportCE/manifest.json"):
         if path not in expected:
             raise RuntimeError(f"安卓资源清单缺少 {path}，请检查 tools/prepare_android.py 的生成结果")
     with apk.open("assets/pi.zip") as stream, zipfile.ZipFile(stream) as pi:
         for entry in pi.infolist():
-            if entry.is_dir() or not entry.filename.startswith("agent/"):
+            if entry.filename.startswith(("resource/SupportCE/list/", "resource/SupportCE/team/", "config/SupportCE/")):
+                raise RuntimeError(f"APK 误收录 {entry.filename}，请仅将助战模板和清单放入 resource/SupportCE")
+            if entry.is_dir() or not entry.filename.startswith(prefixes):
                 continue
             if expected.pop(entry.filename, None) != hashlib.sha256(pi.read(entry)).hexdigest():
                 raise RuntimeError(f"APK 中的 {entry.filename} 与本次生成的资源不一致，请检查 Gradle 资源同步")

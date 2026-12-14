@@ -42,6 +42,11 @@ def builtin_templates(path, *, limit_break=True):
     return mapping
 
 
+def builtin_ids(path, *, limit_break=True):
+    return {int(match[1]) for filename in builtin_templates(path, limit_break=limit_break).values()
+            if (match := re.fullmatch(r"f_([1-9][0-9]*)0\.png", filename))}
+
+
 def _image(path, size):
     with Image.open(path) as image:
         image.load()
@@ -51,7 +56,7 @@ def _image(path, size):
         return image.copy()
 
 
-def plan(catalog, source_dir, builtin_manifest=None, *, ids=None, include_builtin=False,
+def plan(catalog, source_dir, builtin_manifest=None, *, ids=None, include_builtin=False, support_only=False,
          faces_dir=DEFAULT_FACES, team_source_dir=DEFAULT_TEAM_SOURCES):
     """Select by stable ID; alternate existing source names never come from a name guess."""
     source_dir = Path(source_dir)
@@ -60,12 +65,7 @@ def plan(catalog, source_dir, builtin_manifest=None, *, ids=None, include_builti
     rows = _json(catalog).get("equips")
     if not isinstance(rows, list):
         raise ValueError("礼装运行清单缺少 equips 列表，无法确定扩展包内容。请先重新生成 equip_list.json。")
-    builtin_ids = set()
-    if not include_builtin and builtin_manifest:
-        for filename in builtin_templates(builtin_manifest).values():
-            match = re.fullmatch(r"f_([1-9][0-9]*)0\.png", filename)
-            if match:
-                builtin_ids.add(int(match[1]))
+    builtins = builtin_ids(builtin_manifest) if not include_builtin and builtin_manifest else set()
     requested = set(ids) if ids is not None else None
     known, selected, missing, excluded = set(), [], [], []
     for row in rows:
@@ -78,7 +78,7 @@ def plan(catalog, source_dir, builtin_manifest=None, *, ids=None, include_builti
         known.add(eid)
         if requested is not None and eid not in requested:
             continue
-        if eid in builtin_ids:
+        if eid in builtins:
             excluded.append(eid)
             continue
         candidates = [f"f_{eid}0.png", *row.get("images", [])]
@@ -95,6 +95,9 @@ def plan(catalog, source_dir, builtin_manifest=None, *, ids=None, include_builti
             raise ValueError(f"礼装源图路径越过解包目录：{filename}。请移除指向目录外的链接后重试。")
         _image(path, (150, 68))
         item = {"id": eid, "name": row["name"], "source": filename}
+        if support_only:
+            selected.append(item)
+            continue
         extra_sources = {}
         for kind, directory in (("list", faces_dir), ("team", team_source_dir)):
             if directory is None:

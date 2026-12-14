@@ -8,11 +8,14 @@ import json
 from pathlib import Path
 import shutil
 import sys
+import tempfile
 from urllib.parse import unquote
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 # 只导入纯数据规则，避免构建时初始化 Chaldea 的网络与日志模块。
-sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/chaldea")]
+sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/chaldea"), str(ROOT / "tools")]
+import build_support_extension as support_ce
 from battle.data.servant_identity import UNTARGETED_SKILLS_FILE, collect_untargeted_servant_skills
 from servant_aliases import build_servant_lookup
 
@@ -385,6 +388,36 @@ def adapt_interface(data: dict, assets: Path) -> dict:
     return data
 
 
+def prepare_support_ce(root: Path, output: Path, interface: dict):
+    """仅生成 APK 随版本更新的助战模板，不触碰桌面资源和用户的 config。"""
+    inputs = root / "extras/support-ce"
+    builtin = inputs / "builtin.json"
+    selection = support_ce.plan(root / "agent/custom/equip_list.json", inputs / "sources",
+                                builtin, support_only=True)
+    support_ce.check_missing(selection, inputs / "missing.json")
+    with tempfile.TemporaryDirectory() as tmp:
+        archive = Path(tmp) / "support.zip"
+        # 与独立 DLC 共用裁图、清单和逐图校验。只将已校验的内容放入 pi.zip。
+        support_ce.build_archive(archive, selection["selected"], inputs / "sources",
+                                 inputs / "limit-star.png", version=str(interface["version"]))
+        with zipfile.ZipFile(archive) as pack:
+            pack.extractall(output / "resource/SupportCE")
+
+    # 扩展候选也包含基础礼装。按状态保留实际可识别的 ID（有些仅发放满破版）。
+    extended = {f"support-ce:{item['id']}" for item in selection["selected"]}
+    for status in support_ce.STATUSES:
+        builtins = support_ce.builtin_ids(builtin, limit_break=status == "满破")
+        available = extended | {f"support-ce:{eid}" for eid in builtins}
+        for name, option in interface["option"].items():
+            if not name.endswith(f"-{status}-扩展候选"):
+                continue
+            option["cases"] = [case for case in option["cases"] if case["name"] in available]
+            option["description"] = (
+                "安卓版已内置这些礼装的助战识别图片，无需下载扩展包。"
+                "勾选多张时，匹配其中任意一张即可。不勾选表示不限。"
+            )
+
+
 def prepare(root: Path = ROOT, output: Path = OUTPUT) -> dict:
     assets = root / "assets"
     interface_source = load_interface(assets)
@@ -402,6 +435,8 @@ def prepare(root: Path = ROOT, output: Path = OUTPUT) -> dict:
     for folder in ("resource", "i18n"):
         shutil.copytree(assets / folder, output / folder, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".git"))
     copy_agent(root / "agent", output / "agent")
+    if (output / "agent/custom/support_action.py").is_file():
+        prepare_support_ce(root, output, interface)
     for name, source in (("Announcement.md", root / "Android/Announcement.md"), ("LICENSE", root / "LICENSE")):
         shutil.copy2(source, output / name)
     write_json(output / "interface.json", interface)

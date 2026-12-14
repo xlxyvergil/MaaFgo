@@ -26,6 +26,8 @@ on:
       - "Android/**"
       - "agent/**"
       - "assets/**"
+      - "extras/support-ce/**"
+      - "tools/build_support_extension.py"
       - "tools/*android*.py"
       - "tests/test_android*.py"
       - "tests/android/**"
@@ -89,7 +91,7 @@ jobs:
       - name: Check Android regressions
         run: |
           maafw_version=$(python -c 'import json; print(json.load(open("Android/versions.json"))["maafw"].removeprefix("v"))')
-          python -m pip install "maafw==$maafw_version" numpy opencv-python-headless onnxruntime
+          python -m pip install "maafw==$maafw_version" numpy opencv-python-headless onnxruntime -r extras/support-ce/requirements.txt
           python -m unittest discover -s tests -p 'test_android*.py' -v
       - name: Restore release signing key
         if: env.APK_BUILD_TYPE == 'release'
