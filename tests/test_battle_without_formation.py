@@ -39,7 +39,7 @@ def context():
         side_effect=lambda node, _, pipeline_override=None: NS(
             hit=node == "战斗_主界面" or node in cooldown_nodes,
             best_result=NS(score=.99),
-        )))
+        )), run_task=Mock(return_value=NS(status=NS(succeeded=True))))
 
 
 def runtime(*, plan=None, roster=None, policy=None, initial_formation=None, formation_battle=1):
@@ -435,6 +435,8 @@ class WithoutFormationTests(unittest.TestCase):
                 action = rt.decider.decide(state)
                 self.assertEqual({skill.target_ally for skill in action.servant_skills}, {expected})
                 self.assertTrue(rt._execute_skills(action))
+                self.assertEqual(rt._run_special_skill_pipeline.call_count + rt.ctx.run_task.call_count,
+                                 len(action.servant_skills))
                 for args in rt._run_special_skill_pipeline.call_args_list:
                     self.assertEqual(args.args[0], {
                         f"战斗_技能目标子屏_选从者{slot}": {} if slot == expected else {"enabled": False}

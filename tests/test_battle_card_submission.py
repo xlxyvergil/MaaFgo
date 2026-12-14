@@ -5,6 +5,8 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import Mock, patch
 
+import numpy as np
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / 'agent'), str(ROOT / 'agent/custom')]
 
@@ -42,6 +44,41 @@ class CardSubmissionTests(unittest.TestCase):
                 calls = [c.args[0] for c in runtime.ctx.run_recognition.call_args_list]
                 self.assertEqual([node for node in calls if node in (corner, full)], expected)
                 runtime.executor.tap_top_right_close.assert_not_called()
+
+    def test_unchanged_animation_still_checks_full_screen_on_third_capture(self):
+        runtime = self.runtime()
+        frame = np.zeros((4, 6, 3), dtype=np.uint8)
+        capture = Mock(side_effect=[frame, frame.copy(), frame.copy()])
+        runtime.controller.post_screencap = lambda: NS(wait=lambda: NS(get=capture))
+        runtime.ctx.run_recognition.side_effect = lambda node, _: NS(hit=node == "战斗_胜利")
+        with patch("battle.runtime.runtime.time.sleep"), \
+             patch("battle.runtime.runtime.perception.supports_local_victory", return_value=True):
+            self.assertTrue(runtime._wait_turn_settled())
+        self.assertEqual(capture.call_count, 3)
+        nodes = [c.args[0] for c in runtime.ctx.run_recognition.call_args_list]
+        self.assertEqual(nodes.count("战斗_战利品下一步"), 1)
+        self.assertEqual(nodes.count("战斗_胜利"), 1)
+        runtime._handle_post_attack_story.assert_called_once()
+        runtime.executor.tap_top_right_close.assert_not_called()
+
+    def test_animation_miss_never_hides_one_pixel_change_or_reuses_mutable_buffer(self):
+        runtime = self.runtime()
+        runtime.ctx.get_node_data = {"结算-羁绊满停止": {"enabled": True}}.get
+        pixels = iter((0, 0, 1))
+        frame = np.zeros((4, 6, 3), dtype=np.uint8)
+
+        def capture():
+            frame[0, 0, 0] = next(pixels)
+            return frame
+
+        runtime.controller.post_screencap = lambda: NS(wait=lambda: NS(get=capture))
+        runtime.ctx.run_recognition.side_effect = lambda node, img: NS(
+            hit=node == "战斗_失败" and img[0, 0, 0] == 1)
+        with patch("battle.runtime.runtime.time.sleep"):
+            self.assertTrue(runtime._wait_turn_settled())
+        self.assertEqual(runtime._post_attack_terminal, Scene.DEFEAT)
+        runtime._handle_post_attack_story.assert_called_once()
+        runtime.executor.tap_top_right_close.assert_not_called()
 
     def test_bond_or_custom_victory_cannot_be_bypassed_by_a_next_button(self):
         for guard, kind in ((True, "TemplateMatch"), (False, "Or")):

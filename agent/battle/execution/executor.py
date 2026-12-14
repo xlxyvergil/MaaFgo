@@ -70,18 +70,17 @@ class Executor:
         return True
 
     def cast_servant_skill(self, servant_slot: int, skill_index: int) -> bool:
-        self._click(coords.SERVANT_SKILL_CLICK[(servant_slot, skill_index)])
-        return True
+        return self._click(coords.SERVANT_SKILL_CLICK[(servant_slot, skill_index)])
 
     def select_skill_target(self, target_ally: int) -> bool:
         self._click(coords.SKILL_TARGET_ALLY[target_ally])
         return True
 
     def cast_master_skill(self, skill_index: int) -> bool:
-        self._click(coords.MASTER_SKILL_MENU_BTN)
+        if not self._click(coords.MASTER_SKILL_MENU_BTN):
+            return False
         time.sleep(_MASTER_SKILL_MENU_DELAY_S)
-        self._click(coords.MASTER_SKILL_CLICK[skill_index])
-        return True
+        return self._click(coords.MASTER_SKILL_CLICK[skill_index])
 
     def close_skill_use_dialog(self, detail=None) -> bool:
         """关闭点击 CD 技能后出现的"技能使用"提示窗（固定坐标）。"""
@@ -134,6 +133,6 @@ class Executor:
 
     # 注意：无 attack()——选完第 3 张卡自动发动；也没有令咒/圣晶石/氪金/抽卡入口
 
-    def _click(self, xy) -> None:
+    def _click(self, xy) -> bool:
         x, y = xy
-        self.controller.post_click(int(x), int(y)).wait()
+        return self.controller.post_click(int(x), int(y)).wait().succeeded
