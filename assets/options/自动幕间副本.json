@@ -42,6 +42,34 @@
           }
         }
       ]
+    },
+    "幕间-战败后自动退出重进": {
+      "type": "switch",
+      "label": "战败后自动退出重进",
+      "description": "战败后撤退，确认回到幕间列表或故事舞台后重新选关，不使用续关道具。重进按关卡要求消耗 AP，沿用“是否吃苹果”的设置。",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "No",
+          "label": "关闭",
+          "pipeline_override": {"幕间-配置": {"attach": {"retry_on_defeat": false}}}
+        },
+        {
+          "name": "Yes",
+          "label": "开启",
+          "option": ["幕间-战败重进次数上限"],
+          "pipeline_override": {"幕间-配置": {"attach": {"retry_on_defeat": true}}}
+        }
+      ]
+    },
+    "幕间-战败重进次数上限": {
+      "type": "input",
+      "label": "战败重进次数上限",
+      "description": "可填 1 至 999 次，每完成一个小关后重新计数。战败不计入挑战次数，重进达到上限后再次战败会停在续关页。",
+      "inputs": [
+        {"name": "count", "label": "重进次数", "default": "5", "verify": "^[1-9][0-9]{0,2}$", "pipeline_type": "int"}
+      ],
+      "pipeline_override": {"幕间-配置": {"attach": {"defeat_retry_limit": "{count}"}}}
     }
   }
 }

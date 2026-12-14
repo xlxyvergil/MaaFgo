@@ -415,14 +415,21 @@ class StoryRunner:
         retreat = self.reco("战斗失败_不回主界面", image)
         if not retreat:
             raise StoryStopped("已确认灵脉石不足，但未找到“撤退”按钮，已保留现场。请手动退出战斗后重试。")
+        if not self._withdraw_to_selection(retreat, "主线-撤退确认"):
+            raise StoryStopped("确认撤退后未返回主线地图或副本列表，已停止。请回到当前章节后重试；未再次开战。")
+        self._defeat_retries += 1
+        raise StoryQuestRetry(f"灵脉石不足，已退出战斗；本关第{self._defeat_retries}/{self.defeat_retry_limit}次重新进本，不计为通关")
+
+    def _withdraw_to_selection(self, retreat, confirm_node):
+        """只点击已确认的撤退和对应确认框，连续两次识别到选关界面后才交回调度。"""
         self.action("战斗失败_不回主界面", retreat)
         deadline = self.clock() + min(self.timeout, 15)
         while self.clock() < deadline:
             self.pause()
             image = self.frame()
-            confirm = self.reco("主线-撤退确认", image)
+            confirm = self.reco(confirm_node, image)
             if confirm:
-                self.action("主线-撤退确认", confirm)
+                self.action(confirm_node, confirm)
                 break
         else:
             raise StoryStopped("点击“撤退”后未确认退出提示，已保留现场停止。请核对弹窗并手动处理后重试；未重复点击。")
@@ -434,12 +441,11 @@ class StoryRunner:
             elif self.panel(image) or self.on_map(image):
                 stable += 1
                 if stable >= 2:
-                    self._defeat_retries += 1
-                    raise StoryQuestRetry(f"灵脉石不足，已退出战斗；本关第{self._defeat_retries}/{self.defeat_retry_limit}次重新进本，不计为通关")
+                    return True
             else:
                 stable = 0
             self.pause()
-        raise StoryStopped("确认撤退后未返回主线地图或副本列表，已停止。请回到当前章节后重试；未再次开战。")
+        return False
 
     def interrupt(self, image, *, entering=False, forming=False, confirmed_page=None):
         """已识别事件才操作；剧情跳过分帧确认，避免切换中重复点击。"""

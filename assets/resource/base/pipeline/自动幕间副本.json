@@ -5,7 +5,13 @@
     "on_error": []
   },
   "幕间-配置": {
-    "attach": {"quest_limit": 999, "transition_timeout": 120, "battle_mode": "native", "auto_handle_restrictions": true}
+    "attach": {"quest_limit": 999, "transition_timeout": 120, "battle_mode": "native", "auto_handle_restrictions": true,
+               "retry_on_defeat": false, "defeat_retry_limit": 5}
+  },
+  "幕间-撤退确认": {
+    "doc": "复用主线-撤退确认的前景正文和决定按钮，不能只凭失败2_不回主界面的通用决定模板确认，以免误点续关道具。2026-12-14 国服幕间实测，战斗_失败_常规命中左侧撤退后，点击本节点会出现“已从任务中撤退”告知框。复用进本-普通告知弹窗关闭处理，仍需复核幕间-列表界面或故事舞台，不能把关闭告知框当作已返回。",
+    "recognition": {"type": "And", "param": {"all_of": ["主线-撤退确认"]}},
+    "action": {"type": "Click"}, "post_delay": 1500, "next": [], "on_error": []
   },
   "幕间-结果提示": {},
   "幕间-先发成员不足": {
