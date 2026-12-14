@@ -21,6 +21,10 @@ export type RankedPage={questKey:string;total:number;nextOffset:number|null;team
 export type Substitution={teamId:number;slot:number;svtId:number};
 /** A question the model asks with 2–4 options; the answer goes back as an ordinary message. */
 export type AiChoice={question:string;options:{label:string;detail:string}[];recommended:number|null};
+export type MxuTaskPlan={
+ title:string;text:string;notes:string[];guide:string;
+ tasks:{task:string;title:string;settings:string[];resources:string[]}[];
+};
 export type AiTeamEvent=
  |{event:'conversation';data:{conversationId:string}}
  |{event:'delta';data:{text:string}}
@@ -30,8 +34,9 @@ export type AiTeamEvent=
  |{event:'training';data:{updated:{svtId:number;np?:number|null;skills?:number[]|null}[]}}
  |{event:'check';data:{id:string;plan:Plan}}
  |{event:'plan';data:Plan}
+ |{event:'mxuTasks';data:MxuTaskPlan}
  |{event:'choice';data:AiChoice}
- |{event:'reply';data:{text:string;recommend:number[];substitutions:Substitution[]}}
+ |{event:'reply';data:{text:string;recommend:number[];substitutions:Substitution[];mxuGuide?:string}}
  |{event:'sent';data:{summary:string}}
  |{event:'error';data:{code:string;message:string}}
  |{event:'done';data:Record<string,never>};
@@ -116,6 +121,13 @@ export function readRankedPage(value:unknown):RankedPage {
  return {questKey:value.questKey,total:value.total,nextOffset:value.nextOffset as number|null,teams,constraints:readConstraints(value.constraints)};
 }
 
+function isTaskPlan(data:unknown):data is MxuTaskPlan {
+ const strings=(v:unknown)=>Array.isArray(v)&&v.every(s=>typeof s==='string');
+ return object(data)&&!!text(data.title)&&!!text(data.guide)&&strings(data.notes)&&Array.isArray(data.tasks)&&data.tasks.length>0&&
+  data.tasks.every(t=>object(t)&&!!text(t.task)&&!!text(t.title)&&strings(t.settings)&&strings(t.resources))&&
+  typeof data.text==='string'&&/^\[MXU\] [^\r\n]+\n[^:\r\n]+:\/\/tab-sharing\/v1\/[^/\r\n]+\/[\w-]+$/.test(data.text);
+}
+
 function readEvent(event:string,data:unknown):AiTeamEvent {
  switch(event){
   case 'conversation':if(object(data)&&typeof data.conversationId==='string'&&data.conversationId)return {event,data:{conversationId:data.conversationId}};break;
@@ -126,6 +138,7 @@ function readEvent(event:string,data:unknown):AiTeamEvent {
   case 'training':if(object(data)&&Array.isArray(data.updated)&&data.updated.every(item=>object(item)&&integer(item.svtId,1)))return {event,data:{updated:data.updated as {svtId:number}[]}};break;
   case 'check':if(object(data)&&typeof data.id==='string'&&data.id)return {event,data:{id:data.id,plan:readPlan(data.plan)}};break;
   case 'plan':return {event,data:readPlan(data)};
+  case 'mxuTasks':if(isTaskPlan(data))return {event,data};break;
   case 'choice':
    if(object(data)&&typeof data.question==='string'&&Array.isArray(data.options)&&data.options.length>=2&&data.options.length<=4
     &&data.options.every(item=>object(item)&&typeof item.label==='string'&&typeof item.detail==='string')
@@ -133,9 +146,11 @@ function readEvent(event:string,data:unknown):AiTeamEvent {
     return {event,data:{question:data.question,options:data.options.map(item=>({label:item.label as string,detail:item.detail as string})),recommended:data.recommended as number|null}};
    break;
   case 'reply':
-   if(object(data)&&typeof data.text==='string'&&Array.isArray(data.recommend)&&data.recommend.every(id=>integer(id,1))&&Array.isArray(data.substitutions)
+   if(object(data)&&typeof data.text==='string'&&(data.mxuGuide===undefined||typeof data.mxuGuide==='string')
+    &&Array.isArray(data.recommend)&&data.recommend.every(id=>integer(id,1))&&Array.isArray(data.substitutions)
     &&data.substitutions.every(item=>object(item)&&integer(item.teamId,1)&&integer(item.slot)&&item.slot<6&&integer(item.svtId,1)))
-    return {event,data:{text:data.text,recommend:data.recommend as number[],substitutions:data.substitutions as Substitution[]}};
+    return {event,data:{text:data.text,recommend:data.recommend as number[],substitutions:data.substitutions as Substitution[],
+     ...(data.mxuGuide?{mxuGuide:data.mxuGuide}:{})}};
    break;
   case 'sent':if(object(data)&&typeof data.summary==='string')return {event,data:{summary:data.summary}};break;
   case 'error':if(object(data)&&typeof data.message==='string')return {event,data:{code:typeof data.code==='string'?data.code:'error',message:data.message}};break;
@@ -204,8 +219,10 @@ export function splitRunningSteps(lines:StepLine[]):{folded:StepLine[];open:Step
  return {folded,open:lines.slice(folded.length),foldedSteps:folded.reduce((sum,line)=>sum+line.count,0)};
 }
 
-export type ChatMessage={role:'user'|'assistant';text:string;note?:string;sent?:string[]}|{role:'plan';plan:Plan;base?:Json;outcome?:PlanOutcome}|{role:'choice';choice:AiChoice;picked?:number};
+export type ChatMessage={role:'user'|'assistant';text:string;note?:string;sent?:string[];mxuGuide?:string}|{role:'plan';plan:Plan;base?:Json;outcome?:PlanOutcome}
+ |{role:'choice';choice:AiChoice;picked?:number}|{role:'mxuTasks';plan:MxuTaskPlan};
 export type AiTeamState={conversationId:string|null;messages:ChatMessage[];steps:string[];sent:string[];quests:AiQuest[];questChoice:boolean;questKey:string|null;
+ taskDraft?:MxuTaskPlan;
  page:RankedPage|null;recommend:number[];substitutions:Substitution[];partial:string;error:string;running:boolean;done:boolean};
 
 export const initialAiTeamState=():AiTeamState=>({conversationId:null,messages:[],steps:[],sent:[],quests:[],questChoice:false,questKey:null,page:null,recommend:[],substitutions:[],partial:'',error:'',running:false,done:false});
@@ -237,7 +254,7 @@ export const INTERRUPTED_TURN='连接中断，本轮未完成。';
 
 /** However the stream ended, the turn is over; `done` already said so, stop and interruption say it here. */
 export function endTurn(state:AiTeamState,outcome:'done'|'stopped'|'interrupted'):AiTeamState {
- const ended={...state,partial:'',running:false};
+ const ended={...state,taskDraft:undefined,partial:'',running:false};
  if(state.partial&&outcome!=='done')return {...ended,messages:[...state.messages,
   {role:'assistant',text:state.partial,note:outcome==='stopped'?'已停止':INTERRUPTED_TURN}]};
  if(outcome==='stopped')return {...ended,steps:[...state.steps,'已停止']};
@@ -274,13 +291,22 @@ export function applyAiTeamEvent(state:AiTeamState,item:AiTeamEvent):AiTeamState
   case 'teams':return {...state,page:item.data,questKey:item.data.questKey,recommend:[],substitutions:[]};
   case 'training':return {...state,steps:[...state.steps,`${TRAINING_STEP}：${item.data.updated.length} 名从者`]};
   case 'plan':return {...state,messages:[...state.messages,{role:'plan',plan:item.data}]};
+  case 'mxuTasks':return {...state,taskDraft:item.data};
   case 'choice':return {...state,messages:[...state.messages,{role:'choice',choice:item.data}]};
-  case 'reply':return {...state,partial:'',messages:[...state.messages,{role:'assistant',text:item.data.text,...(state.sent.length?{note:`本轮调用模型 ${state.sent.length} 次`,sent:state.sent}:{})}],
+  case 'reply':return {...state,partial:'',messages:[...state.messages,{role:'assistant',text:item.data.text,
+   ...(item.data.mxuGuide&&!state.taskDraft?{mxuGuide:item.data.mxuGuide}:{}),...(state.sent.length?{note:`本轮调用模型 ${state.sent.length} 次`,sent:state.sent}:{})}],
    recommend:item.data.recommend,substitutions:item.data.substitutions};
   // `sent` arrives after each model call and before the reply; the reply carries the turn's whole list.
   case 'sent':return {...state,sent:[...state.sent,item.data.summary]};
   case 'error':return {...state,partial:'',error:item.data.message};
-  case 'done':return {...state,partial:'',running:false,done:true};
+  case 'done':{
+   const messages=[...state.messages];
+   // Keep the last reply last for its text animation. Never offer an interrupted list.
+   if(state.taskDraft&&!state.error&&messages.at(-1)?.role==='assistant'){
+    messages.splice(-1,0,{role:'mxuTasks',plan:state.taskDraft});
+   }
+   return {...state,messages,taskDraft:undefined,partial:'',running:false,done:true};
+  }
  }
 }
 

@@ -48,6 +48,7 @@ class MxuPackagingTests(unittest.TestCase):
             "agent/battle_editor/common_teams.py",
             "agent/battle_editor/ai_team/http.py", "agent/battle_editor/ai_team/chat.py",
             "agent/battle_editor/ai_team/chat_tools.py", "agent/battle_editor/ai_team/settings.py",
+            "agent/battle_editor/ai_team/mxu_tasks.py",
             "agent/battle_editor/ai_team/openai_compat.py", "agent/battle_editor/ai_team/mxu_secret.py",
             "docs/AI组队使用说明.md",
             "agent/battle_editor/bbc_import.py", "agent/chaldea/bbc_importer.py", "agent/chaldea/bbc_special_skills.py", "agent/chaldea/servant_types.py",
@@ -131,7 +132,8 @@ class MxuPackagingTests(unittest.TestCase):
         self.assertTrue((self.output / "tasks/编队与战斗编辑器.json").is_file())
         self.assertTrue((self.output / "options/编队与战斗编辑器.json").is_file())
         for relative in ("options/AI组队.json", "docs/AI组队使用说明.md",
-                         "agent/battle_editor/data/ai_team_planner.json", "agent/battle_editor/ai_team/chat.py"):
+                         "agent/battle_editor/data/ai_team_planner.json", "agent/battle_editor/ai_team/chat.py",
+                         "agent/battle_editor/ai_team/mxu_tasks.py"):
             self.assertTrue((self.output / relative).is_file(), relative)
         self.assertTrue((self.output / "agent/battle_editor/common_teams.py").is_file())
         self.assertTrue((self.output / "agent/battle/data/chaldea_roster.py").is_file())
@@ -174,6 +176,7 @@ class MxuPackagingTests(unittest.TestCase):
     def test_missing_offline_metadata_and_runtime_modules_are_rejected(self):
         for relative in ("agent/battle_editor/data/catalog.json", "agent/battle_editor/data/np_cards.json",
                          "assets/options/AI组队.json", "agent/battle_editor/ai_team/chat.py",
+                         "agent/battle_editor/ai_team/mxu_tasks.py",
                          "agent/battle_editor/data/ai_team_planner.json",
                          "agent/support_ce.py",
                          "agent/battle/card_composer.py", "agent/custom/bond_matcher.py",

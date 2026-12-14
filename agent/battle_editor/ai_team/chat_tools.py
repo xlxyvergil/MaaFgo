@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import json
 import math
+from functools import cached_property
 
 from ..storage import EditorError
 from ..validation import card_color
 from ..common_teams import PAGE_SIZE
 from .bond import optimize_preview
+from .mxu_tasks import IMPORT_GUIDE, TaskCatalog
 from . import damage, enemies
 from .planner_data import battle_formula, planner_data, servant_data
 from .plan import MAX_IMPORTED_TURNS
@@ -382,6 +384,8 @@ _STEP_ACTIONS = {
     "search": "搜索", "get_servant": "查看从者", "get_equip": "查看礼装", "get_quest": "查看关卡", "estimate_damage": "估算宝具伤害",
     "search_teams": "搜索分享队", "get_team": "读取分享队", "show_teams": "标记推荐", "write_plan": "写方案预览",
     "optimize_bond": "羁绊优化", "ask_choice": "请你选择", "record_training": "登记练度",
+    "inspect_mxu_task": "查询 MXU 任务", "plan_mxu_tasks": "编排 MXU 任务",
+    "show_mxu_import": "显示 MXU 导入说明",
 }
 
 
@@ -432,6 +436,9 @@ class WorkshopTools:
                  *, resume_preview=True):
         self.root, self.doc, self.catalog, self.cost_limit = root, doc, catalog, cost_limit
         self.current_plan, self.preview = plan, None
+        self.mxu_draft = doc.get("mxuDraft", {"tasks": [], "nextId": 1})
+        self.mxu_plan = None
+        self.mxu_guide = False
         # The conversation's latest preview, while the workshop is still as it was when that preview was made.
         # A CE change or a turn edit can leave the identity-only summary unchanged.
         # Only the editor knows whether the last plan is still waiting for confirmation.
@@ -458,21 +465,56 @@ class WorkshopTools:
             "optimize_bond": self.optimize_bond,
             "ask_choice": self.ask_choice,
             "record_training": self.record_training,
+            "inspect_mxu_task": self.inspect_mxu_task,
+            "plan_mxu_tasks": self.plan_mxu_tasks,
+            "show_mxu_import": self.show_mxu_import,
         }
 
     def context(self):
         slots = preview_roster(self.current_plan, self.preview or self.base)
-        return {"plan": self.doc["plan"], "costLimit": self.cost_limit, "writeContext": {"slots": [
+        return {"plan": self.doc["plan"], "costLimit": self.cost_limit,
+                "mxuCatalog": self.mxu_catalog, "mxuDraft": self.mxu_draft, "mxuImportGuide": IMPORT_GUIDE,
+                "writeContext": {"slots": [
             {"slot": slot, "name": self.names.get(self.plan_names.canonical_id(row["svtId"])), "support": row["support"]}
             for slot, row in sorted(slots.items())
         ]}}
 
     def definitions(self):
         page = {**_POSITIVE, "description": "从 1 开始，下一页用结果里的 nextPage。"}
+        values = [_TEXT, _INT, _BOOL, _array(_TEXT)]
+        setting = object_schema({"key": _TEXT, "value": {"anyOf": values}})
+        target = {"servant": {"anyOf": [_TEXT, _POSITIVE, _NULL]}, "level": _nullable(_INT)}
+        task = object_schema({"task": _TEXT, **target, "options": _array(setting)})
+        patch = object_schema({"key": _TEXT, "value": {"anyOf": [*values, _NULL]}})
+        change = {"anyOf": [
+            object_schema({"op": _enum(["add"]), "step": task}),
+            object_schema({"op": _enum(["set"]), "id": _POSITIVE, **target, "options": _array(patch)}),
+            object_schema({"op": _enum(["move"]), "id": _POSITIVE, "position": _POSITIVE}),
+            object_schema({"op": _enum(["remove"]), "id": _POSITIVE}),
+        ]}
         entries = {
+            "inspect_mxu_task": (
+                "查本机 MXU 任务。task=null 列出项目任务，填任务名查选项。option=null 查顶层，填 key 查子选项。"
+                "query=null 或填选项名关键词，page 从 1 开始。cases 中的 option 只在选中该项后生效。",
+                object_schema({"task": _nullable(_TEXT), "option": _nullable(_TEXT), "query": _nullable(_TEXT), "page": page})),
+            "plan_mxu_tasks": (
+                "编排 MXU 任务，不执行。先按用户要求列出 expected 最终任务名顺序（含保留项，同名重复列出），"
+                "再按顺序提交 changes。基于 mxuDraft.tasks 增量修改，空草稿从 add 开始。"
+                "add 追加一项，set 用固定 id 改字段（servant/level 为 null 沿用，options 只传改动，value=null 撤销设置），"
+                "move 按 id 移到第 position 项（从 1 开始），remove 按 id 移除。id 不随排序变化。换新清单先移除原任务。"
+                "给角色喂狗粮或升级用任务「强化从者」，一人一项，servant 填名字或 search 核实的 ID，level 填目标等级 1–120，"
+                "普通强化 options=[]。其他任务 servant 和 level 均为 null，noOptions 任务 options=[]，"
+                "有选项先查 inspect_mxu_task。单选填 case.name 字符串，开关填布尔值，多选填名称数组，数字输入填整数。"
+                "本地文件、密码、自由文本交由用户在 MXU 中配置。",
+                object_schema({"expected": _array(_TEXT), "changes": _array(change)})),
+            "show_mxu_import": (
+                "用户要重新给出导入文本时传 includeDraft=true，重新显示当前清单和说明。只问在哪里、如何导入传 false。"
+                "刚成功编排的卡片已含说明，无需重复调用。",
+                object_schema({"includeDraft": _BOOL})),
             "search": (
                 "在本地目录按名称、日文名或昵称搜索从者、礼装、御主礼装，或搜索关卡。"
-                "结果带 ID（关卡为 key），供其它工具使用。查不到就换成你知道的正式名或其他写法再搜。",
+                "collectionNo 是游戏图鉴编号，id 是给工具用的内部 ID（关卡为 key）。按图鉴编号、名字和职阶核对。"
+                "查不到就换成你知道的正式名或其他写法再搜。",
                 object_schema({"kind": _enum(("servant", "equip", "mysticCode", "quest")), "query": _TEXT, "page": page})),
             "get_servant": (
                 "按从者 ID 取一块资料：skills 技能与职阶被动，np 宝具，stats 职阶稀有度 COST 指令卡，"
@@ -554,6 +596,10 @@ class WorkshopTools:
         return None if key is None else self.quest_names.get(key.strip(), key.strip())
 
     def _step_detail(self, name, args):
+        if name == "inspect_mxu_task":
+            return args["option"] or args["task"]
+        if name == "plan_mxu_tasks":
+            return f'{len(args["changes"])} 处调整'
         if name == "search":
             return args["query"].strip()
         if name == "estimate_damage":
@@ -591,6 +637,40 @@ class WorkshopTools:
     def execute(self, name, args):
         return self.handlers[name](**args)
 
+    @cached_property
+    def mxu(self):
+        return TaskCatalog(self.root)
+
+    @cached_property
+    def mxu_catalog(self):
+        try:
+            return self.mxu.capabilities()
+        except EditorError as exc:
+            # The team editor can run without an installed task interface.
+            return {"error": exc.message}
+
+    def inspect_mxu_task(self, task, option, query, page):
+        return self.mxu.inspect(task, option, query, page, _SEARCH_LIMIT), None
+
+    def plan_mxu_tasks(self, expected, changes):
+        self.mxu_draft, self.mxu_plan = self.mxu.revise(self.mxu_draft, expected, changes, self.plan_names)
+        return self._mxu_result()
+
+    def show_mxu_import(self, includeDraft):
+        if not includeDraft:
+            self.mxu_guide = True
+            return {"status": "guide", "message": "工坊将显示固定的 MXU 导入说明，正文无需复述。"}, None
+        if self.mxu_plan is None and any(t["name"] == "plan_mxu_tasks" for t in self.doc["turns"][-1]["tools"]):
+            raise invalid("本轮修改未成功，请先修正，不能用旧清单代替。")
+        if not self.mxu_draft["tasks"]:
+            raise invalid("当前对话还没有可导入的任务清单。")
+        self.mxu_plan = self.mxu.compile(self.mxu_draft["tasks"], self.plan_names)
+        return self._mxu_result()
+
+    def _mxu_result(self):
+        return {"status": "preview", "tasks": self.mxu_plan["tasks"], "notes": self.mxu_plan["notes"],
+                "check": "请逐项核对本轮原话里的每个动作，漏项用增量修改补齐，做不到的明确说明。卡片自带导入步骤，不要复述。"}, None
+
     def _owned(self, kind, row):
         inventory = self.catalog.get("inventory", {})
         ids = {row["id"]} | {value for value in row.get("aliases", ()) if type(value) is int}
@@ -623,7 +703,7 @@ class WorkshopTools:
             plural = _KINDS[kind]
             rows, next_page = _page(self.plan_names.search(plural, query, page * _SEARCH_LIMIT + 1), page, _SEARCH_LIMIT)
             near = [] if rows or page != 1 else self.plan_names.near(plural, query)
-            fields = ("id", "name", "className", "rarity") if kind != "mysticCode" else ("id", "name")
+            fields = ("id", "collectionNo", "name", "className", "rarity") if kind != "mysticCode" else ("id", "name")
             results = [{key: row[key] for key in fields if key in row}
                        | ({"owned": self._owned(plural, row)} if kind != "mysticCode" else {})
                        | ({"matchedAlias": alias, "similarity": score} if alias else {})
@@ -826,4 +906,5 @@ class WorkshopTools:
         return self.preview
 
     def reply(self, text):
-        return {"text": text, **(self.selected or {"recommend": [], "substitutions": []})}
+        return {"text": text, **(self.selected or {"recommend": [], "substitutions": []}),
+                **({"mxuGuide": IMPORT_GUIDE} if self.mxu_guide and self.mxu_plan is None else {})}

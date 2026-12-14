@@ -134,6 +134,19 @@
 .ai-team-choice-text>small{font-size:11px;color:var(--muted);line-height:1.5}
 .ai-team-choice-recommended{margin-left:6px;padding:0 5px;border-radius:3px;background:var(--gold-light);color:#62461b;font-size:10px;font-weight:500}
 .ai-team-choice-note{margin:8px 0 0;font-size:11px;color:var(--muted)}
+.ai-mxu{margin-left:38px;min-width:0;border:1px solid var(--line-bright);border-radius:8px;background:var(--surface);padding:12px;display:grid;gap:10px;font-size:12px;line-height:1.55;overflow-wrap:anywhere}
+.ai-mxu header{display:flex;align-items:center;gap:7px;color:var(--purple);font-size:13px}
+.ai-mxu header span{font-size:11px;color:var(--muted);margin-left:auto}
+.ai-mxu ol{list-style:none;display:grid;padding:0;margin:0}
+.ai-mxu li{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)}
+.ai-mxu li:first-child{border-top:1px solid var(--line)}
+.ai-mxu-index{flex-shrink:0;display:grid;place-items:center;background:var(--purple-bg);color:var(--purple-strong);height:22px;width:22px;border-radius:6px;font-weight:600}
+.ai-mxu li>div{min-width:0}
+.ai-mxu small,.ai-mxu p{display:block;color:var(--muted);font-size:12px;margin:0}
+.ai-mxu summary{cursor:pointer;color:var(--purple);width:fit-content}
+.ai-mxu textarea{width:100%;box-sizing:border-box;resize:vertical;font:12px/1.5 monospace;color:var(--text);background:var(--surface-2);border:1px solid var(--line);margin-top:6px;padding:6px;border-radius:4px}
+.ai-mxu p[role=alert]{color:var(--danger)}
+.ai-team-bubble .ai-mxu-guide{margin:8px 0 0;padding-top:8px;border-top:1px solid var(--line)}
 /* Preview roster: the slots this plan changes stand out; workshop members it leaves alone are toned down. */
 .ai-team-slot-kept{opacity:.45}
 .ai-team-slot-changed .common-team-image.servant{border-color:var(--purple-strong);box-shadow:0 0 0 1px var(--purple-strong)}
