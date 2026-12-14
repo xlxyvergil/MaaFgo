@@ -26,10 +26,30 @@ _NOTES = {
     "技能升级": "可导入，须在技能强化页手动选人，不能按名字切换从者。默认升满全部技能，也可分别指定等级。",
     "被动升级": "可导入，须在追加技能强化页手动选人，不能按名字切换从者。默认升满全部追加技能，指定等级可能解锁技能。",
     "每日1石": "会依次抽取所有每日 1 石卡池，消耗付费圣晶石。",
-    "自动抽护符": "会消耗呼符，请确认卡池和抽取次数。",
+    "自动抽护符": "会在当前卡池消耗呼符，请确认卡池和抽取次数。",
     "搓丸子": "会消耗礼装和 QP，请确认素材范围。",
     "种树": "会消耗行动力和青铜树苗。",
 }
+_SUMMON_TITLES = {"每日1石": "圣晶石消耗提醒", "自动抽护符": "呼符消耗提醒"}
+
+
+def _task_warning(name, values):
+    """Use only active options encoded for MXU, including their resolved defaults."""
+    if any(values.get(key, {}).get("c") == "colorful" for key in ("吃苹果", "apple_type")):
+        return {"title": "圣晶石消耗提醒", "message": "已选择「彩苹果」。体力不足时会消耗圣晶石恢复体力。"}
+    if name in _SUMMON_TITLES:
+        return {"title": _SUMMON_TITLES[name], "message": _NOTES[name]}
+    if name == "整理礼物盒":
+        stars = [s for s in ("三星", "四星", "五星") if values.get(f"整理礼物盒-贩卖{s}", {}).get("v")]
+    elif name == "搓丸子":
+        if any(values.get(key, {}).get("c") == "on" for key in ("搓丸子-卖从者", "搓丸子-卖纹章")):
+            return {"title": "贩卖提醒", "message": "友情从者和纹章贩卖尚未开放，任务会在操作前停止。"}
+        stars = [s for s in ("四星", "五星") if values.get(f"搓丸子-卖{s}", {}).get("c") == "on"]
+    else:
+        return None
+    if stars:
+        return {"title": "贩卖提醒", "message": f"将贩卖{'、'.join(stars)}狗粮，请核对所选星级。"}
+    return None
 
 
 def _invalid(reason):
@@ -281,10 +301,14 @@ class TaskCatalog:
             if title != name:
                 task["cn"] = f"{name} · {title}"
             wire.append(task)
-            rows.append({"id": identifier, "task": name, "title": title, "settings": lines, "resources": resources})
+            row = {"id": identifier, "task": name, "title": title, "settings": lines, "resources": resources}
+            if warning := _task_warning(name, values):
+                row["warning"] = warning
+            rows.append(row)
         title = tasks[0]["task"] if len(tasks) == 1 else f"任务编排 · {len(tasks)} 项"
         if len(tasks) > 1 and all(t["task"] == _LEVEL_TASK for t in tasks):
             title = f"强化从者 · {len(tasks)} 位"
-        notes = list(dict.fromkeys(_NOTES[row["task"]] for row in rows if row["task"] in _NOTES))
+        notes = list(dict.fromkeys(_NOTES[row["task"]] for row in rows
+                                   if row["task"] in _NOTES and row["task"] not in _SUMMON_TITLES))
         return {"title": title, "tasks": rows, "notes": notes, "text": _share(self.project, title, wire),
                 "guide": IMPORT_GUIDE}

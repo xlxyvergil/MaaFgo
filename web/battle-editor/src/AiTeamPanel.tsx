@@ -95,6 +95,12 @@ function TaskPlanCard({plan}:{plan:MxuTaskPlan}){
    </div>
   </li>)}</ol>
   {plan.notes.map(note=><p key={note}>{note}</p>)}
+  {plan.tasks.map((row,i)=>row.warning&&<div key={i} className="ai-mxu-warning" role="note">
+   <AlertTriangle size={16} aria-hidden="true"/>
+   <div><strong>{row.warning.title}</strong>{plan.tasks.length>1&&<span> · 第 {i+1} 项</span>}
+    <p>{row.warning.message}</p>
+   </div>
+  </div>)}
   <button type="button" className="button primary" onClick={copyText}>
    {copy==='ok'?<CheckCircle2 size={15}/>:<Copy size={15}/>}{copy==='ok'?'已复制 MXU 导入文本':'复制 MXU 导入文本'}
   </button>

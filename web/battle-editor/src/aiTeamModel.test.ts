@@ -38,6 +38,19 @@ test('MXU lists are copyable only after a complete reply and never become a form
  assert.throws(()=>parse({...plan,tasks:[{task:'截图'}]}),/mxuTasks/);
 });
 
+test('MXU consumption warnings stay with the affected row and require both title and message',()=>{
+ const warning={title:'圣晶石消耗提醒',message:'体力不足时会消耗圣晶石恢复体力。'};
+ const task={task:'日常战斗',title:'日常战斗',settings:[],resources:[]};
+ const parse=(value:unknown)=>new EventStreamReader().feed(frame('mxuTasks',{
+  title:'任务编排',tasks:[task,{...task,warning:value}],notes:[],guide:'核对后导入',
+  text:'[MXU] MaaFgo · 任务编排\nMaaFgo://tab-sharing/v1/queue/demo'
+ }))[0];
+ const state=applyAiTeamEvent(initialAiTeamState(),parse(warning));
+ assert.deepEqual(state.taskDraft?.tasks.map(t=>t.warning),[undefined,warning]);
+ assert.throws(()=>parse({title:warning.title}),/mxuTasks/);
+ assert.throws(()=>parse('彩苹果'),/mxuTasks/);
+});
+
 test('the MXU import guide also works on its own without inventing a task list',()=>{
  const parse=(mxuGuide:unknown)=>new EventStreamReader().feed(frame('reply',{text:'看这里',recommend:[],substitutions:[],mxuGuide}))[0];
  const state=beginTurn(initialAiTeamState(),'清单贴在哪？');

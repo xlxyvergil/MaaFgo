@@ -23,7 +23,7 @@ export type Substitution={teamId:number;slot:number;svtId:number};
 export type AiChoice={question:string;options:{label:string;detail:string}[];recommended:number|null};
 export type MxuTaskPlan={
  title:string;text:string;notes:string[];guide:string;
- tasks:{task:string;title:string;settings:string[];resources:string[]}[];
+ tasks:{task:string;title:string;settings:string[];resources:string[];warning?:{title:string;message:string}}[];
 };
 export type AiTeamEvent=
  |{event:'conversation';data:{conversationId:string}}
@@ -124,7 +124,8 @@ export function readRankedPage(value:unknown):RankedPage {
 function isTaskPlan(data:unknown):data is MxuTaskPlan {
  const strings=(v:unknown)=>Array.isArray(v)&&v.every(s=>typeof s==='string');
  return object(data)&&!!text(data.title)&&!!text(data.guide)&&strings(data.notes)&&Array.isArray(data.tasks)&&data.tasks.length>0&&
-  data.tasks.every(t=>object(t)&&!!text(t.task)&&!!text(t.title)&&strings(t.settings)&&strings(t.resources))&&
+  data.tasks.every(t=>object(t)&&!!text(t.task)&&!!text(t.title)&&strings(t.settings)&&strings(t.resources)&&
+   (t.warning===undefined||(object(t.warning)&&!!text(t.warning.title)&&!!text(t.warning.message))))&&
   typeof data.text==='string'&&/^\[MXU\] [^\r\n]+\n[^:\r\n]+:\/\/tab-sharing\/v1\/[^/\r\n]+\/[\w-]+$/.test(data.text);
 }
 

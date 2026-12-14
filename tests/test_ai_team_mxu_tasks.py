@@ -124,6 +124,49 @@ class MxuTasksTests(unittest.TestCase):
         self.assertNotIn("消耗完后吃其他苹果", rows[2]["ov"])
         self.assertTrue(any("手动选人" in note for note in plan["notes"]))
 
+    def test_refill_warning_tracks_the_active_choice_and_is_not_exported(self):
+        tasks = [step("日常战斗", 吃苹果=apple) for apple in ("none", "gold", "silver", "blue", "copper", "colorful")]
+        draft, plan = self.catalog.revise({"tasks": [], "nextId": 1}, ["日常战斗"] * len(tasks),
+                                          [{"op": "add", "step": t} for t in tasks], self.names)
+        self.assertTrue(all("warning" not in row for row in plan["tasks"][:-1]))
+        warning = plan["tasks"][-1]["warning"]
+        self.assertIn("圣晶石", warning["title"])
+        self.assertIn("彩苹果", warning["message"])
+        self.assertIn("恢复体力", warning["message"])
+        wire = unpack(plan)["t"][-1]
+        self.assertEqual(wire["ov"]["吃苹果"]["c"], "colorful")
+        self.assertNotIn("warning", wire)
+        clear = {"op": "set", "id": len(tasks), "servant": None, "level": None,
+                 "options": [{"key": "吃苹果", "value": None}]}
+        _, changed = self.catalog.revise(draft, ["日常战斗"] * len(tasks), [clear], self.names)
+        self.assertNotIn("warning", changed["tasks"][-1])
+        self.assertEqual(unpack(changed)["t"][-1]["ov"]["吃苹果"]["c"], "none")
+
+    def test_summon_warnings_do_not_duplicate_notes_or_cover_free_draws(self):
+        plan = self.catalog.compile([step("每日1石"), step("自动抽护符"), step("常驻每日1抽")], self.names)
+        paid, ticket, free = plan["tasks"]
+        self.assertIn("付费圣晶石", paid["warning"]["message"])
+        self.assertIn("呼符", ticket["warning"]["message"])
+        self.assertNotIn("warning", free)
+        self.assertEqual(plan["notes"], [])
+
+    def test_only_effective_sale_categories_warn_and_keep_material_notes(self):
+        gift = {"整理礼物盒-贩卖大类": True}
+        ball = {"搓丸子-自动贩卖": "on"}
+        plan = self.catalog.compile([
+            step("整理礼物盒", **gift), step("搓丸子", **ball),
+            step("整理礼物盒", **gift, **{"整理礼物盒-贩卖三星": True, "整理礼物盒-贩卖五星": "Yes"}),
+            step("搓丸子", **ball, **{"搓丸子-卖四星": "on"}),
+            step("搓丸子", **ball, **{"搓丸子-卖从者": "on"}),
+        ], self.names)
+        rows = plan["tasks"]
+        self.assertTrue(all("warning" not in row for row in rows[:2]))
+        self.assertIn("三星、五星", rows[2]["warning"]["message"])
+        self.assertNotIn("四星", rows[2]["warning"]["message"])
+        self.assertIn("四星", rows[3]["warning"]["message"])
+        self.assertIn("停止", rows[4]["warning"]["message"])
+        self.assertTrue(any("礼装" in note for note in plan["notes"]))
+
     def test_missing_ambiguous_or_invalid_steps_reject_whole_queue(self):
         for bad in (step(), step(servant="摩根"), step(servant="摩根", level=121), step(servant="摩根", level=0),
                     step(servant="斯卡哈·斯卡蒂", level=90), step(servant="不在目录的从者", level=90),
