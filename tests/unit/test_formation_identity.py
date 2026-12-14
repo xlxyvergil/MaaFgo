@@ -182,6 +182,24 @@ class IdentityTests(unittest.TestCase):
         self.assertIsNone(slots[0].servant_id)
         self.assertEqual(slots[0].reason, "calibration_required")
 
+    def test_manifest_preserves_layer_priority_and_invalidates_changed_portraits(self):
+        overlay = self.root / "cn"
+        chosen = overlay / "NarrowFigures/f_10001.png"
+        image_write(chosen, self.other)
+        image_write(self.root / "servant_face/f_10001.png", self.face)
+
+        def manifest():
+            return f._identity_manifest([overlay, self.root], "NarrowFigures", self.catalog)
+
+        before = manifest()
+        self.assertEqual([name for name, *_ in before[3]],
+                         ["f_10000.png", "f_10001.png", "f_20000.png", "servant_face/f_10001.png"])
+        self.assertEqual(before[3][1][1], str(chosen))
+        (self.root / "NarrowFigures/f_10001.png").write_bytes(b"shadowed")
+        self.assertEqual(manifest(), before)
+        image_write(chosen, self.other[:40])
+        self.assertNotEqual(manifest(), before)
+
     def test_missing_narrow_identity_uses_existing_face_fallback(self):
         image_write(self.root / "servant_face/f_30000.png", self.other)
         data = json.loads(self.catalog.read_text())

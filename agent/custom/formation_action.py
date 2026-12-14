@@ -19,6 +19,7 @@ import traceback
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
+from fnmatch import fnmatch
 from functools import lru_cache
 from pathlib import Path
 
@@ -2804,23 +2805,28 @@ class FormationCalibration:
 
 def _identity_manifest(roots, family, catalog_path):
     """一次目录扫描；层覆盖优先。mtime/size 变更会触发新索引，不缓存队伍。"""
-    paths = {}
-    for root in roots:
-        for path in sorted(Path(root, family).glob("f_*.png")):
-            paths.setdefault(path.name, path)
-    manifest = [(name, str(p), p.stat().st_mtime_ns, p.stat().st_size)
-                for name, p in sorted(paths.items())]
+    folders = [(family, "")]
     if family == "NarrowFigures":
-        # 与现有 _prepare_target_templates 一致：某 ID 没有窄头像时回退完整头像。
-        # 这里只登记文件；索引构建时不会解码已有主模板的整个备用目录。
-        fallback = {}
+        # 备用头像只登记元数据，索引构建时按缺失身份解码。
+        folders.append(("servant_face", "servant_face/"))
+    manifest = []
+    for folder, prefix in folders:
+        files = {}
         for root in roots:
-            for path in sorted(Path(root, "servant_face").glob("f_*.png")):
-                fallback.setdefault(path.name, path)
-        manifest.extend((f"servant_face/{name}", str(p), p.stat().st_mtime_ns, p.stat().st_size)
-                        for name, p in sorted(fallback.items()))
+            directory = Path(root, folder)
+            if not directory.is_dir():
+                continue
+            # Windows 的目录枚举已有文件大小和修改时间，不再逐文件打开两次。
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if fnmatch(entry.name, "f_*.png"):
+                        files.setdefault(entry.name, entry)
+        for name, entry in sorted(files.items()):
+            info = entry.stat()
+            manifest.append((prefix + name, entry.path, info.st_mtime_ns, info.st_size))
     catalog = Path(catalog_path)
-    return str(catalog), catalog.stat().st_mtime_ns, catalog.stat().st_size, tuple(manifest)
+    info = catalog.stat()
+    return str(catalog), info.st_mtime_ns, info.st_size, tuple(manifest)
 
 
 @lru_cache(maxsize=2)
@@ -2942,12 +2948,19 @@ class FormationIdentityReader(AutoFormationFromChaldea):
     def _load_identity_templates(self):
         if self.templates is not None:
             return
-        self.records, templates, self.by_class, self.coverage = _cached_identity_index(
-            *_identity_manifest(self.image_roots, self.calibration.template_family, self._catalog_path)
-        )
+        start = time.perf_counter()
+        manifest = _identity_manifest(self.image_roots, self.calibration.template_family, self._catalog_path)
+        scanned = time.perf_counter()
+        self.records, templates, self.by_class, self.coverage = _cached_identity_index(*manifest)
+        indexed = time.perf_counter()
         if self.calibration.identity_crop:
             self.identity_templates = self._crop_identity_templates(self.calibration.identity_crop, templates)
         self.templates = templates
+        mfaalog.diagnostic(
+            f"[初始编队] 头像清单={(scanned - start) * 1000:.0f}ms "
+            f"索引含解码={(indexed - scanned) * 1000:.0f}ms "
+            f"裁剪={(time.perf_counter() - indexed) * 1000:.0f}ms"
+        )
 
     @staticmethod
     def _crop_identity_templates(bounds, templates):
