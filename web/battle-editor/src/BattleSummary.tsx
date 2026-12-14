@@ -1,6 +1,6 @@
 import {SummaryPortrait} from './SummaryPortrait';
 import {ArrowLeftRight,ArrowRight,FileQuestion,Info,Shield,Swords,Target,UserRoundMinus} from 'lucide-react';
-import {actionTitle,colorName,isSwap,rosterAt,servantFor,skillAt,hasServantIdentity,memberLabel,isRetire,retirementInfoAt,actionMemberAt} from './model';
+import {actionTitle,colorName,isSwap,rosterAt,servantFor,skillAt,hasServantIdentity,battleMemberLabel,isRetire,retirementInfoAt,actionMemberAt} from './model';
 import {summaryRows,turnCountText} from './turnSummary';
 import type {Catalog,Entry,Json} from './model';
 import {isAnyServantAttackCard,isAutoAttackCard} from './attackCards';
@@ -21,7 +21,7 @@ function SummaryMember({data,roster,slot,catalog,backup=false,memberOverride}:{d
  const valid=backup?Number.isInteger(slot)&&Number(slot)>=3&&Number(slot)<6:validFront(slot);
  const member=memberOverride===undefined?(valid?roster[Number(slot)]:undefined):memberOverride,servant=hasServantIdentity(member)?servantFor(catalog,member.svtId,member):undefined;
  const position=valid?`${backup?'候补':'前排'} ${battleSlotNumber(data,Number(slot))-(backup?3:0)}`:`无效${backup?'候补':'前排'} ${String(slot??'未指定')}`;
- const name=memberLabel(member,catalog);
+ const name=battleMemberLabel(member,catalog);
  return <span className={`summary-person ${!hasServantIdentity(member)?'summary-unresolved':''}`} title={`${position} · ${name}`}>
   <SummaryPortrait src={servant?.image} label={hasServantIdentity(member)?name:'?'}/>
   <span className="summary-person-name"><small>{position}</small><span>{name}</span></span>

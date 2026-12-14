@@ -1,4 +1,7 @@
 import test from 'node:test';
+import {createElement} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {ActionQueue} from './ActionQueue';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {actionMemberAt,actionTitle,appendSkillEntry,clone,remapSlots,rosterAt,turnsOf} from './model';
@@ -18,6 +21,44 @@ const fixture=():Json=>({team:{onFieldSvts:[{svtId:1,skillLvs:[10,10,10]}, {svtI
 const cast=(svt:number|null=0,index=0)=>({type:'skill',svt,skill:index});
 const attack=()=>({type:'attack',attacks:[]});
 
+function queueTargets(data:Json){
+ const noop=()=>{};
+ const html=renderToStaticMarkup(createElement(ActionQueue,{data,catalog,entries:turnsOf(data,catalog)[0].entries,
+  selected:0,onSelect:noop,onMove:noop,onDelete:noop,onCopy:noop}));
+ return [...html.matchAll(/我方目标：(.*?)<\/small>/g)].map(match=>match[1].replace(/<[^>]+>/g,''));
+}
+
+test('ally targets identify the support independently of a same-name caster and master skills',()=>{
+ for(const supportType of ['friend','npc','fixed']){
+  const data=fixture();
+  data.team.onFieldSvts[1].supportType=supportType;
+  data.actions=[{...cast(1),options:{playerTarget:0}},{...cast(0),options:{playerTarget:1}},
+   {...cast(null),options:{playerTarget:1}},cast()];
+  const before=clone(data);
+  assert.deepEqual(queueTargets(data),['前排 1 · 甲','前排 2 · 助战甲','前排 2 · 助战甲','未指定']);
+  assert.match(actionTitle(turnsOf(data)[0].entries[0],data,catalog),/【助战】甲/);
+  assert.deepEqual(data,before);
+ }
+});
+
+test('ally support badges follow the roster at each step through swaps and retirements',()=>{
+ for(const change of [cast(null,2),{type:'retire',svt:0}]){
+  const data=fixture();
+  data.team.backupSvts[0]=data.team.onFieldSvts[1];
+  data.team.onFieldSvts[1]={svtId:2};
+  data.actions=[{...cast(1),options:{playerTarget:0}},change,{...cast(1,1),options:{playerTarget:0}}];
+  if(change.type==='skill')data.delegate={replaceMemberIndexes:[[0,0]]};
+  assert.deepEqual(queueTargets(data),['前排 1 · 甲','前排 1 · 助战甲']);
+ }
+});
+
+test('unnamed supports keep their existing label once',()=>{
+ const data=fixture();
+ data.team.onFieldSvts[1]={supportType:'friend',equip1:{id:10}};
+ data.actions=[{...cast(),options:{playerTarget:1}}];
+ assert.deepEqual(queueTargets(data),['前排 2 · 助战（仅要求礼装）']);
+});
+
 test('Laplace actions skip a blank party slot and show the real battle slot',()=>{
   const data=fixture();
   Object.assign(data,{minBuild:933,appBuild:992});
@@ -32,6 +73,7 @@ test('Laplace actions skip a blank party slot and show the real battle slot',()=
   assert.equal(actionMemberAt(data,1,data.actions[1].attacks[0])?.svtId,2);
   assert.equal(resolveAllyTarget(data,0),0);
   assert.equal(resolveAllyTarget(data,2),0);
+  assert.deepEqual(queueTargets(data),['前排 2 · 助战甲']);
   assert.deepEqual(data,before);
 
   appendSkillEntry(data,0,{raw:cast(0,2),index:0},catalog);

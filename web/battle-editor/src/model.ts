@@ -33,6 +33,12 @@ export function memberLabel(member:Json|null|undefined,catalog:Catalog):string {
  if(hasServantIdentity(member)){const servant=servantFor(catalog,member!.svtId,member);return servant?`${servant.name}${servant.formLabel?`【${servant.formLabel}】`:''}`:`从者 #${member!.svtId}`;}
  return '未配置从者';
 }
+// Unspecified supports already include 助战 in their fallback name.
+export const showSupportBadge=(member:Json|null|undefined)=>hasServantIdentity(member)&&isSupportMember(member);
+export function battleMemberLabel(member:Json|null|undefined,catalog:Catalog):string {
+ const name=memberLabel(member,catalog);
+ return showSupportBadge(member)?`【助战】${name}`:name;
+}
 /** Explicitly remove identity requirements, retaining CE, star-map limits and unrelated fields. */
 export function clearSupportServantRequirement(member:Json):void {
  if(member?.supportType!=='friend')throw new Error('仅好友助战支持不要求从者。');
@@ -322,8 +328,8 @@ export function makeCard(svt:number|'any',type:number|'np',roster:any[],catalog:
 }
 export function move<T>(array:T[],from:number,to:number):T[] {const a=[...array];if(to<0||to>=a.length)return a;const [v]=a.splice(from,1);a.splice(to,0,v);return a;}
 export function actionTitle(entry:Entry,data:Json,catalog:Catalog):string {
- const a=entry.raw;if(a?.type==='attack')return '攻击 · 回合结束';if(isRetire(a))return `${memberLabel(actionMemberAt(data,entry.index,a),catalog)} · 从者退场`;if(isSwap(data,a))return '御主技能 3 · 换人';if(a?.type!=='skill')return `保留动作 · ${a?.type??'未知类型'}`;
- if(a.svt==null){const skills=catalog.mysticCodes.find(m=>m.id===data.team?.mysticCode?.mysticCodeId)?.skills;const skill=skills?.find(s=>s.num===a.skill+1)??skills?.find((s,i)=>s.num==null&&i===a.skill);return `御主 · ${skill?.name??`技能 ${Number(a.skill)+1}`}`;}const member=actionMemberAt(data,entry.index,a),servant=servantFor(catalog,member?.svtId);const name=memberLabel(member,catalog),slot=battleSlotNumber(data,Number(a.svt));if(!hasServantIdentity(member))return `前排 ${slot} · ${name} · 未指定从者，无法安排技能`;return `前排 ${slot} · ${name} · ${skillAt(member,servant,a.skill)?.name??`技能 ${Number(a.skill)+1}`}`;
+ const a=entry.raw;if(a?.type==='attack')return '攻击 · 回合结束';if(isRetire(a))return `${battleMemberLabel(actionMemberAt(data,entry.index,a),catalog)} · 从者退场`;if(isSwap(data,a))return '御主技能 3 · 换人';if(a?.type!=='skill')return `保留动作 · ${a?.type??'未知类型'}`;
+ if(a.svt==null){const skills=catalog.mysticCodes.find(m=>m.id===data.team?.mysticCode?.mysticCodeId)?.skills;const skill=skills?.find(s=>s.num===a.skill+1)??skills?.find((s,i)=>s.num==null&&i===a.skill);return `御主 · ${skill?.name??`技能 ${Number(a.skill)+1}`}`;}const member=actionMemberAt(data,entry.index,a),servant=servantFor(catalog,member?.svtId);const name=battleMemberLabel(member,catalog),slot=battleSlotNumber(data,Number(a.svt));if(!hasServantIdentity(member))return `前排 ${slot} · ${name} · 未指定从者，无法安排技能`;return `前排 ${slot} · ${name} · ${skillAt(member,servant,a.skill)?.name??`技能 ${Number(a.skill)+1}`}`;
 }
 export function remapSlots(data:Json,first:number,second:number) { // Only safe while no order changes or unknown actions exist.
  const actions=allPlanActions(data);
