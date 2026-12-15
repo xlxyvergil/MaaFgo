@@ -135,7 +135,7 @@ class ChaldeaImageTests(unittest.TestCase):
             session.get_inputs.return_value = [SimpleNamespace(name='input')]
             with patch('agent.utils.onnx_session.create_session', return_value=session) as create:
                 reader = chaldea_image._Reader(model, keys)
-        create.assert_called_once_with(model, intra_op_num_threads=1)
+        create.assert_called_once_with(model, intra_op_num_threads=1, allow_directml=False)
         self.assertIs(reader.session, session)
         self.assertEqual(reader.input_name, 'input')
         self.assertEqual(reader.keys, ['a', 'b', ' '])

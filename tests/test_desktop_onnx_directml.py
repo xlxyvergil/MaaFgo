@@ -31,7 +31,7 @@ class OnnxSessionSelectionTests(unittest.TestCase):
                 self.path = path
                 self.providers = list(providers or [])
                 FakeInferenceSession.calls.append((str(path), self.providers, kwargs))
-        return types.SimpleNamespace(InferenceSession=FakeInferenceSession)
+        return types.SimpleNamespace(InferenceSession=FakeInferenceSession, SessionOptions=types.SimpleNamespace)
 
     def test_device_environment(self):
         cases = (("", 5), ("auto", 5), ("AUTO", 5), ("bogus", 5), ("0", 0), ("2", 2),
@@ -155,11 +155,30 @@ class OnnxSessionSelectionTests(unittest.TestCase):
         self.assertEqual(session.providers, ["CPUExecutionProvider"])
         ctor.assert_not_called()
 
+    def test_cpu_ocr_skips_device_selection_even_with_explicit_gpu(self):
+        with patch.dict(os.environ, {"MAAFGO_PLATFORM": "", "MAAFGO_ONNX_DEVICE": "2"}), \
+             patch.object(onnx_session.sys, "platform", "win32"), \
+             patch.object(onnx_session, "_directml_device") as select_device, \
+             patch.object(onnx_session, "_maafw_library") as library, \
+             patch.dict(sys.modules, {"onnxruntime": self.fake_ort()}):
+            session = onnx_session.create_session("rec.onnx", intra_op_num_threads=1, allow_directml=False)
+        select_device.assert_not_called()
+        library.assert_not_called()
+        self.assertEqual(session.providers, ["CPUExecutionProvider"])
+        options = session.calls[0][2]["sess_options"]
+        self.assertEqual((options.intra_op_num_threads, options.inter_op_num_threads), (1, 1))
+
     def test_android_uses_cpu_native_session(self):
         with patch.dict(os.environ, {"MAAFGO_PLATFORM": "android"}), \
              patch.object(onnx_session, "NativeOrtSession", return_value=SENTINEL) as ctor:
             self.assertIs(onnx_session.create_session("model.onnx"), SENTINEL)
         ctor.assert_called_once_with("model.onnx", intra_op_num_threads=2)
+
+    def test_android_ocr_still_uses_native_cpu(self):
+        with patch.dict(os.environ, {"MAAFGO_PLATFORM": "android"}), \
+             patch.object(onnx_session, "NativeOrtSession", return_value=SENTINEL) as ctor:
+            self.assertIs(onnx_session.create_session("rec.onnx", allow_directml=False), SENTINEL)
+        ctor.assert_called_once_with("rec.onnx", intra_op_num_threads=2)
 
     def test_other_desktop_uses_cpu_wheel(self):
         fake = self.fake_ort()

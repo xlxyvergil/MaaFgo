@@ -108,7 +108,8 @@ class _Reader:
             from ..utils.onnx_session import create_session
         except ImportError:
             from utils.onnx_session import create_session
-        self.session = create_session(model, intra_op_num_threads=1)
+        # 每张分享图只读少量变宽文本，优先降低首次导入的等待时间。
+        self.session = create_session(model, intra_op_num_threads=1, allow_directml=False)
         self.input_name = self.session.get_inputs()[0].name
         self.keys = Path(keys).read_text(encoding='utf-8').splitlines() + [' ']
 

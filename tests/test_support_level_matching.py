@@ -40,6 +40,20 @@ class SupportLevelMatchingTests(unittest.TestCase):
         image[y:y + h, x:x + w] = self.crop(name)
         return image
 
+    def test_windows_ocr_uses_bounded_cpu_session_and_reuses_it(self):
+        for cores, threads in ((2, 2), (16, 4)):
+            with self.subTest(cores=cores), \
+                    patch.object(support.SupportAction, "_ocr_sess", None), \
+                    patch.object(support.SupportAction, "_ocr_keys", None), \
+                    patch.object(support.sys, "platform", "win32"), \
+                    patch.object(support.os, "cpu_count", return_value=cores), \
+                    patch("utils.onnx_session.create_session") as create:
+                for _ in range(2):
+                    session, _keys = support.SupportAction._ocr_load()
+                    self.assertIs(session, create.return_value)
+                create.assert_called_once_with(support.OCR_REC_ONNX, intra_op_num_threads=threads,
+                                               allow_directml=False)
+
     def test_real_cn_and_jp_levels_keep_minimum_requirement(self):
         for name, level in (("cn_level_90.png", 90), ("cn_level_100.png", 100),
                             ("cn_level_120.png", 120), ("jp_level_120.png", 120)):

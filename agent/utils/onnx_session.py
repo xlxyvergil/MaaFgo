@@ -1,9 +1,9 @@
 """ONNX 推理会话入口。
 
 - Android：复用 MaaFramework 附带的 ``libonnxruntime.so``（C API v17，CPU）。
-- Windows 桌面：优先复用 MaaFramework 附带的 ``onnxruntime_maa.dll`` + ``DirectML.dll``
+- Windows 桌面：YOLO 优先复用 MaaFramework 附带的 ``onnxruntime_maa.dll`` + ``DirectML.dll``
   走 DirectML（默认按 DXGI 自动选独显，可用 ``MAAFGO_ONNX_DEVICE`` 指定设备号或 ``cpu`` 关闭）；
-  DirectML 不可用时回退官方 Python wheel 的 ``CPUExecutionProvider``。
+  DirectML 不可用时回退官方 Python wheel 的 ``CPUExecutionProvider``。Agent OCR 直接使用 CPU。
 - 其它桌面：官方 Python wheel 的 ``CPUExecutionProvider``。
 """
 import ctypes as C
@@ -365,11 +365,12 @@ def _diagnostic(message):
         pass
 
 
-def create_session(model_path, intra_op_num_threads=None):
+def create_session(model_path, intra_op_num_threads=None, *, allow_directml=True):
+    """调用方可为短文本 OCR 禁用 DirectML，跳过设备枚举和 GPU 会话初始化。"""
     threads = 2 if intra_op_num_threads is None else int(intra_op_num_threads)
     if _is_android():
         return NativeOrtSession(model_path, intra_op_num_threads=threads)
-    if sys.platform == "win32":
+    if allow_directml and sys.platform == "win32":
         device = _directml_device()
         library = _maafw_library()
         if device is not None and library is not None:

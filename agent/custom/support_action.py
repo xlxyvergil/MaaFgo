@@ -814,7 +814,9 @@ class SupportAction(CustomAction):
             return SupportAction._ocr_sess or None, SupportAction._ocr_keys
         try:
             from utils.onnx_session import create_session
-            sess = create_session(OCR_REC_ONNX)
+            # Windows 助战短文本在 CPU 上直接识别，限制线程数给模拟器留出余量。
+            threads = min(4, os.cpu_count() or 1) if sys.platform == "win32" else None
+            sess = create_session(OCR_REC_ONNX, intra_op_num_threads=threads, allow_directml=False)
             with open(OCR_REC_KEYS, "r", encoding="utf-8") as f:
                 keys = [ln.strip("\n") for ln in f.readlines()]
             SupportAction._ocr_sess, SupportAction._ocr_keys = sess, keys
