@@ -121,7 +121,7 @@
     "action": {"type": "Click"}, "post_delay": 700, "on_error": []
   },
   "幕间-地图关卡": {
-    "doc": "2026-11-12国服神弓的真价地图没有NEXT，右侧首行是Interlude棕色任务卡，下面绿色自由关卡不可选择。仅接受Interlude与AP同处一行且未完成的明亮卡片；不能退化为点击任意AP行。",
+    "doc": "2026-11-12国服神弓的真价地图没有NEXT，右侧首行是Interlude棕色任务卡，下面绿色自由关卡不可选择。标题下方英文标记读到Inter即可确认幕间，不检查卡片AP文字。仅选择明亮、未锁定且未完成的幕间。",
     "recognition": {"type": "Custom", "param": {"custom_recognition": "interlude_quest", "custom_recognition_param": {"roi": [624, 95, 610, 615], "min_brightness": 135}}},
     "action": {"type": "Click"}, "post_delay": 700, "on_error": []
   },
@@ -149,7 +149,7 @@
     "on_error": []
   },
   "幕间-关闭按钮地图": {
-    "doc": "同地图挑战其他幕间后，前往幕间物语按钮可能消失。复用国日服各自的后退按钮.png，匹配左上关闭图片，不额外检查关闭按钮亮度；同时要求右侧同一棕色任务卡含Interlude/AP，支持已完成及锁定幕间。幕间全部消失或滚动到只剩绿色Free卡时，以自由关卡文字确认地图，选关仍只允许Interlude/AP。外层排除幕间总列表。本节点只识别，不点击关闭。",
+    "doc": "同地图挑战其他幕间后，前往幕间物语按钮可能消失。复用国日服各自的后退按钮.png，匹配左上关闭图片，不额外检查关闭按钮亮度。右侧棕色任务卡须有幕间标记，英文标记区读到Inter即可，不检查AP文字，支持已完成及锁定幕间。只剩绿色Free卡时，以自由关卡文字确认地图。外层排除幕间总列表。本节点只识别，不点击关闭。",
     "recognition": {"type": "And", "param": {"all_of": [
       {"recognition": {"type": "TemplateMatch", "param": {
         "template": "后退按钮.png", "roi": [0, 0, 230, 100], "threshold": 0.8

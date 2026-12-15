@@ -21,8 +21,9 @@ def card_image(*, value=180, green=False):
 
 
 class Context:
-    def __init__(self, texts=(), *, clear=False):
+    def __init__(self, texts=(), *, clear=False, marker=""):
         self.texts, self.clear = texts, clear
+        self.marker = marker
         self.tasker = NS(stopping=False)
         self.calls = []
 
@@ -34,8 +35,9 @@ class Context:
         self.calls.append((name, roi))
         if name == "Free-完成角标":
             return NS(hit=self.clear)
+        texts = [self.marker] if name == "幕间-幕间标记" else self.texts
         items = [NS(text=text, box=NS(x=780, y=135 + index * 23, w=130, h=19), score=.99)
-                 for index, text in enumerate(self.texts)]
+                 for index, text in enumerate(texts)]
         return NS(all_results=items, hit=bool(items))
 
 
@@ -101,11 +103,38 @@ class InterludeRecognitionTests(unittest.TestCase):
                 self.assertEqual(report["entries"][0]["kind"], "direct")
 
     def test_spaced_and_ambiguous_english_marker_is_tolerated(self):
-        for marker in ("I n t e r l u d e", "lnterlude", "lnterlu e"):
+        for marker in ("I n t e r l u d e", "lnterlude", "lnterlu e", "Interiude", "inter", "I n t e r"):
             with self.subTest(marker=marker):
-                report = scan_entries(Context(["任务名称", marker, "AP18"]),
-                                      card_image(), map_mode=True)
+                context = Context(["任务名称", marker])
+                report = scan_entries(context, card_image(), map_mode=True)
                 self.assertEqual(report["entries"][0]["kind"], "map")
+                self.assertTrue(report["rows"][0]["interlude"])
+                self.assertNotIn("marker_ocr", report["rows"][0])
+
+    def test_map_marker_misread_in_free_quest_logs(self):
+        texts = ["怀念的勋章", "任务进行度", "消耗", "开放条件缓和中！"]
+        for marker in ("Interiude", "interiude", "Interiu", "Inter", "I n t e r"):
+            with self.subTest(marker=marker):
+                report = scan_entries(Context(texts, marker=marker), card_image(), map_mode=True)
+                self.assertTrue(report["rows"][0]["interlude"])
+                self.assertEqual([entry["title"] for entry in report["entries"]], ["怀念的勋章"])
+        for context in (Context(texts, marker="Inte"), Context(texts, marker="APO"),
+                        Context(["Winter"]), Context(["Inter"]), Context(texts, marker="Winter"),
+                        Context(texts, marker="Inter", clear=True),
+                        Context(texts + ["未开放"], marker="Inter")):
+            with self.subTest(texts=context.texts, marker=context.marker, clear=context.clear):
+                report = scan_entries(context, card_image(), map_mode=True)
+                self.assertEqual(report["entries"], [])
+
+    def test_map_short_marker_preserves_locks_and_does_not_change_total_list(self):
+        context = Context(["任务名称", "Inter"])
+        report = scan_entries(context, card_image(value=100), map_mode=True)
+        self.assertTrue(report["rows"][0]["interlude"])
+        self.assertEqual(report["locked_count"], 1)
+        self.assertEqual(report["entries"], [])
+        for texts in (["任务名称", "Inter", "AP18"], ["任务名称", "Interlude"]):
+            with self.subTest(texts=texts):
+                self.assertEqual(scan_entries(Context(texts), card_image())["entries"], [])
 
     def test_temporary_relaxation_text_does_not_lock_a_bright_card(self):
         report = scan_entries(Context(["任务名称", "任务进行度", "AP0", "开放条件缓和中"]),
@@ -175,7 +204,7 @@ class InterludeRecognitionTests(unittest.TestCase):
         self.assertEqual(report["entries"], [])
         self.assertEqual(report["locked_count"], 1)
 
-    def test_map_requires_interlude_marker_in_addition_to_ap(self):
+    def test_map_rejects_ap_and_progress_without_interlude_marker(self):
         report = scan_entries(Context(["任务名称", "任务进行度", "AP18"]),
                               card_image(), map_mode=True)
         self.assertEqual(report["entries"], [])

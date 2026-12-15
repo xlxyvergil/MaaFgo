@@ -8,6 +8,11 @@ from maa.agent.agent_server import AgentServer
 from maa.custom_recognition import CustomRecognition
 
 
+# 整行保留原有长标记规则。地图只在标题下的英文标记区接受短前缀，避免误认标题中的 Winter 等词。
+_INTERLUDE_MARKER = re.compile(r"[il1]nterlud?e?|interiude")
+_MAP_MARKER_PREFIX = re.compile(r"[il1]nter")
+
+
 def _rect(box):
     if hasattr(box, "x"):
         return [int(box.x), int(box.y), int(box.w), int(box.h)]
@@ -81,6 +86,25 @@ def _ocr_items(result):
     return sorted(items, key=lambda item: (item["box"][1], item["box"][0]))
 
 
+def _map_marker(context, image, candidate, sx, sy):
+    top = candidate["row_box"][1] + round(44 * sy)
+    height = round(24 * sy)
+    # 先复用整卡 OCR，按字框中心筛出英文行。未读到前缀时才单独识别小区域。
+    line = [item for item in candidate["ocr"]
+            if top <= item["box"][1] + item["box"][3] / 2 < top + height]
+    text = "".join(item["text"] for item in sorted(line, key=lambda item: item["box"][0]))
+    if _MAP_MARKER_PREFIX.match(re.sub(r"\s+", "", text).lower()):
+        return True
+    marker = context.run_recognition("幕间-幕间标记", image, {
+        "幕间-幕间标记": {"recognition": {"param": {
+            "roi": [round(780 * sx), top, round(170 * sx), height]
+        }}}
+    })
+    candidate["marker_ocr"] = _ocr_items(marker)
+    text = "".join(item["text"] for item in candidate["marker_ocr"])
+    return _MAP_MARKER_PREFIX.match(re.sub(r"\s+", "", text).lower()) is not None
+
+
 def green_row_tops(image):
     """返回绿色任务卡色带的顶部坐标，供选关和列表位置比较共用。"""
     height, width = image.shape[:2]
@@ -136,21 +160,13 @@ def scan_entries(context, image, *, map_mode=False, params=None):
         candidate["ocr"] = items
         # 固定色带只负责找候选；绿色 Free 行和地图背景没有这三种幕间标识。
         stage = "前往故事" in compact or "物語の舞台" in compact
-        # 国服字距较大的英文实测会拆为lnterlu/e，I也会读成小写l。
-        interlude = re.search(r"[il1]nterlu(?:d)?e?", compact) is not None or "幕间物语" in compact or "幕間の物語" in compact
-        ap = re.search(r"ap[0-9o]", compact) is not None
-        if map_mode and ap and not interlude:
-            marker = local.run_recognition("幕间-幕间标记", image, {
-                "幕间-幕间标记": {"recognition": {"param": {
-                    "roi": [round(780 * sx), y + round(44 * sy), round(170 * sx), round(24 * sy)]
-                }}}
-            })
-            marker_items = _ocr_items(marker)
-            marker_text = re.sub(r"\s+", "", " ".join(item["text"] for item in marker_items)).lower()
-            candidate["marker_ocr"] = marker_items
-            interlude = re.search(r"[il1]nterlu(?:d)?e?", marker_text) is not None
+        interlude = _INTERLUDE_MARKER.search(compact) is not None or "幕间物语" in compact or "幕間の物語" in compact
+        # 只有幕间总列表的直接入场条目需要 AP 文字。地图确认和选关共用标记判断。
+        ap = not map_mode and re.search(r"ap[0-9o]", compact) is not None
+        if map_mode and not interlude:
+            interlude = _map_marker(local, image, candidate, sx, sy)
         # 地图身份确认也接受已完成/锁定的幕间，不依赖它当前是否可挑战。
-        candidate["interlude"] = bool(interlude and ap)
+        candidate["interlude"] = interlude and (map_mode or ap)
         # 日服条件行会以“絆Lv.4で開放”等结尾；“開放条件緩和中”和
         # “編成条件あり”分别表示临时放宽和编队限制，不能据此跳过已开放任务。
         locked_text = any(re.search(
@@ -190,7 +206,7 @@ def scan_entries(context, image, *, map_mode=False, params=None):
             candidate["status"] = "completed"
             continue
         # 专属地图只认 Interlude 战斗卡；普通 Free 即使可挑战也绝不能选。
-        accepted = (interlude and ap) if map_mode else (stage or (ap and (interlude or progress)))
+        accepted = interlude if map_mode else (stage or (ap and (interlude or progress)))
         if not accepted:
             report["uncertain_count"] += 1
             candidate["status"] = "uncertain"
