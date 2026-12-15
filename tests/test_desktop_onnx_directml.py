@@ -107,7 +107,8 @@ class OnnxSessionSelectionTests(unittest.TestCase):
             library.write_bytes(b"")
             adapters = [
                 onnx_session._Adapter(0, "Intel UHD Graphics", 0x8086, 128 * 1024 ** 2, False, True),
-                onnx_session._Adapter(1, "NVIDIA GeForce RTX", 0x10DE, 8 * 1024 ** 3, False, True),
+                onnx_session._Adapter(1, "Microsoft Basic Render Driver", 0x1414, 0, True, True),
+                onnx_session._Adapter(2, "NVIDIA GeForce RTX", 0x10DE, 8 * 1024 ** 3, False, True),
             ]
             with patch.dict(os.environ, {"MAAFW_BINARY_PATH": tmp}), \
                  patch.object(onnx_session.sys, "platform", "win32"), \
@@ -116,7 +117,7 @@ class OnnxSessionSelectionTests(unittest.TestCase):
                  patch.object(onnx_session, "NativeOrtSession", return_value=SENTINEL) as ctor:
                 os.environ.pop("MAAFGO_ONNX_DEVICE", None)
                 self.assertIs(onnx_session.create_session("model.onnx"), SENTINEL)
-        ctor.assert_called_once_with("model.onnx", library, provider="dml", device_id=1,
+        ctor.assert_called_once_with("model.onnx", library, provider="dml", device_id=2,
                                      intra_op_num_threads=2)
 
     def test_windows_dml_failure_falls_back_to_cpu_wheel(self):
@@ -136,10 +137,11 @@ class OnnxSessionSelectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="maafgo-onnx ") as tmp:
             with patch.dict(os.environ, {"MAAFW_BINARY_PATH": tmp, "MAAFGO_ONNX_DEVICE": "0"}), \
                  patch.object(onnx_session.sys, "platform", "win32"), \
-                 patch.object(onnx_session, "NativeOrtSession", side_effect=AssertionError("不应创建原生会话")), \
+                 patch.object(onnx_session, "NativeOrtSession", return_value=SENTINEL) as ctor, \
                  patch.dict(sys.modules, {"onnxruntime": fake}):
                 session = onnx_session.create_session("model.onnx")
         self.assertEqual(session.providers, ["CPUExecutionProvider"])
+        ctor.assert_not_called()
 
     def test_windows_device_cpu_skips_directml(self):
         fake = self.fake_ort()
@@ -147,10 +149,11 @@ class OnnxSessionSelectionTests(unittest.TestCase):
             (Path(tmp) / "onnxruntime_maa.dll").write_bytes(b"")
             with patch.dict(os.environ, {"MAAFW_BINARY_PATH": tmp, "MAAFGO_ONNX_DEVICE": "cpu"}), \
                  patch.object(onnx_session.sys, "platform", "win32"), \
-                 patch.object(onnx_session, "NativeOrtSession", side_effect=AssertionError("不应创建原生会话")), \
+                 patch.object(onnx_session, "NativeOrtSession", return_value=SENTINEL) as ctor, \
                  patch.dict(sys.modules, {"onnxruntime": fake}):
                 session = onnx_session.create_session("model.onnx")
         self.assertEqual(session.providers, ["CPUExecutionProvider"])
+        ctor.assert_not_called()
 
     def test_android_uses_cpu_native_session(self):
         with patch.dict(os.environ, {"MAAFGO_PLATFORM": "android"}), \
@@ -162,10 +165,11 @@ class OnnxSessionSelectionTests(unittest.TestCase):
         fake = self.fake_ort()
         with patch.dict(os.environ, {"MAAFGO_PLATFORM": ""}), \
              patch.object(onnx_session.sys, "platform", "linux"), \
-             patch.object(onnx_session, "NativeOrtSession", side_effect=AssertionError("不应创建原生会话")), \
+             patch.object(onnx_session, "NativeOrtSession", return_value=SENTINEL) as ctor, \
              patch.dict(sys.modules, {"onnxruntime": fake}):
             session = onnx_session.create_session("model.onnx")
         self.assertEqual(session.providers, ["CPUExecutionProvider"])
+        ctor.assert_not_called()
 
     def test_unknown_provider_is_rejected(self):
         with self.assertRaisesRegex(ValueError, "不支持的推理后端"):
@@ -231,12 +235,16 @@ class DirectmlRuntimeTests(unittest.TestCase):
         adapters = onnx_session._dxgi_adapters()
         if not adapters:
             self.skipTest("无法枚举 DXGI 适配器")
+        usable = [adapter for adapter in adapters if not adapter.software and adapter.d3d12]
+        if not usable:
+            self.skipTest("当前没有可用于 DirectML 的非软件适配器")
         index = onnx_session._select_directml_device()
-        chosen = next(adapter for adapter in adapters if adapter.index == index)
+        chosen = next((adapter for adapter in adapters if adapter.index == index), None)
+        self.assertIsNotNone(chosen)
         self.assertFalse(chosen.software)
         self.assertTrue(chosen.d3d12)
-        discrete = [adapter for adapter in adapters if not adapter.software and adapter.d3d12
-                    and adapter.dedicated >= onnx_session._MIN_DISCRETE_VRAM]
+        discrete = [adapter for adapter in usable
+                    if adapter.dedicated >= onnx_session._MIN_DISCRETE_VRAM]
         if discrete:
             self.assertGreaterEqual(chosen.dedicated, onnx_session._MIN_DISCRETE_VRAM)
 

@@ -59,6 +59,7 @@ _Adapter = namedtuple("_Adapter", "index name vendor_id dedicated software d3d12
 _DISCRETE_VENDORS = frozenset((0x10DE, 0x1002))  # NVIDIA / AMD
 _INTEL_VENDOR = 0x8086
 _MIN_DISCRETE_VRAM = 2 * 1024 ** 3
+_D3D_FEATURE_LEVEL_11_0 = 0xB000  # ONNX Runtime 的 DML EP 按 FL 11_0 创建 D3D12 设备
 
 
 class NativeOrtSession:
@@ -288,7 +289,8 @@ def _dxgi_adapters():
                     get_desc = _com_call(adapter, 10, C.c_long, C.POINTER(_AdapterInfo))
                     desc = _AdapterInfo()
                     if get_desc(adapter, C.byref(desc)) >= 0:
-                        d3d12_ok = create_device(adapter, 0xC000, C.byref(device_iid), None) >= 0
+                        d3d12_ok = create_device(adapter, _D3D_FEATURE_LEVEL_11_0,
+                                                 C.byref(device_iid), None) >= 0
                         adapters.append(_Adapter(index, desc.Description, desc.VendorId,
                                                  int(desc.DedicatedVideoMemory),
                                                  bool(desc.Flags & 2), d3d12_ok))
