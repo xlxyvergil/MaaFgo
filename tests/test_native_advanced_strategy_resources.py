@@ -68,7 +68,7 @@ class NativeAdvancedStrategyResourcesTests(unittest.TestCase):
     def test_fill_priority_choices_and_chain_presets(self):
         option = self.shared[FILL_PRIORITY]
         self.assertEqual(option['label'], '补牌优先级')
-        self.assertEqual(option['default'], 'chain')
+        self.assertEqual(option['default'], 'servant')
         self.assertEqual([(case['name'], case['label']) for case in option['cases']],
                          [('servant', '优先从者'), ('chain', '优先连携')])
         for case in option['cases']:
@@ -260,7 +260,7 @@ class NativeAdvancedStrategyResourceIntegrationTests(unittest.TestCase):
 
     def manual_defaults(self, preset="平衡"):
         return {
-            **self.case_attach(FILL_PRIORITY, "chain"),
+            **self.case_attach(FILL_PRIORITY, self.options[FILL_PRIORITY]["default"]),
             **self.case_attach("原生自动战斗补牌预设", preset),
             **self.case_attach(ATTACKER, "inherit"),
             **self.case_attach("原生自动战斗开局等待关键牌", "No"),

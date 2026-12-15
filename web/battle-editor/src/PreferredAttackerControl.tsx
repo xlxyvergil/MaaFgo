@@ -3,7 +3,7 @@ import {preferredAttackerMode} from './advancedStrategy';
 import type {FillPriority} from './advancedStrategy';
 import {ServantPickerButton} from './ServantPickerButton';
 
-export function PreferredAttackerControl({value,catalog,fillPriority='chain',onChange,onChooseServant}:{value:unknown;catalog?:Catalog;fillPriority?:FillPriority;onChange:(value:string|number)=>void;onChooseServant?:()=>void}){
+export function PreferredAttackerControl({value,catalog,fillPriority,onChange,onChooseServant}:{value:unknown;catalog?:Catalog;fillPriority:FillPriority;onChange:(value:string|number)=>void;onChooseServant?:()=>void}){
  const mode=preferredAttackerMode(value);
  return <div className="global-attacker-settings">
   <div className="global-strategy-grid">

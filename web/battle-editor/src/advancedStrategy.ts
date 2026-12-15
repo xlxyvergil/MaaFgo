@@ -18,7 +18,7 @@ export interface AdvancedStrategy extends Json {
  autoServantSkills:boolean;
  maxTurns:number;
 }
-export const defaultAdvancedStrategy=():AdvancedStrategy=>({preset:'balanced',fillPriority:'chain',preferredAttacker:'',openingHand:{enabled:false,servantId:null,servantSlot:null,requiredColors:['B','Q'],maxWaitTurns:2},nativeStrategyOverrides:{},autoServantSkills:true,maxTurns:40});
+export const defaultAdvancedStrategy=():AdvancedStrategy=>({preset:'balanced',fillPriority:'servant',preferredAttacker:'',openingHand:{enabled:false,servantId:null,servantSlot:null,requiredColors:['B','Q'],maxWaitTurns:2},nativeStrategyOverrides:{},autoServantSkills:true,maxTurns:40});
 export const strategyObject=(value:unknown):value is Json=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 
 /** Match the manual MXU option: integers are positions, strings are identities. */

@@ -54,7 +54,7 @@
       "type": "select",
       "label": "补牌优先级",
       "description": "优先从者：先尽量补主输出的普通卡，再比较连携策略；未指定主输出时，自动选择当前前排最靠前的攻击宝具从者。优先连携：先比较连携策略，再在同等组合中匹配主输出。方案中明确安排的出卡始终优先。",
-      "default": "chain",
+      "default": "servant",
       "cases": [
         {
           "name": "servant",

@@ -8,7 +8,7 @@ import {advancedStrategyOf,defaultAdvancedStrategy,patchAdvancedStrategy,parseNa
 
 test('new documents carry independent unified strategy defaults',()=>{
  const first=newBattle(),second=newBattle();
- assert.deepEqual(first.maaAdvancedStrategy,{preset:'balanced',fillPriority:'chain',preferredAttacker:'',openingHand:{enabled:false,servantId:null,servantSlot:null,requiredColors:['B','Q'],maxWaitTurns:2},nativeStrategyOverrides:{},autoServantSkills:true,maxTurns:40});
+ assert.deepEqual(first.maaAdvancedStrategy,{preset:'balanced',fillPriority:'servant',preferredAttacker:'',openingHand:{enabled:false,servantId:null,servantSlot:null,requiredColors:['B','Q'],maxWaitTurns:2},nativeStrategyOverrides:{},autoServantSkills:true,maxTurns:40});
  first.maaAdvancedStrategy.openingHand.requiredColors.push('A');(first.maaAdvancedStrategy.nativeStrategyOverrides as Record<string,unknown>).preferred_slots=[2];
  assert.deepEqual(second.maaAdvancedStrategy,defaultAdvancedStrategy());
 });
@@ -18,7 +18,7 @@ test('viewing old and partial plans or focusing unchanged controls never writes 
   const before=structuredClone(data);assertEditable(data);assert.doesNotThrow(()=>turnsOf(data));
   const projected=advancedStrategyOf(data);
   assert.equal(projected.preset,'balanced');assert.equal(projected.autoServantSkills,true);
-  patchAdvancedStrategy(data,{nativeStrategyOverrides:{}});patchAdvancedStrategy(data,{openingHand:{servantSlot:null,requiredColors:['B','Q']}});patchAdvancedStrategy(data,{preferredAttacker:''});patchAdvancedStrategy(data,{fillPriority:'chain'});
+  patchAdvancedStrategy(data,{nativeStrategyOverrides:{}});patchAdvancedStrategy(data,{openingHand:{servantSlot:null,requiredColors:['B','Q']}});patchAdvancedStrategy(data,{preferredAttacker:''});patchAdvancedStrategy(data,{fillPriority:'servant'});
   assert.deepEqual(data,before);
   projected.openingHand.requiredColors.push('A');assert.deepEqual(data,before);
  }
@@ -37,24 +37,24 @@ test('editing writes only explicit strategy fields without inventing a team or a
 test('fill priority projects legacy JSON and explicit choices without rewriting unrelated fields',()=>{
  const data={team:{onFieldSvts:[{svtId:100200,equip1:{id:42,lv:80}}]},actions:[{type:'attack',attacks:[]}],future:{keep:null},maaAdvancedStrategy:{
   openingHand:{enabled:true,futureOpening:{keep:true}},
-  nativeStrategyOverrides:{fill_priority:'servant',opening_hand:{servant_id:'505500',required_colors:['A','A']},futureNative:{keep:[null,false]}},futureStrategy:{keep:true},
+  nativeStrategyOverrides:{fill_priority:'chain',opening_hand:{servant_id:'505500',required_colors:['A','A']},futureNative:{keep:[null,false]}},futureStrategy:{keep:true},
  }};
  const before=structuredClone(data);
- assert.equal(advancedStrategyOf(data).fillPriority,'servant');
+ assert.equal(advancedStrategyOf(data).fillPriority,'chain');
  assert.deepEqual(advancedStrategyOf(data).openingHand.requiredColors,['A','A']);
- patchAdvancedStrategy(data,{fillPriority:'servant'});assert.deepEqual(data,before);
+ patchAdvancedStrategy(data,{fillPriority:'chain'});assert.deepEqual(data,before);
  patchAdvancedStrategy(data,{maxTurns:65});
  assert.equal(Object.hasOwn(data.maaAdvancedStrategy,'fillPriority'),false);
  assert.equal(Object.hasOwn(data.maaAdvancedStrategy.openingHand,'requiredColors'),false);
- patchAdvancedStrategy(data,{fillPriority:'chain'});
+ patchAdvancedStrategy(data,{fillPriority:'servant'});
  const restored=JSON.parse(JSON.stringify(data));
- assert.equal(advancedStrategyOf(restored).fillPriority,'chain');
+ assert.equal(advancedStrategyOf(restored).fillPriority,'servant');
  assert.deepEqual(restored.maaAdvancedStrategy.nativeStrategyOverrides,before.maaAdvancedStrategy.nativeStrategyOverrides);
  assert.deepEqual(restored.team,before.team);assert.deepEqual(restored.actions,before.actions);assert.deepEqual(restored.future,before.future);
  assert.deepEqual(restored.maaAdvancedStrategy.openingHand,before.maaAdvancedStrategy.openingHand);
- assert.equal(advancedStrategyOf(before).fillPriority,'servant');
- const old={actions:[]};patchAdvancedStrategy(old,{fillPriority:'servant'});
- assert.deepEqual(old,{actions:[],maaAdvancedStrategy:{fillPriority:'servant'}});
+ assert.equal(advancedStrategyOf(before).fillPriority,'chain');
+ const old={actions:[]};patchAdvancedStrategy(old,{fillPriority:'chain'});
+ assert.deepEqual(old,{actions:[],maaAdvancedStrategy:{fillPriority:'chain'}});
  assert.equal(advancedStrategyOf(old).preferredAttacker,'');
 });
 
@@ -76,7 +76,7 @@ test('fill priority precedes chain presets and permits automatic or optional att
  const normal=render({actions:[]});
  assert.ok(normal.indexOf('aria-label="补牌优先级"')<normal.indexOf('aria-label="全局连携策略"'));
  assert.ok(normal.indexOf('aria-label="全局连携策略"')<normal.indexOf('aria-label="主输出偏好"'));
- assert.match(normal,/<select aria-label="补牌优先级"[^>]*><option value="servant">优先从者<\/option><option value="chain" selected="">优先连携<\/option><\/select>/);
+ assert.match(normal,/<select aria-label="补牌优先级"[^>]*><option value="servant" selected="">优先从者<\/option><option value="chain">优先连携<\/option><\/select>/);
  for(const [key,label] of STRATEGY_PRESETS){assert.match(normal,new RegExp(`value="${key}"`));assert.ok(normal.includes(label));}
  const stars={actions:[]};patchAdvancedStrategy(stars,{preset:'stars'});
  const restored=JSON.parse(JSON.stringify(stars));
@@ -85,15 +85,15 @@ test('fill priority precedes chain presets and permits automatic or optional att
  patchAdvancedStrategy(restored,{preset:'same_color'});
  assert.deepEqual(advancedStrategyIssues(restored),[]);
  assert.match(render(JSON.parse(JSON.stringify(restored))),/<option value="same_color" selected="">优先同色<\/option>/);
- assert.doesNotMatch(normal,/原生补牌策略/);assert.match(normal,/评分相同时再匹配主输出；可以不指定主输出/);
+ assert.doesNotMatch(normal,/原生补牌策略/);assert.match(normal,/自动选择主输出（可继承微调）/);
  const automatic={actions:[],maaAdvancedStrategy:{fillPriority:'servant'}};
  const before=structuredClone(automatic),servant=render(automatic);
  assert.match(servant,/自动选择主输出（可继承微调）/);assert.match(servant,/当前前排最靠左的攻击宝具从者/);
  assert.doesNotMatch(servant,/尚未选择主输出从者/);assert.deepEqual(automatic,before);
  const pending=render({maaAdvancedStrategy:{fillPriority:'servant',preferredAttacker:'0'}});
  assert.match(pending,/尚未选择主输出从者/);
- const fromJSON=render({maaAdvancedStrategy:{nativeStrategyOverrides:{fill_priority:'servant'}}});
- assert.match(fromJSON,/value="servant" selected=""/);
+ const fromJSON=render({maaAdvancedStrategy:{nativeStrategyOverrides:{fill_priority:'chain'}}});
+ assert.match(fromJSON,/value="chain" selected=""/);assert.match(fromJSON,/评分相同时再匹配主输出；可以不指定主输出/);
 });
 
 test('independent strategy edits retain JSON-only opening colors without materializing unrelated defaults',()=>{

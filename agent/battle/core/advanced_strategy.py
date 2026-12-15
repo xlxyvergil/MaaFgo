@@ -11,7 +11,7 @@ PRESET_NAMES = ("balanced", "mighty", "brave", "np", "stars", "same_color", "leg
 FILL_PRIORITIES = ("servant", "chain")
 _DEFAULT = {
     "preset": "balanced",
-    "fillPriority": "chain",
+    "fillPriority": "servant",
     "preferredAttacker": "",
     "openingHand": {"enabled": False, "servantId": None, "servantSlot": None,
                     "requiredColors": ["B", "Q"], "maxWaitTurns": 2},
