@@ -390,6 +390,13 @@ git diff --check
 `MAAFW_BINARY_PATH` 指定库目录。Linux 运行原生框架前需安装 `libpipewire-0.3-0`。
 GitHub Actions 已配置这两个测试作业；实机识图与操作仍需单独验证。
 
+Windows 桌面的 Agent ONNX 会话（含编队编辑器的 Chaldea 图片 OCR）优先复用 `MAAFW_BINARY_PATH`
+目录中的 `onnxruntime_maa.dll` 与 `DirectML.dll`，经 DirectML 运行 `support_det.onnx`、`quest_detect.onnx`
+与 `rec.onnx`；DirectML 无法创建会话时自动回退官方 `onnxruntime` wheel 的 CPU 推理。DirectML 设备
+默认按 DXGI 适配器枚举自动选择独显（跳过软件适配器与非 D3D12 适配器，优先显存 ≥ 2GB 的 NVIDIA/AMD，
+再按显存降序），可用 `MAAFGO_ONNX_DEVICE=<DXGI 适配器序号>` 手工指定，设为 `cpu`/`off` 关闭 DirectML。
+安卓端继续走 `libonnxruntime.so` 的 CPU 推理。
+
 Windows MXU 打包、回归测试和资源检查共用根目录的 `requirements-maafw.txt`。升级 MaaFramework 时只需修改其中的 `maafw==X.Y.Z`，再重新安装测试依赖。安卓端按 `Android/versions.json` 单独维护框架与 Python 运行包的配套版本。
 
 资源检查工具最多尝试三次，最终失败仍会阻止检查通过。JSON Schema 校验独立执行。检查日志若只到 `preparing maafw / download-binary / finish`，表示框架准备失败，尚未开始资源检查，不能据此认定缺图。
