@@ -38,6 +38,9 @@ _QUEST_RETRY_FRAME_MAX_AGE = 2.0
 _POST_FORMATION_DECIDE_TIMEOUT = 60
 _FORMATION_POPUP_RETRY_TIMEOUT = 30
 _FORMATION_CLOSE_FALLBACK = "主线限制-关闭弹窗保底"
+_FORMATION_REJECTION = "主线限制-编成条件未满足"
+# “进本-实际点击队伍确认”已在点击后等待 1 秒，交回主线后只再检查 2 秒。
+_START_REJECTION_WINDOW = 2.0
 
 
 class StoryStopped(RuntimeError):
@@ -153,6 +156,7 @@ class StoryRunner:
         self._restriction_action_counts = {}
         self._post_formation_decide_deadline = 0
         self._restriction_close_recovered = False
+        self._start_rejection_until = None
 
     def _mark_restricted(self, reason):
         if not self.current_restricted:
@@ -193,15 +197,21 @@ class StoryRunner:
         """每帧最多操作一次；叶子节点只点击，不执行其后续开战链。"""
         if not self.auto_handle_restrictions:
             return False
-        for name in ("主线限制-关闭提示", "主线限制-编成条件未满足", "主线限制-取消编队来源",
-                     "主线限制-自动编成确认", "进本-自动编队确认"):
+        # 编队阶段仍接受已有的拒绝弹窗。开战后只在短窗口内补查，优先处理其他明确弹窗。
+        for name in ("主线限制-关闭提示", "主线限制-取消编队来源",
+                     "主线限制-自动编成确认", "进本-自动编队确认", _FORMATION_REJECTION):
+            if (name == _FORMATION_REJECTION and self._start_rejection_until is not None
+                    and self.clock() >= self._start_rejection_until):
+                continue
             result = self.reco(_FORMATION_POPUP_FEATURES.get(name, name), image)
             if not result:
                 continue
             self._mark_restricted(name)
-            if name in ("主线限制-取消编队来源", "主线限制-编成条件未满足"):
+            if name in ("主线限制-取消编队来源", _FORMATION_REJECTION):
                 self._restriction_direct_start = False
                 self._restriction_needs_auto = True
+            if name == _FORMATION_REJECTION:
+                mfaalog.info(f"[{self.task_name}] 当前队伍未满足编制条件，关闭提示后使用游戏自动编队。")
             self._restriction_action(name, result)
             if name in ("主线限制-自动编成确认", "进本-自动编队确认"):
                 self._restriction_direct_start = False
@@ -887,6 +897,7 @@ class StoryRunner:
                 override["进本-编队处理"] = {"next": ["进本-点击队伍确认"]}
             try:
                 self.task("进本流程", override)
+                self._start_rejection_until = self.clock() + _START_REJECTION_WINDOW
             except StoryStopped:
                 if not self._recover_restricted_formation_popup():
                     raise

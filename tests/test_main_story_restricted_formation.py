@@ -299,6 +299,51 @@ class RestrictedStateTests(unittest.TestCase):
         self.assertEqual([name for name, _ in context.tasks], ["进本流程"] * 2)
         self.assertEqual([name for name, _ in context.actions], [close])
 
+    def test_start_rejection_probe_expires_and_resets_on_each_start(self):
+        rejection = "主线限制-编成条件未满足"
+        formation = {"进本-队伍确认"}
+        runtime, context = runner([
+            *[set()] * 4, {rejection}, *[formation] * 3,
+            {rejection, "主线-编队弹窗关闭保底", "进本-队伍确认"},
+            {"进本-队伍确认", "主线限制-打开自动编队"},
+            {"主线限制-自动编成确认"}, {"主线限制-编队决定"},
+            *[formation] * 3, {"进本-战斗主界面已出现"},
+        ])
+        probes = []
+        recognize = context.run_recognition
+
+        def record(name, image):
+            if name == rejection:
+                probes.append((len(context.tasks), runtime.clock()))
+            return recognize(name, image)
+
+        with patch.object(context, "run_recognition", side_effect=record):
+            runtime._start_formation_battle()
+        self.assertEqual([time for attempt, time in probes if attempt == 1], [0, 0.5, 1, 1.5])
+        self.assertEqual([name for name, _ in context.actions], [
+            rejection, "主线限制-打开自动编队", "主线限制-自动编成确认", "主线限制-编队决定",
+        ])
+        self.assertEqual([name for name, _ in context.tasks], ["进本流程"] * 3)
+        self.assertTrue(runtime._restriction_auto_done)
+        runtime.reset_restriction_state()
+        self.assertTrue(runtime._handle_restricted_formation({rejection}))
+
+    def test_start_rejection_yields_to_other_formation_popups(self):
+        rejection, notice = "主线限制-编成条件未满足", "主线限制-自动编成确认"
+        runtime, context = runner([{notice, rejection}, {"进本-战斗主界面已出现"}])
+        runtime._start_formation_battle()
+        self.assertEqual([name for name, _ in context.actions], [notice])
+        self.assertFalse(runtime._restriction_needs_auto)
+
+    def test_start_rejection_not_probed_when_disabled(self):
+        rejection = "主线限制-编成条件未满足"
+        runtime, context = runner([{rejection, "主线-编队弹窗关闭保底"}],
+                                  {"auto_handle_restrictions": False})
+        with self.assertRaisesRegex(StoryStopped, "有弹窗需要确认"):
+            runtime._start_formation_battle()
+        self.assertNotIn(rejection, context.recognitions)
+        self.assertEqual(context.actions, [])
+
     def test_bbc_does_not_probe_native_formation_restrictions(self):
         runtime, context = runner(config={"battle_mode": "bbc"})
         self.assertFalse(runtime.auto_handle_restrictions)
@@ -336,6 +381,23 @@ class RestrictedStateTests(unittest.TestCase):
 
 
 class RestrictionNoticePipelineTests(unittest.TestCase):
+    def test_rejection_uses_close_box_and_does_not_match_ordinary_notice(self):
+        pipeline_dir = ROOT / "assets/resource/base/pipeline"
+        nodes = json.loads((pipeline_dir / "主线限制编队.json").read_text("utf8"))
+        rejection = nodes["主线限制-编成条件未满足"]
+        params = rejection["recognition"]["param"]
+        title, button = [item["recognition"]["param"]["expected"] for item in params["all_of"]]
+        for text in ("未满足编制条件", "无法满足编成条件", "編成条件を満たしていません"):
+            self.assertTrue(any(re.search(pattern, text) for pattern in title))
+        self.assertFalse(any(re.search(pattern, "编制条件") for pattern in title))
+        self.assertTrue(any(re.fullmatch(pattern, "关闭") for pattern in button))
+        self.assertEqual(params["box_index"], 1)
+        self.assertEqual(rejection["action"]["type"], "Click")
+        self.assertEqual(rejection["next"], [])
+        main = json.loads((pipeline_dir / "自动推主线.json").read_text("utf8"))["主线-编制限制"]
+        for pattern in main["recognition"]["param"]["expected"]:
+            self.assertIsNone(re.search(pattern, "未满足编制条件"))
+
     def test_both_cn_condition_titles_are_recognized_before_background_slots(self):
         pipeline_dir = ROOT / "assets/resource/base/pipeline"
         close = json.loads((pipeline_dir / "主线限制编队.json").read_text("utf8"))["主线限制-关闭提示"]
