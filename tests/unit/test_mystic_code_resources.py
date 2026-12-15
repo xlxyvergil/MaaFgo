@@ -107,6 +107,8 @@ class MysticCodeScreenshotTests(unittest.TestCase):
                                     "失败实机样本必须覆盖受限内区回退")
                 self.assertTrue(x <= expected.center[0] < x + roi_width)
                 self.assertTrue(y <= expected.center[1] < y + roi_height)
+                if "expectedCenter" in fixture:
+                    self.assertEqual(expected.center, tuple(fixture["expectedCenter"]))
                 if fixture.get("gender"):
                     image_id = catalog[expected_id][fixture["gender"] + "ImageId"]
                     self.assertEqual(Path(expected.template).name,
@@ -130,8 +132,8 @@ class MysticCodeScreenshotTests(unittest.TestCase):
 
     def test_cn_team_icons_survive_capture_resampling(self):
         formation = SimpleNamespace(image_roots=[ROOT / "assets/resource/cn/image"])
-        for code_id, image_id in ((60, 62), (210, 212)):
-            path = self.fixture_dir / f"cn_female_team_{code_id}.png"
+        for code_id, image_id, gender in ((60, 62, "female"), (210, 212, "female"), (240, 241, "male")):
+            path = self.fixture_dir / f"cn_{gender}_team_{code_id}.png"
             crop = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
             canvas = np.zeros((720, 1280, 3), dtype=np.uint8)
             canvas[640:720, 10:95] = crop
@@ -145,12 +147,15 @@ class MysticCodeScreenshotTests(unittest.TestCase):
                     self.assertGreaterEqual(result.score, m.THRESHOLD)
                     self.assertTrue(result.area_resampled)
                     self.assertEqual(Path(result.template).name, f"masterequip{image_id:05d}.png")
+                    if code_id == 240:
+                        other = m.match_icon(frame, m._icons(formation, m._catalog()[90]), "team")
+                        self.assertLess(other.score, m.THRESHOLD, "总耶高中校服不能误认成月之背面的记忆")
 
     def test_screenshot_fixtures_remain_small_crops(self):
         fixtures = self.fixtures["scenes"] + self.fixtures.get("pageMarkers", [])
         paths = [self.fixture_dir / fixture["image"] for fixture in fixtures]
         # 国日服男女实机服装、页面标记与相似黑服负例，均只保留必要裁区。
-        self.assertLess(sum(path.stat().st_size for path in paths), 225_000)
+        self.assertLess(sum(path.stat().st_size for path in paths), 260_000)
         for path in paths:
             with self.subTest(path=path.name), Image.open(path) as image:
                 self.assertLess(image.width * image.height, 160 * 160,

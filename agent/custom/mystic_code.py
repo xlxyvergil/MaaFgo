@@ -140,10 +140,17 @@ def match_icon(image, icons, scene, *, roi=None, scale=None):
         if scene == "team" and (extra := TEAM_EXTRA_AREA_SIZES.get(Path(path).name)):
             # 截图导入时跟随画面缩放。与常规尺寸重合时保留原有匹配方式。
             sizes.setdefault((max(1, round(extra[0] * sx)), max(1, round(extra[1] * sy))), True)
-        for target_size, area_only in sizes.items():
+        candidates = [(size, source, source_mask, area_only) for size, area_only in sizes.items()]
+        if scene == "list" and Path(path).name == "masterequip00211.png":
+            # 男款决战服在列表中可能偏移半个像素。原图和已腐蚀的掩码对称内收
+            # 一像素再减半，改变采样起点，保留衣服比例和中心（100×142 → 49×70）。
+            inset = source[1:-1, 1:-1]
+            size = (max(1, round(inset.shape[1] * sx / 2)), max(1, round(inset.shape[0] * sy / 2)))
+            candidates.append((size, inset, source_mask[1:-1, 1:-1], True))
+        for target_size, sprite, sprite_mask, area_only in candidates:
             if target_size[0] > region.shape[1] or target_size[1] > region.shape[0]:
                 continue
-            mask = cv2.resize(source_mask, target_size, interpolation=cv2.INTER_NEAREST)
+            mask = cv2.resize(sprite_mask, target_size, interpolation=cv2.INTER_NEAREST)
             if scene == "list":
                 # Lv labels overlay the bottom of the carousel sprites. Keep
                 # the complete icon box for its click center, exclude text.
@@ -152,10 +159,15 @@ def match_icon(image, icons, scene, *, roi=None, scale=None):
                 continue
             # 编队和列表图标缩小时，决战服的细线在线性采样时容易丢失。
             # 面积插值沿用 5×5 掩码和列表等级遮挡，不参与 7×7 内区放行。
-            if (scene in ("team", "list") and target_size[0] < source.shape[1]
-                    and target_size[1] < source.shape[0]):
-                area = cv2.resize(source[:, :, :3], target_size, interpolation=cv2.INTER_AREA)
-                area_values = _icon_scores(region, area, mask)
+            if (scene in ("team", "list") and target_size[0] < sprite.shape[1]
+                    and target_size[1] < sprite.shape[0]):
+                area = cv2.resize(sprite[:, :, :3], target_size, interpolation=cv2.INTER_AREA)
+                area_mask = mask
+                if scene == "team" and Path(path).name == "masterequip00241.png":
+                    # 男款总耶高中校服的深色衣缘紧贴白色按钮。按缩放后像素中心
+                    # 取掩码，避免重复缩放的截图混入按钮底色，不扩大内区回退范围。
+                    area_mask = cv2.resize(sprite_mask, target_size, interpolation=cv2.INTER_NEAREST_EXACT)
+                area_values = _icon_scores(region, area, area_mask)
                 _, area_score, _, area_point = cv2.minMaxLoc(area_values)
                 if best_area is None or area_score > best_area.score:
                     best_area = IconMatch(float(area_score),
@@ -163,7 +175,7 @@ def match_icon(image, icons, scene, *, roi=None, scale=None):
                         path, area_resampled=True)
             if area_only:
                 continue
-            scaled = cv2.resize(source[:, :, :3], target_size, interpolation=cv2.INTER_LINEAR)
+            scaled = cv2.resize(sprite[:, :, :3], target_size, interpolation=cv2.INTER_LINEAR)
             values = _icon_scores(region, scaled, mask)
             _, score, _, point = cv2.minMaxLoc(values)
             if best is None or score > best.score:

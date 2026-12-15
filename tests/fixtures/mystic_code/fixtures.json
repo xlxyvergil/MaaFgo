@@ -1,5 +1,5 @@
 {
-  "source": "MaaMCP JP/CN formation, 2026-10-31 and 2026-12-12, plus explicitly marked synthetic negatives; cropped icon regions only",
+  "source": "MaaMCP JP/CN formation, 2026-10-31, 2026-12-12 and 2026-12-15, plus explicitly marked synthetic negatives; cropped icon regions only",
   "expectedId": 1,
   "confusableId": 440,
   "canvasSize": [
@@ -160,6 +160,39 @@
       "resourceLayer": "cn",
       "gender": "female",
       "expectedId": 210,
+      "expectArea": true
+    },
+    {
+      "image": "cn_male_list_210.png",
+      "scene": "list",
+      "roi": [600, 611, 80, 80],
+      "source": "2026-12-15 CN MaaMCP, unselected at (640, 653)",
+      "resourceLayer": "cn",
+      "gender": "male",
+      "expectedId": 210,
+      "expectArea": true,
+      "expectedCenter": [640, 653]
+    },
+    {
+      "image": "cn_male_list_210_selected.png",
+      "scene": "list",
+      "roi": [840, 611, 80, 80],
+      "source": "2026-12-15 CN MaaMCP, highlighted at (880, 653)",
+      "resourceLayer": "cn",
+      "gender": "male",
+      "expectedId": 210,
+      "expectArea": true,
+      "expectedCenter": [880, 653]
+    },
+    {
+      "image": "cn_male_team_240.png",
+      "scene": "team",
+      "roi": [10, 640, 85, 80],
+      "source": "2026-12-15 CN MaaMCP, male uniform after returning to formation",
+      "resourceLayer": "cn",
+      "gender": "male",
+      "expectedId": 240,
+      "confusableId": 90,
       "expectArea": true
     },
     {
