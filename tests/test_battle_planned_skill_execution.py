@@ -1,4 +1,4 @@
-"""Fixed-turn casts accelerate only when safe and keep modal checks at the Attack gate."""
+"""Automatic and fixed-turn casts accelerate only when safe and check for remaining skill UI."""
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -15,11 +15,12 @@ from battle.core.enums import Scene
 from battle.core.models import (
     ActorBinding, BattleAction, BattlePlan, BattleState, Confidence, FormationSlot,
     InitialFormation, MasterSkillAction, OrderChangeAction, ServantSkillAction,
-    ServantState, TurnPlan, CONTINUOUS_FORMATION_SOURCE, DEFERRED_FORMATION_SLOT_REASON,
+    ServantState, SkillState, TurnPlan, CONTINUOUS_FORMATION_SOURCE, DEFERRED_FORMATION_SLOT_REASON,
     VERIFIED_FORMATION_SOURCE,
 )
 from battle.core.policy import StrategyProfile
 from battle.core.validator import skip_unusable_servant_skills
+from battle.execution.coords import SERVANT_SKILL_CLICK
 from battle.perception.frontline import FrontlineIdentity
 from battle.runtime.runtime import AutoBattleRuntime
 from battle.runtime.special_skills import NP_IDENTITY_GUARD, UNKNOWN_MENU
@@ -391,6 +392,117 @@ class PlannedSkillExecutionTests(unittest.TestCase):
 
                 self.assertEqual([item[0] for item in events.mock_calls], ["cast", "pipeline", "wait"])
                 runtime.ctx.run_task.assert_not_called()
+
+
+class AutoSkillExecutionTests(unittest.TestCase):
+    def setUp(self):
+        self.sleep = self.enterContext(patch("battle.runtime.runtime.time.sleep"))
+
+    def auto_battle(self, *ids):
+        rt, _ = make_runtime(fixed=False, visible=False)
+        rt.roster_servant_ids = rt.candidate_servant_ids = ids + (None,) * (6 - len(ids))
+        servants = tuple(
+            ServantState(slot, (SkillState(True, Confidence(.99)),) * 3, Confidence(.99), sid)
+            for slot, sid in enumerate(ids, 1)
+        )
+        state = BattleState(scene=Scene.MAIN_BATTLE, scene_confidence=Confidence(.99),
+                            cards=(), np_cards=(), enemies=(), servants=servants)
+        rt._skill_frontline_observation = (state, object())
+        rt.servant_recognizer = NS(detect=Mock(return_value=servants))
+        rt.controller.post_click.return_value.wait.return_value.succeeded = True
+        rt.ctx.run_recognition.side_effect = lambda name, image: NS(hit=name == ATTACK)
+        rt._run_special_skill_pipeline = Mock(return_value=NO_OVERLAY)
+        return rt, rt.decider.decide(state)
+
+    def test_sieg_and_saber_hokusai_cast_once_each_and_verify_the_latest_frame(self):
+        for android in (False, True):
+            with self.subTest(android=android), patch("battle.runtime.runtime.is_android", return_value=android):
+                rt, action = self.auto_battle("503800", "104000")
+                self.assertEqual([sk.target_ally for sk in action.servant_skills], [1] * 6)
+                frames = [object() for _ in action.servant_skills]
+                rt.controller.post_screencap.return_value.wait.return_value.get.side_effect = frames
+                self.assertTrue(rt._execute_skills(action))
+                self.assertEqual([c.args for c in rt.controller.post_click.call_args_list], [
+                    SERVANT_SKILL_CLICK[slot, skill] for slot in (1, 2) for skill in (1, 2, 3)
+                ])
+                self.assertEqual([c.args for c in rt.ctx.run_task.call_args_list], [(ACCELERATION,)] * 6)
+                self.assertEqual([c.args[1] for c in rt.ctx.run_recognition.call_args_list
+                                  if c.args[0] == rt._SKILL_RETURN_OVERLAY], frames)
+                scans = [(c.args[0], c.kwargs["slots"]) for c in rt.servant_recognizer.detect.call_args_list]
+                self.assertEqual(scans, list(zip(frames[:-1], [(1,), (1,), (2,), (2,), (2,)])))
+                rt._run_special_skill_pipeline.assert_not_called()
+                self.sleep.assert_not_called()
+
+    def test_auto_keeps_target_special_mixed_variants_and_unconfirmed_casts_on_normal_path(self):
+        for sid, index in (("404200", 1), ("2501100", 1), ("500100", 3)):
+            with self.subTest(sid=sid):
+                rt, action = self.auto_battle(sid)
+                sk = action.servant_skills[index - 1]
+                self.assertTrue(execute(rt, sk, Mock()))
+                rt.ctx.run_task.assert_not_called()
+                rt._run_special_skill_pipeline.assert_called_once()
+        for attr, value in (("_skill_frontline_observation", (None, None)), ("_use_positional_skills", True),
+                            ("decider", NS(plan=None))):
+            with self.subTest(condition=attr):
+                rt, action = self.auto_battle("503800")
+                setattr(rt, attr, value)
+                self.assertTrue(execute(rt, action.servant_skills[0], Mock()))
+                rt.ctx.run_task.assert_not_called()
+                rt._run_special_skill_pipeline.assert_called_once()
+
+    def test_actor_change_after_first_cast_disables_acceleration(self):
+        rt, action = self.auto_battle("503800")
+        rt.servant_recognizer.detect.return_value = (ServantState(1, (), Confidence(.99), "404200"),)
+        self.assertTrue(rt._execute_skills(action))
+        rt.ctx.run_task.assert_called_once_with(ACCELERATION)
+        self.assertEqual(rt._run_special_skill_pipeline.call_count, 2)
+
+    def test_auto_recovery_keeps_original_ally_and_disables_no_overlay_taps(self):
+        rt, action = self.auto_battle("503800", "104000")
+        covered, clear = object(), object()
+        rt.controller.post_screencap.return_value.wait.return_value.get.side_effect = [covered, clear]
+        rt.ctx.run_recognition.side_effect = lambda name, img: NS(hit=name == ATTACK or img is covered)
+        rt._run_special_skill_pipeline.return_value = ACCELERATION
+        cast = Mock()
+        self.assertTrue(execute(rt, action.servant_skills[3], cast))
+        cast.assert_called_once_with()
+        rt.ctx.run_task.assert_called_once_with(ACCELERATION)
+        override = rt._run_special_skill_pipeline.call_args.args[0]
+        self.assertEqual(override[NO_OVERLAY]["action"], {"type": "DoNothing"})
+        self.assertEqual(override["战斗_技能目标子屏_选从者1"], {})
+        self.assertEqual(override["战斗_技能目标子屏_选从者2"], {"enabled": False})
+
+    def test_unresolved_overlay_or_failed_recovery_blocks_the_remaining_queue(self):
+        for overlay, branch in ((NS(hit=True), NO_OVERLAY), (NS(hit=True), SKILL_DIALOGS[1]),
+                                (None, NO_OVERLAY), (NS(hit=True), None)):
+            with self.subTest(overlay=overlay, branch=branch):
+                rt, action = self.auto_battle("503800")
+                rt.ctx.run_recognition.side_effect = lambda name, img: NS(hit=True) if name == ATTACK else overlay
+                rt._run_special_skill_pipeline.return_value = branch
+                self.assertFalse(rt._execute_skills(action))
+                rt.controller.post_click.assert_called_once()
+                rt.ctx.run_task.assert_called_once_with(ACCELERATION)
+                rt._run_special_skill_pipeline.assert_called_once()
+
+    def test_failed_skill_click_or_acceleration_stops_before_next_skill(self):
+        for click_ok in (False, True):
+            with self.subTest(click_ok=click_ok):
+                rt, action = self.auto_battle("503800")
+                rt.controller.post_click.return_value.wait.return_value.succeeded = click_ok
+                rt.ctx.run_task.return_value.status.succeeded = False
+                self.assertFalse(rt._execute_skills(action))
+                rt.controller.post_click.assert_called_once()
+                self.assertEqual(rt.ctx.run_task.call_count, int(click_ok))
+                rt._run_special_skill_pipeline.assert_not_called()
+                rt.controller.post_screencap.assert_not_called()
+
+    def test_failed_master_menu_or_skill_click_is_reported(self):
+        for results in ((False,), (True, False)):
+            with self.subTest(results=results):
+                rt, _ = make_runtime(master=True)
+                rt.controller.post_click.return_value.wait.side_effect = [NS(succeeded=ok) for ok in results]
+                self.assertFalse(rt.executor.cast_master_skill(1))
+                self.assertEqual(rt.controller.post_click.call_count, len(results))
 
 
 class AndroidSkillReturnTests(unittest.TestCase):
