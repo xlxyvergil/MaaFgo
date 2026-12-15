@@ -183,7 +183,7 @@ python tools/build_android.py --abi x86_64 --skip-runtime
 | 界面与选项 | 展开 `interface.json` imports；`scan_select` 转标准图片文件列表，保留完整文件名、默认项及 attach 参数；`default` 转 `default_case`；安卓外壳为队伍方案输入框提供系统文件选择器，任务说明并入 description |
 | Windows 依赖 | 安卓生成副本移除 BBC 入口、路径、DLL、预设步骤和进程监听；安卓 Agent 不导入 BBC/psutil，公共 Chaldea 解析仍保留，桌面入口和默认配置不变 |
 | Python 与原生库 | APK 内置 CPython、NumPy、maafw 和 NDK 编译的 cv2，配置运行路径；不能直接复用 Windows wheel。`psutil`、`highspy` 不进入手机运行时 |
-| YOLO 与 OCR | 打包 `support_det.onnx`、`quest_detect.onnx` 和 OCR 模型；安卓复用 APK 的 `libonnxruntime.so`，经 C API v17 做单输入 float32 图像的 CPU 推理；桌面继续使用官方 Python wheel |
+| YOLO 与 OCR | 打包 `support_det.onnx`、`quest_detect.onnx` 和 OCR 模型；安卓复用 APK 的 `libonnxruntime.so`，经 C API v17 做单输入 float32 图像的 CPU 推理；Windows 桌面优先复用 MaaFW 的 `onnxruntime_maa.dll` 走 DirectML，无法创建会话时回退官方 Python wheel 的 CPU 推理 |
 | 控制与后台 | Shizuku/Root 采集和注入触摸，独立虚拟屏运行游戏；修复任务迁移、焦点和取消保护。B 服安卓副本直接启动 `.UnityPlayerNativeActivity`，桌面源启动动作不变 |
 | 分辨率与生命周期 | 后台固定 1280×720 / DPI 240；前台横屏 16:9，尺寸改变后下一轮重建 controller/tasker；运行中尺寸变化拒绝输入并停止，先释放在途图像再关闭采集器 |
 | 屏保 | 在主 Activity 的 Compose 树显示，隐藏时恢复亮度与唤醒标记；不新建可能遮挡虚拟屏的窗口 |

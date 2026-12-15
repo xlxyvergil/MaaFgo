@@ -104,11 +104,11 @@ def _footer_lines(image):
 
 class _Reader:
     def __init__(self, model, keys):
-        import onnxruntime as ort
-        options = ort.SessionOptions()
-        options.intra_op_num_threads = 1
-        options.inter_op_num_threads = 1
-        self.session = ort.InferenceSession(str(model), sess_options=options, providers=['CPUExecutionProvider'])
+        try:
+            from ..utils.onnx_session import create_session
+        except ImportError:
+            from utils.onnx_session import create_session
+        self.session = create_session(model, intra_op_num_threads=1)
         self.input_name = self.session.get_inputs()[0].name
         self.keys = Path(keys).read_text(encoding='utf-8').splitlines() + [' ']
 

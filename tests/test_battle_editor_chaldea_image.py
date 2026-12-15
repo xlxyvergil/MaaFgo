@@ -123,6 +123,23 @@ class ChaldeaImageTests(unittest.TestCase):
                     self.assertIs(_reader(temporary), reader.return_value)
                     reader.assert_called_once_with(directory / 'rec.onnx', directory / 'keys.txt')
 
+    def test_reader_uses_shared_session_entry(self):
+        from types import SimpleNamespace
+        from agent.battle_editor import chaldea_image
+        with tempfile.TemporaryDirectory() as temporary:
+            model = Path(temporary) / 'rec.onnx'
+            model.write_bytes(b'fixture')
+            keys = Path(temporary) / 'keys.txt'
+            keys.write_text('a\nb\n', encoding='utf-8')
+            session = Mock()
+            session.get_inputs.return_value = [SimpleNamespace(name='input')]
+            with patch('agent.utils.onnx_session.create_session', return_value=session) as create:
+                reader = chaldea_image._Reader(model, keys)
+        create.assert_called_once_with(model, intra_op_num_threads=1)
+        self.assertIs(reader.session, session)
+        self.assertEqual(reader.input_name, 'input')
+        self.assertEqual(reader.keys, ['a', 'b', ' '])
+
     def run_mocked_image(self, readings):
         crops = [(np.ones((40, 400, 3), np.uint8), [20, y, 400, 40]) for y in (150, 100, 50)]
         reader = Mock()
