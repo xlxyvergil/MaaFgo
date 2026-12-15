@@ -827,6 +827,56 @@ class BondCompletionOptionTest(unittest.TestCase):
         self.assertIn("未能确认方案要求的自有从者", failures[0])
         self.assertIn("2号位要求「梅林」", failures[0])
 
+    def test_manual_formation_explains_unmarked_support_in_actual_and_target_slots(self):
+        action = ValidateFormationFromChaldea.__new__(ValidateFormationFromChaldea)
+        action._get_servant_info = lambda sid: {"name": "谜之代行者C.I.E.L"}
+        action.expected = [{"kind": "LOCAL", "svt_id": 2300900}, {"kind": "EMPTY"}]
+        support = {"kind": "SUPPORT", "svt_id": 2300900}
+        for position, current in [
+            (1, [support, {"kind": "EMPTY"}]),
+            (2, [{"kind": "EMPTY"}, support]),
+        ]:
+            with self.subTest(position=position):
+                failures = []
+                action._fail = failures.append
+                self.assertFalse(action._manual_identities_match(current))
+                self.assertIn(f"当前{position}号位识别到助战「谜之代行者C.I.E.L」", failures[0])
+                self.assertIn("方案要求1号位使用自有从者", failures[0])
+                self.assertIn("「成员类型」改为「好友助战」", failures[0])
+                self.assertIn("重新导出并导入", failures[0])
+
+    def test_manual_formation_keeps_other_missing_servant_diagnostics(self):
+        action = ValidateFormationFromChaldea.__new__(ValidateFormationFromChaldea)
+        action._get_servant_info = lambda sid: {"name": {10: "陈宫", 20: "梅林"}[sid]}
+        action.expected = [{"kind": "LOCAL", "svt_id": 10}, {"kind": "LOCAL", "svt_id": 20}]
+        for support_id, other, message in [
+            (None, {"kind": "LOCAL", "svt_id": 20}, "1号位要求「陈宫」"),
+            (20, {"kind": "LOCAL", "svt_id": 20}, "1号位要求「陈宫」"),
+            (10, {"kind": "OTHER", "hidden_servant": True}, "2号位显示为「未知从者」"),
+            (10, {"kind": "EMPTY"}, "1号位要求「陈宫」，2号位要求「梅林」"),
+        ]:
+            with self.subTest(support_id=support_id, other=other):
+                failures = []
+                action._fail = failures.append
+                self.assertFalse(action._manual_identities_match([
+                    {"kind": "SUPPORT", "svt_id": support_id}, other,
+                ]))
+                self.assertIn(message, failures[0])
+                self.assertNotIn("好友助战", failures[0])
+
+    def test_manual_formation_does_not_suggest_changing_an_existing_support(self):
+        action = ValidateFormationFromChaldea.__new__(ValidateFormationFromChaldea)
+        action._get_servant_info = lambda sid: {"name": "梅林"}
+        action.expected = [{"kind": "LOCAL", "svt_id": 20}, {"kind": "SUPPORT", "svt_id": 20}]
+        failures = []
+        action._fail = failures.append
+        self.assertFalse(action._manual_identities_match([
+            {"kind": "OTHER", "svt_id": None},
+            {"kind": "SUPPORT", "svt_id": 20},
+        ]))
+        self.assertIn("1号位要求「梅林」", failures[0])
+        self.assertNotIn("好友助战", failures[0])
+
     def test_manual_formation_ignores_extra_servant_in_unspecified_slot(self):
         action = ValidateFormationFromChaldea.__new__(ValidateFormationFromChaldea)
         action.expected = [

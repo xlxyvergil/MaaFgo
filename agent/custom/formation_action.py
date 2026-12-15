@@ -2696,19 +2696,35 @@ class ValidateFormationFromChaldea(AutoFormationFromChaldea):
         missing_counts = expected_counts - current_counts
         if not missing_counts:
             return True
+        hidden_slots = [str(index) for index, item in enumerate(current, 1)
+                        if item.get("hidden_servant") and item["kind"] == "OTHER"]
+        # 方案已指定助战时，同名助战和自有从者可能需要同时上场。
+        support_slot = None
+        if (not hidden_slots and len(missing_counts) == 1
+                and not any(item["kind"] == "SUPPORT" for item in self.expected)):
+            support_slot = next((
+                index for index, item in enumerate(current, 1)
+                if item["kind"] == "SUPPORT" and item.get("svt_id") in missing_counts
+            ), None)
         missing_servants = []
         for svt_id, count in missing_counts.items():
             positions = "、".join(
                 str(index) for index, item in enumerate(self.expected, 1)
                 if item["kind"] == "LOCAL" and item["svt_id"] == svt_id
             )
-            description = f"{positions}号位要求{self._formation_servant_name(svt_id)}"
+            name = self._formation_servant_name(svt_id)
+            if support_slot is not None and expected_counts[svt_id] == 1:
+                return self._fail(
+                    f"当前{support_slot}号位识别到助战{name}，但方案要求{positions}号位使用自有从者，"
+                    "手动编队无法用助战替代。"
+                    f"如需借用，请在编队编辑器中将{positions}号位的「成员类型」改为「好友助战」，"
+                    "保存后重试。若使用 Chaldea，请标记该从者为助战，重新导出并导入后重试。"
+                )
+            description = f"{positions}号位要求{name}"
             if expected_counts[svt_id] > 1:
                 description += f"（还差{count}位未确认）"
             missing_servants.append(description)
 
-        hidden_slots = [str(index) for index, item in enumerate(current, 1)
-                        if item.get("hidden_servant") and item["kind"] == "OTHER"]
         problem = "当前编队未能确认方案要求的自有从者，无法完成编队核对。"
         retry = "请在游戏中按方案核对自有从者，调整编队后重试。"
         if hidden_slots:
