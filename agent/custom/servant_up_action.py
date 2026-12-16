@@ -353,17 +353,6 @@ class ExecuteServantUp(CustomAction):
             return self._levelup_from_enhancement(servant, target_level)
         if image is None:
             return "failed"
-        menu = self._context.run_recognition("强化从者-点从者强化条", image)
-        if menu and menu.hit:
-            self._click_center(menu, 1.0)
-            if self._context.tasker.stopping:
-                return "stopped"
-            image = self._shot()
-            entry = self._context.run_recognition("强化从者-当前入口", image) if image is not None else None
-            if not entry or not entry.hit or self._material_picker(image):
-                mfaalog.error("[强化从者] 点击从者强化后未确认入口，跳过当前项")
-                return "failed"
-            return self._levelup_from_enhancement(servant, target_level)
         if not self._return_to_main():
             return "failed"
         return self._levelup_servant(servant, target_level)
