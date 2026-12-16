@@ -21,24 +21,6 @@
                 "native_bond_stop_slot_5": false,
                 "native_bond_stop_slot_6": false
               }
-            },
-            "结算-羁绊满停止": {
-              "enabled": false
-            },
-            "战斗_胜利": {
-              "recognition": {
-                "type": "TemplateMatch",
-                "param": {
-                  "template": "battle/下一步.png",
-                  "roi": [
-                    0,
-                    0,
-                    0,
-                    0
-                  ],
-                  "threshold": 0.8
-                }
-              }
             }
           }
         },
@@ -152,6 +134,48 @@
             "原生自动战斗-羁绊停止配置": {
               "attach": {
                 "native_bond_stop_slot_6": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    "原生自动战斗羁绊9停止": {
+      "type": "switch",
+      "label": "羁绊9时停止",
+      "description": "任意自有从者升到 9 级时，截图并停止。只检查升级后的数字，未识别到 9 就跳过。不受“羁绊满时停止”的号位选择影响，两项满足任一即可停止。",
+      "default_case": "No",
+      "cases": [
+        {
+          "name": "No",
+          "label": "关闭",
+          "pipeline_override": {
+            "原生自动战斗-羁绊停止配置": {
+              "attach": {
+                "native_bond_nine_enabled": false
+              }
+            }
+          }
+        },
+        {
+          "name": "Yes",
+          "label": "开启",
+          "pipeline_override": {
+            "原生自动战斗-羁绊停止配置": {
+              "attach": {
+                "native_bond_nine_enabled": true
+              }
+            },
+            "结算-羁绊满停止": {
+              "enabled": true
+            },
+            "战斗_胜利": {
+              "doc": "开启羁绊守卫时优先识别RESULT、羁绊页和升级展示，避免标题淡入时漏掉羁绊。右下角下一步首次命中也可确认胜利，已错过羁绊页时沿用漏检处理。出卡等待仍禁止右上角盲点。",
+              "recognition": {
+                "type": "Or",
+                "param": {
+                  "any_of": ["战斗_战后RESULT", "羁绊结算-页面", "羁绊结算-升级展示", "战斗_战利品弹窗"]
+                }
               }
             }
           }

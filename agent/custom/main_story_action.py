@@ -9,7 +9,7 @@ import mfaalog
 from battle.runtime import BATTLE_ENTRY_TIMEOUT_S
 from battle.runtime.formation_session import (context_session, restriction_entry_override,
                                                session_override, sessions)
-from battle.runtime.bond_stop_state import bond_stops
+from battle.runtime.bond_stop_state import BOND_GOAL_REASONS, bond_stops
 from bond_stop_action import (BondStopReached, check_settlement_bond_stop,
                               skip_bond_check_for_restricted_formation)
 
@@ -1078,8 +1078,8 @@ class MainStoryAction(CustomAction):
             message = runner.run()
             ok = True
         except BondStopReached as exc:
-            prefix = "条件达成停止" if exc.result.reason == "bond_max" else "羁绊检查停止"
-            message, ok = f"{prefix}：{exc.result.display()}", exc.result.reason == "bond_max"
+            prefix = "条件达成停止" if exc.result.reason in BOND_GOAL_REASONS else "羁绊检查停止"
+            message, ok = f"{prefix}：{exc.result.display()}", exc.result.reason in BOND_GOAL_REASONS
             mfaalog.info(f"[{self.task_name}] {message}")
         except Exception as exc:
             message = f"主线中断：{exc}"

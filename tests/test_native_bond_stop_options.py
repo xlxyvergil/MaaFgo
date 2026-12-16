@@ -30,17 +30,17 @@ class NativeBondOptionTests(unittest.TestCase):
         for enabled, case in enumerate(option["cases"]):
             overrides = case["pipeline_override"]
             self.assertEqual(overrides[CONFIG]["attach"]["native_bond_stop_mode"], "slots" if enabled else "off")
-            self.assertEqual(overrides[GUARD]["enabled"], bool(enabled))
+            if enabled:
+                self.assertTrue(overrides[GUARD]["enabled"])
             for i in range(1, 7):
                 self.assertIs(overrides[CONFIG]["attach"][f"native_bond_stop_slot_{i}"], False)
-            victory = overrides["战斗_胜利"]["recognition"]
             if enabled:
+                victory = overrides["战斗_胜利"]["recognition"]
                 self.assertEqual(victory["type"], "Or")
                 self.assertEqual(victory["param"]["any_of"], ["战斗_战后RESULT", "羁绊结算-页面", "羁绊结算-升级展示", "战斗_战利品弹窗"])
             else:
-                self.assertEqual(victory["type"], "TemplateMatch")
-                self.assertEqual(victory["param"]["template"], "battle/下一步.png")
-                self.assertEqual(victory["param"]["roi"], [0, 0, 0, 0])
+                self.assertNotIn("战斗_胜利", overrides)
+                self.assertNotIn(GUARD, overrides)
         for i, case in enumerate(selection["cases"], 1):
             self.assertEqual(case["pipeline_override"], {CONFIG: {"attach": {f"native_bond_stop_slot_{i}": True}}})
         native = read("assets/resource/base/pipeline/原生自动战斗.json")
@@ -48,12 +48,16 @@ class NativeBondOptionTests(unittest.TestCase):
         nodes = read("assets/resource/base/pipeline/原生自动战斗调度.json")
         self.assertFalse(nodes[GUARD]["enabled"])
 
-    def test_all_five_native_entry_points_expose_bond_before_advanced(self):
+    def test_native_entry_points_expose_both_switches_before_advanced(self):
         entries = [
-            read("assets/tasks/原生自动战斗.json")["task"][0]["option"],
-            next(c["option"] for c in read("assets/options/地狱的试炼.json")["option"]["地狱的试炼-关卡"]["cases"]
-                 if c["name"] == "current"),
+            read(f"assets/tasks/{name}.json")["task"][0]["option"]
+            for name in ("原生自动战斗", "自动幕间副本", "挑战强化本", "自动主线物语")
         ]
+        trial = read("assets/options/地狱的试炼.json")["option"]
+        custom = [c["option"] for item in trial.values() for c in item.get("cases", [])
+                  if c["name"] in ("current", "custom") and "原生自动战斗高级策略" in c.get("option", [])]
+        self.assertEqual(len(custom), 4)
+        entries.extend(custom)
         for path, name in (("战斗方式", "battle_mode"), ("自动推主线", "主线-战斗方式"),
                            ("自动清free本", "Free-战斗方式")):
             item = read(f"assets/options/{path}.json")["option"][name]
@@ -63,7 +67,20 @@ class NativeBondOptionTests(unittest.TestCase):
             self.assertNotIn(OPTION, bbc.get("option", []))
         for entry in entries:
             self.assertEqual(entry.count(OPTION), 1)
+            self.assertEqual(entry[entry.index(OPTION) + 1], "原生自动战斗羁绊9停止")
             self.assertLess(entry.index(OPTION), entry.index("原生自动战斗高级策略"))
+
+    def test_nine_switch_checks_everyone_and_neither_off_disables_the_other(self):
+        opts = read("assets/options/原生自动战斗羁绊满停止.json")["option"]
+        nine = opts["原生自动战斗羁绊9停止"]
+        self.assertEqual(nine["default_case"], "No")
+        self.assertEqual(nine["type"], "switch")
+        for index, case in enumerate(nine["cases"]):
+            self.assertNotIn("option", case)
+            override = case["pipeline_override"]
+            self.assertEqual(override[CONFIG]["attach"], {"native_bond_nine_enabled": bool(index)})
+            for key in (GUARD, "战斗_胜利"):
+                self.assertEqual(override.get(key), opts[OPTION]["cases"][index]["pipeline_override"].get(key))
 
     def test_guard_precedes_all_next_step_continue_and_blind_candidates(self):
         nodes = read("assets/resource/base/pipeline/原生自动战斗调度.json")
@@ -75,7 +92,9 @@ class NativeBondOptionTests(unittest.TestCase):
                 self.assertEqual(nodes[name]["next"][0], GUARD)
                 self.assertEqual(nodes[name]["next"][1], "[JumpBack]结算-羁绊升级继续")
         trial = read("assets/resource/base/pipeline/地狱的试炼.json")
-        self.assertEqual(trial["地狱的试炼-结算调度"]["next"][0], GUARD)
+        trial_next = trial["地狱的试炼-结算调度"]["next"]
+        self.assertEqual(trial_next[0], GUARD)
+        self.assertLess(trial_next.index("[JumpBack]结算-羁绊升级继续"), trial_next.index("地狱的试炼-结算触摸提示"))
         guard = nodes[GUARD]
         self.assertEqual(guard["next"], ["结算-羁绊停止出口"])
         self.assertEqual(guard["on_error"], ["结算-羁绊停止异常出口"])

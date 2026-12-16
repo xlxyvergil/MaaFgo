@@ -149,6 +149,29 @@ class IdentityTests(unittest.TestCase):
         self.assertEqual(reader.coverage["covered_ids"], 2)  # 空 images 的命名回填
         self.assertEqual(len(reader.templates["1000"]), 2)
 
+    def test_chaldea_matches_first_two_portraits_one_pixel_left_of_slot(self):
+        # 国服 1280×720 双烟雾镜。用正式灵衣模板合成，模拟助战握手和羁绊加成遮挡。
+        name = "f_6047400.png"
+        portrait = f._read_image(str(ROOT / "assets/resource/base/image/NarrowFigures" / name))
+        for x in (40, 240):
+            self.image[224:408, x:x + 185] = portrait
+        self.image[380:408, 50:95] = 100
+        self.image[378:402, 145:218] = 100
+        self.image[180:200, 120:155] = self.images["助战标记"]
+
+        action = f.ValidateFormationFromChaldea()
+        action.sx = action.sy = 1.0
+        action.context = None
+        action.support_marker = self.images["助战标记"]
+        action.identity_templates = action.local_templates = {604700: [(name, portrait)]}
+        with patch.object(action, "_shot", return_value=self.image), \
+                patch.object(f, "_hidden_servant_slots", return_value=set()):
+            support, local, *others = action._detect_slots()
+        self.assertEqual((support["kind"], support["svt_id"]), ("SUPPORT", 604700))
+        self.assertEqual((local["kind"], local["svt_id"]), ("LOCAL", 604700))
+        self.assertGreater(local["score"], 0.99)
+        self.assertTrue(all(slot["svt_id"] is None for slot in others))
+
     def test_status_overlay_rechecks_portrait_when_full_match_fails(self):
         face = self.rng.integers(96, 160, (184, 185, 3), dtype=np.uint8)
         other = self.rng.integers(96, 160, face.shape, dtype=np.uint8)

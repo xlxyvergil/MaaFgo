@@ -38,11 +38,12 @@ class BondResultEntryTests(unittest.TestCase):
 
     def test_enabled_early_result_and_switch_off_restore_next_button_search(self):
         cases = read("assets/options/原生自动战斗羁绊满停止.json")["option"]["原生自动战斗羁绊满停止"]["cases"]
-        overrides = {case["name"]: case["pipeline_override"]["战斗_胜利"] for case in cases}
         definitions = read("assets/options/原生自动战斗羁绊满停止.json")["option"]
         choices = definitions["原生自动战斗羁绊检查号位"]["cases"]
         master = {case["name"]: case["pipeline_override"] for case in cases}
         original = read("assets/resource/base/pipeline/自动战斗_感知.json")["战斗_胜利"]
+        nine = {case["name"]: case["pipeline_override"]
+                for case in definitions["原生自动战斗羁绊9停止"]["cases"]}
         source = ROOT / "assets/resource/base/image"
         # Put the old next-step button below the new header ROI. Turning the
         # option back off must restore the original full-screen search too.
@@ -54,15 +55,25 @@ class BondResultEntryTests(unittest.TestCase):
 
         class Probe(CustomAction):
             def run(self, context, argv):
-                for mode, expected in (("Yes", False), ("No", True), ("Yes", False), ("No", True)):
-                    self_outer.assertTrue(context.override_pipeline({"战斗_胜利": overrides[mode]}))
-                    node = context.get_node_data("战斗_胜利")
-                    self_outer.assertEqual(node["recognition"]["type"], "Or" if mode == "Yes" else "TemplateMatch")
-                    self_outer.assertEqual(supports_local_victory(context), mode == "No")
-                    self_outer.assertFalse(context.run_recognition("战斗_战利品下一步", old_frame).hit)
-                    result = context.run_recognition("战斗_胜利", old_frame)
-                    report.setdefault("switches", []).append((mode, bool(result and result.hit)))
-                    self_outer.assertEqual(bool(result and result.hit), expected)
+                # Each task starts from the base Pipeline. Neither No case may
+                # undo the victory or guard override of the other Yes case.
+                for mode, level in (("No", "No"), ("Yes", "No"), ("No", "Yes"), ("Yes", "Yes")):
+                    task = context.clone()
+                    self_outer.assertTrue(task.override_pipeline(master[mode]))
+                    if mode == "Yes":
+                        self_outer.assertTrue(task.override_pipeline(choices[1]["pipeline_override"]))
+                    self_outer.assertTrue(task.override_pipeline(nine[level]))
+                    enabled = "Yes" in (mode, level)
+                    self_outer.assertEqual(task.get_node_data("结算-羁绊满停止")["enabled"], enabled)
+                    self_outer.assertEqual(_settings(task), ("slots", (2,), level == "Yes") if mode == "Yes"
+                                           else ("off", 0, level == "Yes"))
+                    node = task.get_node_data("战斗_胜利")
+                    self_outer.assertEqual(node["recognition"]["type"], "Or" if enabled else "TemplateMatch")
+                    self_outer.assertEqual(supports_local_victory(task), not enabled)
+                    self_outer.assertFalse(task.run_recognition("战斗_战利品下一步", old_frame).hit)
+                    result = task.run_recognition("战斗_胜利", old_frame)
+                    report.setdefault("switches", []).append(bool(result and result.hit))
+                    self_outer.assertEqual(bool(result and result.hit), not enabled)
                 # Apply actual parent/checkbox overrides to one real Context.
                 # Changing all -> two -> one must clear unchecked old slots.
                 for targets, expected in (
@@ -73,7 +84,7 @@ class BondResultEntryTests(unittest.TestCase):
                     self_outer.assertTrue(context.override_pipeline(master["Yes"]))
                     for i in targets:
                         self_outer.assertTrue(context.override_pipeline(choices[i - 1]["pipeline_override"]))
-                    self_outer.assertEqual(_settings(context), expected)
+                    self_outer.assertEqual(_settings(context), (*expected, False))
                 self_outer.assertTrue(context.override_pipeline(master["No"]))
                 self_outer.assertEqual(_settings(context)[0], "off")
                 return True
@@ -87,7 +98,7 @@ class BondResultEntryTests(unittest.TestCase):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source / relative, target)
             nodes = {CONFIG_NODE: read("assets/resource/base/pipeline/原生自动战斗.json")[CONFIG_NODE],
-                     "结算-羁绊满停止": {}, "战斗_胜利": original, "probe": {"action": {
+                     "结算-羁绊满停止": {"enabled": False}, "战斗_胜利": original, "probe": {"action": {
                 "type": "Custom", "param": {"custom_action": "probe"}}}}
             perception = read("assets/resource/base/pipeline/自动战斗_感知.json")
             nodes.update({name: perception[name] for name in (
@@ -104,7 +115,7 @@ class BondResultEntryTests(unittest.TestCase):
             self.assertTrue(tasker.bind(resource, controller))
             try:
                 self.assertTrue(tasker.post_task("probe").wait().succeeded, report)
-                self.assertEqual(report["switches"], [("Yes", False), ("No", True), ("Yes", False), ("No", True)])
+                self.assertEqual(report["switches"], [True, False, False, False])
                 self.assertEqual(controller.inputs, 0)
             finally:
                 tasker.post_stop().wait()

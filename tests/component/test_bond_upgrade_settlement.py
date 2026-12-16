@@ -37,6 +37,45 @@ class UpgradeSettlementTests(unittest.TestCase):
         Tasker.set_log_dir("")
         Tasker.set_stdout_level(LoggingLevelEnum.Off)
 
+    def test_nine_on_panel_uses_exact_new_level_and_stops_before_dismissal(self):
+        original = image("jp_bond_level_up_overlay.png")
+        controller = MemoryController(original)
+        test, report = self, {}
+
+        class Probe(CustomAction):
+            def run(self, context, argv):
+                root = context.get_task_job().job_id
+                definitions = json.loads((ROOT / "assets/options/原生自动战斗羁绊满停止.json").read_text("utf-8"))["option"]
+                for option, index in (("原生自动战斗羁绊9停止", 1), ("原生自动战斗羁绊满停止", 0)):
+                    test.assertTrue(context.override_pipeline(definitions[option]["cases"][index]["pipeline_override"]))
+                test.assertTrue(context.get_node_data(bond.GUARD_NODE)["enabled"])
+                test.assertEqual(detect_scene(context, original, check_order_change=False), Scene.VICTORY)
+                before = controller.frames
+                for level in ("13", "19", "10", "8", "", "9"):
+                    bond.bond_stops.begin(root)
+                    frame = original.copy()
+                    # Retain the real panel. Only the 13 is a captured number.
+                    if level != "13":
+                        frame[378:438, 1080:1172] = 0
+                        font = cv2.FONT_HERSHEY_DUPLEX
+                        width = cv2.getTextSize(level, font, 2, 3)[0][0]
+                        cv2.putText(frame, level, (1126 - width // 2, 429), font, 2,
+                                    (10, 245, 250), 3, cv2.LINE_AA)
+                    test.assertTrue(bond.read_bond_upgrade(context, frame))
+                    result = bond.inspect_bond_stop(context, frame)
+                    if level == "9":
+                        test.assertEqual(result.reason, "bond_nine")
+                        np.testing.assert_array_equal(result.image, frame)
+                    else:
+                        test.assertIsNone(result, level)
+                    test.assertEqual(context.run_recognition("结算-羁绊升级继续", frame).hit, level != "9")
+                test.assertEqual(controller.frames, before)
+                test.assertEqual(controller.inputs, 0)
+                report["passed"] = True
+                return True
+
+        self.run_probe(controller, Probe(), report)
+
     def test_panel_defers_or_finishes_with_declared_battle_budget(self):
         panels = {"legacy": image("jp_bond_level_up_overlay.png"),
                   "elisabeth": image("jp_bond_upgrade_panel.png")}

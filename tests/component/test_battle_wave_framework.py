@@ -28,6 +28,17 @@ class BattleWaveFrameworkTests(FrameworkResources, unittest.TestCase):
                 controller = ScreenController(image)
                 self.assertTrue(controller.post_connection().wait().succeeded)
                 readings = []
+                strengthening = {}
+                if server == "cn":
+                    # v2.0.53 强化本第 2 回合，六种背景下的斜杠均被读成 1。
+                    # 仅保留场次数字附近的原始像素，按原坐标回放，不缩放。
+                    for total in (2, 3):
+                        for sample in range(1, 4):
+                            path = ROOT / f"tests/fixtures/strengthening/cn_wave_2_{total}_{sample}.png"
+                            frame = np.zeros_like(image)
+                            frame[:44, 870:950] = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+                            strengthening[path.name] = (frame, (2, total))
+                actual_waves = {}
 
                 class Probe(CustomAction):
                     def run(self, context, argv):
@@ -47,6 +58,16 @@ class BattleWaveFrameworkTests(FrameworkResources, unittest.TestCase):
                         masked = image.copy()
                         masked[:41, 775:968] = 0
                         readings.append(read_battle_wave(context, masked))
+                        for name, (frame, _) in strengthening.items():
+                            actual_waves[name] = read_battle_wave(context, frame)
+                        # 在框架按 expected 过滤前注入日志中的 OCR 读数，验证三位数能到达感知层。
+                        for text in ("212", "213", "223", "2113"):
+                            replay = context.clone()
+                            if not replay.override_pipeline({"战斗_当前轮次": {"recognition": {
+                                "param": {"replace": [["^.+$", text]]}
+                            }}}):
+                                return False
+                            readings.append(read_battle_wave(replay, image))
                         return True
 
                 resource = self.resource(server)
@@ -59,7 +80,9 @@ class BattleWaveFrameworkTests(FrameworkResources, unittest.TestCase):
                             "custom_action": "battle_wave_probe"
                         }}}
                     }).wait().succeeded)
-                    self.assertEqual(readings, [expected, None])
+                    self.assertEqual(readings, [expected, None, (2, 2), (2, 3), None, None])
+                    for name, (_, wave) in strengthening.items():
+                        self.assertEqual(actual_waves[name], wave, name)
                     self.assertEqual(controller.clicks, [])
                 finally:
                     tasker.post_stop().wait()

@@ -11,7 +11,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from formation_test_support import ROOT, battle_action as battle
-from support_action import CLASS_TABS, SupportAction, _max_swipes_before_refresh
+from support_action import CLASS_TABS, SupportAction, _NpcSupportPage, _NpcSupportScan, _max_swipes_before_refresh
 from battle.core.models import FormationSlot, REQUIRED_FRAME_COUNT
 from battle.runtime.formation_session import sessions
 
@@ -145,7 +145,16 @@ class SupportFallbackTests(unittest.TestCase):
             action._swipe.side_effect = swipe
             action._tap.side_effect = tap
             detector.detect = lambda image: [] if image.fingerprint == () else [(0, 0, 100, 100, .99)]
-            action._npc_support_fingerprint = Mock(side_effect=lambda _, image, _boxes: image.fingerprint or None)
+
+            def fingerprint(_, image, _boxes):
+                if isinstance(image.fingerprint, _NpcSupportPage):
+                    return image.fingerprint
+                if not image.fingerprint:
+                    return None
+                portraits = np.array(image.fingerprint, dtype=np.uint8)[:, None, None] * 20
+                return _NpcSupportPage((284, 484), portraits, None)
+
+            action._npc_support_fingerprint = Mock(side_effect=fingerprint)
             tab_probe = patch("support_action._active_support_tab", side_effect=lambda image: image.tab)
         with tab_probe:
             result = action.run(context, NS(
@@ -179,10 +188,75 @@ class SupportFallbackTests(unittest.TestCase):
         context = NS(run_recognition=lambda node, _: matches.get(node))
         action = SupportAction()
         fingerprint = action._npc_support_fingerprint(context, image, [])
-        self.assertEqual([center for center, _ in fingerprint], [250, 450])
+        self.assertEqual(fingerprint.centers, (250, 450))
         self.assertIsNone(action._npc_support_fingerprint(context, image, [(40, 530, 1200, 705, .95)]))
         matches["助战选择-确认按钮锚点"] = NS(hit=True)
         self.assertIsNone(action._npc_support_fingerprint(context, image, []))
+
+    def test_npc_scroll_end_ignores_faded_row_but_checks_full_portraits_and_thumb(self):
+        # 国服五名客将，顶端半行仅能看到旗标；两张完整卡片的侧标仍然可靠。
+        matches = {
+            "助战选择-NPC侧标": NS(hit=True, filtered_results=[
+                NS(box=(1192, y, 15, 41)) for y in (365, 565)]),
+            "助战选择-NPC旗标": NS(hit=True, filtered_results=[
+                NS(box=(1116, y, 55, 41)) for y in (222, 422, 622)]),
+        }
+        context = NS(run_recognition=lambda node, _: matches.get(node))
+        action = SupportAction()
+        image = np.zeros((720, 1280, 3), np.uint8)
+        boxes = [(38, 290, 1210, 482, .96), (37, 491, 1210, 698, .73)]
+
+        def page():
+            return action._npc_support_fingerprint(context, image, boxes)
+
+        for start, end in ((0, 0), (179, 457), (300, 578), (421, 699)):
+            with self.subTest(thumb=(start, end)):
+                image[:, 1249:1261] = 0
+                image[start:end, 1249:1261] = 245
+                scan = _NpcSupportScan()
+                for _ in range(3):
+                    scan.observe(page())
+                self.assertFalse(scan.at_bottom)
+                self.assertEqual(scan.last.at_top, start == 179)
+
+        image[:, 1249:1261] = 0
+        image[426:704, 1249:1261] = 245
+        scan = _NpcSupportScan()
+        for i in range(3):
+            image[165:205, 55:365] = i * 30
+            image[340:393, 70:184] = i
+            scan.observe(page())
+            self.assertEqual(scan.at_bottom, i == 2)
+        self.assertFalse(scan.last.at_top)
+        image[540:593, 70:184] = 120
+        scan.observe(page())
+        self.assertFalse(scan.at_bottom)
+
+    def test_npc_short_list_without_thumb_requires_top_aligned_rows(self):
+        portraits = np.zeros((2, 16, 32), np.uint8)
+        short = _NpcSupportPage((284, 484), portraits, None)
+        self.assertTrue(short.at_top and short.at_bottom)
+        partial = _NpcSupportPage((385, 585), portraits, None)
+        self.assertFalse(partial.at_top or partial.at_bottom)
+
+    def test_npc_class_and_mix_both_reach_bottom_then_rewind_to_first(self):
+        ctx = self.npc_search_context(budget=4)
+        ctx.attach.update(class_name="狂战士", search_all_support_slots=False)
+        ctx.fail_entry = "助战刷新"
+        portraits = np.zeros((2, 16, 32), np.uint8)
+        top = _NpcSupportPage((284, 484, 684), portraits, (179, 456))
+        middle = _NpcSupportPage((216, 416, 616), portraits + 30, (312, 588))
+        bottom = _NpcSupportPage((185, 385, 585), portraits + 60, (426, 703))
+        scan = (top, middle, bottom, bottom, bottom)
+        mix = (top,) + scan + (middle, top, top)
+        result, _ = self.search(
+            ctx, page_fingerprints=scan + mix,
+            active_tabs=(CLASS_TABS["狂战士"],) * len(scan) + (CLASS_TABS["MIX"],) * len(mix),
+        )
+        self.assertTrue(result.success)
+        self.assertEqual(ctx.entries, ["助战选择-切换混合栏", "助战选择-NPC首位"])
+        self.assertTrue(sessions.restricted(ctx.root, ctx.token))
+        self.assertFalse(sessions.support_fallback(ctx.root, ctx.token))
 
     def test_all_npc_pages_select_first_and_mark_restriction_before_refresh(self):
         ctx = self.npc_search_context(budget=4)

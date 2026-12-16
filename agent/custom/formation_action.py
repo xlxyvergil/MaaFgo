@@ -123,6 +123,12 @@ SLOT_ROIS = (
     (1055, 160, 188, 276),
 )
 
+# 国服确认页前两格的窄头像从 x=40、240 起。仅向左补 1px，保留原右界，
+# 避免浅色灵衣（如烟雾镜）错位后再受握手图标遮挡，导致整图和局部复核均低分。
+CHALDEA_PORTRAIT_ROIS = tuple(
+    (x - 1, y, width + 1, height) for x, y, width, height in SLOT_ROIS[:2]
+) + SLOT_ROIS[2:]
+
 
 def _hidden_servant_slots(context, image):
     """从编队卡面的同一模板识别结果定位所有隐藏身份的槽位。"""
@@ -1122,9 +1128,10 @@ class AutoFormationFromChaldea(CustomAction):
                                  "svt_id": None, "score": support[0] if is_support else 0.0,
                                  "hidden_servant": True})
                 continue
+            portrait_roi = CHALDEA_PORTRAIT_ROIS[index]
             if support is not None and support[0] >= SUPPORT_THRESHOLD:
                 identity = self._match_formation_identity(
-                    image, self.identity_templates, roi
+                    image, self.identity_templates, portrait_roi
                 )
                 detected.append({
                     "kind": "SUPPORT",
@@ -1138,7 +1145,7 @@ class AutoFormationFromChaldea(CustomAction):
                     "template": identity[2] if identity is not None else None,
                 })
                 continue
-            best = self._match_formation_identity(image, self.local_templates, roi)
+            best = self._match_formation_identity(image, self.local_templates, portrait_roi)
             if best is not None and best[0] >= FACE_THRESHOLD:
                 detected.append({"kind": "LOCAL", "svt_id": best[1], "score": best[0], "template": best[2]})
             else:
