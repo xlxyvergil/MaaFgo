@@ -40,6 +40,24 @@ class ServantUpFaceCacheTests(unittest.TestCase):
         self.page = np.zeros((360, 640, 3), dtype=np.uint8)
         self.page[120:140, 220:240] = cv2.resize(self.faces[1], (20, 20))
 
+    def test_list_overlays_do_not_hide_solomon_or_shift_click_center(self):
+        path = ROOT / "assets/resource/base/image/servant_face/f_28012000.png"
+        face = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+        covered = face.copy()
+        # Reproduce the overlay positions without storing the player's screenshot.
+        covered[:44, :46] = 255
+        covered[:13, 58:104] = 255
+        covered[6:30, 82:156] = 0
+        covered[52:96, :15] = 0
+        covered[105:, 64:] = 255
+        self.assertIsNone(self.action._match_in_frame(covered, face, threshold=0.55))
+        page = np.zeros_like(self.page)
+        page[200:358, 78:236] = covered
+        score, x, y, _ = self.action._best_portrait(page, [(path.name, face)])
+        self.assertAlmostEqual(score, 1.0, places=4)
+        self.assertEqual((x, y), (157, 279))
+        self.assertIsNone(self.action._best_portrait(np.zeros_like(page), [(path.name, face)]))
+
     def test_best_portrait_in_scaled_roi_is_sent_for_name_verification(self):
         # The first portrait is exact outside the ROI and a weaker match inside.
         self.action._face_roi = (100, 160, 900, 520)

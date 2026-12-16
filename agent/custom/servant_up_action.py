@@ -118,6 +118,22 @@ def _read_tpl(path):
     return cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
 
 
+def _portrait_mask(width, height):
+    """按国服强化列表实测的 158×158 模板坐标排除固定 UI，保留原点击中心。"""
+    mask = np.ones((height, width), dtype=np.uint8)
+    for left, top, right, bottom in (
+        (0, 0, 46, 44),      # 职阶
+        (58, 0, 104, 13),    # 新！
+        (82, 6, 156, 30),    # 消耗
+        (0, 52, 15, 96),     # 锁
+        (62, 105, 158, 131),  # 再临标记
+        (64, 131, 158, 158),  # 等级
+    ):
+        mask[round(top * height / 158):round(bottom * height / 158),
+             round(left * width / 158):round(right * width / 158)] = 0
+    return mask
+
+
 def _compose_exp_portraits(face, badge, sx, sy):
     """按小图标布局合成活动头像，同时保留字样熄灭时的普通版本。"""
     # 使用 BBC 的区服字样及 1920×1080 小图标拼图布局，国服列表实图已核对。
@@ -419,7 +435,7 @@ class ExecuteServantUp(CustomAction):
             return None
         return self._match_in_frame(img, tpl, roi=roi, threshold=threshold)
 
-    def _match_in_frame(self, img, tpl, roi=None, threshold=TH_TEMPLATE):
+    def _match_in_frame(self, img, tpl, roi=None, threshold=TH_TEMPLATE, *, mask_portrait=False):
         region = img
         ox = oy = 0
         if roi is not None:
@@ -435,7 +451,12 @@ class ExecuteServantUp(CustomAction):
             ox, oy = x, y
         if region.shape[0] < tpl.shape[0] or region.shape[1] < tpl.shape[1]:
             return None
-        res = cv2.matchTemplate(region, tpl, cv2.TM_CCOEFF_NORMED)
+        if mask_portrait:
+            res = cv2.matchTemplate(region, tpl, cv2.TM_CCOEFF_NORMED, mask=_portrait_mask(*tpl.shape[1::-1]))
+            # 纯色背景下归一化的分母可能为零。
+            res[~np.isfinite(res)] = -1
+        else:
+            res = cv2.matchTemplate(region, tpl, cv2.TM_CCOEFF_NORMED)
         _mi, max_v, _ml, max_l = cv2.minMaxLoc(res)
         if max_v < threshold:
             return None
@@ -521,8 +542,9 @@ class ExecuteServantUp(CustomAction):
     def _best_portrait(self, image, templates):
         roi = getattr(self, "_face_roi", None)
         best = None
+        # 搓丸子使用独立的列表 ROI 和阈值，保留原有匹配方式。
         for name, template in templates:
-            match = self._match_in_frame(image, template, roi=roi, threshold=0.0)
+            match = self._match_in_frame(image, template, roi=roi, threshold=0.0, mask_portrait=roi is None)
             if match is not None and (best is None or match[0] > best[0]):
                 best = (*match, name)
         return best

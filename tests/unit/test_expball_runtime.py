@@ -2576,7 +2576,7 @@ class ExpballRuntimeTests(unittest.TestCase):
                 action._shot.assert_called_once_with()
                 action._match_in_frame.assert_called_once_with(
                     action._shot.return_value, action._scaled_template.return_value,
-                    roi=(60, 160, 960, 560) if restricted else None, threshold=0.0,
+                    roi=(60, 160, 960, 560) if restricted else None, threshold=0.0, mask_portrait=not restricted,
                 )
                 self.assertEqual(action._context.tasks, [])
                 if restricted:
@@ -2627,7 +2627,7 @@ class ExpballRuntimeTests(unittest.TestCase):
                     action._shot.assert_called_once_with()
                     action._match_in_frame.assert_called_once_with(
                         action._shot.return_value, action._scaled_template.return_value,
-                        roi=(60, 160, 960, 560), threshold=0.0,
+                        roi=(60, 160, 960, 560), threshold=0.0, mask_portrait=False,
                     )
                     self.assertEqual([entry for entry, _ in c.tasks], ["搓丸子网络-等待恢复"] * 2)
                 else:
