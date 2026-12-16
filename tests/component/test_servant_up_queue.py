@@ -78,11 +78,12 @@ class ServantQueueTests(unittest.TestCase):
                 return "target_reached"
 
             ids = ["702600", "2801200", "2800100", "2801100", "2800300"]
-            with patch.object(action, "_init_dirs"), patch.object(action, "_read_level", return_value=40), \
+            with patch.object(runtime, "ExecuteBoxTask") as giftbox, patch.object(action, "_init_dirs"), \
+                    patch.object(action, "_read_level", return_value=40), \
                     patch.object(action, "_levelup_specified_servant", side_effect=execute), \
                     patch.object(runtime.mfaalog, "warning") as warning, patch.object(runtime.mfaalog, "error") as error:
                 jobs = [tasker.post_task("强化从者", {"执行强化从者": {"attach": {
-                    "servant_id": sid, "target_level": 80}}}) for sid in ids]
+                    "servant_id": sid, "target_level": 80, "tidy_giftbox": True}}}) for sid in ids]
                 try:
                     for job in jobs:
                         self.assertTrue(job.wait().succeeded)
@@ -90,6 +91,7 @@ class ServantQueueTests(unittest.TestCase):
                     self.assertEqual(completed, [True, False, False, False, True])
                 finally:
                     tasker.post_stop().wait()
+            giftbox.assert_not_called()
             self.assertEqual(controller.inputs, 0)
             self.assertEqual(seen, ids)
             self.assertIn("茶茶(702600) 灵基再临材料不足，当前等级 40，目标等级 80", str(warning.call_args_list))

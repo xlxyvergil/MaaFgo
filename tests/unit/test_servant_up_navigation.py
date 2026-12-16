@@ -82,17 +82,77 @@ class ServantUpNavigationTests(unittest.TestCase):
         self.action._return_to_main.assert_called_once_with()
         self.action._levelup_servant.assert_called_once_with(self.servant, 90)
 
-    def test_exhausted_materials_start_another_giftbox_round(self):
-        self.action._context.get_node_data = Mock(return_value={"attach": {"one_key5": True}})
-        self.action._controller = Mock()
-        self.action._levelup_servant.return_value = "dogfood_empty"
+    def run_with_bag(self, outcomes, receipts, *, enabled=True, direct=False, progress=True):
+        events = []
+        results, gifts = iter(outcomes), iter(receipts)
+        ctx = self.action._context
+        ctx.tasker.controller = Mock()
+        ctx.clone = Mock(return_value=ctx)
+        ctx.override_pipeline = Mock(return_value=True)
+        ctx.clear_hit_count = Mock()
+        rounds = 0
+        ctx.get_hit_count = lambda node: rounds if node == "强化从者-强化一次完成" else 0
+        ctx.run_recognition.return_value = NS(hit=direct)
+        ctx.get_node_data = lambda name: {"attach": (
+            {"one_key5": True, "sell5": True} if name == "执行整理礼物盒" else
+            {"servant_id": self.servant["id"], "target_level": 90, "tidy_giftbox": enabled}
+        )}
+        self.servant.update(rarity=5, **{"class": "saber"})
+        self.action._init_scale = self.action._init_dirs = Mock()
+        self.action._resolve_servant = Mock(return_value=self.servant)
+        self.action._select_servant = self.action._run_selection_step = Mock(return_value=True)
+
+        def feed(servant, target):
+            nonlocal rounds
+            if progress or not events:
+                rounds += 1
+            events.append(("feed", servant["id"], target))
+            return next(results)
+
+        def receive(context, options, **kwargs):
+            events.append(("receive", options["one_key5"], options["sell5"]))
+            return next(gifts)
+
+        self.action._levelup_servant.side_effect = feed
+        self.action._levelup_loop.side_effect = lambda level: feed(self.servant, level)
         with patch("servant_up_action.ExecuteBoxTask") as box:
-            box.return_value.run_tidy_once.side_effect = [(True, False, True), (True, True, False)]
+            box.return_value.run_tidy_once.side_effect = receive
+            success = self.action.run(ctx, NS(node_name="执行强化从者")).success
+            self.assertEqual(box.call_count, len(receipts))
+        return success, events
 
-            self.assertTrue(self.action._tidy_and_levelup_loop(self.servant, 90))
+    def test_only_confirmed_depletion_can_open_giftbox(self):
+        for status in ("target_reached", "no_material", "failed", "stopped"):
+            with self.subTest(status=status):
+                success, events = self.run_with_bag([status], [])
+                self.assertEqual(success, status in ("target_reached", "no_material"))
+                self.assertEqual(events, [("feed", self.servant["id"], 90)])
 
-        self.action._levelup_servant.assert_called_once_with(self.servant, 90, refill_from_giftbox=True)
-        self.assertEqual(box.return_value.run_tidy_once.call_count, 2)
+    def test_refill_only_after_bag_empty_and_resume_same_servant(self):
+        feed = ("feed", self.servant["id"], 90)
+        receive = ("receive", True, False)
+        for direct in (True, False):
+            with self.subTest(direct=direct):
+                success, events = self.run_with_bag(
+                    ["dogfood_empty", "dogfood_empty", "target_reached"],
+                    [(True, False, True), (True, True, True)], direct=direct)
+                self.assertTrue(success)
+                self.assertEqual(events, [feed, receive, feed, receive, feed])
+
+    def test_submitted_receipt_without_usable_cards_stops_after_one_attempt(self):
+        success, events = self.run_with_bag(
+            ["dogfood_empty", "dogfood_empty"], [(True, False, True)], progress=False)
+        self.assertTrue(success)
+        self.assertEqual([e[0] for e in events], ["feed", "receive", "feed"])
+
+    def test_no_reentry_without_a_receipt_or_when_disabled(self):
+        for ok in (True, False):
+            success, events = self.run_with_bag(["dogfood_empty"], [(ok, True, False)])
+            self.assertEqual(success, ok)
+            self.assertEqual([e[0] for e in events], ["feed", "receive"])
+        success, events = self.run_with_bag(["dogfood_empty"], [], enabled=False)
+        self.assertTrue(success)
+        self.assertEqual([e[0] for e in events], ["feed"])
 
     def test_exhaustion_leaves_the_page_for_giftbox_navigation(self):
         action = ExecuteServantUp()
@@ -101,11 +161,13 @@ class ServantUpNavigationTests(unittest.TestCase):
         action._read_level = Mock(return_value=80)
         action._run_selection_step = Mock()
 
-        self.assertEqual(action._levelup_loop(90, refill_from_giftbox=True), "dogfood_empty")
+        action._refill_from_giftbox = True
+        self.assertEqual(action._levelup_loop(90), "dogfood_empty")
         self.assertEqual(action._run_selection_step.call_args.kwargs["override"], {
             DOGFOOD_DEPLETED_NODE: {"next": [DOGFOOD_DEPLETED_END_NODE]},
         })
 
+        action._refill_from_giftbox = False
         self.assertEqual(action._levelup_loop(90), "dogfood_empty")
         self.assertIsNone(action._run_selection_step.call_args.kwargs["override"])
 

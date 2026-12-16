@@ -11,6 +11,7 @@ attach 参数（pipeline 节点「执行强化从者」定义默认值，option 
     servant_id    str  从者 id（联动选择 / 职介列表选择时由 option 覆盖）
     target_level  int  目标等级（>= 该等级则停止）
     use_current_servant  bool  直接强化游戏界面里已选中的从者
+    tidy_giftbox  bool  先用背包经验卡，耗尽后才从礼物盒补领
     exp_bonus     bool  在列表中识别带闪烁经验加成字样的头像
 """
 import os
@@ -47,6 +48,7 @@ TPL_NO_MATERIAL = ["从者技能强化/无法强化.png", "从者技能强化/�
 # 空槽可能出现在强化结果页，使用强化流程对狗粮耗尽的确认节点区分两者。
 DOGFOOD_DEPLETED_NODE = "强化从者-狗粮消耗完毕"
 DOGFOOD_DEPLETED_END_NODE = "强化从者-狗粮消耗完毕结束"
+LEVELUP_DONE = "强化从者-强化一次完成"
 ASCENSION_MISSING = "强化从者-灵基再临材料不足"
 LEVELUP_ROUND_HIT_COUNTS = (
     ASCENSION_MISSING,
@@ -192,6 +194,8 @@ def _compose_exp_portraits(face, badge, sx, sy):
 class ExecuteServantUp(CustomAction):
     """强化从者：选从者 -> 喂狗粮升级到目标等级"""
 
+    _refill_from_giftbox = False  # 搓丸子直接复用强化方法，不进入礼物盒。
+
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
         self._servant_label = "当前已选从者"
         try:
@@ -207,7 +211,7 @@ class ExecuteServantUp(CustomAction):
             attach = node.get("attach") or {}
             servant_id = str(attach.get("servant_id") or "").strip()
             target_level = int(attach.get("target_level", 0))
-            tidy_giftbox = bool(attach.get("tidy_giftbox", False))
+            self._refill_from_giftbox = bool(attach.get("tidy_giftbox", False))
             self._exp_bonus = bool(attach.get("exp_bonus", False))
 
             if target_level <= 0:
@@ -222,7 +226,7 @@ class ExecuteServantUp(CustomAction):
             self._init_scale()
 
             if use_current_servant:
-                if tidy_giftbox:
+                if self._refill_from_giftbox:
                     mfaalog.error("[强化从者] 从礼物盒返回后需要重新定位从者。要自动领取经验，请将"
                                  "「从者选择方式」改为「星级/职介/从者名联动选择」或「搜索全从者」。")
                     return CustomAction.RunResult(success=False)
@@ -240,15 +244,15 @@ class ExecuteServantUp(CustomAction):
             mfaalog.info(f"[强化从者] 目标从者 {servant['name']}({servant['id']}) "
                          f"{servant['rarity']}星 {servant['class']} 目标等级 {target_level}")
 
-            if tidy_giftbox:
-                ok = self._tidy_and_levelup_loop(servant, target_level)
-                return CustomAction.RunResult(success=ok)
-
             result = self._levelup_specified_servant(servant, target_level)
-            if result not in ("target_reached", "dogfood_empty", "no_material"):
+            while result == "dogfood_empty" and self._refill_from_giftbox:
+                if self._context.tasker.stopping:
+                    return CustomAction.RunResult(success=False)
+                result = self._refill_and_resume(servant, target_level)
+            if result not in ("target_reached", "dogfood_empty", "no_material", "giftbox_empty"):
                 return CustomAction.RunResult(success=False)
             if result == "dogfood_empty":
-                mfaalog.warning("[强化从者] 狗粮已用完，未启用整理礼物盒循环，任务完成")
+                mfaalog.warning(f"[强化从者] {self._servant_label} 狗粮已用完，未启用自动补领，结束当前项")
 
             if result == "target_reached":
                 mfaalog.info(f"[强化从者] {self._servant_label} 完成")
@@ -314,52 +318,38 @@ class ExecuteServantUp(CustomAction):
         mfaalog.info("[强化从者] 已确认素材槽全部为空，继续强化")
         return self._levelup_loop(target_level)
 
-    def _tidy_and_levelup_loop(self, servant, target_level):
-        """循环执行「整理礼物盒 -> 强化从者」，页面衔接由 pipeline 负责。"""
+    def _refill_and_resume(self, servant, target_level):
+        """只有强化流程确认狗粮耗尽后才补领，领取成功后重新定位同一位从者。"""
+        mfaalog.info(f"[强化从者] {self._servant_label} 狗粮已用完，前往礼物盒补领")
         box_node = self._context.get_node_data("执行整理礼物盒") or {}
         box_attach = dict(box_node.get("attach") or {})
         # 强化循环只复用整理阶段；即使礼物盒任务保留了贩卖配置，也绝不在此执行贩卖。
         for key in ("sell3", "sell4", "sell5"):
             box_attach[key] = False
 
-        cycle = 0
-        while True:
-            if self._context.tasker.stopping:
-                return False
-            cycle += 1
-            mfaalog.info(f"[强化从者] ===== 第 {cycle} 轮：整理 -> 强化 =====")
+        tidy_ok, _, received_any = ExecuteBoxTask().run_tidy_once(
+            self._context, box_attach, reset_hit_counts=True, controller=self._controller
+        )
+        if self._context.tasker.stopping:
+            return "stopped"
+        if self._unknown_error() or not tidy_ok:
+            mfaalog.error(f"[强化从者] {self._servant_label} 礼物盒补领失败，跳过当前从者")
+            return "failed"
+        # 本轮已领取后即使礼物盒被清空，也要先用掉刚领到的经验卡。
+        if not received_any:
+            mfaalog.warning(f"[强化从者] {self._servant_label} 狗粮已用完，礼物盒未领到经验卡，结束当前项")
+            return "giftbox_empty"
+        # 领取操作已提交不代表实际入包。若返回后没有完成任何一轮强化就再次耗尽，
+        # 继续点击领取可能在持有上限和礼物盒之间空转。
+        before = self._context.get_hit_count(LEVELUP_DONE)
+        result = self._levelup_servant(servant, target_level)
+        if result == "dogfood_empty" and self._context.get_hit_count(LEVELUP_DONE) <= before:
+            mfaalog.warning(f"[强化从者] {self._servant_label} 补领后仍无可用经验卡，停止补领。"
+                           "请检查背包空间和礼物盒筛选。")
+            return "giftbox_empty"
+        return result
 
-            box_task = ExecuteBoxTask()
-            tidy_ok, _giftbox_exhausted, received_any = box_task.run_tidy_once(
-                self._context, box_attach, reset_hit_counts=True, controller=self._controller
-            )
-            if self._unknown_error() or not tidy_ok:
-                mfaalog.error("[强化从者] 礼物盒整理失败")
-                return False
-            # 停止条件以本次实际领取为准（「全部领取」或「领取选中」均可），而不是
-            # 后续筛选列表是否被扫空：同一次进入中已领过一次后再扫空，仍要继续强化。
-            if not received_any:
-                mfaalog.warning(
-                    "[强化从者] 本次进入礼物盒未实际领取任何东西，任务完成"
-                )
-                return True
-            result = self._levelup_servant(servant, target_level, refill_from_giftbox=True)
-            if result == "target_reached":
-                mfaalog.info(f"[强化从者] 已达到目标等级 {target_level}，任务完成")
-                return True
-            if result == "no_material":
-                # 具体缺少的道具类型已在强化步骤记录，不再循环领取。
-                return True
-            if result == "dogfood_empty":
-                mfaalog.info("[强化从者] 狗粮已用完，进入下一轮礼物盒整理")
-                continue
-            elif result == "stopped":
-                return False
-            else:
-                mfaalog.error(f"[强化从者] {servant['name']} 强化未完成，跳过当前从者")
-                return False
-
-    def _levelup_servant(self, servant, target_level, *, refill_from_giftbox=False):
+    def _levelup_servant(self, servant, target_level):
         """完成一次从导航、选从者到喂狗粮的强化过程，返回结束原因。"""
         # 导航到强化界面 + 进入从者选择
         if not self._run_selection_step("强化从者-导航到强化界面", "强化从者-导航完成"):
@@ -382,7 +372,7 @@ class ExecuteServantUp(CustomAction):
                 mfaalog.error("[强化从者] 定位从者失败")
             return "failed"
 
-        return self._levelup_loop(target_level, refill_from_giftbox=refill_from_giftbox)
+        return self._levelup_loop(target_level)
 
     def _return_to_main(self):
         """从其他页面回主界面，再使用通用强化导航。"""
@@ -883,9 +873,9 @@ class ExecuteServantUp(CustomAction):
 
     # ---------- 强化循环 ----------
 
-    def _levelup_loop(self, target_level, *, refill_from_giftbox=False):
+    def _levelup_loop(self, target_level):
         # 补领时把页面留给礼物盒入口，首次进入与补领复用相同的退页和主界面确认。
-        override = {DOGFOOD_DEPLETED_NODE: {"next": [DOGFOOD_DEPLETED_END_NODE]}} if refill_from_giftbox else None
+        override = {DOGFOOD_DEPLETED_NODE: {"next": [DOGFOOD_DEPLETED_END_NODE]}} if self._refill_from_giftbox else None
         level_read_misses = 0
         for _round in range(MAX_LEVELUP_ROUND):
             self._check_network_if_configured()
@@ -908,7 +898,7 @@ class ExecuteServantUp(CustomAction):
                 return "target_reached"
             # 命中计数在任务内共享，每轮独立判断素材和再临材料是否耗尽。
             completed = self._run_selection_step(
-                "强化从者-强化一次", "强化从者-强化一次完成", LEVELUP_ROUND_HIT_COUNTS, override=override
+                "强化从者-强化一次", LEVELUP_DONE, LEVELUP_ROUND_HIT_COUNTS, override=override
             )
             self._check_network_if_configured()
             if self._context.tasker.stopping:
