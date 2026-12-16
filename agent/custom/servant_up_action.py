@@ -198,6 +198,7 @@ class ExecuteServantUp(CustomAction):
 
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
         self._servant_label = "当前已选从者"
+        result = None
         try:
             self._context = context.clone()
             self._controller = context.tasker.controller
@@ -230,6 +231,7 @@ class ExecuteServantUp(CustomAction):
                     mfaalog.error("[强化从者] 从礼物盒返回后需要重新定位从者。要自动领取经验，请将"
                                  "「从者选择方式」改为「星级/职介/从者名联动选择」或「搜索全从者」。")
                     return CustomAction.RunResult(success=False)
+                result = "failed"
                 result = self._levelup_current_servant(target_level)
                 return CustomAction.RunResult(
                     success=result in ("target_reached", "dogfood_empty", "no_material")
@@ -244,6 +246,7 @@ class ExecuteServantUp(CustomAction):
             mfaalog.info(f"[强化从者] 目标从者 {servant['name']}({servant['id']}) "
                          f"{servant['rarity']}星 {servant['class']} 目标等级 {target_level}")
 
+            result = "failed"
             result = self._levelup_specified_servant(servant, target_level)
             while result == "dogfood_empty" and self._refill_from_giftbox:
                 if self._context.tasker.stopping:
@@ -261,6 +264,49 @@ class ExecuteServantUp(CustomAction):
         except Exception as e:
             mfaalog.error(f"[强化从者] {self._servant_label} 未知异常，跳过当前从者：{e}\n{traceback.format_exc()}")
             return CustomAction.RunResult(success=False)
+
+        finally:
+            # 失败项只交接页面，不重跑强化，也不改变原任务的成败。
+            if result in ("failed", "no_material") and not self._context.tasker.stopping:
+                try:
+                    self._prepare_next_servant()
+                except Exception:
+                    mfaalog.warning(f"[强化从者] 无法确认从者列表，保留原失败结果\n{traceback.format_exc()}")
+
+    def _prepare_next_servant(self):
+        image = self._shot()
+        if image is None or self._context.tasker.stopping:
+            return
+        # 喀戎实图中原点击落在关闭按钮右缘。仅在资料页完整命中时点击关闭框中心。
+        close = "搓丸子-执行关闭从者资料"
+        self._context.clear_hit_count(close)
+        profile = self._context.run_recognition(close, image)
+        if profile and profile.hit:
+            self._click_center(profile, 0.6)
+            image = self._shot()
+        elif self._material_picker(image):
+            if self._context.tasker.stopping:
+                return
+            self._tap(90, 40, delay=1.0)
+            image = self._shot()
+        if image is None or self._context.tasker.stopping:
+            return
+        entry = self._context.run_recognition("强化从者-当前入口", image)
+        if not entry or not entry.hit or self._material_picker(image):
+            mfaalog.warning("[强化从者] 未确认强化入口，跳过当前项，不发送返回键")
+            return
+        self._context.clear_hit_count("其他异常")
+        if self._open_servant_list():
+            mfaalog.info("[强化从者] 已确认从者选择列表，等待下一项")
+        else:
+            mfaalog.warning("[强化从者] 未确认从者选择列表，跳过当前项")
+
+    def _click_center(self, recognition, delay):
+        # 识别框已经是当前画面坐标，等待时间沿用各自的 pipeline post_delay。
+        box = recognition.box
+        if not self._context.tasker.stopping:
+            self._controller.post_click(box.x + box.w // 2, box.y + box.h // 2).wait()
+            time.sleep(delay)
 
     def _material_picker(self, image):
         # 渡边纲 60/70 实图：标题和底部图样也可能命中详情页，优先检查顶部已选 n/20。
@@ -305,16 +351,33 @@ class ExecuteServantUp(CustomAction):
         entry = self._context.run_recognition("强化从者-当前入口", image) if image is not None else None
         if entry and entry.hit:
             return self._levelup_from_enhancement(servant, target_level)
+        if image is None:
+            return "failed"
+        menu = self._context.run_recognition("强化从者-点从者强化条", image)
+        if menu and menu.hit:
+            self._click_center(menu, 1.0)
+            if self._context.tasker.stopping:
+                return "stopped"
+            image = self._shot()
+            entry = self._context.run_recognition("强化从者-当前入口", image) if image is not None else None
+            if not entry or not entry.hit or self._material_picker(image):
+                mfaalog.error("[强化从者] 点击从者强化后未确认入口，跳过当前项")
+                return "failed"
+            return self._levelup_from_enhancement(servant, target_level)
         if not self._return_to_main():
             return "failed"
         return self._levelup_servant(servant, target_level)
 
-    def _levelup_from_enhancement(self, servant, target_level):
-        mfaalog.info(f"[强化从者] 从当前从者强化界面查找{servant['name']}")
-        if not self._run_selection_step(
+    def _open_servant_list(self):
+        # 先检查列表，再点击一次重新选择或空卡，最后必须命中列表终点。
+        return self._run_selection_step(
             "搓丸子-进入从者选择", "搓丸子-从者选择列表已到",
             ("搓丸子-点击从者再选择", "搓丸子-点击空从者卡"),
-        ):
+        )
+
+    def _levelup_from_enhancement(self, servant, target_level):
+        mfaalog.info(f"[强化从者] 从当前从者强化界面查找{servant['name']}")
+        if not self._open_servant_list():
             if self._context.tasker.stopping:
                 return "stopped"
             mfaalog.error("[强化从者] 未能打开从者强化的选择列表。"
@@ -398,7 +461,12 @@ class ExecuteServantUp(CustomAction):
     def _return_to_main(self):
         """从其他页面回主界面，再使用通用强化导航。"""
         try:
-            detail = self._context.run_task("回主界面")
+            # 仅本任务限制 ESC。两次返回会在列表和详情间回到原点，故只允许一次。
+            self._context.clear_hit_count("主界面判断-返回")
+            detail = self._context.run_task("回主界面", pipeline_override={
+                "主界面判断-返回": {"max_hit": 1},
+                "回主界面": {"on_error": []},
+            })
         except Exception as e:
             mfaalog.warning(f"[强化从者] 回主界面 pipeline 异常: {e}")
             return False

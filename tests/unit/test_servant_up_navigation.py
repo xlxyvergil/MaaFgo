@@ -98,6 +98,42 @@ class ServantUpNavigationTests(unittest.TestCase):
         ))
         self.action._levelup_loop.assert_called_once_with(90)
 
+    @patch("servant_up_action.time.sleep")
+    def test_menu_opens_first_row_and_verifies_entry_without_escape(self, sleep):
+        a = self.action
+        a._controller = Mock()
+        a._context.run_recognition.side_effect = [
+            NS(hit=False), NS(hit=True, box=NS(x=925, y=143, w=168, h=66)), NS(hit=True)]
+        a._levelup_from_enhancement = Mock(return_value="target_reached")
+        self.assertEqual(a._levelup_specified_servant(self.servant, 90), "target_reached")
+        a._controller.post_click.assert_called_once_with(1009, 176)
+        a._return_to_main.assert_not_called()
+        a._levelup_from_enhancement.assert_called_once_with(self.servant, 90)
+
+    @patch("servant_up_action.time.sleep")
+    def test_profile_handoff_closes_at_center_and_checks_list_without_feeding(self, sleep):
+        a = self.action
+        a._controller = Mock()
+        a._context.clear_hit_count = Mock()
+        a._context.run_recognition.side_effect = [
+            NS(hit=True, box=NS(x=8, y=10, w=69, h=59)), NS(hit=True)]
+        a._run_selection_step = Mock(return_value=True)
+        a._prepare_next_servant()
+        a._controller.post_click.assert_called_once_with(42, 39)
+        a._run_selection_step.assert_called_once_with(
+            "搓丸子-进入从者选择", "搓丸子-从者选择列表已到",
+            ("搓丸子-点击从者再选择", "搓丸子-点击空从者卡"))
+        a._levelup_loop.assert_not_called()
+        a._return_to_main.assert_not_called()
+
+    def test_failed_item_only_hands_off_once_and_manual_stop_does_not_click(self):
+        for result in ("failed", "stopped", "target_reached"):
+            self.action._prepare_next_servant = Mock()
+            success, events = self.run_with_bag([result], [])
+            self.assertEqual(success, result == "target_reached")
+            self.assertEqual(len(events), 1)
+            self.assertEqual(self.action._prepare_next_servant.call_count, int(result == "failed"))
+
     def test_unknown_entry_uses_main_navigation(self):
         self.action._context.run_recognition.return_value = NS(hit=False)
 
