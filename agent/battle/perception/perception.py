@@ -24,6 +24,7 @@ from ..core.models import (OLGA_TARGETS, REGULAR_ENEMY_SLOTS, BattleState, Comma
 from ..core.policy import SkillPolicy
 from ..data.servant_identity import canonical_servant_id, servant_has_attack_np
 from . import config
+from .skill_buttons import skill_buttons
 from .card_owner import CommandCardOwnerRecognizer
 from .composed_card import ComposedCardRecognizer
 from .frontline import FrontlineIdentity, FrontlineServantRecognizer
@@ -248,21 +249,49 @@ def occupied_frontline_slots(context, image) -> tuple[int, ...]:
     return tuple(occupied)
 
 
-def has_visible_np_row(context, image) -> bool:
+def has_visible_np_row(context, image, slots=config.FRONTLINE_SLOTS) -> bool:
     """Use the border as a cheap prerequisite for checking card contents."""
     return all((result := _reco(context, config.NP_FRAME_NODE.format(servant_slot=slot), image))
-               and result.hit for slot in config.FRONTLINE_SLOTS)
+               and result.hit for slot in slots)
+
+
+def _confirmed_command_cards(state: BattleState, min_confidence=config.MIN_CARD_CONFIDENCE) -> bool:
+    if any(not card.available or not card.owner_servant_id or card.confidence.source != "composed_card"
+           or not card.confidence.passes(config.MIN_NP_CONFIDENCE) for card in state.np_cards):
+        return False
+    if any(not card.can_attack or card.color is CardColor.UNKNOWN or card.owner_slot is None
+           or not card.confidence.passes(min_confidence) for card in state.cards):
+        return False
+    return True
+
+
+def command_hand_signature(state: BattleState, colors, expected_np, profile):
+    """只有本帧的完整卡面证据可用于提前结束等待，差分不授予可用性。"""
+    if state.scene is not Scene.COMMAND_SELECTION or len(state.cards) != 5:
+        return None
+    if tuple(card.color for card in state.cards) != colors:
+        return None
+    if {card.servant_slot for card in state.np_cards} != expected_np:
+        return None
+    # 合成识别已检查分数及领先幅度。再独立核对文字和连续帧，不修改决策使用的原始置信度。
+    if not state.scene_confidence.passes(profile.min_scene_confidence):
+        return None
+    if any(c.confidence.source != "composed_card" or c.owner_reason != "identified" for c in state.cards):
+        return None
+    if not _confirmed_command_cards(state, profile.min_card_confidence):
+        return None
+    counts = Counter((card.owner_slot, card.color) for card in state.cards)
+    if any(counts[card.owner_slot, card.color] > 1 and card.crit_percent is None for card in state.cards):
+        return None
+    return (tuple((c.owner_slot, c.color, c.crit_percent) for c in state.cards),
+            tuple((c.servant_slot, c.owner_servant_id, c.color) for c in state.np_cards))
 
 
 def is_complete_command_hand(state: BattleState) -> bool:
     """Confirm a fully displayed hand without inferring that an NP slot is empty."""
     if state.scene is not Scene.COMMAND_SELECTION or len(state.cards) != 5 or len(state.np_cards) != 3:
         return False
-    if any(not card.available or not card.owner_servant_id or card.confidence.source != "composed_card"
-           or not card.confidence.passes(config.MIN_NP_CONFIDENCE) for card in state.np_cards):
-        return False
-    if any(not card.can_attack or card.color is CardColor.UNKNOWN or card.owner_slot is None
-           or not card.confidence.passes(config.MIN_CARD_CONFIDENCE) for card in state.cards):
+    if not _confirmed_command_cards(state):
         return False
     counts = Counter((card.owner_slot, card.color) for card in state.cards)
     # 未显示星形徽标可产生 0%，也可能仍未开始显示。会用暴击率比较的面卡有
@@ -586,10 +615,14 @@ def read_skill_cooldowns(context, img, state: BattleState, *,
 
 def _detect_servant_skills(context, img, slot: int, *, auto_policy: SkillPolicy | None = None,
                            selected: int = 0) -> Tuple[SkillState, SkillState, SkillState]:
+    buttons = skill_buttons(img, slot)
     skills: List[SkillState] = []
     for idx in range(1, 4):
         if auto_policy is not None and not auto_policy.allows_auto_skill(slot, idx, selected):
             skills.append(_UNREAD_SKILL)
+            continue
+        if buttons is not None and buttons[idx - 1] is False:
+            skills.append(SkillState(False, Confidence(1.0, "hud:missing_button")))
             continue
         cd_node = config.SERVANT_SKILL_CD_NODE.format(servant_slot=slot, skill_index=idx)
         cd_result = _reco(context, cd_node, img)

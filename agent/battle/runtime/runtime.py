@@ -37,7 +37,8 @@ from ..core.validator import (
 )
 from ..execution.executor import Executor
 from ..data.servant_identity import canonical_servant_id, servant_name, servant_skill_has_no_target
-from ..perception import perception
+from ..perception import card_ready, perception
+from ..perception.skill_buttons import servant_status_open, skill_buttons
 from ..perception.config import (FRONTLINE_SLOTS, MIN_CARD_CONFIDENCE, MIN_NP_CONFIDENCE,
                                  SERVANT_SKILL_CD_NODE, card_region)
 from ..perception.frontline import FrontlineIdentity
@@ -155,6 +156,7 @@ class AutoBattleRuntime:
     _use_positional_skills = False
     _last_seen_frontline_ids: tuple[str | None, ...] = (None,) * 3
     _unidentified_frontline: frozenset[int] = frozenset()
+    _card_reference: np.ndarray | None = None
     _scene_confirmation: tuple[Scene, float] | None = None
     _reads_cooldowns_after_observation = False
     _extra: _ExtraTurns | None = None
@@ -355,7 +357,7 @@ class AutoBattleRuntime:
                         state = self._patch_skills_available(state)
                     else:
                         mfaalog.info(f"[OpeningHand] 实际回合{turns+1}，打开完整选卡页确认手牌")
-                        if not self.executor.open_command_cards():
+                        if not self._open_command_cards(self._skill_frontline_observation[1]):
                             return BattleResult.fail("opening_hand_open_failed", turns)
                         if not self._wait_until((Scene.COMMAND_SELECTION,), _OPEN_CARDS_TIMEOUT_S):
                             return BattleResult.fail("opening_hand_open_confirm_failed", turns)
@@ -442,9 +444,10 @@ class AutoBattleRuntime:
 
                 mfaalog.info("[AutoBattle] MAIN_BATTLE -> opening command cards (click attack)")
                 opened = False
+                reference = self._skill_frontline_observation[1]
                 for attempt in range(1, _OPEN_CARDS_RETRY + 1):
                     self._mark_action("open_command_cards")
-                    if not self.executor.open_command_cards():
+                    if not self._open_command_cards(reference):
                         mfaalog.info(f"[AutoBattle] open_command_cards failed. turns={turns}")
                         return BattleResult.fail("open_cards_failed", turns)
                     mfaalog.info("[AutoBattle] command cards clicked, confirming command selection scene...")
@@ -455,6 +458,7 @@ class AutoBattleRuntime:
                     # 攻击点击被残留覆盖层吞掉。确认仍在主界面后重试点击。
                     img = self.controller.post_screencap().wait().get()
                     scene = perception.detect_scene(self.ctx, img)
+                    reference = img
                     mfaalog.info(
                         f"[AutoBattle] attack click not confirmed "
                         f"(attempt {attempt}/{_OPEN_CARDS_RETRY}, scene={scene.name}); retrying"
@@ -781,8 +785,14 @@ class AutoBattleRuntime:
                 mfaalog.info("[AutoBattle] 已点击战斗教程的“前进”，继续确认战斗画面")
         return True
 
+    def _open_command_cards(self, main_image):
+        # _wait_until 会清空前排观察，点击前仅保存本次攻击的三个缩略区域。
+        self._card_reference = card_ready.np_patches(main_image)
+        return self.executor.open_command_cards()
+
     def _observe(self, *, settle_main: bool = False, enemy_slots=None, verify_frontline: bool = False):
         mfaalog.diagnostic("[AutoBattle] _observe() -> post_screencap")
+        reference, self._card_reference = self._card_reference, None
         previous_confirmation = self._scene_confirmation
         self._scene_confirmation = None
         captured_at = time.monotonic()
@@ -853,7 +863,7 @@ class AutoBattleRuntime:
             deadline = (confirmed_at if confirmed_at is not None else time.monotonic()) + _COMMAND_CARD_SETTLE_S
             if captured_at < deadline:
                 img, result = self._settle_command_cards(img, deadline, perception_args, frontline,
-                                                         use_default_wait=confirmed_at is None)
+                                                         use_default_wait=confirmed_at is None, reference=reference)
         if result is None:
             result = perception.build(self.ctx, img, **perception_args)
         for frame_index in range(1, _NP_GLARE_MAX_FRAMES):
@@ -914,10 +924,69 @@ class AutoBattleRuntime:
         mfaalog.diagnostic(f"[AutoBattle] _observe() -> perception built, scene={result.scene.name}")
         return result
 
-    def _settle_command_cards(self, image, deadline, perception_args, frontline, *, use_default_wait):
-        # 只在看到三张宝具实卡以及完整面卡时提前放行。空槽、闪光和仍在滚动的暴击率
+    def _probe_command_cards(self, image, deadline, perception_args, reference, region):
+        # 只跨帧保留待确认的槽位和用于比较的签名。封印、归属与可用性均来自最新完整帧。
+        pending = set()
+        framed = set()
+        previous = None
+        last_frame = None
+        build_time = 0.0
+        while time.monotonic() < deadline:
+            if self.ctx.tasker.stopping:
+                raise RuntimeError("command_card_settle_stopped")
+            patches = card_ready.np_patches(image)
+            if patches is None:
+                break
+            colors = card_ready.expanded_colors(image, region)
+            if colors:
+                pending.update(card_ready.changed_slots(reference, patches))
+                # 起初只有宝具闪光。见过边框后才做昂贵的整帧识别，边框本身不证明可用。
+                for slot in pending - framed:
+                    if perception.has_visible_np_row(self.ctx, image, (slot,)):
+                        framed.add(slot)
+            if colors and pending == framed and not np.array_equal(image[115:638], last_frame):
+                started = time.monotonic()
+                if started + build_time >= deadline:
+                    break
+                last_frame = image[115:638].copy()
+                state = perception.build(self.ctx, image, **perception_args)
+                build_time = time.monotonic() - started
+                if state.scene is not Scene.COMMAND_SELECTION:
+                    break
+                if perception.is_complete_command_hand(state):
+                    return image, state
+                pending.update(card.servant_slot for card in state.np_cards)
+                pending.update(_np_glare_slots(state))
+                signature = perception.command_hand_signature(state, colors, pending, self.profile)
+                # 连续两次完整感知一致才接受空槽或 0%（星标可能尚未出现）。
+                if signature is not None and signature == previous:
+                    mfaalog.diagnostic(f"[AutoBattle] 面卡与宝具已复核，宝具槽 {sorted(pending)}")
+                    return image, state
+                previous = signature
+            elif not colors or pending != framed:
+                previous = last_frame = None
+            # 限制空轮询至 30 FPS，慢截图与感知耗时计入原有展开期限。
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(1 / 30, remaining))
+            if self.ctx.tasker.stopping:
+                raise RuntimeError("command_card_settle_stopped")
+            image = self.controller.post_screencap().wait().get()
+            if time.monotonic() >= deadline:
+                return image, None
+        return None
+
+    def _settle_command_cards(self, image, deadline, perception_args, frontline, *, use_default_wait, reference=None):
+        region = card_region(self.ctx) if reference is not None and all(frontline) else None
+        if region in ("CN", "JP") and card_ready.supports_labels(region):
+            probed = self._probe_command_cards(image, deadline, perception_args, reference, region)
+            if probed is not None:
+                return probed
+            use_default_wait = False
+        # 无基准时仅在看到三张宝具实卡以及完整面卡时提前放行。空槽、闪光和滚动暴击率
         # 继续按原展开时长读新帧。宝具条数值不用于推断卡片是否出现。
-        if all(frontline) and not is_android() and perception.has_visible_np_row(self.ctx, image):
+        elif all(frontline) and not is_android() and perception.has_visible_np_row(self.ctx, image):
             candidate = perception.build(self.ctx, image, **perception_args)
             if perception.is_complete_command_hand(candidate):
                 mfaalog.diagnostic("[AutoBattle] 五张面卡与三张宝具卡已确认")
@@ -1434,6 +1503,23 @@ class AutoBattleRuntime:
                 ):
                     mfaalog.warning(f"[自动战斗] 从者位置、技能或目标序号超出范围，本次技能已跳过：{sk}")
                     continue
+                # 固定方案会跳过 CD，换人后原观察也已失效。使用最近确认的前排帧。
+                _, image = self._skill_frontline_observation
+                buttons = skill_buttons(image, sk.servant_slot)
+                if buttons is not None and buttons[sk.skill_index - 1] is None:
+                    # 单边可能来自立绘或演出。只补一张独立画面，不循环等待空槽。
+                    if self.ctx.tasker.stopping:
+                        return False
+                    image = self.controller.post_screencap().wait().get()
+                    if image is None or self.ctx.tasker.stopping:
+                        return False
+                    buttons = skill_buttons(image, sk.servant_slot)
+                    if buttons is None:
+                        mfaalog.warning("[自动战斗] 复核技能栏时失去定位，停止施法。")
+                        return False
+                if buttons is not None and not buttons[sk.skill_index - 1]:
+                    mfaalog.warning(f"[自动战斗] 未确认从者{sk.servant_slot}技能{sk.skill_index}按钮，跳过该技能。")
+                    continue
                 if sk.target_enemy is not None and not self._ensure_enemy_target(sk.target_enemy):
                     return False
                 mfaalog.info(f"[AutoBattle] cast_servant_skill(slot={sk.servant_slot}, idx={sk.skill_index})")
@@ -1854,6 +1940,7 @@ class AutoBattleRuntime:
     def _execute_skill_cast(self, label, cast_callable, target_ally, return_scenes, return_timeout,
                             default_target: int = 1, *, skill=None):
         """Click once, then confirm return or process any remaining skill UI."""
+        self._status_close_attempted = False
         planned = self._is_planned_skill(skill)
         fast, cd_node = self._skill_shortcuts(skill, target_ally, return_scenes, planned=planned)
         if self.ctx.tasker.stopping:
@@ -1868,9 +1955,12 @@ class AutoBattleRuntime:
                 return False
             self._count_wait("fast_casts")
             if self._wait_until(return_scenes, min(return_timeout, _PLANNED_SKILL_RETURN_TIMEOUT_S),
-                                skill_wait=True, check_skill_overlays=True, skill_cd_node=cd_node):
+                                skill_wait=True, check_skill_overlays=True, skill_cd_node=cd_node,
+                                servant_cast=isinstance(skill, ServantSkillAction)):
                 return True
             if self.ctx.tasker.stopping:
+                return False
+            if self._status_close_attempted:
                 return False
             self._skill_frontline_observation = observation
             self._count_wait("recoveries")
@@ -1926,6 +2016,7 @@ class AutoBattleRuntime:
         # 只有处理到末步才使用冷却证据，加速失败后的补查保留完整检查。
         returned = self._wait_until(
             return_scenes, return_timeout, skill_wait=True, check_skill_overlays=planned or fast,
+            servant_cast=isinstance(skill, ServantSkillAction),
             skill_cd_node=cd_node if not fast and entry == self._SKILL_FINAL_ACCELERATION else None,
         )
         if not returned and (planned or fast) and not self.ctx.tasker.stopping:
@@ -2085,7 +2176,8 @@ class AutoBattleRuntime:
                     command_selection_timeout_s: float | None = None,
                     check_skill_overlays: bool = False,
                     skill_cd_node: str | None = None,
-                    skill_wait: bool = False) -> bool:
+                    skill_wait: bool = False,
+                    servant_cast: bool = False) -> bool:
         mfaalog.diagnostic(f"[AutoBattle] _wait_until() scenes={[s.name for s in scenes]} timeout={timeout_s}s")
         self._scene_confirmation = None
         self._skill_frontline_observation = (None, None)
@@ -2129,6 +2221,18 @@ class AutoBattleRuntime:
             last_animation_miss = None
             if skill_wait:
                 self._count_wait("skill_frames")
+                # 状态页仍露出攻击按钮。每次从者施法只关一次，沿用原施法期限确认返回。
+                if servant_cast and servant_status_open(img):
+                    if self.ctx.tasker.stopping:
+                        return False
+                    if not self._status_close_attempted:
+                        self._status_close_attempted = True
+                        mfaalog.warning("[自动战斗] 误开从者状态页，关闭后跳过当前技能。")
+                        if not self.executor.close_servant_status():
+                            return False
+                    else:
+                        time.sleep(0.5)
+                    continue
                 if now < full_check_at:
                     # 换人技能先查菜单，不能把背景中的攻击按钮当作菜单已关闭。
                     scene = perception.detect_scene(self.ctx, img, only=scenes)
@@ -2152,7 +2256,7 @@ class AutoBattleRuntime:
             local_misses = local_misses + 1 if local_only and scene is Scene.UNKNOWN else 0
             if reopen_cards and scene is Scene.MAIN_BATTLE:
                 # 教程可能挡住第一次攻击点击，前进后在战斗主界面重新点攻击。
-                if self.ctx.tasker.stopping or not self.executor.open_command_cards():
+                if self.ctx.tasker.stopping or not self._open_command_cards(img):
                     return False
                 reopen_cards = False
             if scene in scenes:

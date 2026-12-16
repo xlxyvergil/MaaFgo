@@ -72,6 +72,9 @@ class Executor:
     def cast_servant_skill(self, servant_slot: int, skill_index: int) -> bool:
         return self._click(coords.SERVANT_SKILL_CLICK[(servant_slot, skill_index)])
 
+    def close_servant_status(self) -> bool:
+        return self._click((1089, 63))
+
     def select_skill_target(self, target_ally: int) -> bool:
         self._click(coords.SKILL_TARGET_ALLY[target_ally])
         return True
