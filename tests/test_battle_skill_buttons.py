@@ -91,7 +91,8 @@ class SkillButtons(unittest.TestCase):
 
     def test_failed_close_stops_fast_cast_without_second_click(self):
         rt = self.runtime
-        rt._skill_shortcuts = Mock(return_value=(True, None))
+        rt._is_planned_skill = Mock(return_value=True)
+        rt._planned_skill_shortcuts = Mock(return_value=(True, None))
         rt.ctx.run_task = Mock(return_value=NS(status=NS(succeeded=True)))
         rt.controller.post_screencap.return_value.wait.return_value.get.return_value = status_page()
         rt.controller.post_click.return_value.wait.return_value.succeeded = False

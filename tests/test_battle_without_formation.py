@@ -435,7 +435,8 @@ class WithoutFormationTests(unittest.TestCase):
                 action = rt.decider.decide(state)
                 self.assertEqual({skill.target_ally for skill in action.servant_skills}, {expected})
                 self.assertTrue(rt._execute_skills(action))
-                self.assertEqual(rt._run_special_skill_pipeline.call_count + rt.ctx.run_task.call_count,
+                rt.ctx.run_task.assert_not_called()
+                self.assertEqual(rt._run_special_skill_pipeline.call_count,
                                  len(action.servant_skills))
                 for args in rt._run_special_skill_pipeline.call_args_list:
                     self.assertEqual(args.args[0], {
