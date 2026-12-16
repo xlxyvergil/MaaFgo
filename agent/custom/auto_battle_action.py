@@ -41,7 +41,7 @@ from battle.core.policy import StrategyProfile
 from battle.data.chaldea_converter import convert_chaldea_actions_to_battle_plan
 from battle.data.chaldea_roster import is_empty_member, laplace_replay_slots
 from battle.data.servant_identity import canonical_servant_id
-from battle.runtime.runtime import (AutoBattleRuntime, BattleResult, BATTLE_WAVE_UNCONFIRMED, STARTUP_FRONTLINE_PLAN_MISMATCH,
+from battle.runtime.runtime import (AutoBattleRuntime, BattleResult, STARTUP_FRONTLINE_PLAN_MISMATCH,
                                     STARTUP_FRONTLINE_UNCONFIRMED)
 from battle.runtime.preset_fallback import recover_for_default_battle
 from battle.runtime.hellish_trial import (HellishTrialDecider, HellishTrialRuntime,
@@ -286,10 +286,6 @@ class AutoBattleAction(CustomAction):
         elif result.reason == STARTUP_FRONTLINE_UNCONFIRMED and not context.tasker.stopping:
             mfaalog.error("[自动战斗] 多次识别仍未能确认全部前排从者，无法执行导入方案。"
                           "请手动处理当前战斗。若要反馈，请保留战斗截图并使用客户端“导出日志”。")
-        elif result.reason == BATTLE_WAVE_UNCONFIRMED and not context.tasker.stopping:
-            mfaalog.error(f"[额外回合] 已完成 {result.turns} 回合，多次识别仍无法确认右上角的战斗场次（BATTLE），"
-                          "无法判断是否要执行额外回合，已停止自动战斗。请手动完成本场战斗。"
-                          "若再次遇到此问题，请保留战斗截图并使用客户端「导出日志」反馈。")
         elif result.reason == "max_turns_exceeded" and not context.tasker.stopping:
             mfaalog.error(f"[自动战斗] 已达到本场回合上限，尚未确认战斗结束，已停止自动战斗。"
                           f"本次已完成 {result.turns} 回合，开局等牌和额外回合也计入上限。"

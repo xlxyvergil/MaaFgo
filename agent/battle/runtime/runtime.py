@@ -60,7 +60,6 @@ _STARTUP_FRONTLINE_ATTEMPTS = 3
 _STARTUP_FRONTLINE_RETRY_S = 0.5
 STARTUP_FRONTLINE_PLAN_MISMATCH = "startup_frontline_plan_mismatch"
 STARTUP_FRONTLINE_UNCONFIRMED = "startup_frontline_unconfirmed"
-BATTLE_WAVE_UNCONFIRMED = "battle_wave_unconfirmed"
 
 # —— 等待上限（秒）：安卓为慢速 OCR 留余量；识别成功立即继续 ——
 _OPEN_CARDS_TIMEOUT_S = 15.0        # 手机单轮 OCR 可耗时 5～6 秒，允许至少两轮确认选卡
@@ -159,6 +158,8 @@ class AutoBattleRuntime:
     _scene_confirmation: tuple[Scene, float] | None = None
     _reads_cooldowns_after_observation = False
     _extra: _ExtraTurns | None = None
+    # 非空表示本场已停用补刀，记录最近提示的主回合，避免选卡页重复提示。
+    _last_skipped_extra_turn: int | None = None
     # 最近的主界面截图和同帧已读出的状态。技能返回时仅保存截图，按需核对施法者。
     _skill_frontline_observation: tuple[BattleState | None, object | None] = (None, None)
     _wait_counts: Counter[str] | None = None
@@ -300,6 +301,7 @@ class AutoBattleRuntime:
         self._entry_tutorial_pending = restriction_settings(self.ctx).get("auto_handle_restrictions") is True
         plan_turn = 0
         self._extra = None
+        self._last_skipped_extra_turn = None
         opening_waits = 0
         native = self.battle_policy.card.native_strategy
         opening = native.opening_hand
@@ -365,8 +367,7 @@ class AutoBattleRuntime:
                 # 开局等牌期间不锁定轮次。确认主回合/额外回合后，选卡页沿用同一决定。
                 resolved = self._resolve_wave(plan_turn, scene)
                 if resolved is None:
-                    reason = "stopped" if self.ctx.tasker.stopping else BATTLE_WAVE_UNCONFIRMED
-                    return BattleResult.fail(reason, turns)
+                    return BattleResult.fail("stopped", turns)
                 if resolved != plan_turn:
                     plan_turn = self._turn_index = resolved
                     if not self._has_active_plan() and scene is Scene.MAIN_BATTLE:
@@ -625,10 +626,27 @@ class AutoBattleRuntime:
         turn = plan.active_turn(index)
         if turn is None or not turn.extra_turns or (self._extra and not self._extra.pending):
             return index
-
-        wave = self._confirm_wave(scene)
-        if wave is None:
+        wave = self._confirm_wave(scene) if self._last_skipped_extra_turn is None else None
+        if self.ctx.tasker.stopping:
             return None
+        if wave is None:
+            # 跳过补刀后，后续读数不能证明方案与场次仍然对应。
+            if self._last_skipped_extra_turn is None:
+                self._last_skipped_extra_turn = index
+                mfaalog.error("[额外回合] 未能识别右上角的战斗场次（BATTLE），无法判断是否需要补刀。"
+                              f"已跳过第 {index + 1} 回合的剩余补刀，本场后续也将跳过额外回合。"
+                              "自动战斗继续，下一场战斗恢复识别。"
+                              "若反复出现，请保留战斗截图并使用客户端「导出日志」反馈。")
+            if self._extra:
+                # 上一主回合已出卡。直接进入选卡页时也要提示新主回合的跳过原因。
+                self._extra = None
+                index += 1
+                turn = plan.active_turn(index)
+            if turn and turn.extra_turns and index != self._last_skipped_extra_turn:
+                self._last_skipped_extra_turn = index
+                mfaalog.warning("[额外回合] 之前未能确认战斗场次，方案进度可能已与实际场次不符。"
+                                f"第 {index + 1} 回合不再识别场次，跳过额外回合。")
+            return index
         progress = f"BATTLE {wave[0]}/{wave[1]}"
         if self._extra:
             if wave == self._extra.wave:
@@ -647,11 +665,10 @@ class AutoBattleRuntime:
     def _confirm_wave(self, scene: Scene) -> tuple[int, int] | None:
         from ..perception.wave import read_battle_wave
 
-        # 两帧确认同一轮次数字，忽略前后无关动画、识别倒退和总轮数突变。
+        # 任一区域读到合法场次即可继续，只有整帧无法识别才重拍一次。
         previous = self._extra.wave if self._extra else None
-        candidate = None
         image = self._observation_image
-        for attempt in range(4):
+        for attempt in range(2):
             if self.ctx.tasker.stopping:
                 return None
             if attempt:
@@ -661,13 +678,10 @@ class AutoBattleRuntime:
                 image = self.controller.post_screencap().wait().get()
                 if image is None or perception.detect_scene(self.ctx, image, check_order_change=False) is not scene:
                     continue
-            value = read_battle_wave(self.ctx, image)
-            mfaalog.diagnostic(f"[额外回合] 轮次识别 {attempt+1}/4 上轮={previous} 当前={value}")
-            if not value or (previous and (value[1] != previous[1] or value[0] < previous[0])):
-                continue
-            if candidate == value:
-                return value if not self.ctx.tasker.stopping else None
-            candidate = value
+            value = read_battle_wave(self.ctx, image, previous)
+            mfaalog.diagnostic(f"[额外回合] 轮次识别 {attempt+1}/2 上轮={previous} 当前={value}")
+            if value is not None:
+                return value
         return None
 
     def _opening_roster_unchanged(self):

@@ -14,7 +14,7 @@ from battle.core.models import (ActorBinding, BattlePlan, MasterSkillAction, Pla
                                 ServantSkillAction, TurnPlan)
 from battle.core.special_skills import SpecialSkillChoices, TD
 from battle.data.chaldea_converter import convert_chaldea_actions_to_battle_plan
-from battle.runtime.runtime import AutoBattleRuntime, BATTLE_WAVE_UNCONFIRMED
+from battle.runtime.runtime import AutoBattleRuntime
 
 
 def attack(*extras):
@@ -121,27 +121,114 @@ class ExtraTurnRuntimeTests(unittest.TestCase):
         self.assertEqual(run._confirm_wave.call_count, 2)
         self.assertIn("native_strategy", run._execute_selection.call_args.args[0].rationale_tag)
 
-    def test_no_guess_on_first_or_subsequent_unreadable_wave(self):
-        for count in (0, 1, 2):
-            run, events = replay(sample_plan(), count + 1, [(1, 3)] * count + [None])
-            result = run.run()
-            self.assertEqual((result.reason, result.turns), (BATTLE_WAVE_UNCONFIRMED, count))
-            self.assertEqual(len(cards(events)), count)
-            self.assertEqual(len(skills(events)), count)
+    def test_unreadable_wave_skips_only_extras_and_reports_once_in_gui(self):
+        for count in (0, 1, 2, 3, 4):
+            with self.subTest(completed=count):
+                turns = max(1, count) + 1
+                run, events = replay(sample_plan(), turns, [(1, 3)] * count + [None])
+                with patch("battle.runtime.runtime.mfaalog._print_to_gui") as gui:
+                    result = run.run()
+                self.assertTrue(result.ok, result.reason)
+                self.assertEqual(len(cards(events)), turns)
+                self.assertEqual([s[0] for s in skills(events)], [0] * (turns - 1) + [1])
+                self.assertEqual(skills(events)[0], (0, (ServantSkillAction(2, 1),), ()))
+                self.assertEqual(skills(events)[-1], (1, (ServantSkillAction(3, 3),), ()))
+                self.assertEqual(run._confirm_wave.call_count, count + 1)
+                self.assertIsNone(run._extra)
+                errors = [c.args[1] for c in gui.call_args_list if c.args[0] == "error:"]
+                self.assertEqual(len(errors), 1)
+                self.assertIn("跳过第 1 回合", errors[0])
+                self.assertIn("自动战斗继续", errors[0])
 
-    def test_wave_confirmation_uses_new_captures_and_rejects_decreasing_or_changed_total(self):
-        run, events = runtime_for([main(), command(), main()], plan=sample_plan(), enabled=False)
+    def test_failure_disables_all_later_wave_reads_even_if_still_on_first_wave(self):
+        guarded = TurnPlan(extra_turns=(TurnPlan(np_order=(2,)),))
+        plan = BattlePlan((guarded, guarded, guarded, TurnPlan(), guarded))
+        for before_failure in ([], [(1, 3)], [(1, 3), (1, 3)]):
+            with self.subTest(before_failure=before_failure):
+                extra_played = len(before_failure) == 2
+                waves = before_failure + [None, (1, 3), (1, 3)]
+                run, events = replay(plan, 6 if extra_played else 5, waves)
+                with patch("battle.runtime.runtime.mfaalog._print_to_gui") as gui:
+                    self.assertTrue(run.run().ok)
+                self.assertEqual(run._confirm_wave.call_count, len(before_failure) + 1)
+                self.assertEqual([s[0] for s in skills(events)],
+                                 [0, 0, 1, 2, 3, 4] if extra_played else [0, 1, 2, 3, 4])
+                self.assertEqual([i for i, hand in enumerate(cards(events)) if hand[0].kind is Kind.SELECT_NP],
+                                 [1] if extra_played else [])
+                messages = [c.args for c in gui.call_args_list if "[额外回合]" in c.args[1]]
+                self.assertEqual([prefix for prefix, _ in messages], ["error:", "warn:", "warn:", "warn:"])
+                self.assertIn("下一场战斗恢复识别", messages[0][1])
+                for (_, message), number in zip(messages[1:], (2, 3, 5)):
+                    self.assertIn(f"第 {number} 回合不再识别场次", message)
+
+    def test_direct_command_page_reports_adjacent_skipped_group(self):
+        guarded = TurnPlan(extra_turns=(TurnPlan(np_order=(2,)),))
+        run, events = runtime_for([command(), command(), victory()],
+                                  plan=BattlePlan((guarded, guarded)), enabled=False)
+        run._confirm_wave = Mock(side_effect=[(1, 3), None])
+        with patch("battle.runtime.runtime.mfaalog.error") as error, \
+                patch("battle.runtime.runtime.mfaalog.warning") as warning:
+            self.assertTrue(run.run().ok)
+        error.assert_called_once()
+        warning.assert_called_once()
+        self.assertIn("第 2 回合不再识别场次", warning.call_args.args[0])
+        self.assertEqual([event[1] for event in events if event[0] == "cards"], [0, 1])
+
+    def test_next_battle_restores_extra_turns_even_when_reusing_runtime(self):
+        run, events = replay(sample_plan(), 1, [None, (1, 3), (1, 3)])
+        with patch("battle.runtime.runtime.mfaalog.error") as error:
+            self.assertTrue(run.run().ok)
+        error.assert_called_once()
+        events.clear()
+        run._observe.side_effect = [main(), command(), main(), command(), victory()]
+        self.assertTrue(run.run().ok)
+        self.assertEqual(run._confirm_wave.call_count, 3)
+        self.assertEqual([s[0] for s in skills(events)], [0, 0])
+        self.assertIs(cards(events)[1][0].kind, Kind.SELECT_NP)
+
+    def test_one_read_suffices_and_only_total_miss_requests_a_new_frame(self):
+        run, events = runtime_for([main(), command(), main(), command(), victory()],
+                                  plan=sample_plan(), enabled=False)
         run._observation_image = object()
-        run.controller.post_screencap.return_value.wait.return_value.get.side_effect = lambda: object()
+        fresh = object()
+        run.controller.post_screencap.return_value.wait.return_value.get.return_value = fresh
         with patch("battle.runtime.runtime.perception.detect_scene", return_value=Scene.MAIN_BATTLE), \
                 patch("battle.perception.wave.read_battle_wave",
-                      side_effect=[None, (3, 3), (2, 3), (2, 3), (1, 3), (1, 3), (2, 2), (2, 2)]) as read:
+                      side_effect=[(1, 2), None, (2, 2)]) as read:
             result = run.run()
-        self.assertEqual((result.reason, result.turns), (BATTLE_WAVE_UNCONFIRMED, 1))
-        self.assertEqual(len(cards(events)), 1)
-        self.assertEqual(read.call_count, 8)
-        self.assertEqual(run.controller.post_screencap.call_count, 6)
-        self.assertEqual([c.args[0] for c in run.ctx.run_task.call_args_list], ["战斗_轮次重拍等待"] * 6)
+        self.assertTrue(result.ok, result.reason)
+        self.assertEqual([s[0] for s in skills(events)], [0, 1])
+        self.assertEqual(read.call_count, 3)
+        read.assert_called_with(run.ctx, fresh, (1, 2))
+        run.controller.post_screencap.assert_called_once()
+        run.ctx.run_task.assert_called_once_with("战斗_轮次重拍等待")
+
+    def test_last_group_unreadable_after_retry_returns_to_auto_strategy(self):
+        plan = BattlePlan((TurnPlan(extra_turns=(TurnPlan(),)),))
+        run, events = runtime_for([main(), command(), main(), main(), command(), victory()],
+                                  plan=plan, enabled=False)
+        run._observation_image = object()
+        with patch("battle.runtime.runtime.perception.detect_scene", return_value=Scene.MAIN_BATTLE), \
+                patch("battle.perception.wave.read_battle_wave", side_effect=[(1, 2), None, None]), \
+                patch("battle.runtime.runtime.mfaalog.error") as error:
+            self.assertTrue(run.run().ok)
+        error.assert_called_once()
+        run.controller.post_screencap.assert_called_once()
+        self.assertEqual([hand[0].kind is Kind.SELECT_NP for hand in cards(events)], [False, True])
+        self.assertTrue(run._should_read_skill_cooldowns())
+
+    def test_stop_during_recognition_never_advances_or_reports_failure(self):
+        run, events = replay(sample_plan(), 1, [])
+
+        def stop(scene):
+            run.ctx.tasker.stopping = True
+
+        run._confirm_wave.side_effect = stop
+        with patch("battle.runtime.runtime.mfaalog.error") as error:
+            self.assertEqual(run.run().reason, "stopped")
+        error.assert_not_called()
+        self.assertEqual(skills(events), [])
+        self.assertEqual(cards(events), [])
 
     def test_terminal_result_on_last_allowed_attack_takes_priority_over_turn_limit(self):
         for terminal in (Scene.VICTORY, Scene.DEFEAT):
