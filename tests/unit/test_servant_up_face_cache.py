@@ -1,4 +1,5 @@
 """Regression coverage for ordinary servant portrait matching across list pages."""
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -39,6 +40,86 @@ class ServantUpFaceCacheTests(unittest.TestCase):
             self.faces.append(face)
         self.page = np.zeros((360, 640, 3), dtype=np.uint8)
         self.page[120:140, 220:240] = cv2.resize(self.faces[1], (20, 20))
+
+    def test_filter_exhaustion_never_starts_lookup(self):
+        graph = json.loads((ROOT / "assets/resource/base/pipeline/强化从者.json").read_text("utf8"))
+        self.assertEqual(graph["强化从者-筛点决定"]["next"], [
+            "强化从者-图标大小检测", "[JumpBack]强化从者-已在强化从者-点击缩放按钮", "强化从者-未确认图标大小",
+        ])
+        self.assertEqual(graph["强化从者-已在强化从者-点击缩放按钮"]["max_hit"], 2)
+        self.assertEqual(graph["强化从者-图标大小检测"]["next"], [
+            "强化从者-删除活动筛选", "强化从者-删除活动筛选2",
+            "[JumpBack]强化从者-删除活动筛选点击", "强化从者-未确认全部",
+        ])
+        for name in ("强化从者-删除活动筛选", "强化从者-删除活动筛选2"):
+            self.assertEqual(graph[name]["next"], ["强化从者-筛选完成"])
+        self.action._find_servant = Mock()
+        ctx = self.action._context
+        ctx.clear_hit_count = Mock()
+        for verify in (True, False):
+            for ok, terminal in ((True, "强化从者-未确认全部"), (True, "强化从者-未确认图标大小"),
+                                 (False, "强化从者-筛选完成")):
+                ctx.run_task = Mock(return_value=NS(status=NS(succeeded=ok),
+                                                   nodes=[NS(name=terminal, completed=True)]))
+                self.assertFalse(self.action._select_servant(self.servant, verify_selection=verify))
+                ctx.run_task.assert_called_once()
+        self.action._find_servant.assert_not_called()
+
+    def test_filter_confirmed_then_reset_then_lookup(self):
+        events = []
+        self.action._run_selection_step = Mock(side_effect=lambda entry, *_: events.append(entry) or True)
+        self.action._find_servant = Mock(side_effect=lambda *_: events.append("lookup") or True)
+        self.assertTrue(self.action._select_servant(self.servant))
+        self.assertEqual(events, ["强化从者-筛选准备", "搓丸子-从者列表复位顶部", "lookup"])
+
+    def test_reverse_after_stable_bottom_finds_target_on_return(self):
+        self.action._max_find_rounds = 10
+        first = np.full_like(self.page, 100)
+        last = np.full_like(self.page, 50)
+        self.action._shot = Mock(side_effect=[first, last, last, last, last, self.page])
+        with patch("servant_up_action.time.sleep"):
+            self.assertTrue(self.action._find_servant(self.servant))
+        self.assertEqual(self.action._controller.post_swipe.call_args_list,
+                         [call(300, 280, 300, 100, 400)] * 4 + [call(300, 100, 300, 280, 400)])
+        self.action._controller.post_click.assert_called_once_with(230, 130)
+
+    def test_static_list_reverses_once_and_stops(self):
+        self.action._max_find_rounds = 80
+        self.action._shot = Mock(return_value=np.zeros_like(self.page))
+        with patch("servant_up_action.time.sleep"):
+            self.assertFalse(self.action._find_servant(self.servant))
+        self.assertEqual(self.action._controller.post_swipe.call_args_list,
+                         [call(300, 280, 300, 100, 400)] * 3 + [call(300, 100, 300, 280, 400)] * 3)
+        self.action._controller.post_click.assert_not_called()
+
+    def test_exp_bonus_reverses_with_same_guarded_swipe(self):
+        self.action._exp_bonus = True
+        self.action._context.clear_hit_count = Mock()
+        self.action._max_find_rounds = 8
+        self.action._shot = Mock(return_value=np.zeros_like(self.page))
+        self.action._exp_portrait_templates = Mock(return_value=[Mock()])
+        self.action._best_exp_portrait = Mock(return_value=None)
+        self.action._run_selection_step = Mock(return_value=True)
+        with patch("servant_up_action.time.sleep"):
+            self.assertFalse(self.action._find_servant(self.servant))
+        steps = self.action._run_selection_step.call_args_list
+        self.assertEqual(len(steps), 6)
+        self.assertIsNone(steps[0].kwargs["override"])
+        self.assertEqual(steps[-1].kwargs["override"]["强化从者-经验加成列表下滑"]["action"]["param"],
+                         {"begin": [600, 200, 1, 1], "end": [600, 560, 1, 1]})
+
+    def test_ambiguous_mask_falls_back_to_original_score(self):
+        for full in (0.42, 0.60):
+            self.action._match_in_frame = Mock(side_effect=[(0.80, 77, 33), (full, 91, 57)])
+            best = self.action._best_portrait(self.page, [("target", self.faces[0])])
+            self.assertEqual(best, (full, 91, 57, "target"))
+            self.assertEqual([item.kwargs["mask_portrait"] for item in self.action._match_in_frame.call_args_list],
+                             [True, False])
+
+    def test_partial_cn_override_keeps_original_match(self):
+        part = self.page[120:136, 220:240].copy()
+        match = self.action._best_portrait(self.page, [("cropped", part)])
+        self.assertEqual(match[1:], (230, 128, "cropped"))
 
     def test_list_overlays_do_not_hide_solomon_or_shift_click_center(self):
         path = ROOT / "assets/resource/base/image/servant_face/f_28012000.png"
@@ -91,7 +172,8 @@ class ServantUpFaceCacheTests(unittest.TestCase):
 
         swipe.assert_called_once()
         self.action._controller.post_click.assert_called_once_with(230, 130)
-        self.assertEqual((self.action._shot.call_count, decode.call_count, resize.call_count), (2, 2, 2))
+        portrait_resizes = [item for item in resize.call_args_list if item.args[1] == (20, 20)]
+        self.assertEqual((self.action._shot.call_count, decode.call_count, len(portrait_resizes)), (2, 2, 2))
 
     def test_missing_frame_stops_without_click_or_swipe(self):
         self.action._shot = Mock(return_value=None)

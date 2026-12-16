@@ -70,6 +70,9 @@ LEVEL_NUMBERS_ROI = (442, 451, 152, 46)
 
 TH_TEMPLATE = 0.65
 FACE_THRESHOLD = 0.55         # 从者头像匹配阈值（列表头像缩放/变形，比通用模板更宽松）
+# 同星同职阶合成负样本最高 0.8033，国服大图标实测阿瓦隆女士 0.824。
+# 取两者间的分界，未过线时仍用原整图分数和 FACE_THRESHOLD。
+MASKED_FACE_THRESHOLD = 0.815
 EXP_BONUS_THRESHOLD = 0.90
 EXP_BONUS_LIST_ROI = (60, 171, 935, 549)  # 小图标列表，不含两侧按钮、滚动条或材料统计
 EXP_BONUS_SAMPLE_DELAYS = (0.0, 0.42, 0.57, 0.43, 0.58)
@@ -116,6 +119,36 @@ def _read_tpl(path):
         return None
     data = np.fromfile(path, dtype=np.uint8)
     return cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
+
+
+class _ListScan:
+    """连续滑动后列表主体保持不变时换向一次。沿用库存扫描的画面差异标准和连续确认次数。"""
+
+    def __init__(self):
+        self.previous = None
+        self.stable = 0
+        self.reverse = False
+
+    def observe(self, image):
+        h, w = image.shape[:2]
+        # 强化列表右侧有素材统计栏，避开顶部按钮、两侧边栏及底部动画。
+        roi = image[round(171 * h / BASE_H):round(645 * h / BASE_H),
+                    round(60 * w / BASE_W):round(995 * w / BASE_W)]
+        gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+        current = cv2.GaussianBlur(cv2.resize(gray, (104, 49), interpolation=cv2.INTER_AREA), (5, 5), 0)
+        same = self.previous is not None and cv2.absdiff(current, self.previous).mean() / 255 <= 0.012
+        self.stable = self.stable + 1 if same else 0
+        self.previous = current
+
+    def can_scroll(self):
+        if self.stable < 3:
+            return True
+        if self.reverse:
+            return False
+        self.reverse = True
+        self.stable = 0
+        mfaalog.info("[强化从者] 列表连续下翻未移动，改为向上查找")
+        return True
 
 
 def _portrait_mask(width, height):
@@ -451,8 +484,12 @@ class ExecuteServantUp(CustomAction):
             ox, oy = x, y
         if region.shape[0] < tpl.shape[0] or region.shape[1] < tpl.shape[1]:
             return None
+        th, tw = tpl.shape[:2]
+        # 国服有已裁好的局部特写，只有完整方形头像适用大图标遮罩。
+        if mask_portrait and tw != th:
+            return None
         if mask_portrait:
-            res = cv2.matchTemplate(region, tpl, cv2.TM_CCOEFF_NORMED, mask=_portrait_mask(*tpl.shape[1::-1]))
+            res = cv2.matchTemplate(region, tpl, cv2.TM_CCOEFF_NORMED, mask=_portrait_mask(tw, th))
             # 纯色背景下归一化的分母可能为零。
             res[~np.isfinite(res)] = -1
         else:
@@ -510,28 +547,27 @@ class ExecuteServantUp(CustomAction):
 
     def _select_servant(self, servant, *, verify_selection=False):
         """筛选星级职介（option 静态注入模板，走 pipeline）+ 头像定位"""
-        if verify_selection:
-            if not self._run_selection_step("强化从者-筛选准备", "强化从者-筛选完成"):
-                if not self._context.tasker.stopping:
-                    mfaalog.error("[强化从者] 未能完成从者列表筛选。"
-                                 "请回到游戏的「从者强化」选择列表后重试。")
-                return False
-            if not self._run_selection_step("搓丸子-从者列表复位顶部", "搓丸子-从者列表复位完成",
-                                            ("搓丸子-从者列表回顶执行",)):
-                if not self._context.tasker.stopping:
-                    mfaalog.error("[强化从者] 未能将从者列表回到顶部。"
-                                 "请确认仍在「从者强化」选择列表，滑到顶部后重试。")
-                return False
-            return self._find_servant(servant, verify_selection=True)
-        try:
-            self._context.run_task("强化从者-筛选准备")
-        except Exception as e:
-            mfaalog.warning(f"[强化从者] 筛选 pipeline 异常: {e}")
+        confirmed = self._run_selection_step(
+            "强化从者-筛选准备", "强化从者-筛选完成",
+            ("强化从者-已在强化从者-点击缩放按钮", "强化从者-删除活动筛选点击"),
+        )
         self._check_network_if_configured()
+        if not confirmed:
+            if not self._context.tasker.stopping:
+                layout = "小图标" if getattr(self, "_exp_bonus", False) else "大图标"
+                mfaalog.error(f"[强化从者] 未能确认列表布局和筛选条件，已停止选人。"
+                             f"请将左下角切换到{layout}、顶部活动筛选切换到「全部」后重试。")
+            return False
         reset = getattr(self, "_list_reset", None)
         if reset is not None:
             reset()
-        # 头像定位
+        elif not self._run_selection_step("搓丸子-从者列表复位顶部", "搓丸子-从者列表复位完成",
+                                          ("搓丸子-从者列表回顶执行",)):
+            if not self._context.tasker.stopping:
+                mfaalog.error("[强化从者] 未能将从者列表回到顶部，已停止选人。")
+            return False
+        if verify_selection:
+            return self._find_servant(servant, verify_selection=True)
         return self._find_servant(servant)
 
     def _check_network_if_configured(self):
@@ -541,13 +577,17 @@ class ExecuteServantUp(CustomAction):
 
     def _best_portrait(self, image, templates):
         roi = getattr(self, "_face_roi", None)
-        best = None
-        # 搓丸子使用独立的列表 ROI 和阈值，保留原有匹配方式。
-        for name, template in templates:
-            match = self._match_in_frame(image, template, roi=roi, threshold=0.0, mask_portrait=roi is None)
-            if match is not None and (best is None or match[0] > best[0]):
-                best = (*match, name)
-        return best
+        # 搓丸子的独立 ROI 继续整图匹配。分两轮比较，避免不同量表的分数互相覆盖。
+        modes = (True, False) if roi is None else (False,)
+        for masked in modes:
+            best = None
+            for name, template in templates:
+                match = self._match_in_frame(image, template, roi=roi, threshold=0.0, mask_portrait=masked)
+                if match is not None and (best is None or match[0] > best[0]):
+                    best = (*match, name)
+            if best and best[0] > 0 and (not masked or best[0] >= MASKED_FACE_THRESHOLD):
+                return best
+        return None
 
     def _exp_portrait_templates(self, faces):
         path = self._tpl("经验加成字样.png")
@@ -582,7 +622,7 @@ class ExecuteServantUp(CustomAction):
                 best = (score, x + left + tw // 2, y + top + th // 2, name)
         return best
 
-    def _sample_exp_portrait(self, servant, templates, round_index):
+    def _sample_exp_portrait(self, servant, templates, round_index, scan=None):
         # 单页在不同的闪烁相位取样，仅使用当前帧仍然命中的位置。
         hits = []
         for frame, delay in enumerate(EXP_BONUS_SAMPLE_DELAYS, 1):
@@ -591,6 +631,8 @@ class ExecuteServantUp(CustomAction):
             if self._context.tasker.stopping:
                 return None
             image = self._shot()
+            if image is not None and scan is not None and frame == 1:
+                scan.observe(image)
             best = self._best_exp_portrait(image, templates) if image is not None else None
             if best is None:
                 continue
@@ -725,6 +767,8 @@ class ExecuteServantUp(CustomAction):
             for name in ("搓丸子网络-重试", "搓丸子网络-重试耗尽"):
                 self._context.clear_hit_count(name)
         locator = getattr(self, "_candidate_locator", None)
+        # 搓丸子有独立的查找器、列表复位和滑动预算。
+        scan = _ListScan() if locator is None and not hasattr(self, "_face_roi") else None
         face_templates = None
         max_rounds = getattr(self, "_max_find_rounds", MAX_FIND_SERVANT_ROUND)
         for _round in range(max_rounds):
@@ -732,14 +776,21 @@ class ExecuteServantUp(CustomAction):
             if self._context.tasker.stopping:
                 return False
             if exp_bonus:
-                candidate = self._sample_exp_portrait(servant, exp_templates, _round + 1)
+                candidate = self._sample_exp_portrait(servant, exp_templates, _round + 1, scan)
                 if candidate is not None:
                     return self._select_named_candidate(servant, candidate)
                 if self._context.tasker.stopping:
                     return False
                 if _round + 1 < max_rounds:
                     swipe = "强化从者-经验加成列表下滑"
-                    if not self._run_selection_step(swipe, swipe):
+                    if scan and not scan.can_scroll():
+                        break
+                    override = None
+                    if scan and scan.reverse:
+                        override = {swipe: {"action": {"param": {
+                            "begin": [*SWIPE_LIST_END, 1, 1], "end": [*SWIPE_LIST_BEGIN, 1, 1]
+                        }}}}
+                    if not self._run_selection_step(swipe, swipe, override=override):
                         if not self._context.tasker.stopping:
                             mfaalog.error("[强化从者] 未确认小图标从者列表，无法继续查找。"
                                          "请在游戏的「从者强化」列表切换到小图标后重试。")
@@ -791,15 +842,23 @@ class ExecuteServantUp(CustomAction):
                     mfaalog.info(f"[强化从者] 已定位从者 {servant['name']}")
                     return True
                 mfaalog.warning(f"[强化从者] 点头像({best[0]:.3f})后未进入详情页，继续查找")
-            # 未命中，滚动
-            self._controller.post_swipe(self._px(SWIPE_LIST_BEGIN[0]), self._py(SWIPE_LIST_BEGIN[1]),
-                                        self._px(SWIPE_LIST_END[0]), self._py(SWIPE_LIST_END[1]), 400).wait()
+            begin, end = SWIPE_LIST_BEGIN, SWIPE_LIST_END
+            if scan:
+                if _round + 1 >= max_rounds:
+                    break
+                scan.observe(image)
+                if not scan.can_scroll():
+                    break
+                if scan.reverse:
+                    begin, end = end, begin
+            self._controller.post_swipe(self._px(begin[0]), self._py(begin[1]),
+                                        self._px(end[0]), self._py(end[1]), 400).wait()
             time.sleep(0.8)
         if exp_bonus:
             mfaalog.error(f"[强化从者] 未能在列表中确认{servant['name']}的头像。请核对该从者是否在列表中，"
                          "以及头像上是否显示「获得EXP」加成。也可选好目标后使用「当前界面已选从者」。")
         else:
-            mfaalog.warning("[强化从者] 头像定位达到最大轮数，未找到从者")
+            mfaalog.warning("[强化从者] 列表查找结束，未找到从者")
         return False
 
     # ---------- 强化循环 ----------

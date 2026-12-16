@@ -2146,18 +2146,21 @@ class ExpballRuntimeTests(unittest.TestCase):
             with self.subTest(configured=configured):
                 events = []
                 action = servant_runtime.ExecuteServantUp()
-                action._context = NS(run_task=Mock(side_effect=lambda entry: events.append("filter")))
+                action._context = FakeContext()
+                action._run_selection_step = Mock(side_effect=lambda entry, *_: events.append(
+                    "filter" if entry == "强化从者-筛选准备" else "reset") or True)
                 action._find_servant = Mock(side_effect=lambda target: events.append("lookup") or True)
                 if configured:
                     action._network_check = Mock(side_effect=lambda: events.append("network"))
                     action._list_reset = Mock(side_effect=lambda: events.append("reset"))
                 self.assertIs(action._select_servant(servant), True)
                 self.assertEqual(events, ["filter", "network", "reset", "lookup"] if configured
-                                 else ["filter", "lookup"])
+                                 else ["filter", "reset", "lookup"])
                 action._find_servant.assert_called_once_with(servant)
 
         action = servant_runtime.ExecuteServantUp()
-        action._context = NS(run_task=Mock())
+        action._context = FakeContext()
+        action._run_selection_step = Mock(return_value=True)
         action._list_reset = Mock(side_effect=runtime.ExpballFailure("列表复位未确认"))
         action._find_servant = Mock()
         with self.assertRaisesRegex(runtime.ExpballFailure, "列表复位未确认"):
@@ -2574,9 +2577,10 @@ class ExpballRuntimeTests(unittest.TestCase):
                     self.assertEqual(action._find_servant(servant), not restricted)
                 action._scaled_template.assert_called_once_with("servant_face/f_1000.png")
                 action._shot.assert_called_once_with()
-                action._match_in_frame.assert_called_once_with(
+                self.assertEqual(action._match_in_frame.call_count, 1 if restricted else 2)
+                action._match_in_frame.assert_called_with(
                     action._shot.return_value, action._scaled_template.return_value,
-                    roi=(60, 160, 960, 560) if restricted else None, threshold=0.0, mask_portrait=not restricted,
+                    roi=(60, 160, 960, 560) if restricted else None, threshold=0.0, mask_portrait=False,
                 )
                 self.assertEqual(action._context.tasks, [])
                 if restricted:
