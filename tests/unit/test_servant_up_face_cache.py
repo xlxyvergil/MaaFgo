@@ -140,6 +140,18 @@ class ServantUpFaceCacheTests(unittest.TestCase):
         self.assertEqual((x, y), (157, 279))
         self.assertIsNone(self.action._best_portrait(np.zeros_like(page), [(path.name, face)]))
 
+    def test_default_lookup_ignores_header_and_sidebars_in_both_passes(self):
+        for height in (20, 16):  # 方形走遮罩，局部图走整图回退
+            template = self.page[120:120 + height, 220:240].copy()
+            page = np.zeros_like(self.page)
+            for x, y in ((295, 41), (5, 120), (550, 120)):
+                page[y:y + height, x:x + 20] = template
+            templates = [("target", template)]
+            self.assertIsNone(self.action._best_portrait(page, templates))
+            page[120:120 + height, 220:240] = template
+            best = self.action._best_portrait(page, templates)
+            self.assertEqual(best[1:3], (230, 120 + height // 2))
+
     def test_best_portrait_in_scaled_roi_is_sent_for_name_verification(self):
         # The first portrait is exact outside the ROI and a weaker match inside.
         self.action._face_roi = (100, 160, 900, 520)

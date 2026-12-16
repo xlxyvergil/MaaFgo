@@ -79,7 +79,7 @@ FACE_THRESHOLD = 0.55         # 从者头像匹配阈值（列表头像缩放/�
 # 取两者间的分界，未过线时仍用原整图分数和 FACE_THRESHOLD。
 MASKED_FACE_THRESHOLD = 0.815
 EXP_BONUS_THRESHOLD = 0.90
-EXP_BONUS_LIST_ROI = (60, 171, 935, 549)  # 小图标列表，不含两侧按钮、滚动条或材料统计
+SERVANT_LIST_ROI = (60, 171, 935, 549)  # 大小图标共用列表，不含两侧按钮、滚动条或材料统计
 EXP_BONUS_SAMPLE_DELAYS = (0.0, 0.42, 0.57, 0.43, 0.58)
 MAX_FIND_SERVANT_ROUND = 80   # 头像定位最大滚动轮数
 MAX_LEVELUP_ROUND = 120       # 强化最大循环轮数
@@ -583,6 +583,8 @@ class ExecuteServantUp(CustomAction):
         roi = getattr(self, "_face_roi", None)
         # 搓丸子的独立 ROI 继续整图匹配。分两轮比较，避免不同量表的分数互相覆盖。
         modes = (True, False) if roi is None else (False,)
+        if roi is None:
+            roi = SERVANT_LIST_ROI
         for masked in modes:
             best = None
             for name, template in templates:
@@ -611,7 +613,7 @@ class ExecuteServantUp(CustomAction):
         return templates
 
     def _best_exp_portrait(self, image, templates):
-        x, y, w, h = EXP_BONUS_LIST_ROI
+        x, y, w, h = SERVANT_LIST_ROI
         x, y, w, h = self._px(x), self._py(y), self._px(w), self._py(h)
         region = image[y:y + h, x:x + w]
         best = None
