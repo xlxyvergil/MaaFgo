@@ -13,6 +13,7 @@ BOND_PAGE_NODE = "羁绊结算-页面"
 BOND_MAX_NODE = "羁绊结算-第{column}栏MAX"
 BOND_ANY_MAX_NODE = "羁绊结算-任意MAX"
 BOND_UPGRADE_NODE = "羁绊结算-升级展示"
+BOND_NINE_NODE = "羁绊结算-升级到9"
 SUPPORTED_RESULT_COLUMNS = (5,)
 
 
@@ -46,6 +47,12 @@ def read_bond_upgrade(context, image) -> bool:
     This confirms only a presentation, never MAX, the current cap, or a member.
     """
     return _hit(context, BOND_UPGRADE_NODE, image)
+
+
+def read_bond_nine(context, image) -> bool:
+    """Read the new level once on a confirmed upgrade panel, never the old level."""
+    result = context.run_recognition(BOND_NINE_NODE, image)
+    return bool(result and result.hit and getattr(result.best_result, "text", None) == "9")
 
 
 def read_any_bond_max(context, image) -> bool:

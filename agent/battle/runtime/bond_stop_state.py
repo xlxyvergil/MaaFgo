@@ -8,6 +8,7 @@ from uuid import uuid4
 
 
 BOND_PAGE_MISS_LIMIT = 3
+BOND_GOAL_REASONS = frozenset({"bond_max", "bond_nine"})
 
 
 @dataclass
@@ -49,6 +50,8 @@ class _Run:
     observation_started_at: float | None = None
     observation_completed: bool = False
     check_skipped: bool = False
+    restricted: bool = False
+    panel_checked: bool = False
     consecutive_page_misses: int = 0
 
 
@@ -89,6 +92,8 @@ class BondStopStates:
             run.observation_started_at = None
             run.observation_completed = False
             run.check_skipped = False
+            run.restricted = False
+            run.panel_checked = False
             run.checked_images = ()
             if not keep_formation:
                 run.formation = ()
@@ -154,6 +159,27 @@ class BondStopStates:
                 run = self._runs[root]
                 if run.observation_started_at is not None and run.stopped is None:
                     run.observation_completed = True
+
+    def restrict_slots(self, root: int) -> None:
+        with self._lock:
+            self.ensure(root)
+            self._runs[root].restricted = True
+
+    def restricted(self, root: int) -> bool:
+        with self._lock:
+            run = self._runs.get(root)
+            return bool(run and run.restricted)
+
+    def set_panel_checked(self, root: int, token: str, checked: bool) -> None:
+        """本次弹窗只读一次等级，放行时重置以便检查同场下一位从者。"""
+        with self._lock:
+            if self.valid(root, token):
+                self._runs[root].panel_checked = checked
+
+    def panel_checked(self, root: int) -> bool:
+        with self._lock:
+            run = self._runs.get(root)
+            return bool(run and run.panel_checked)
 
     def check_skipped(self, root: int) -> bool:
         with self._lock:

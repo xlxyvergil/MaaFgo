@@ -202,6 +202,73 @@ class GuardTests(unittest.TestCase):
         self.clock_context.stop()
         bond_stops.finish(8001)
 
+    def test_nine_uses_same_panel_and_ignores_max_slots_and_remaining_budget(self):
+        action.read_bond_page.return_value = False
+        for mode in ("off", "slot"):
+            for planned in (None, False, True):
+                with self.subTest(mode=mode, planned=planned):
+                    ctx = Context(mode=mode)
+                    ctx.nodes[action.CONFIG_NODE]["attach"]["native_bond_nine_enabled"] = True
+                    bond_stops.begin(ctx.root)
+                    bond_stops.battle_started(ctx.root, 1, another_battle_planned=planned)
+                    panel = frame(9)
+                    with patch.object(action, "read_bond_upgrade", return_value=True) as upgrade, \
+                         patch.object(action, "read_bond_nine", return_value=True) as ocr, \
+                         patch.object(action, "_slot_mapping", side_effect=AssertionError("slot lookup")):
+                        stopped = action.inspect_bond_stop(ctx, panel)
+                    self.assertEqual(stopped.reason, "bond_nine")
+                    self.assertEqual(stopped.formation_slots, ())
+                    self.assertIn("9级", stopped.message)
+                    upgrade.assert_called_once_with(ctx, panel)
+                    ocr.assert_called_once_with(ctx, panel)
+                    np.testing.assert_array_equal(stopped.image, panel)
+                    self.assertIsNone(ctx.current)
+                    self.assertIsNone(action.NativeBondUpgradeContinue().analyze(ctx, NS(image=panel)))
+
+    def test_only_nine_miss_does_not_retry_or_defer_and_checks_next_upgrade(self):
+        ctx = Context(mode="off")
+        ctx.nodes[action.CONFIG_NODE]["attach"]["native_bond_nine_enabled"] = True
+        action.read_bond_page.return_value = False
+        with patch.object(action, "read_bond_upgrade", return_value=True), \
+             patch.object(action, "read_bond_nine", side_effect=[False, True]) as ocr:
+            self.assertIsNone(action.inspect_bond_stop(ctx, frame(6)))
+            self.assertIsNone(action.inspect_bond_stop(ctx, frame(6)))
+            self.assertIsNone(bond_stops.deferred(ctx.root))
+            self.assertEqual(ocr.call_count, 1)
+            self.assertIsNotNone(action.NativeBondUpgradeContinue().analyze(ctx, NS(image=frame(6))))
+            self.assertEqual(action.inspect_bond_stop(ctx, frame(9)).reason, "bond_nine")
+            self.assertEqual(ocr.call_count, 2)
+        self.assertIsNone(ctx.current)
+        ctx.run_task.assert_not_called()
+
+    def test_only_nine_ignores_max_and_waits_for_panel_before_ocr(self):
+        ctx = Context(mode="off", frames=[frame(7), frame(9)])
+        ctx.nodes[action.CONFIG_NODE]["attach"]["native_bond_nine_enabled"] = True
+        action.read_bond_page.side_effect = lambda c, img: int(img[0, 0, 0]) == 1
+        with patch.object(action, "read_any_bond_max") as any_max, patch.object(action, "read_bond_max") as maxima, \
+             patch.object(action, "read_bond_upgrade", side_effect=lambda c, img: int(img[0, 0, 0]) == 9), \
+             patch.object(action, "read_bond_nine", return_value=True) as ocr:
+            stopped = action.inspect_bond_stop(ctx, frame())
+        self.assertEqual(stopped.reason, "bond_nine")
+        any_max.assert_not_called()
+        maxima.assert_not_called()
+        ocr.assert_called_once_with(ctx, ctx.current)
+        np.testing.assert_array_equal(stopped.image, frame(9))
+
+    def test_restricted_slots_leave_nine_enabled_and_reset_next_battle(self):
+        ctx = Context(mode="slot")
+        ctx.nodes[action.CONFIG_NODE]["attach"]["native_bond_nine_enabled"] = True
+        bond_stops.battle_started(ctx.root, 1)
+        action.skip_bond_check_for_restricted_formation(ctx)
+        self.assertEqual(action._settings(ctx), ("off", 6, True))
+        self.assertFalse(bond_stops.check_skipped(ctx.root))
+        bond_stops.battle_started(ctx.root, 2)
+        self.assertEqual(action._settings(ctx), ("slot", 6, True))
+        bond_stops.set_formation(ctx.root, slots())
+        with patch.object(action, "read_bond_max", return_value=(5,)), patch.object(action, "read_bond_nine") as ocr:
+            self.assertEqual(action.inspect_bond_stop(ctx, frame()).reason, "bond_max")
+            ocr.assert_not_called()
+
     def test_disabled_does_not_capture_or_inspect_a_page(self):
         ctx = Context(mode="off")
         self.assertIsNone(action.inspect_bond_stop(ctx, frame()))
@@ -295,7 +362,7 @@ class GuardTests(unittest.TestCase):
     def test_default_all_known_max_stops_before_any_upgrade_deferral(self):
         ctx = self.multiselect(range(1, 7))
         bond_stops.battle_started(ctx.root, 1, another_battle_planned=True)
-        self.assertEqual(action._settings(ctx), ("all", 0))
+        self.assertEqual(action._settings(ctx), ("all", 0, False))
         with patch.object(action, "read_any_bond_max", return_value=True):
             self.assertEqual(action.inspect_bond_stop(ctx, frame()).reason, "bond_max")
         self.assertIsNone(bond_stops.deferred(ctx.root))
@@ -471,7 +538,7 @@ class GuardTests(unittest.TestCase):
         ctx = self.multiselect(range(1, 7))
         bond_stops.battle_started(ctx.root, 1, another_battle_planned=True)
         bond_stops.clear_formation(ctx.root)
-        self.assertEqual(action._settings(ctx), ("all", 0))
+        self.assertEqual(action._settings(ctx), ("all", 0, False))
         action.read_bond_page.return_value = False
         with patch.object(action, "read_bond_upgrade", return_value=True), \
              tempfile.TemporaryDirectory() as tmp, \
@@ -1155,6 +1222,21 @@ class OuterLoopTests(unittest.TestCase):
         self.assertEqual(ctx.run_task.call_count, 1)
         self.assertIn("条件达成停止", str(ctx.nodes["bbc弹窗信息输出"]))
         self.assertNotIn("共 3 场", str(ctx.nodes["bbc弹窗信息输出"]))
+
+    def test_repeat_treats_nine_as_success_and_does_not_start_another_battle(self):
+        ctx = Context(mode="off")
+        ctx.nodes[action.CONFIG_NODE]["attach"]["native_bond_nine_enabled"] = True
+
+        def child(*args, **kwargs):
+            bond_stops.latch(ctx.root, bond_stops.ensure(ctx.root), reason="bond_nine", message="升至9级")
+            return NS(status=NS(succeeded=True, failed=False), entry=args[0])
+
+        ctx.run_task.side_effect = child
+        with patch.object(repeat, "save_bond_stop", side_effect=lambda c: bond_stops.get(c.root)):
+            result = repeat.AutoBattleRepeatAction().run(ctx, NS(custom_action_param='{"battle_count":3}'))
+        self.assertTrue(result.success)
+        self.assertEqual(ctx.run_task.call_count, 1)
+        self.assertIn("升至9级", str(ctx.nodes["bbc弹窗信息输出"]))
 
     def test_repeat_reports_third_miss_as_error_and_does_not_start_a_fourth_battle(self):
         ctx = Context(frames=[frame(1), frame(2), frame(3)])

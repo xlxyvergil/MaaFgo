@@ -10,7 +10,7 @@ from maa.custom_action import CustomAction
 
 import mfaalog
 from battle.runtime.formation_session import restriction_entry_override, session_override, sessions
-from battle.runtime.bond_stop_state import bond_stops
+from battle.runtime.bond_stop_state import BOND_GOAL_REASONS, bond_stops
 from bond_stop_action import BondStopReached
 from interlude_action import InterludeRunner
 from main_story_action import StoryRunner, StoryStopped, _BATTLE_RESET, map_swipes, next_names
@@ -430,8 +430,8 @@ class FreeQuestAction(CustomAction):
                 if deferred.screenshot_error:
                     message += f"；截图保存失败：{deferred.screenshot_error}"
         except BondStopReached as exc:
-            prefix = "条件达成停止" if exc.result.reason == "bond_max" else "羁绊检查停止"
-            message, ok = f"{prefix}：{exc.result.display()}", exc.result.reason == "bond_max"
+            prefix = "条件达成停止" if exc.result.reason in BOND_GOAL_REASONS else "羁绊检查停止"
+            message, ok = f"{prefix}：{exc.result.display()}", exc.result.reason in BOND_GOAL_REASONS
             mfaalog.info(f"[自动清free本] {message}")
         except Exception as exc:
             message = f"自动清free本中断：{exc}"

@@ -41,7 +41,7 @@ from maa.custom_action import CustomAction
 
 import mfaalog
 from battle.runtime.formation_session import session_override, sessions
-from battle.runtime.bond_stop_state import bond_stops
+from battle.runtime.bond_stop_state import BOND_GOAL_REASONS, bond_stops
 from bond_stop_action import save_bond_stop
 
 # pipeline 节点名
@@ -250,11 +250,11 @@ class AutoBattleRepeatAction(CustomAction):
 
         stopped = save_bond_stop(context) if bond_stops.get(root) else None
         if stopped:
-            prefix = "条件达成停止" if stopped.reason == "bond_max" else "羁绊检查停止"
+            prefix = "条件达成停止" if stopped.reason in BOND_GOAL_REASONS else "羁绊检查停止"
             display_text = html.escape(f"{prefix}：{stopped.display()}（此前完成{success_count}场）")
             context.override_pipeline({"bbc弹窗信息输出": {
                 "focus": {"Node.Recognition.Starting": display_text}}})
-            return CustomAction.RunResult(success=stopped.reason == "bond_max")
+            return CustomAction.RunResult(success=stopped.reason in BOND_GOAL_REASONS)
         ok = success_count == battle_count
         mfaalog.info(
             f"[auto_battle_repeat] end ok={ok} "

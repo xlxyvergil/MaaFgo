@@ -9,7 +9,7 @@ from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 
 import mfaalog
-from battle.runtime.bond_stop_state import bond_stops
+from battle.runtime.bond_stop_state import BOND_GOAL_REASONS, bond_stops
 from bond_stop_action import BondStopReached
 from interlude_recognition import green_row_tops, row_candidates
 from main_story_action import StoryQuestRetry, StoryRunner, StoryStopped
@@ -501,7 +501,7 @@ class InterludeAction(CustomAction):
             runner = InterludeRunner(context)
             message, ok = runner.run(), True
         except BondStopReached as exc:
-            message, ok = exc.result.display(), exc.result.reason == "bond_max"
+            message, ok = exc.result.display(), exc.result.reason in BOND_GOAL_REASONS
         except Exception as exc:
             message, ok = f"幕间任务中断：{exc}", False
             if runner:
