@@ -40,6 +40,7 @@ import re
 import sys
 import time
 import unicodedata
+from dataclasses import dataclass
 from functools import lru_cache
 
 import numpy as np
@@ -242,6 +243,42 @@ def _active_support_tab(image):
     return active[0] if len(active) == 1 else None
 
 
+def _support_scroll_thumb(image):
+    """720p 助战列表右侧白色滑块的上下沿，避开金边和两端尖角。"""
+    white = (image[170:712, 1249:1261].min(axis=2) > 210).sum(axis=1) >= 10
+    rows = np.flatnonzero(white)
+    if len(rows) < 12 or rows[-1] - rows[0] + 1 != len(rows):
+        return None
+    return int(rows[0]) + 170, int(rows[-1]) + 170
+
+
+@dataclass(eq=False)
+class _NpcSupportPage:
+    centers: tuple
+    portraits: np.ndarray
+    thumb: tuple | None
+
+    @property
+    def short_list(self):
+        # 一两行客将可能不显示滑块。只接受首行在顶端且末行完整可见的短列表。
+        return self.thumb is None and abs(self.centers[0] - 284) <= 5 and self.centers[-1] <= 500
+
+    @property
+    def at_top(self):
+        return self.short_list if self.thumb is None else self.thumb[0] <= 181
+
+    @property
+    def at_bottom(self):
+        return self.short_list if self.thumb is None else self.thumb[1] >= 702
+
+    def matches(self, other):
+        if other is None or self.centers != other.centers or self.thumb != other.thumb:
+            return False
+        # 逐行比较，防止一个不同的头像被其他相同行稀释。
+        diff = np.abs(self.portraits.astype(np.int16) - other.portraits)
+        return bool(np.all(diff.mean(axis=(1, 2)) <= 2))
+
+
 class _NpcSupportScan:
     """一轮查找内，空白或无法确认 NPC 的页面撤销整轮的判断。"""
 
@@ -256,8 +293,11 @@ class _NpcSupportScan:
             return
         if self.first is None:
             self.first = fingerprint
-        self.repeated = self.repeated + 1 if self.last == fingerprint else 0
+        repeated = fingerprint.at_bottom and fingerprint.matches(self.last)
+        self.repeated = self.repeated + 1 if repeated else 0
         self.last = fingerprint
+        mfaalog.diagnostic(f"[SupportAction] NPC 列表 行中心={fingerprint.centers} "
+                           f"滑块={fingerprint.thumb} 触底确认={self.repeated}/{NPC_BOTTOM_CONFIRMATIONS}")
 
     @property
     def at_bottom(self):
@@ -1209,12 +1249,16 @@ class SupportAction(CustomAction):
             if not any(start + 12 <= y <= end - 12 and abs(y - midpoint) <= 42 for y in centers):
                 return None
 
-        fingerprint = []
+        portraits = []
         for center in centers:
-            # 头像与名称区分列表内容。避开技能数字和背景特效，以条目的实际位置确认滑动结果。
-            strip = image[max(top, center - 32):min(bottom, center + 20), 55:365]
-            fingerprint.append((center, cv2.resize(strip, (40, 8), interpolation=cv2.INTER_AREA).tobytes()))
-        return tuple(fingerprint)
+            # 边缘半行仍参与 NPC 和位置校验，但渐隐遮罩下的头像不参与比对。
+            if top + 60 <= center <= bottom - 60:
+                face = image[center - 45:center + 8, 70:184]
+                gray = cv2.cvtColor(face, cv2.COLOR_BGR2GRAY)
+                portraits.append(cv2.resize(gray, (32, 16), interpolation=cv2.INTER_AREA))
+        if not portraits:
+            return None
+        return _NpcSupportPage(tuple(centers), np.stack(portraits), _support_scroll_thumb(image))
 
     def _read_npc_support_page(self, context, controller, detector):
         if context.tasker.stopping:
@@ -1231,8 +1275,8 @@ class SupportAction(CustomAction):
             previous, page = page, self._read_npc_support_page(context, controller, detector)
             if page is None:
                 return False
-            if previous == page:
-                return page == scan.first  # 再上滑一次仍是首屏，排除从列表中部开始查找。
+            if page.at_top and page.matches(previous):
+                return page.matches(scan.first)  # 排除从列表中部开始查找。
         return False
 
     def _check_npc_support_mix(self, context, controller, detector, max_swipes):
@@ -1255,7 +1299,7 @@ class SupportAction(CustomAction):
             previous, page = page, self._read_npc_support_page(context, controller, detector)
             if page is None:
                 return False
-            if previous == page:
+            if page.at_top and page.matches(previous):
                 break
         else:
             return False
