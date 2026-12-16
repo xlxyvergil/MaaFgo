@@ -56,9 +56,9 @@ class CardSubmissionTests(unittest.TestCase):
             self.assertTrue(runtime._wait_turn_settled())
         self.assertEqual(capture.call_count, 3)
         nodes = [c.args[0] for c in runtime.ctx.run_recognition.call_args_list]
-        self.assertEqual(nodes.count("战斗_战利品下一步"), 1)
+        self.assertEqual(nodes.count("战斗_战利品下一步"), 2)
         self.assertEqual(nodes.count("战斗_胜利"), 1)
-        runtime._handle_post_attack_story.assert_called_once()
+        self.assertEqual(runtime._handle_post_attack_story.call_count, 2)
         runtime.executor.tap_top_right_close.assert_not_called()
 
     def test_animation_miss_never_hides_one_pixel_change_or_reuses_mutable_buffer(self):
@@ -77,7 +77,7 @@ class CardSubmissionTests(unittest.TestCase):
         with patch("battle.runtime.runtime.time.sleep"):
             self.assertTrue(runtime._wait_turn_settled())
         self.assertEqual(runtime._post_attack_terminal, Scene.DEFEAT)
-        runtime._handle_post_attack_story.assert_called_once()
+        self.assertEqual(runtime._handle_post_attack_story.call_count, 2)
         runtime.executor.tap_top_right_close.assert_not_called()
 
     def test_bond_or_custom_victory_cannot_be_bypassed_by_a_next_button(self):

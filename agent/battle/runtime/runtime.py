@@ -1907,23 +1907,18 @@ class AutoBattleRuntime:
             mfaalog.diagnostic(f"[自动战斗] 无法确认 {node}，保留技能弹窗检查：{exc}")
             return None
 
-    def _skill_shortcuts(self, skill, target_ally, return_scenes, *, planned: bool) -> tuple[bool, str | None]:
-        """直接加速要求确认施法者和无目标技能。新冷却捷径仍只用于安卓固定方案。"""
+    def _planned_skill_shortcuts(self, skill, target_ally, return_scenes) -> tuple[bool, str | None]:
+        """固定方案中，分别判断能否直接加速、能否用本次技能的新冷却确认返回。"""
         if not isinstance(skill, ServantSkillAction) or return_scenes != (Scene.MAIN_BATTLE,):
-            return False, None
-        if not planned and (type(self.decider) is not RuleDecider or self._has_active_plan()
-                            or self._use_positional_skills or self._reads_cooldowns_after_observation
-                            or skill.actor is not None or skill.target_enemy is not None):
             return False, None
         slot = skill.servant_slot
         sid = canonical_servant_id(self.roster_servant_ids[slot - 1])
         if sid is None or any(skill.skill_index in group.skills and sid in group.servant_ids
                               for group in SPECIAL_SKILL_GROUPS):
             return False, None
-        # 普通自动施法统一带有候选队友，仅在实际出现选人框时使用。固定方案的指定目标不能跳过。
-        direct = (not planned or target_ally is None) and servant_skill_has_no_target(sid, skill.skill_index)
+        direct = target_ally is None and servant_skill_has_no_target(sid, skill.skill_index)
         _, image = self._skill_frontline_observation
-        use_cd = (planned and is_android() and self.initial_formation is not None
+        use_cd = (is_android() and self.initial_formation is not None
                   and image is not None and self._uses_fixed_skill_plan())
         if not direct and not (use_cd and target_ally is not None):
             return False, None
@@ -1942,7 +1937,8 @@ class AutoBattleRuntime:
         """Click once, then confirm return or process any remaining skill UI."""
         self._status_close_attempted = False
         planned = self._is_planned_skill(skill)
-        fast, cd_node = self._skill_shortcuts(skill, target_ally, return_scenes, planned=planned)
+        fast, cd_node = (self._planned_skill_shortcuts(skill, target_ally, return_scenes)
+                         if planned else (False, None))
         if self.ctx.tasker.stopping:
             return False
         self._mark_action(label)
@@ -2006,8 +2002,7 @@ class AutoBattleRuntime:
                     "请查看游戏中的提示；若开启了“技能使用确认”，请关闭后重试。"
                 )
                 return False
-            if not fast:
-                return True
+            return True
         elif entry == self._SKILL_NO_OVERLAY_BRANCH:
             mfaalog.info("[AutoBattle] skill cast directly (no overlay); waiting main battle")
         elif entry is not None:
@@ -2015,11 +2010,11 @@ class AutoBattleRuntime:
         # 选人、关闭弹窗和加速由子流程负责。只查过技能目标时，未命中也不能盲点右上角。
         # 只有处理到末步才使用冷却证据，加速失败后的补查保留完整检查。
         returned = self._wait_until(
-            return_scenes, return_timeout, skill_wait=True, check_skill_overlays=planned or fast,
+            return_scenes, return_timeout, skill_wait=True, check_skill_overlays=planned,
             servant_cast=isinstance(skill, ServantSkillAction),
             skill_cd_node=cd_node if not fast and entry == self._SKILL_FINAL_ACCELERATION else None,
         )
-        if not returned and (planned or fast) and not self.ctx.tasker.stopping:
+        if not returned and planned and not self.ctx.tasker.stopping:
             mfaalog.warning(
                 "[自动战斗] 技能处理后未能确认战斗主界面可以继续操作。"
                 "请检查是否仍停留在技能弹窗或选人界面，并保留截图以便定位。"
@@ -2196,7 +2191,6 @@ class AutoBattleRuntime:
             scenes is _KNOWN_SCENES or waiting_for_cards)
         reopen_cards = False
         local_misses = 0
-        last_animation_miss = None
         while (now := time.monotonic()) < deadline:
             if self.ctx.tasker.stopping:
                 mfaalog.info("[AutoBattle] _wait_until() detected stop signal, aborting wait")
@@ -2211,14 +2205,6 @@ class AutoBattleRuntime:
                 continue
             # 普通出卡后优先查右下角。连续两次未识别到场景或接近超时时，全屏查找异位按钮。
             local_only = local_victory and local_misses < 2 and time.monotonic() + 1.5 < deadline
-            # 只复用上次没有动作的演出空帧。仍逐帧取图，按原次数切换到全屏检查。
-            if (last_animation_miss is not None and local_only == last_animation_miss[0]
-                    and np.array_equal(img, last_animation_miss[1])):
-                if local_only:
-                    local_misses += 1
-                time.sleep(0.5)
-                continue
-            last_animation_miss = None
             if skill_wait:
                 self._count_wait("skill_frames")
                 # 状态页仍露出攻击按钮。每次从者施法只关一次，沿用原施法期限确认返回。
@@ -2352,8 +2338,6 @@ class AutoBattleRuntime:
             # 仅查过局部时暂不盲点，避免漏过异位的「下一步」。剧情由前面的分支处理。
             if tap_close and not story_seen and not local_only:
                 self.executor.tap_top_right_close()
-            elif handle_story and not story_seen and scene is Scene.UNKNOWN and isinstance(img, np.ndarray):
-                last_animation_miss = local_only, img.copy()
             time.sleep(0.5)
         mfaalog.info(f"[AutoBattle] _wait_until() timed out")
         return False
