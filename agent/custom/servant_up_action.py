@@ -11,6 +11,7 @@ attach 参数（pipeline 节点「执行强化从者」定义默认值，option 
     servant_id    str  从者 id（联动选择 / 职介列表选择时由 option 覆盖）
     target_level  int  目标等级（>= 该等级则停止）
     use_current_servant  bool  直接强化游戏界面里已选中的从者
+    tidy_giftbox  bool  先用背包经验卡，耗尽后才从礼物盒补领
     exp_bonus     bool  在列表中识别带闪烁经验加成字样的头像
 """
 import os
@@ -47,7 +48,11 @@ TPL_NO_MATERIAL = ["从者技能强化/无法强化.png", "从者技能强化/�
 # 空槽可能出现在强化结果页，使用强化流程对狗粮耗尽的确认节点区分两者。
 DOGFOOD_DEPLETED_NODE = "强化从者-狗粮消耗完毕"
 DOGFOOD_DEPLETED_END_NODE = "强化从者-狗粮消耗完毕结束"
+LEVELUP_DONE = "强化从者-强化一次完成"
+ASCENSION_MISSING = "强化从者-灵基再临材料不足"
 LEVELUP_ROUND_HIT_COUNTS = (
+    ASCENSION_MISSING,
+    "强化从者-道具不足",
     DOGFOOD_DEPLETED_END_NODE,
     "强化从者-断网重连",
     "强化从者-返还经验",
@@ -70,8 +75,11 @@ LEVEL_NUMBERS_ROI = (442, 451, 152, 46)
 
 TH_TEMPLATE = 0.65
 FACE_THRESHOLD = 0.55         # 从者头像匹配阈值（列表头像缩放/变形，比通用模板更宽松）
+# 同星同职阶合成负样本最高 0.8033，国服大图标实测阿瓦隆女士 0.824。
+# 取两者间的分界，未过线时仍用原整图分数和 FACE_THRESHOLD。
+MASKED_FACE_THRESHOLD = 0.815
 EXP_BONUS_THRESHOLD = 0.90
-EXP_BONUS_LIST_ROI = (60, 171, 935, 549)  # 小图标列表，不含两侧按钮、滚动条或材料统计
+SERVANT_LIST_ROI = (60, 171, 935, 549)  # 大小图标共用列表，不含两侧按钮、滚动条或材料统计
 EXP_BONUS_SAMPLE_DELAYS = (0.0, 0.42, 0.57, 0.43, 0.58)
 MAX_FIND_SERVANT_ROUND = 80   # 头像定位最大滚动轮数
 MAX_LEVELUP_ROUND = 120       # 强化最大循环轮数
@@ -118,6 +126,52 @@ def _read_tpl(path):
     return cv2.imdecode(data, cv2.IMREAD_COLOR) if data.size else None
 
 
+class _ListScan:
+    """连续滑动后列表主体保持不变时换向一次。沿用库存扫描的画面差异标准和连续确认次数。"""
+
+    def __init__(self):
+        self.previous = None
+        self.stable = 0
+        self.reverse = False
+
+    def observe(self, image):
+        h, w = image.shape[:2]
+        # 强化列表右侧有素材统计栏，避开顶部按钮、两侧边栏及底部动画。
+        roi = image[round(171 * h / BASE_H):round(645 * h / BASE_H),
+                    round(60 * w / BASE_W):round(995 * w / BASE_W)]
+        gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+        current = cv2.GaussianBlur(cv2.resize(gray, (104, 49), interpolation=cv2.INTER_AREA), (5, 5), 0)
+        same = self.previous is not None and cv2.absdiff(current, self.previous).mean() / 255 <= 0.012
+        self.stable = self.stable + 1 if same else 0
+        self.previous = current
+
+    def can_scroll(self):
+        if self.stable < 3:
+            return True
+        if self.reverse:
+            return False
+        self.reverse = True
+        self.stable = 0
+        mfaalog.info("[强化从者] 列表连续下翻未移动，改为向上查找")
+        return True
+
+
+def _portrait_mask(width, height):
+    """按国服强化列表实测的 158×158 模板坐标排除固定 UI，保留原点击中心。"""
+    mask = np.ones((height, width), dtype=np.uint8)
+    for left, top, right, bottom in (
+        (0, 0, 46, 44),      # 职阶
+        (58, 0, 104, 13),    # 新！
+        (82, 6, 156, 30),    # 消耗
+        (0, 52, 15, 96),     # 锁
+        (62, 105, 158, 131),  # 再临标记
+        (64, 131, 158, 158),  # 等级
+    ):
+        mask[round(top * height / 158):round(bottom * height / 158),
+             round(left * width / 158):round(right * width / 158)] = 0
+    return mask
+
+
 def _compose_exp_portraits(face, badge, sx, sy):
     """按小图标布局合成活动头像，同时保留字样熄灭时的普通版本。"""
     # 使用 BBC 的区服字样及 1920×1080 小图标拼图布局，国服列表实图已核对。
@@ -140,16 +194,25 @@ def _compose_exp_portraits(face, badge, sx, sy):
 class ExecuteServantUp(CustomAction):
     """强化从者：选从者 -> 喂狗粮升级到目标等级"""
 
+    _refill_from_giftbox = False  # 搓丸子直接复用强化方法，不进入礼物盒。
+
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
+        self._servant_label = "当前已选从者"
+        result = None
         try:
-            self._context = context
+            self._context = context.clone()
             self._controller = context.tasker.controller
+            # 仅覆盖本次强化的子任务。默认「其他异常」会继续导航，导致异常后仍操作页面。
+            if not self._context.override_pipeline({"其他异常": {"next": []}}):
+                mfaalog.error("[强化从者] 无法隔离异常处理，跳过当前从者")
+                return CustomAction.RunResult(success=False)
+            self._context.clear_hit_count("其他异常")
 
             node = context.get_node_data(argv.node_name) or {}
             attach = node.get("attach") or {}
             servant_id = str(attach.get("servant_id") or "").strip()
             target_level = int(attach.get("target_level", 0))
-            tidy_giftbox = bool(attach.get("tidy_giftbox", False))
+            self._refill_from_giftbox = bool(attach.get("tidy_giftbox", False))
             self._exp_bonus = bool(attach.get("exp_bonus", False))
 
             if target_level <= 0:
@@ -164,10 +227,11 @@ class ExecuteServantUp(CustomAction):
             self._init_scale()
 
             if use_current_servant:
-                if tidy_giftbox:
+                if self._refill_from_giftbox:
                     mfaalog.error("[强化从者] 从礼物盒返回后需要重新定位从者。要自动领取经验，请将"
                                  "「从者选择方式」改为「星级/职介/从者名联动选择」或「搜索全从者」。")
                     return CustomAction.RunResult(success=False)
+                result = "failed"
                 result = self._levelup_current_servant(target_level)
                 return CustomAction.RunResult(
                     success=result in ("target_reached", "dogfood_empty", "no_material")
@@ -178,25 +242,81 @@ class ExecuteServantUp(CustomAction):
             if servant is None:
                 mfaalog.error("[强化从者] 未能确定目标从者")
                 return CustomAction.RunResult(success=False)
+            self._servant_label = f"{servant['name']}({servant['id']})"
             mfaalog.info(f"[强化从者] 目标从者 {servant['name']}({servant['id']}) "
                          f"{servant['rarity']}星 {servant['class']} 目标等级 {target_level}")
 
-            if tidy_giftbox:
-                ok = self._tidy_and_levelup_loop(servant, target_level)
-                return CustomAction.RunResult(success=ok)
-
+            result = "failed"
             result = self._levelup_specified_servant(servant, target_level)
-            if result not in ("target_reached", "dogfood_empty", "no_material"):
+            while result == "dogfood_empty" and self._refill_from_giftbox:
+                if self._context.tasker.stopping:
+                    return CustomAction.RunResult(success=False)
+                result = self._refill_and_resume(servant, target_level)
+            if result not in ("target_reached", "dogfood_empty", "no_material", "giftbox_empty"):
                 return CustomAction.RunResult(success=False)
             if result == "dogfood_empty":
-                mfaalog.warning("[强化从者] 狗粮已用完，未启用整理礼物盒循环，任务完成")
+                mfaalog.warning(f"[强化从者] {self._servant_label} 狗粮已用完，未启用自动补领，结束当前项")
 
-            mfaalog.info("[强化从者] 完成")
+            if result == "target_reached":
+                mfaalog.info(f"[强化从者] {self._servant_label} 完成")
             return CustomAction.RunResult(success=True)
 
         except Exception as e:
-            mfaalog.error(f"[强化从者] 异常: {e}\n{traceback.format_exc()}")
+            mfaalog.error(f"[强化从者] {self._servant_label} 未知异常，跳过当前从者：{e}\n{traceback.format_exc()}")
             return CustomAction.RunResult(success=False)
+
+        finally:
+            # 失败项只交接页面，不重跑强化，也不改变原任务的成败。
+            if result in ("failed", "no_material") and not self._context.tasker.stopping:
+                try:
+                    self._prepare_next_servant()
+                except Exception:
+                    mfaalog.warning(f"[强化从者] 无法确认从者列表，保留原失败结果\n{traceback.format_exc()}")
+
+    def _prepare_next_servant(self):
+        image = self._shot()
+        if image is None or self._context.tasker.stopping:
+            return
+        # 喀戎实图中原点击落在关闭按钮右缘。仅在资料页完整命中时点击关闭框中心。
+        close = "搓丸子-执行关闭从者资料"
+        self._context.clear_hit_count(close)
+        profile = self._context.run_recognition(close, image)
+        if profile and profile.hit:
+            self._click_center(profile, 0.6)
+            image = self._shot()
+        elif self._material_picker(image):
+            if self._context.tasker.stopping:
+                return
+            self._tap(90, 40, delay=1.0)
+            image = self._shot()
+        if image is None or self._context.tasker.stopping:
+            return
+        entry = self._context.run_recognition("强化从者-当前入口", image)
+        if not entry or not entry.hit or self._material_picker(image):
+            mfaalog.warning("[强化从者] 未确认强化入口，跳过当前项，不发送返回键")
+            return
+        self._context.clear_hit_count("其他异常")
+        if self._open_servant_list():
+            mfaalog.info("[强化从者] 已确认从者选择列表，等待下一项")
+        else:
+            mfaalog.warning("[强化从者] 未确认从者选择列表，跳过当前项")
+
+    def _click_center(self, recognition, delay):
+        # 识别框已经是当前画面坐标，等待时间沿用各自的 pipeline post_delay。
+        box = recognition.box
+        if not self._context.tasker.stopping:
+            self._controller.post_click(box.x + box.w // 2, box.y + box.h // 2).wait()
+            time.sleep(delay)
+
+    def _material_picker(self, image):
+        # 渡边纲 60/70 实图：标题和底部图样也可能命中详情页，优先检查顶部已选 n/20。
+        title = self._context.run_recognition("搓丸子-从者强化标题", image)
+        if not title or not title.hit:
+            return False
+        roi = (self._px(420), self._py(95), self._px(270), self._py(65))
+        detail = self._context.run_recognition_direct("OCR", JOCR(roi=roi), image)
+        return bool(detail and any(re.search(r"\d+\s*/\s*20(?!\d)", item.text or "")
+                                   for item in detail.all_results))
 
     def _levelup_current_servant(self, target_level):
         image = self._shot()
@@ -206,7 +326,7 @@ class ExecuteServantUp(CustomAction):
             mfaalog.error("[强化从者] 未能读取游戏画面。请确认模拟器仍在运行，再重试。")
             return "failed"
         page = self._context.run_recognition("搓丸子-从者强化已选页面", image)
-        if page is None or not page.hit:
+        if page is None or not page.hit or self._material_picker(image):
             mfaalog.error("[强化从者] 未识别到已选从者的强化页面，无法确定要强化的对象。"
                          "请在游戏中打开「从者强化」，选中要升级的从者后重试。")
             return "failed"
@@ -217,19 +337,36 @@ class ExecuteServantUp(CustomAction):
         image = self._shot()
         if self._context.tasker.stopping:
             return "stopped"
+        # 上一项可能停在素材选择页。新任务只关闭一次，绝不提交遗留素材。
+        if image is not None and self._material_picker(image):
+            if self._context.tasker.stopping:
+                return "stopped"
+            self._tap(90, 40, delay=1.0)  # 左上角关闭，沿用素材页切换等待
+            image = self._shot()
+            if image is None or self._material_picker(image):
+                mfaalog.error("[强化从者] 未能关闭素材选择页，跳过当前从者")
+                return "failed"
+        if self._context.tasker.stopping:
+            return "stopped"
         entry = self._context.run_recognition("强化从者-当前入口", image) if image is not None else None
         if entry and entry.hit:
             return self._levelup_from_enhancement(servant, target_level)
+        if image is None:
+            return "failed"
         if not self._return_to_main():
             return "failed"
         return self._levelup_servant(servant, target_level)
 
-    def _levelup_from_enhancement(self, servant, target_level):
-        mfaalog.info(f"[强化从者] 从当前从者强化界面查找{servant['name']}")
-        if not self._run_selection_step(
+    def _open_servant_list(self):
+        # 先检查列表，再点击一次重新选择或空卡，最后必须命中列表终点。
+        return self._run_selection_step(
             "搓丸子-进入从者选择", "搓丸子-从者选择列表已到",
             ("搓丸子-点击从者再选择", "搓丸子-点击空从者卡"),
-        ):
+        )
+
+    def _levelup_from_enhancement(self, servant, target_level):
+        mfaalog.info(f"[强化从者] 从当前从者强化界面查找{servant['name']}")
+        if not self._open_servant_list():
             if self._context.tasker.stopping:
                 return "stopped"
             mfaalog.error("[强化从者] 未能打开从者强化的选择列表。"
@@ -254,56 +391,45 @@ class ExecuteServantUp(CustomAction):
         mfaalog.info("[强化从者] 已确认素材槽全部为空，继续强化")
         return self._levelup_loop(target_level)
 
-    def _tidy_and_levelup_loop(self, servant, target_level):
-        """循环执行「整理礼物盒 -> 强化从者」，页面衔接由 pipeline 负责。"""
+    def _refill_and_resume(self, servant, target_level):
+        """只有强化流程确认狗粮耗尽后才补领，领取成功后重新定位同一位从者。"""
+        mfaalog.info(f"[强化从者] {self._servant_label} 狗粮已用完，前往礼物盒补领")
         box_node = self._context.get_node_data("执行整理礼物盒") or {}
         box_attach = dict(box_node.get("attach") or {})
         # 强化循环只复用整理阶段；即使礼物盒任务保留了贩卖配置，也绝不在此执行贩卖。
         for key in ("sell3", "sell4", "sell5"):
             box_attach[key] = False
 
-        cycle = 0
-        while True:
-            if self._context.tasker.stopping:
-                return False
-            cycle += 1
-            mfaalog.info(f"[强化从者] ===== 第 {cycle} 轮：整理 -> 强化 =====")
+        tidy_ok, _, received_any = ExecuteBoxTask().run_tidy_once(
+            self._context, box_attach, reset_hit_counts=True, controller=self._controller
+        )
+        if self._context.tasker.stopping:
+            return "stopped"
+        if self._unknown_error() or not tidy_ok:
+            mfaalog.error(f"[强化从者] {self._servant_label} 礼物盒补领失败，跳过当前从者")
+            return "failed"
+        # 本轮已领取后即使礼物盒被清空，也要先用掉刚领到的经验卡。
+        if not received_any:
+            mfaalog.warning(f"[强化从者] {self._servant_label} 狗粮已用完，礼物盒未领到经验卡，结束当前项")
+            return "giftbox_empty"
+        # 领取操作已提交不代表实际入包。若返回后没有完成任何一轮强化就再次耗尽，
+        # 继续点击领取可能在持有上限和礼物盒之间空转。
+        before = self._context.get_hit_count(LEVELUP_DONE)
+        result = self._levelup_servant(servant, target_level)
+        if result == "dogfood_empty" and self._context.get_hit_count(LEVELUP_DONE) <= before:
+            mfaalog.warning(f"[强化从者] {self._servant_label} 补领后仍无可用经验卡，停止补领。"
+                           "请检查背包空间和礼物盒筛选。")
+            return "giftbox_empty"
+        return result
 
-            box_task = ExecuteBoxTask()
-            tidy_ok, _giftbox_exhausted, received_any = box_task.run_tidy_once(
-                self._context, box_attach, reset_hit_counts=True, controller=self._controller
-            )
-            if not tidy_ok:
-                mfaalog.error("[强化从者] 礼物盒整理失败")
-                return False
-            # 停止条件以本次实际领取为准（「全部领取」或「领取选中」均可），而不是
-            # 后续筛选列表是否被扫空：同一次进入中已领过一次后再扫空，仍要继续强化。
-            if not received_any:
-                mfaalog.warning(
-                    "[强化从者] 本次进入礼物盒未实际领取任何东西，任务完成"
-                )
-                return True
-            result = self._levelup_servant(servant, target_level, refill_from_giftbox=True)
-            if result == "target_reached":
-                mfaalog.info(f"[强化从者] 已达到目标等级 {target_level}，任务完成")
-                return True
-            if result == "no_material":
-                mfaalog.warning("[强化从者] 道具不足，任务完成")
-                return True
-            if result == "dogfood_empty":
-                mfaalog.info("[强化从者] 狗粮已用完，进入下一轮礼物盒整理")
-                continue
-            else:
-                mfaalog.error(f"[强化从者] 强化阶段异常结束：{result}")
-                return False
-
-    def _levelup_servant(self, servant, target_level, *, refill_from_giftbox=False):
+    def _levelup_servant(self, servant, target_level):
         """完成一次从导航、选从者到喂狗粮的强化过程，返回结束原因。"""
         # 导航到强化界面 + 进入从者选择
-        try:
-            self._context.run_task("强化从者-导航到强化界面")
-        except Exception as e:
-            mfaalog.warning(f"[强化从者] 导航 pipeline 异常: {e}")
+        if not self._run_selection_step("强化从者-导航到强化界面", "强化从者-导航完成"):
+            if self._context.tasker.stopping:
+                return "stopped"
+            mfaalog.error(f"[强化从者] {servant['name']} 未能进入强化界面，跳过当前从者")
+            return "failed"
         if self._context.tasker.stopping:
             return "stopped"
         if not self._in_levelup() and not self._in_servant_select():
@@ -319,18 +445,23 @@ class ExecuteServantUp(CustomAction):
                 mfaalog.error("[强化从者] 定位从者失败")
             return "failed"
 
-        return self._levelup_loop(target_level, refill_from_giftbox=refill_from_giftbox)
+        return self._levelup_loop(target_level)
 
     def _return_to_main(self):
         """从其他页面回主界面，再使用通用强化导航。"""
         try:
-            detail = self._context.run_task("回主界面")
+            # 仅本任务限制 ESC。两次返回会在列表和详情间回到原点，故只允许一次。
+            self._context.clear_hit_count("主界面判断-返回")
+            detail = self._context.run_task("回主界面", pipeline_override={
+                "主界面判断-返回": {"max_hit": 1},
+                "回主界面": {"on_error": []},
+            })
         except Exception as e:
             mfaalog.warning(f"[强化从者] 回主界面 pipeline 异常: {e}")
             return False
         if self._context.tasker.stopping:
             return False
-        if detail is None or detail.status.failed or not detail.status.succeeded:
+        if self._unknown_error() or detail is None or detail.status.failed or not detail.status.succeeded:
             mfaalog.error("[强化从者] 回主界面失败")
             return False
         return True
@@ -419,7 +550,7 @@ class ExecuteServantUp(CustomAction):
             return None
         return self._match_in_frame(img, tpl, roi=roi, threshold=threshold)
 
-    def _match_in_frame(self, img, tpl, roi=None, threshold=TH_TEMPLATE):
+    def _match_in_frame(self, img, tpl, roi=None, threshold=TH_TEMPLATE, *, mask_portrait=False):
         region = img
         ox = oy = 0
         if roi is not None:
@@ -435,7 +566,16 @@ class ExecuteServantUp(CustomAction):
             ox, oy = x, y
         if region.shape[0] < tpl.shape[0] or region.shape[1] < tpl.shape[1]:
             return None
-        res = cv2.matchTemplate(region, tpl, cv2.TM_CCOEFF_NORMED)
+        th, tw = tpl.shape[:2]
+        # 国服有已裁好的局部特写，只有完整方形头像适用大图标遮罩。
+        if mask_portrait and tw != th:
+            return None
+        if mask_portrait:
+            res = cv2.matchTemplate(region, tpl, cv2.TM_CCOEFF_NORMED, mask=_portrait_mask(tw, th))
+            # 纯色背景下归一化的分母可能为零。
+            res[~np.isfinite(res)] = -1
+        else:
+            res = cv2.matchTemplate(region, tpl, cv2.TM_CCOEFF_NORMED)
         _mi, max_v, _ml, max_l = cv2.minMaxLoc(res)
         if max_v < threshold:
             return None
@@ -489,28 +629,27 @@ class ExecuteServantUp(CustomAction):
 
     def _select_servant(self, servant, *, verify_selection=False):
         """筛选星级职介（option 静态注入模板，走 pipeline）+ 头像定位"""
-        if verify_selection:
-            if not self._run_selection_step("强化从者-筛选准备", "强化从者-筛选完成"):
-                if not self._context.tasker.stopping:
-                    mfaalog.error("[强化从者] 未能完成从者列表筛选。"
-                                 "请回到游戏的「从者强化」选择列表后重试。")
-                return False
-            if not self._run_selection_step("搓丸子-从者列表复位顶部", "搓丸子-从者列表复位完成",
-                                            ("搓丸子-从者列表回顶执行",)):
-                if not self._context.tasker.stopping:
-                    mfaalog.error("[强化从者] 未能将从者列表回到顶部。"
-                                 "请确认仍在「从者强化」选择列表，滑到顶部后重试。")
-                return False
-            return self._find_servant(servant, verify_selection=True)
-        try:
-            self._context.run_task("强化从者-筛选准备")
-        except Exception as e:
-            mfaalog.warning(f"[强化从者] 筛选 pipeline 异常: {e}")
+        confirmed = self._run_selection_step(
+            "强化从者-筛选准备", "强化从者-筛选完成",
+            ("强化从者-已在强化从者-点击缩放按钮", "强化从者-删除活动筛选点击"),
+        )
         self._check_network_if_configured()
+        if not confirmed:
+            if not self._context.tasker.stopping:
+                layout = "小图标" if getattr(self, "_exp_bonus", False) else "大图标"
+                mfaalog.error(f"[强化从者] 未能确认列表布局和筛选条件，已停止选人。"
+                             f"请将左下角切换到{layout}、顶部活动筛选切换到「全部」后重试。")
+            return False
         reset = getattr(self, "_list_reset", None)
         if reset is not None:
             reset()
-        # 头像定位
+        elif not self._run_selection_step("搓丸子-从者列表复位顶部", "搓丸子-从者列表复位完成",
+                                          ("搓丸子-从者列表回顶执行",)):
+            if not self._context.tasker.stopping:
+                mfaalog.error("[强化从者] 未能将从者列表回到顶部，已停止选人。")
+            return False
+        if verify_selection:
+            return self._find_servant(servant, verify_selection=True)
         return self._find_servant(servant)
 
     def _check_network_if_configured(self):
@@ -520,12 +659,19 @@ class ExecuteServantUp(CustomAction):
 
     def _best_portrait(self, image, templates):
         roi = getattr(self, "_face_roi", None)
-        best = None
-        for name, template in templates:
-            match = self._match_in_frame(image, template, roi=roi, threshold=0.0)
-            if match is not None and (best is None or match[0] > best[0]):
-                best = (*match, name)
-        return best
+        # 搓丸子的独立 ROI 继续整图匹配。分两轮比较，避免不同量表的分数互相覆盖。
+        modes = (True, False) if roi is None else (False,)
+        if roi is None:
+            roi = SERVANT_LIST_ROI
+        for masked in modes:
+            best = None
+            for name, template in templates:
+                match = self._match_in_frame(image, template, roi=roi, threshold=0.0, mask_portrait=masked)
+                if match is not None and (best is None or match[0] > best[0]):
+                    best = (*match, name)
+            if best and best[0] > 0 and (not masked or best[0] >= MASKED_FACE_THRESHOLD):
+                return best
+        return None
 
     def _exp_portrait_templates(self, faces):
         path = self._tpl("经验加成字样.png")
@@ -545,7 +691,7 @@ class ExecuteServantUp(CustomAction):
         return templates
 
     def _best_exp_portrait(self, image, templates):
-        x, y, w, h = EXP_BONUS_LIST_ROI
+        x, y, w, h = SERVANT_LIST_ROI
         x, y, w, h = self._px(x), self._py(y), self._px(w), self._py(h)
         region = image[y:y + h, x:x + w]
         best = None
@@ -560,7 +706,7 @@ class ExecuteServantUp(CustomAction):
                 best = (score, x + left + tw // 2, y + top + th // 2, name)
         return best
 
-    def _sample_exp_portrait(self, servant, templates, round_index):
+    def _sample_exp_portrait(self, servant, templates, round_index, scan=None):
         # 单页在不同的闪烁相位取样，仅使用当前帧仍然命中的位置。
         hits = []
         for frame, delay in enumerate(EXP_BONUS_SAMPLE_DELAYS, 1):
@@ -569,6 +715,8 @@ class ExecuteServantUp(CustomAction):
             if self._context.tasker.stopping:
                 return None
             image = self._shot()
+            if image is not None and scan is not None and frame == 1:
+                scan.observe(image)
             best = self._best_exp_portrait(image, templates) if image is not None else None
             if best is None:
                 continue
@@ -582,11 +730,19 @@ class ExecuteServantUp(CustomAction):
             hits.append((x, y))
         return None
 
+    def _unknown_error(self):
+        # 独立强化任务才使用局部异常出口，搓丸子有自己的失败处理。
+        if hasattr(self, "_servant_label") and self._context.get_hit_count("其他异常") > 0:
+            mfaalog.error(f"[强化从者] {self._servant_label} 子任务出现未知异常，跳过当前从者")
+            return True
+        return False
+
     def _run_selection_step(self, node, terminal, reset=(), override=None):
         for name in reset:
             self._context.clear_hit_count(name)
         detail = self._context.run_task(node, pipeline_override=override or {})
-        return (not self._context.tasker.stopping and detail is not None and detail.status.succeeded
+        return (not self._context.tasker.stopping and not self._unknown_error()
+                and detail is not None and detail.status.succeeded
                 and any(step.name == terminal and step.completed for step in detail.nodes))
 
     def _select_named_candidate(self, servant, candidate):
@@ -703,6 +859,8 @@ class ExecuteServantUp(CustomAction):
             for name in ("搓丸子网络-重试", "搓丸子网络-重试耗尽"):
                 self._context.clear_hit_count(name)
         locator = getattr(self, "_candidate_locator", None)
+        # 搓丸子有独立的查找器、列表复位和滑动预算。
+        scan = _ListScan() if locator is None and not hasattr(self, "_face_roi") else None
         face_templates = None
         max_rounds = getattr(self, "_max_find_rounds", MAX_FIND_SERVANT_ROUND)
         for _round in range(max_rounds):
@@ -710,14 +868,21 @@ class ExecuteServantUp(CustomAction):
             if self._context.tasker.stopping:
                 return False
             if exp_bonus:
-                candidate = self._sample_exp_portrait(servant, exp_templates, _round + 1)
+                candidate = self._sample_exp_portrait(servant, exp_templates, _round + 1, scan)
                 if candidate is not None:
                     return self._select_named_candidate(servant, candidate)
                 if self._context.tasker.stopping:
                     return False
                 if _round + 1 < max_rounds:
                     swipe = "强化从者-经验加成列表下滑"
-                    if not self._run_selection_step(swipe, swipe):
+                    if scan and not scan.can_scroll():
+                        break
+                    override = None
+                    if scan and scan.reverse:
+                        override = {swipe: {"action": {"param": {
+                            "begin": [*SWIPE_LIST_END, 1, 1], "end": [*SWIPE_LIST_BEGIN, 1, 1]
+                        }}}}
+                    if not self._run_selection_step(swipe, swipe, override=override):
                         if not self._context.tasker.stopping:
                             mfaalog.error("[强化从者] 未确认小图标从者列表，无法继续查找。"
                                          "请在游戏的「从者强化」列表切换到小图标后重试。")
@@ -769,22 +934,28 @@ class ExecuteServantUp(CustomAction):
                     mfaalog.info(f"[强化从者] 已定位从者 {servant['name']}")
                     return True
                 mfaalog.warning(f"[强化从者] 点头像({best[0]:.3f})后未进入详情页，继续查找")
-            # 未命中，滚动
-            self._controller.post_swipe(self._px(SWIPE_LIST_BEGIN[0]), self._py(SWIPE_LIST_BEGIN[1]),
-                                        self._px(SWIPE_LIST_END[0]), self._py(SWIPE_LIST_END[1]), 400).wait()
+            begin, end = SWIPE_LIST_BEGIN, SWIPE_LIST_END
+            if scan:
+                if _round + 1 >= max_rounds:
+                    break
+                scan.observe(image)
+                if not scan.can_scroll():
+                    break
+                if scan.reverse:
+                    begin, end = end, begin
+            self._controller.post_swipe(self._px(begin[0]), self._py(begin[1]),
+                                        self._px(end[0]), self._py(end[1]), 400).wait()
             time.sleep(0.8)
-        if exp_bonus:
-            mfaalog.error(f"[强化从者] 未能在列表中确认{servant['name']}的头像。请核对该从者是否在列表中，"
-                         "以及头像上是否显示「获得EXP」加成。也可选好目标后使用「当前界面已选从者」。")
-        else:
-            mfaalog.warning("[强化从者] 头像定位达到最大轮数，未找到从者")
+        mode = "经验加成小图标" if exp_bonus else "大图标"
+        mfaalog.warning(f"[强化从者] 未找到从者 {servant['name']}({sid})，"
+                       f"{mode}查找结束，跳过当前从者")
         return False
 
     # ---------- 强化循环 ----------
 
-    def _levelup_loop(self, target_level, *, refill_from_giftbox=False):
+    def _levelup_loop(self, target_level):
         # 补领时把页面留给礼物盒入口，首次进入与补领复用相同的退页和主界面确认。
-        override = {DOGFOOD_DEPLETED_NODE: {"next": [DOGFOOD_DEPLETED_END_NODE]}} if refill_from_giftbox else None
+        override = {DOGFOOD_DEPLETED_NODE: {"next": [DOGFOOD_DEPLETED_END_NODE]}} if self._refill_from_giftbox else None
         level_read_misses = 0
         for _round in range(MAX_LEVELUP_ROUND):
             self._check_network_if_configured()
@@ -792,6 +963,10 @@ class ExecuteServantUp(CustomAction):
                 return "stopped"
             level = self._read_level()
             if level is None:
+                image = self._shot() if hasattr(self, "_servant_label") else None
+                if image is not None and self._material_picker(image):
+                    mfaalog.error(f"[强化从者] {self._servant_label} 仍在素材选择页，跳过当前从者")
+                    return "failed"
                 level_read_misses += 1
                 if level_read_misses >= MAX_LEVEL_READ_MISSES:
                     mfaalog.error("[强化从者] 多次未能读到当前等级和等级上限，无法判断是否需要继续强化。"
@@ -805,25 +980,27 @@ class ExecuteServantUp(CustomAction):
             if level >= target_level:
                 mfaalog.info(f"[强化从者] 已达到目标等级 {target_level}")
                 return "target_reached"
-            completed = False
-            try:
-                # 命中计数在任务内共享，重置后每轮独立限制结算点击并记录狗粮是否耗尽。
-                completed = self._run_selection_step(
-                    "强化从者-强化一次", "强化从者-强化一次完成", LEVELUP_ROUND_HIT_COUNTS, override=override
-                )
-            except Exception as e:
-                mfaalog.warning(f"[强化从者] 强化一次 pipeline 异常: {e}")
+            # 命中计数在任务内共享，每轮独立判断素材和再临材料是否耗尽。
+            completed = self._run_selection_step(
+                "强化从者-强化一次", LEVELUP_DONE, LEVELUP_ROUND_HIT_COUNTS, override=override
+            )
             self._check_network_if_configured()
             if self._context.tasker.stopping:
                 return "stopped"
             if self._context.get_hit_count(DOGFOOD_DEPLETED_END_NODE) > 0:
                 mfaalog.info("[强化从者] pipeline 已确认狗粮消耗完毕")
                 return "dogfood_empty"
+            label = getattr(self, "_servant_label", "当前已选从者")
+            if self._context.get_hit_count(ASCENSION_MISSING) > 0:
+                mfaalog.warning(f"[强化从者] {label} 灵基再临材料不足，当前等级 {level}，"
+                               f"目标等级 {target_level}，跳过当前从者")
+                return "no_material"
             if completed:
                 # 到达等级上限后素材槽也可能为空，先用强化后的等级判断是否达标。
                 continue
-            if any(self._match(t) is not None for t in TPL_NO_MATERIAL):
-                mfaalog.warning("[强化从者] 道具不足，结束强化")
+            if (self._context.get_hit_count("强化从者-道具不足") > 0
+                    or any(self._match(t) is not None for t in TPL_NO_MATERIAL)):
+                mfaalog.warning(f"[强化从者] {label} 强化道具不足，跳过当前从者")
                 return "no_material"
             mfaalog.error("[强化从者] 未能确认这一轮结束后已回到从者强化页，无法继续读取等级。"
                          "请关闭游戏中的强化结果或提示，确认当前等级后重试。")
@@ -851,11 +1028,7 @@ class ExecuteServantUp(CustomAction):
         h = min(h, img.shape[0] - y)
         if w <= 0 or h <= 0:
             return None
-        try:
-            detail = self._context.run_recognition_direct("OCR", JOCR(roi=(x, y, w, h)), img)
-        except Exception as e:
-            mfaalog.warning(f"[强化从者] OCR 调用异常: {e}")
-            return None
+        detail = self._context.run_recognition_direct("OCR", JOCR(roi=(x, y, w, h)), img)
         if detail is None:
             return None
         levels = set()
