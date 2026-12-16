@@ -86,8 +86,9 @@ class ServantUpFaceCacheTests(unittest.TestCase):
     def test_static_list_reverses_once_and_stops(self):
         self.action._max_find_rounds = 80
         self.action._shot = Mock(return_value=np.zeros_like(self.page))
-        with patch("servant_up_action.time.sleep"):
+        with patch("servant_up_action.time.sleep"), patch("servant_up_action.mfaalog.warning") as warning:
             self.assertFalse(self.action._find_servant(self.servant))
+        self.assertIn("未找到从者 测试从者(100100)", str(warning.call_args_list))
         self.assertEqual(self.action._controller.post_swipe.call_args_list,
                          [call(300, 280, 300, 100, 400)] * 3 + [call(300, 100, 300, 280, 400)] * 3)
         self.action._controller.post_click.assert_not_called()
