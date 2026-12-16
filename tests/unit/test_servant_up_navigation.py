@@ -56,10 +56,33 @@ class ServantUpNavigationTests(unittest.TestCase):
         self.action = ExecuteServantUp()
         self.action._context = NS(tasker=NS(stopping=False), run_recognition=Mock())
         self.action._shot = Mock(return_value=np.zeros((720, 1280, 3), dtype=np.uint8))
+        self.action._material_picker = Mock(return_value=False)
         self.action._return_to_main = Mock(return_value=True)
         self.action._levelup_servant = Mock(return_value="target_reached")
         self.action._levelup_loop = Mock(return_value="target_reached")
         self.servant = {"id": "106500", "name": "领主洛格雷斯", "name_jp": "ロード・ログレス"}
+
+    def test_picker_on_level_read_ends_current_task_without_clicking(self):
+        a = ExecuteServantUp()
+        a._context = Mock()
+        a._context.tasker.stopping = False
+        a._servant_label = "渡边纲"
+        a.sx = a.sy = 1
+        a._shot = self.action._shot
+        a._context.run_recognition.return_value = NS(hit=True)
+        a._context.run_recognition_direct.side_effect = [
+            NS(all_results=[NS(text=t)]) for t in ("达到", "大值", "11/20")]
+        self.assertEqual(a._levelup_loop(80), "failed")
+        a._context.run_task.assert_not_called()
+
+    def test_next_task_only_closes_leftover_picker_once(self):
+        a = self.action
+        a._material_picker.side_effect = [True, True]
+        a._tap = Mock()
+        self.assertEqual(a._levelup_specified_servant(self.servant, 90), "failed")
+        a._tap.assert_called_once_with(90, 40, delay=1.0)
+        a._levelup_loop.assert_not_called()
+        a._return_to_main.assert_not_called()
 
     def test_recognized_entry_skips_main(self):
         self.action._context.run_recognition.return_value = NS(hit=True)

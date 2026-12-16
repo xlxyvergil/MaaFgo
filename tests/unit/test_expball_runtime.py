@@ -2580,7 +2580,8 @@ class ExpballRuntimeTests(unittest.TestCase):
                 self.assertEqual(action._match_in_frame.call_count, 1 if restricted else 2)
                 action._match_in_frame.assert_called_with(
                     action._shot.return_value, action._scaled_template.return_value,
-                    roi=(60, 160, 960, 560) if restricted else None, threshold=0.0, mask_portrait=False,
+                    roi=(60, 160, 960, 560) if restricted else (60, 171, 935, 549),
+                    threshold=0.0, mask_portrait=False,
                 )
                 self.assertEqual(action._context.tasks, [])
                 if restricted:

@@ -262,6 +262,16 @@ class ExecuteServantUp(CustomAction):
             mfaalog.error(f"[强化从者] {self._servant_label} 未知异常，跳过当前从者：{e}\n{traceback.format_exc()}")
             return CustomAction.RunResult(success=False)
 
+    def _material_picker(self, image):
+        # 渡边纲 60/70 实图：标题和底部图样也可能命中详情页，优先检查顶部已选 n/20。
+        title = self._context.run_recognition("搓丸子-从者强化标题", image)
+        if not title or not title.hit:
+            return False
+        roi = (self._px(420), self._py(95), self._px(270), self._py(65))
+        detail = self._context.run_recognition_direct("OCR", JOCR(roi=roi), image)
+        return bool(detail and any(re.search(r"\d+\s*/\s*20(?!\d)", item.text or "")
+                                   for item in detail.all_results))
+
     def _levelup_current_servant(self, target_level):
         image = self._shot()
         if self._context.tasker.stopping:
@@ -270,7 +280,7 @@ class ExecuteServantUp(CustomAction):
             mfaalog.error("[强化从者] 未能读取游戏画面。请确认模拟器仍在运行，再重试。")
             return "failed"
         page = self._context.run_recognition("搓丸子-从者强化已选页面", image)
-        if page is None or not page.hit:
+        if page is None or not page.hit or self._material_picker(image):
             mfaalog.error("[强化从者] 未识别到已选从者的强化页面，无法确定要强化的对象。"
                          "请在游戏中打开「从者强化」，选中要升级的从者后重试。")
             return "failed"
@@ -279,6 +289,17 @@ class ExecuteServantUp(CustomAction):
 
     def _levelup_specified_servant(self, servant, target_level):
         image = self._shot()
+        if self._context.tasker.stopping:
+            return "stopped"
+        # 上一项可能停在素材选择页。新任务只关闭一次，绝不提交遗留素材。
+        if image is not None and self._material_picker(image):
+            if self._context.tasker.stopping:
+                return "stopped"
+            self._tap(90, 40, delay=1.0)  # 左上角关闭，沿用素材页切换等待
+            image = self._shot()
+            if image is None or self._material_picker(image):
+                mfaalog.error("[强化从者] 未能关闭素材选择页，跳过当前从者")
+                return "failed"
         if self._context.tasker.stopping:
             return "stopped"
         entry = self._context.run_recognition("强化从者-当前入口", image) if image is not None else None
@@ -885,6 +906,10 @@ class ExecuteServantUp(CustomAction):
                 return "stopped"
             level = self._read_level()
             if level is None:
+                image = self._shot() if hasattr(self, "_servant_label") else None
+                if image is not None and self._material_picker(image):
+                    mfaalog.error(f"[强化从者] {self._servant_label} 仍在素材选择页，跳过当前从者")
+                    return "failed"
                 level_read_misses += 1
                 if level_read_misses >= MAX_LEVEL_READ_MISSES:
                     mfaalog.error("[强化从者] 多次未能读到当前等级和等级上限，无法判断是否需要继续强化。"
