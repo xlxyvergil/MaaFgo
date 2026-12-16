@@ -24,6 +24,7 @@ from ..core.models import (OLGA_TARGETS, REGULAR_ENEMY_SLOTS, BattleState, Comma
 from ..core.policy import SkillPolicy
 from ..data.servant_identity import canonical_servant_id, servant_has_attack_np
 from . import config
+from .skill_buttons import skill_buttons
 from .card_owner import CommandCardOwnerRecognizer
 from .composed_card import ComposedCardRecognizer
 from .frontline import FrontlineIdentity, FrontlineServantRecognizer
@@ -586,10 +587,14 @@ def read_skill_cooldowns(context, img, state: BattleState, *,
 
 def _detect_servant_skills(context, img, slot: int, *, auto_policy: SkillPolicy | None = None,
                            selected: int = 0) -> Tuple[SkillState, SkillState, SkillState]:
+    buttons = skill_buttons(img, slot)
     skills: List[SkillState] = []
     for idx in range(1, 4):
         if auto_policy is not None and not auto_policy.allows_auto_skill(slot, idx, selected):
             skills.append(_UNREAD_SKILL)
+            continue
+        if buttons is not None and buttons[idx - 1] is False:
+            skills.append(SkillState(False, Confidence(1.0, "hud:missing_button")))
             continue
         cd_node = config.SERVANT_SKILL_CD_NODE.format(servant_slot=slot, skill_index=idx)
         cd_result = _reco(context, cd_node, img)
