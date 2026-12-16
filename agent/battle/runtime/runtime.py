@@ -38,7 +38,6 @@ from ..core.validator import (
 from ..execution.executor import Executor
 from ..data.servant_identity import canonical_servant_id, servant_name, servant_skill_has_no_target
 from ..perception import card_ready, perception
-from ..perception.skill_buttons import servant_status_open, skill_buttons
 from ..perception.config import (FRONTLINE_SLOTS, MIN_CARD_CONFIDENCE, MIN_NP_CONFIDENCE,
                                  SERVANT_SKILL_CD_NODE, card_region)
 from ..perception.frontline import FrontlineIdentity
@@ -1503,23 +1502,6 @@ class AutoBattleRuntime:
                 ):
                     mfaalog.warning(f"[自动战斗] 从者位置、技能或目标序号超出范围，本次技能已跳过：{sk}")
                     continue
-                # 固定方案会跳过 CD，换人后原观察也已失效。使用最近确认的前排帧。
-                _, image = self._skill_frontline_observation
-                buttons = skill_buttons(image, sk.servant_slot)
-                if buttons is not None and buttons[sk.skill_index - 1] is None:
-                    # 单边可能来自立绘或演出。只补一张独立画面，不循环等待空槽。
-                    if self.ctx.tasker.stopping:
-                        return False
-                    image = self.controller.post_screencap().wait().get()
-                    if image is None or self.ctx.tasker.stopping:
-                        return False
-                    buttons = skill_buttons(image, sk.servant_slot)
-                    if buttons is None:
-                        mfaalog.warning("[自动战斗] 复核技能栏时失去定位，停止施法。")
-                        return False
-                if buttons is not None and not buttons[sk.skill_index - 1]:
-                    mfaalog.warning(f"[自动战斗] 未确认从者{sk.servant_slot}技能{sk.skill_index}按钮，跳过该技能。")
-                    continue
                 if sk.target_enemy is not None and not self._ensure_enemy_target(sk.target_enemy):
                     return False
                 mfaalog.info(f"[AutoBattle] cast_servant_skill(slot={sk.servant_slot}, idx={sk.skill_index})")
@@ -1935,7 +1917,6 @@ class AutoBattleRuntime:
     def _execute_skill_cast(self, label, cast_callable, target_ally, return_scenes, return_timeout,
                             default_target: int = 1, *, skill=None):
         """Click once, then confirm return or process any remaining skill UI."""
-        self._status_close_attempted = False
         planned = self._is_planned_skill(skill)
         fast, cd_node = (self._planned_skill_shortcuts(skill, target_ally, return_scenes)
                          if planned else (False, None))
@@ -1951,12 +1932,9 @@ class AutoBattleRuntime:
                 return False
             self._count_wait("fast_casts")
             if self._wait_until(return_scenes, min(return_timeout, _PLANNED_SKILL_RETURN_TIMEOUT_S),
-                                skill_wait=True, check_skill_overlays=True, skill_cd_node=cd_node,
-                                servant_cast=isinstance(skill, ServantSkillAction)):
+                                skill_wait=True, check_skill_overlays=True, skill_cd_node=cd_node):
                 return True
             if self.ctx.tasker.stopping:
-                return False
-            if self._status_close_attempted:
                 return False
             self._skill_frontline_observation = observation
             self._count_wait("recoveries")
@@ -2011,7 +1989,6 @@ class AutoBattleRuntime:
         # 只有处理到末步才使用冷却证据，加速失败后的补查保留完整检查。
         returned = self._wait_until(
             return_scenes, return_timeout, skill_wait=True, check_skill_overlays=planned,
-            servant_cast=isinstance(skill, ServantSkillAction),
             skill_cd_node=cd_node if not fast and entry == self._SKILL_FINAL_ACCELERATION else None,
         )
         if not returned and planned and not self.ctx.tasker.stopping:
@@ -2171,8 +2148,7 @@ class AutoBattleRuntime:
                     command_selection_timeout_s: float | None = None,
                     check_skill_overlays: bool = False,
                     skill_cd_node: str | None = None,
-                    skill_wait: bool = False,
-                    servant_cast: bool = False) -> bool:
+                    skill_wait: bool = False) -> bool:
         mfaalog.diagnostic(f"[AutoBattle] _wait_until() scenes={[s.name for s in scenes]} timeout={timeout_s}s")
         self._scene_confirmation = None
         self._skill_frontline_observation = (None, None)
@@ -2207,18 +2183,6 @@ class AutoBattleRuntime:
             local_only = local_victory and local_misses < 2 and time.monotonic() + 1.5 < deadline
             if skill_wait:
                 self._count_wait("skill_frames")
-                # 状态页仍露出攻击按钮。每次从者施法只关一次，沿用原施法期限确认返回。
-                if servant_cast and servant_status_open(img):
-                    if self.ctx.tasker.stopping:
-                        return False
-                    if not self._status_close_attempted:
-                        self._status_close_attempted = True
-                        mfaalog.warning("[自动战斗] 误开从者状态页，关闭后跳过当前技能。")
-                        if not self.executor.close_servant_status():
-                            return False
-                    else:
-                        time.sleep(0.5)
-                    continue
                 if now < full_check_at:
                     # 换人技能先查菜单，不能把背景中的攻击按钮当作菜单已关闭。
                     scene = perception.detect_scene(self.ctx, img, only=scenes)
