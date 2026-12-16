@@ -180,6 +180,13 @@ class CommandCardComposer:
             if isinstance(removed, ComposedCard):
                 self._card_count -= 1
 
+    def face_label(self, color: str, region: str) -> np.ndarray:
+        """Return the immutable localized BGRA label used on ordinary cards."""
+        if color not in COLORS or region not in ('CN', 'JP'):
+            raise ValueError('Unknown face label')
+        return self._read(f'_composition/shared/card_txt_{color}.png', expected=(150, 73),
+                          region=region, localized_only=region == 'CN')
+
     def _read(self, relative: str, *, expected: tuple[int, int], region: str = 'JP', localized_only: bool = False) -> np.ndarray:
         roots = self.region_roots.get(region, ())
         if not localized_only:
