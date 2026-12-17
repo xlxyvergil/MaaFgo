@@ -20,6 +20,7 @@ sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 from main_story_action import MainStoryAction, StoryRunner, StoryStopped, map_swipes, next_names
 from main_story_action import _select_support_once
 from main_story_recognition import MainStoryNext
+from battle.runtime.runtime import AutoBattleRuntime
 
 
 class ScreenController(CustomController):
@@ -59,6 +60,57 @@ class FrameworkResources:
 
 
 class FrameworkTests(FrameworkResources, unittest.TestCase):
+    def test_attack_timeout_rechecks_map_or_panel_only_in_main_story_battle(self):
+        node = "主线-出卡超时返回检查"
+        resource = self.resource("cn")
+        resource.register_custom_recognition("main_story_next", MainStoryNext())
+        controller = ScreenController(np.zeros((720, 1280, 3), np.uint8))
+        self.assertTrue(controller.post_connection().wait().succeeded)
+        results, errors = [], []
+
+        class Battle(CustomAction):
+            def run(self, ctx, argv):
+                runtime = AutoBattleRuntime.__new__(AutoBattleRuntime)
+                runtime.ctx, runtime.controller = ctx, controller
+                with patch("battle.runtime.runtime._ANIMATION_TIMEOUT_S", 0):
+                    ok = runtime._wait_turn_settled()
+                results.append((ok, runtime._post_attack_returned_to_map))
+                # 负例也返回，以免测试触发正式报错流程。
+                return True
+
+        class Probe(CustomAction):
+            def run(self, ctx, argv):
+                try:
+                    runner = StoryRunner(ctx)
+                    with patch.object(runner, "reach_formation"), patch.object(runner, "_start_formation_battle"):
+                        for name in ("mictlan_far", "mictlan_panel", "quest_complete_reward",
+                                     "retreat_confirmation_synthetic", "forced_choices_generic"):
+                            path = ROOT / "tests/fixtures/main_story" / f"cn_{name}.png"
+                            controller.image = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+                            runner.fight()
+                            if ctx.get_node_data(node)["enabled"]:
+                                raise AssertionError("超时补查开关泄漏到父上下文")
+                    return True
+                except Exception as exc:
+                    errors.append(repr(exc))
+                    return False
+
+        resource.register_custom_action("auto_battle", Battle())
+        resource.register_custom_action("timeout_probe", Probe())
+        tasker = Tasker()
+        self.assertTrue(tasker.bind(resource, controller))
+        try:
+            status = tasker.post_task("timeout_probe", {
+                "timeout_probe": {"action": {"type": "Custom", "param": {"custom_action": "timeout_probe"}}},
+                "原生自动战斗入口": {"pre_delay": 0, "post_delay": 0, "on_error": []},
+            }).wait()
+            self.assertTrue(status.succeeded, errors)
+            self.assertEqual(results, [(True, True)] * 2 + [(False, False)] * 3)
+            self.assertEqual(controller.clicks, [])
+            self.assertEqual(controller.swipes, [])
+        finally:
+            tasker.post_stop().wait()
+
     def test_both_bundles_and_normalized_route(self):
         for server in ("cn", "jp"):
             with self.subTest(server=server):

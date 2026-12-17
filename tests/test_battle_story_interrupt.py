@@ -14,10 +14,12 @@ CHOICE = "跳过剧情-强制选项"
 SKIP = "跳过剧情-点击跳过"
 CONTINUE = "跳过剧情-灰色继续"
 MAP_NODES = {"可能已经结束战斗_不回主界面", "战斗结束-主界面"}
+TIMEOUT_RETURN = "主线-出卡超时返回检查"
 
 
 class StoryInterruptTests(unittest.TestCase):
-    def run_wait(self, frames, *, enabled=True, task_ok=True, handle_story=True, timeout=3):
+    def run_wait(self, frames, *, enabled=True, task_ok=True, handle_story=True, timeout=3,
+                 main_story=False):
         runtime = AutoBattleRuntime.__new__(AutoBattleRuntime)
         pending = iter(frames)
         current = [frames[-1]]
@@ -26,6 +28,8 @@ class StoryInterruptTests(unittest.TestCase):
             current[0] = next(pending, current[0])
             return current[0]
         def recognize(name, image, **kwargs):
+            if name == TIMEOUT_RETURN:
+                return NS(hit=image[2])
             # Frame fields are scene, SKIP, map, choice, dialogue-continue. Keep each recognizer
             # independent so a returned map cannot masquerade as a choice.
             index = {SKIP: 1, CHOICE: 3, CONTINUE: 4}.get(name, 2 if name in MAP_NODES else None)
@@ -33,7 +37,8 @@ class StoryInterruptTests(unittest.TestCase):
         runtime.controller = NS(post_screencap=lambda: NS(wait=lambda: NS(get=frame)))
         runtime.ctx = NS(
             tasker=NS(stopping=False),
-            get_node_data=lambda name: {"enabled": enabled},
+            get_node_data=lambda name: ({"enabled": main_story, "recognition": {"type": "Or"}}
+                                        if name == TIMEOUT_RETURN else {"enabled": enabled}),
             run_recognition=Mock(side_effect=recognize),
             run_task=Mock(return_value=NS(status=NS(succeeded=task_ok))),
         )
@@ -192,6 +197,28 @@ class StoryInterruptTests(unittest.TestCase):
         ok, r = self.run_wait([(Scene.UNKNOWN, False, True)])
         self.assertFalse(ok)
         self.assertFalse(getattr(r, "_post_attack_returned_to_map", False))
+        self.assertNotIn(TIMEOUT_RETURN, [c.args[0] for c in r.ctx.run_recognition.call_args_list])
+
+    def test_main_story_timeout_probes_only_one_fresh_frame_with_or_without_skip(self):
+        for skipped in (False, True):
+            for returned in (False, True):
+                with self.subTest(skipped=skipped, returned=returned):
+                    fresh = (Scene.UNKNOWN, False, returned)
+                    ok, r = self.run_wait([(Scene.UNKNOWN, skipped, False),
+                                           (Scene.UNKNOWN, False, not returned), fresh],
+                                          timeout=1, main_story=True)
+                    self.assertEqual(ok, returned)
+                    self.assertEqual(getattr(r, "_post_attack_returned_to_map", False), returned)
+                    probes = [c for c in r.ctx.run_recognition.call_args_list if c.args[0] == TIMEOUT_RETURN]
+                    self.assertEqual(len(probes), 1)
+                    self.assertIs(probes[0].args[1], fresh)
+                    self.assertEqual(r.executor.tap_top_right_close.call_count, 0 if skipped else 2)
+
+    def test_main_story_does_not_probe_on_terminal_or_failed_skip(self):
+        for scene in (Scene.MAIN_BATTLE, Scene.VICTORY, Scene.DEFEAT, Scene.UNKNOWN):
+            ok, r = self.run_wait([(scene, True, True)], task_ok=False, main_story=True)
+            self.assertEqual(ok, scene is not Scene.UNKNOWN)
+            self.assertNotIn(TIMEOUT_RETURN, [c.args[0] for c in r.ctx.run_recognition.call_args_list])
 
 
 if __name__ == "__main__":

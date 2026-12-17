@@ -571,8 +571,7 @@ class AutoBattleRuntime:
                     mfaalog.error(f"[AutoBattle] 出卡后等待失败: {reason}；保留当前画面停止。 turns={turns}")
                     return BattleResult.fail(reason, turns)
                 if self._post_attack_returned_to_map:
-                    # 剧情后直接返回地图的关卡没有普通结算；交回调用方复核，
-                    # 不将剧情按钮本身视为胜利，也不进入下一回合。
+                    # 剧情后或主线超时补查发现地图/列表，交回调度复核，不直接判胜。
                     return BattleResult(True, "story_returned_to_map", turns + 1)
                 turns += 1
                 self._selection_in_flight = False
@@ -2304,4 +2303,24 @@ class AutoBattleRuntime:
                 self.executor.tap_top_right_close()
             time.sleep(0.5)
         mfaalog.info(f"[AutoBattle] _wait_until() timed out")
+        # 只在出卡等待自然超时时补查。停止、截图失败、剧情处理失败等提前返回不走这里。
+        if handle_story and self._check_story_return_on_timeout():
+            self._post_attack_returned_to_map = True
+            mfaalog.info("[自动推主线] 出卡后等待超时，已识别到地图或副本列表，交回主线流程复核。")
+            return True
         return False
+
+    def _check_story_return_on_timeout(self) -> bool:
+        node = "主线-出卡超时返回检查"
+        getter = getattr(self.ctx, "get_node_data", None)
+        if self.ctx.tasker.stopping or not callable(getter):
+            return False
+        # 旧资源缺少节点时，仅覆盖 enabled 可能生成无识别条件的 DirectHit。
+        data = getter(node) or {}
+        if data.get("enabled") is not True or (data.get("recognition") or {}).get("type") != "Or":
+            return False
+        image = self.controller.post_screencap().wait().get()
+        if image is None or self.ctx.tasker.stopping:
+            return False
+        result = self.ctx.run_recognition(node, image)
+        return bool(result and result.hit and not self.ctx.tasker.stopping)

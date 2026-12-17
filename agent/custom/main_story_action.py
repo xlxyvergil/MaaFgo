@@ -959,6 +959,9 @@ class StoryRunner:
         try:
             override = session_override(token)
             override.update(restriction_entry_override(self.ctx, enabled=self.auto_handle_restrictions))
+            # 幕间、强化等共用战斗入口，但返回界面不同。只在本关的主线副本中启用补查。
+            if type(self) is StoryRunner:
+                override["主线-出卡超时返回检查"] = {"enabled": True}
             override["进本-编队限制配置"] = {
                 "attach": {"auto_handle_restrictions": self.auto_handle_restrictions},
             }
