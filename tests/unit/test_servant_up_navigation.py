@@ -55,6 +55,7 @@ class ServantUpNavigationTests(unittest.TestCase):
     def setUp(self):
         self.action = ExecuteServantUp()
         self.action._context = NS(tasker=NS(stopping=False), run_recognition=Mock())
+        self.action._context.get_node_data = Mock(return_value={"recognition": {"type": "TemplateMatch"}})
         self.action._shot = Mock(return_value=np.zeros((720, 1280, 3), dtype=np.uint8))
         self.action._material_picker = Mock(return_value=False)
         self.action._return_to_main = Mock(return_value=True)
@@ -113,6 +114,44 @@ class ServantUpNavigationTests(unittest.TestCase):
             ("搓丸子-点击从者再选择", "搓丸子-点击空从者卡"))
         a._levelup_loop.assert_not_called()
         a._return_to_main.assert_not_called()
+
+    def test_ascension_shortage_returns_through_menu_and_rechecks_list(self):
+        a = self.action
+        a._context.clear_hit_count = Mock()
+        a._context.run_recognition.side_effect = [
+            NS(hit=True), NS(hit=True), NS(hit=False), NS(hit=True)]
+        a._click_center = Mock()
+        a._run_selection_step = Mock(return_value=True)
+        a._prepare_next_servant(ascension_missing=True)
+        a._click_center.assert_called_once()
+        calls = a._run_selection_step.call_args_list
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0].args[1], "强化从者-导航完成")
+        route = calls[0].kwargs["override"]
+        self.assertEqual(route["强化从者-导航到强化界面"]["next"], ["强化从者-点从者强化条"])
+        self.assertEqual(route["强化从者-点从者强化条"]["next"], ["强化从者-已在强化界面"])
+        self.assertEqual(calls[1].args[1], "搓丸子-从者选择列表已到")
+        a._return_to_main.assert_not_called()
+        a._levelup_loop.assert_not_called()
+
+    def test_ascension_shortage_requires_current_banner_and_menu_button(self):
+        for hits in ([False], [True, False]):
+            with self.subTest(hits=hits):
+                a = self.action
+                a._context.run_recognition.side_effect = [NS(hit=v) for v in hits]
+                a._click_center = Mock()
+                a._run_selection_step = Mock()
+                a._prepare_next_servant(ascension_missing=True)
+                a._click_center.assert_not_called()
+                a._run_selection_step.assert_not_called()
+
+    def test_ascension_stop_after_menu_return_does_not_reenter(self):
+        a = self.action
+        a._context.run_recognition.return_value = NS(hit=True)
+        a._click_center = Mock(side_effect=lambda *_: setattr(a._context.tasker, "stopping", True))
+        a._run_selection_step = Mock()
+        a._prepare_next_servant(ascension_missing=True)
+        a._run_selection_step.assert_not_called()
 
     def test_failed_item_only_hands_off_once_and_manual_stop_does_not_click(self):
         for result in ("failed", "stopped", "target_reached"):
