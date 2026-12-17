@@ -269,14 +269,49 @@ class ExecuteServantUp(CustomAction):
             # 失败项只交接页面，不重跑强化，也不改变原任务的成败。
             if result in ("failed", "no_material") and not self._context.tasker.stopping:
                 try:
-                    self._prepare_next_servant()
+                    self._prepare_next_servant(
+                        ascension_missing=result == "no_material" and self._context.get_hit_count(ASCENSION_MISSING) > 0
+                    )
                 except Exception:
                     mfaalog.warning(f"[强化从者] 无法确认从者列表，保留原失败结果\n{traceback.format_exc()}")
 
-    def _prepare_next_servant(self):
+    def _leave_blocked_ascension(self, image):
+        # 再临详情和再临选人列表会被通用返回键来回切换。只点缺料同帧的「返回强化菜单」。
+        missing = self._context.run_recognition(ASCENSION_MISSING, image)
+        if not (missing and missing.hit) or self._context.tasker.stopping:
+            return False
+        back = "强化从者-点后退"
+        # 缺失节点时只覆盖 param 会创建无条件命中节点，不能据此点击。
+        if not self._context.get_node_data(back):
+            return False
+        button = self._context.run_recognition(back, image, pipeline_override={
+            back: {"recognition": {"type": "TemplateMatch", "param": {
+                "template": ["强化从者/返回强化菜单按钮.png"]
+            }}}
+        })
+        if not (button and button.hit) or self._context.tasker.stopping:
+            return False
+        self._click_center(button, 0.8)  # 沿用「强化从者-点后退」的 post_delay。
+        if self._context.tasker.stopping:
+            return False
+        # 仅允许从强化菜单进入一次从者强化，不重试再临、不触发通用导航。
+        start, menu, page = "强化从者-导航到强化界面", "强化从者-点从者强化条", "强化从者-已在强化界面"
+        return self._run_selection_step(start, "强化从者-导航完成", (start, menu, page), override={
+            start: {"next": [menu], "on_error": []},
+            menu: {"next": [page], "on_error": []},
+        })
+
+    def _prepare_next_servant(self, *, ascension_missing=False):
         image = self._shot()
         if image is None or self._context.tasker.stopping:
             return
+        if ascension_missing:
+            if not self._leave_blocked_ascension(image):
+                mfaalog.warning("[强化从者] 再临缺料后未确认返回从者强化页，停止本项交接")
+                return
+            image = self._shot()
+            if image is None or self._context.tasker.stopping:
+                return
         # 喀戎实图中原点击落在关闭按钮右缘。仅在资料页完整命中时点击关闭框中心。
         close = "搓丸子-执行关闭从者资料"
         self._context.clear_hit_count(close)
