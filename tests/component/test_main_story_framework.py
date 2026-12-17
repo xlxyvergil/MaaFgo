@@ -60,6 +60,54 @@ class FrameworkResources:
 
 
 class FrameworkTests(FrameworkResources, unittest.TestCase):
+    def test_entry_and_settlement_regions_cover_both_servers_and_shifted_buttons(self):
+        # 每组包含实拍和偏移位置、应排除的旧搜索区域。关闭按钮有左中右三种布局。
+        cases = (
+            (("进本-编队提示-点击开始",), ((770, 537), (600, 470), (830, 580)), ()),
+            (("作战成功_结束战斗", "作战成功_结束战斗_继续", "作战成功",
+              "地狱的试炼-结算下一步"), ((1043, 611), (1049, 610), (940, 590), (1080, 630)),
+             ((900, 500), (1049, 510))),
+            (("战斗结束关闭_不回主界面", "战斗结束关闭_连续出击继续"),
+             ((401, 543), (601, 580), (405, 562), (387, 563), (386, 528), (583, 629), (771, 617)),
+             ((790, 460), (405, 455))),
+        )
+        for server in ("cn", "jp"):
+            with self.subTest(server=server):
+                resource = self.resource(server)
+                blank = np.zeros((720, 1280, 3), np.uint8)
+                controller = ScreenController(blank)
+                self.assertTrue(controller.post_connection().wait().succeeded)
+                checks = []
+
+                class Probe(CustomAction):
+                    def run(self, ctx, argv):
+                        for names, positions, excluded in cases:
+                            for name in names:
+                                params = ctx.get_node_data(name)["recognition"]["param"]
+                                for template in params["template"]:
+                                    path = ROOT / "assets/resource" / server / "image" / template
+                                    if not path.is_file():
+                                        path = ROOT / "assets/resource/base/image" / template
+                                    button = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+                                    h, w = button.shape[:2]
+                                    for x, y in (*positions, *excluded, (50, 50), (250, 420)):
+                                        frame = blank.copy()
+                                        frame[y:y+h, x:x+w] = button
+                                        result = ctx.run_recognition(name, frame)
+                                        checks.append((name, template, x, y, result.hit, (x, y) in positions))
+                        return True
+
+                self.assertTrue(resource.register_custom_action("probe_regions", Probe()))
+                tasker = Tasker()
+                self.assertTrue(tasker.bind(resource, controller))
+                status = tasker.post_task("probe_regions", {"probe_regions": {
+                    "action": {"type": "Custom", "param": {"custom_action": "probe_regions"}}
+                }}).wait()
+                self.assertTrue(status.succeeded)
+                self.assertTrue(checks)
+                for name, template, x, y, hit, expected in checks:
+                    self.assertEqual(hit, expected, (name, template, x, y))
+
     def test_attack_timeout_rechecks_map_or_panel_only_in_main_story_battle(self):
         node = "主线-出卡超时返回检查"
         resource = self.resource("cn")

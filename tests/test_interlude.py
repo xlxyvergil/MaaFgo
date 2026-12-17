@@ -341,6 +341,51 @@ class FrontlineShortageTests(unittest.TestCase):
     formation = {"进本-队伍确认", "进本-队伍确认页可开始", open_auto}
     popup = {"进本-队伍确认", "主线-编队弹窗关闭保底", shortage}
 
+    def test_shared_title_miss_is_local_to_one_frame_and_repeated_notices_still_close(self):
+        runtime, context = runner()
+        notice = "主线限制-关闭提示"
+        rejection = "主线限制-编成条件未满足"
+        frame = set()
+        with patch.object(runtime.ctx, "run_recognition_direct", create=True) as direct:
+            direct.return_value = NS(hit=False)
+            self.assertFalse(runtime._handle_restricted_formation(frame))
+            direct.assert_called_once()
+            kind, params, image = direct.call_args.args
+            self.assertEqual(kind, "OCR")
+            self.assertIs(image, frame)
+            self.assertEqual(params.threshold, 0.8)
+            self.assertEqual(list(params.roi), [360, 55, 620, 110])
+            for name in (self.shortage, notice, rejection):
+                self.assertNotIn(name, context.recognitions)
+                first = context.nodes[name]["recognition"]["param"]["all_of"][0]
+                for pattern in first["recognition"]["param"]["expected"]:
+                    self.assertIn(pattern, params.expected)
+
+            # 同一截图缓冲区可被复用，连续同名弹窗也必须每次重新看标题和关闭按钮。
+            direct.return_value = NS(hit=True)
+            self.assertFalse(runtime._handle_restricted_formation(frame))
+            self.assertEqual(context.actions, [])
+            frame.add(notice)
+            for _ in range(8):
+                self.assertTrue(runtime._handle_restricted_formation(frame))
+            self.assertEqual(direct.call_count, 10)
+            self.assertEqual([name for name, _ in context.actions], [notice] * 8)
+            with self.assertRaises(StoryStopped):
+                runtime._handle_restricted_formation(frame)
+
+    def test_shared_title_falls_back_on_changed_parameters_or_missing_result(self):
+        notice = "主线限制-关闭提示"
+        for override in ({}, {"threshold": 0.9}, {"roi": [340, 55, 620, 110]}, {"only_rec": True}):
+            with self.subTest(override=override):
+                runtime, context = runner()
+                first = runtime.ctx.nodes[self.shortage]["recognition"]["param"]["all_of"][0]
+                first["recognition"]["param"].update(override)
+                with patch.object(runtime.ctx, "run_recognition_direct", create=True,
+                                  return_value=None) as direct:
+                    self.assertTrue(runtime._handle_restricted_formation({notice}))
+                    self.assertEqual(direct.call_count, 0 if override else 1)
+                    self.assertEqual([name for name, _ in context.actions], [notice])
+
     def test_game_formation_repairs_shortage_before_retrying_start(self):
         runtime, context = runner([
             self.popup, self.popup, self.formation, self.formation,

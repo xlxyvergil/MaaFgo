@@ -51,6 +51,10 @@ class Context:
 
     def run_recognition(self, name, image):
         self.recognitions.append(name)
+        if name == "主线-剧情选择-公共边框":
+            return NS(hit=any(item.startswith("主线-剧情选择-") for item in image))
+        if name.startswith("主线-剧情选择-"):
+            name = name.removesuffix("-文字")
         return NS(hit=name in image or name.removesuffix("特征") in image, box=[700, 200, 1, 1])
 
     def run_action(self, name, box, pipeline_override=None):

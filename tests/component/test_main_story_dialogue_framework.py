@@ -1,6 +1,7 @@
 """实际国服选项截图与真实识别，只向内存控制器记录落点。"""
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -33,7 +34,21 @@ class DialogueFrameworkTests(FrameworkResources, unittest.TestCase):
                         for _, node, _ in cases:
                             detail = context.run_recognition(node, image)
                             results[node] = bool(detail and detail.hit)
-                        results['handled'] = StoryRunner(context).interrupt(image)
+                        recognize = context.run_recognition
+                        checks = []
+
+                        def trace(*args):
+                            detail = recognize(*args)
+                            checks.append(args[0])
+                            return detail
+
+                        runner = StoryRunner(context)
+                        with patch.object(context, 'run_recognition', trace):
+                            results['miss'] = runner._special_dialogue_choice(np.zeros_like(image))
+                            results['miss_checks'] = checks.copy()
+                            checks.clear()
+                            results['handled'] = runner.interrupt(image)
+                            results['checks'] = checks
                         return True
 
                 resource.register_custom_action('probe_exact_choice', Probe())
@@ -43,6 +58,13 @@ class DialogueFrameworkTests(FrameworkResources, unittest.TestCase):
                     node = {'action': {'type': 'Custom', 'param': {'custom_action': 'probe_exact_choice'}}}
                     self.assertTrue(tasker.post_task('probe_exact_choice', {'probe_exact_choice': node}).wait().succeeded)
                     self.assertTrue(results['handled'])
+                    self.assertIsNone(results['miss'])
+                    border = '主线-剧情选择-公共边框'
+                    self.assertEqual(results['miss_checks'], [border])
+                    order = list(dict.fromkeys(name for _, name, _ in cases))
+                    self.assertEqual(results['checks'], [border] + [
+                        name + '-文字' for name in order[:order.index(expected) + 1]
+                    ])
                     for _, name, _ in cases:
                         self.assertEqual(results[name], name == expected)
                     self.assertEqual(len(controller.clicks), 1)

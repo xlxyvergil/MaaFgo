@@ -4,6 +4,7 @@ import time
 
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
+from maa.pipeline import JOCR
 
 import mfaalog
 from battle.runtime import BATTLE_ENTRY_TIMEOUT_S
@@ -39,8 +40,15 @@ _POST_FORMATION_DECIDE_TIMEOUT = 60
 _FORMATION_POPUP_RETRY_TIMEOUT = 30
 _FORMATION_CLOSE_FALLBACK = "主线限制-关闭弹窗保底"
 _FORMATION_REJECTION = "主线限制-编成条件未满足"
+_FORMATION_NOTICE = "主线限制-关闭提示"
 # “进本-实际点击队伍确认”已在点击后等待 1 秒，交回主线后只再检查 2 秒。
 _START_REJECTION_WINDOW = 2.0
+_DIALOGUE_CHOICES = (
+    ("主线-剧情选择-不赞同魁札尔", "不赞同魁札尔·科亚特尔"),
+    ("主线-剧情选择-埃列什基伽勒", "埃列什基伽勒"),
+    ("主线-剧情选择-埃列什基伽勒没有错", "埃列什基伽勒没有错"),
+)
+_DIALOGUE_BORDER = "主线-剧情选择-公共边框"
 
 
 class StoryStopped(RuntimeError):
@@ -169,7 +177,7 @@ class StoryRunner:
     def _restriction_action(self, name, result):
         counts = self._restriction_action_counts
         # 多位指定从者可能依次弹出同名的编制限制提示。
-        limit = 8 if name == "主线限制-关闭提示" else 3
+        limit = 8 if name == _FORMATION_NOTICE else 3
         if counts.get(name, 0) >= limit or sum(counts.values()) >= 20:
             raise StoryStopped(f"限制编队处理重复无效：{name}，已停止，请手动检查")
         counts[name] = counts.get(name, 0) + 1
@@ -195,13 +203,55 @@ class StoryRunner:
         self.pause()
         return True
 
-    def _handle_restricted_formation(self, image, *, formation_confirmed=False, allow_auto_open=True):
+    def _missing_formation_titles(self, image, *extra):
+        """仅排除本帧明确未命中的标题。疑似弹窗仍由原 And 节点复核标题和按钮。"""
+        direct = getattr(self.ctx, "run_recognition_direct", None)
+        if image is None or not self.auto_handle_restrictions or direct is None:
+            return ()
+        names = (*extra, _FORMATION_NOTICE)
+        if self._start_rejection_until is None or self.clock() < self._start_rejection_until:
+            names += (_FORMATION_REJECTION,)
+        if len(names) < 2:
+            return ()
+
+        # 使用本任务实际生效的识别配置。区域、模型、预处理或阈值有差异就逐项检查。
+        common, expected = None, []
+        for name in names:
+            node = self.ctx.get_node_data(name) or {}
+            reco = node.get("recognition", {})
+            parts = reco.get("param", {}).get("all_of", [])
+            if (not node.get("enabled", True) or reco.get("type") != "And"
+                    or not parts or not isinstance(parts[0], dict)):
+                return ()
+            title = parts[0].get("recognition", {})
+            params = title.get("param", {}).copy()
+            patterns = params.pop("expected", None)
+            if (title.get("type") != "OCR" or not patterns or params.get("index", 0) != 0
+                    or not isinstance(params.get("roi"), list)
+                    or common is not None and params != common):
+                return ()
+            common = params
+            expected.extend(patterns)
+        try:
+            query = JOCR(expected=expected, **common)
+        except TypeError:
+            # 新版框架可能返回当前 Python 绑定尚未支持的 OCR 参数。
+            return ()
+        result = direct("OCR", query, image)
+        return names if result is not None and not result.hit else ()
+
+    def _handle_restricted_formation(self, image, *, formation_confirmed=False, allow_auto_open=True,
+                                     missing_titles=None):
         """每帧最多操作一次；叶子节点只点击，不执行其后续开战链。"""
         if not self.auto_handle_restrictions:
             return False
+        if missing_titles is None:
+            missing_titles = self._missing_formation_titles(image)
         # 编队阶段仍接受已有的拒绝弹窗。开战后只在短窗口内补查，优先处理其他明确弹窗。
-        for name in ("主线限制-关闭提示", "主线限制-取消编队来源",
+        for name in (_FORMATION_NOTICE, "主线限制-取消编队来源",
                      "主线限制-自动编成确认", "进本-自动编队确认", _FORMATION_REJECTION):
+            if name in missing_titles:
+                continue
             if (name == _FORMATION_REJECTION and self._start_rejection_until is not None
                     and self.clock() >= self._start_rejection_until):
                 continue
@@ -481,6 +531,34 @@ class StoryRunner:
             self.pause()
         return False
 
+    def _special_dialogue_choice(self, image):
+        """同帧共用边框。独立调用或配置被覆盖时保留原节点的完整判断。"""
+        if image is None:
+            return None
+        border = None
+        for name, label in _DIALOGUE_CHOICES:
+            node = self.ctx.get_node_data(name) or {}
+            if not node.get("enabled", True):
+                continue
+            text = name + "-文字"
+            recognition = node.get("recognition", {})
+            params = recognition.get("param", {})
+            target = name
+            if (recognition.get("type") == "And" and params.get("box_index") == 1
+                    and params.get("all_of") == [_DIALOGUE_BORDER, text]):
+                if border is None:
+                    border = self.ctx.run_recognition(_DIALOGUE_BORDER, image)
+                if border is not None:
+                    if not border.hit:
+                        continue
+                    target = text
+            choice = self.ctx.run_recognition(target, image)
+            if choice is None and target != name:
+                choice = self.ctx.run_recognition(name, image)
+            if choice and choice.hit:
+                return name, label, choice
+        return None
+
     def interrupt(self, image, *, entering=False, forming=False, confirmed_page=None):
         """已识别事件才操作；剧情跳过分帧确认，避免切换中重复点击。"""
         formation_stage = entering or forming
@@ -494,14 +572,8 @@ class StoryRunner:
         skip_enabled = confirmed_page is None and (
             self.ctx.get_node_data("跳过剧情-点击跳过") or {}).get("enabled", True)
         # 强制剧情选项会使 SKIP 灰显，必须在跳过确认的等待窗口之前处理。
-        for choice_node, label in (
-            ("主线-剧情选择-不赞同魁札尔", "不赞同魁札尔·科亚特尔"),
-            ("主线-剧情选择-埃列什基伽勒", "埃列什基伽勒"),
-            ("主线-剧情选择-埃列什基伽勒没有错", "埃列什基伽勒没有错"),
-        ):
-            choice = self.reco(choice_node, image) if skip_enabled else None
-            if not choice:
-                continue
+        if skip_enabled and (specific := self._special_dialogue_choice(image)):
+            choice_node, label, choice = specific
             count = self._dialogue_choices.get(choice_node, 0)
             if count >= 3:
                 raise StoryStopped("剧情选项点击3次后仍未离开，已保留现场。请手动选择当前对话选项后重试。")
