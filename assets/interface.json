@@ -2,7 +2,7 @@
   "interface_version": 2,
   "name": "MaaFgo",
   "description": "FGO自动战斗工具，要求游戏画面为横屏16:9，推荐分辨率1280 × 720",
-  "contact": "QQ群: 1102496882",
+  "contact": "QQ群: 1102496882\n[GitHub 仓库](https://github.com/xlxyvergil/MaaFgo)",
   "license": "AGPL-3.0",
   "welcome": "Announcement.md",
   "github": "https://github.com/xlxyvergil/MaaFgo",
