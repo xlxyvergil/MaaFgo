@@ -660,7 +660,7 @@
         "doc": "夏洛特 S3 备选：暴击威力强化（index 1），未挂入默认入口。",
         "recognition": {"type": "Or", "param": {"any_of": [
             {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_暴击威力选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [646, 380, 158, 84], "template": "battle/skill/夏洛特技能_3技能_暴击威力.png", "threshold": 0.85}}},
-            {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_暴击威力选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [657, 380, 224, 84], "expected": ["クリティカル威力アップ"]}}}
+            {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_暴击威力选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [657, 380, 224, 84], "expected": ["クリティカル威力アップ"], "replace": [["威カアップ", "威力アップ"]]}}}
         ]}},
         "action": {"type": "Click", "param": {"target": [769, 422]}},
         "post_delay": 600,
@@ -670,7 +670,7 @@
         "doc": "夏洛特 S3 备选：宝具威力强化（index 2），未挂入默认入口。",
         "recognition": {"type": "Or", "param": {"any_of": [
             {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_宝具威力选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [878, 380, 164, 84], "template": "battle/skill/夏洛特技能_3技能_宝具威力.png", "threshold": 0.85}}},
-            {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_宝具威力选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [888, 380, 224, 84], "expected": ["宝具威力アップ"]}}}
+            {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_宝具威力选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [888, 380, 224, 84], "expected": ["宝具威力アップ"], "replace": [["威カアップ", "威力アップ"]]}}}
         ]}},
         "action": {"type": "Click", "param": {"target": [1000, 422]}},
         "post_delay": 600,

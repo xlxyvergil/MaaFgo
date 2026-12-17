@@ -167,17 +167,19 @@ class SpecialSkillOptionPipelineTest(unittest.TestCase):
             )
 
     def test_charlotte_templates_and_japanese_ocr_fallback(self) -> None:
-        for label, text, x in (
-            ("Arts", "Artsアップ", 537),
-            ("暴击威力", "クリティカル威力アップ", 769),
-            ("宝具威力", "宝具威力アップ", 1000),
+        for label, text, x, keyword_roi in (
+            ("Arts", "Artsアップ", 537, [420, 380, 140, 84]),
+            ("暴击威力", "クリティカル威力アップ", 769, [646, 380, 158, 84]),
+            ("宝具威力", "宝具威力アップ", 1000, [878, 380, 164, 84]),
         ):
             node = self.pipeline[f"战斗_夏洛特3技能_{label}选择"]
             image, ocr = (item["recognition"] for item in node["recognition"]["param"]["any_of"])
             self.assertEqual((image["type"], ocr["type"]), ("TemplateMatch", "OCR"))
             self.assertTrue((IMAGE_ROOT / image["param"]["template"]).is_file())
             self.assertEqual(ocr["param"]["expected"], [text])
-            self.assertEqual(ocr["param"]["roi"], image["param"]["roi"])
+            # 模板只查关键词，OCR 需要完整按钮文字，包含右侧的「アップ」。
+            self.assertEqual(image["param"]["roi"], keyword_roi)
+            self.assertEqual(ocr["param"]["roi"], [x - 112, 380, 224, 84])
             self.assertEqual(node["action"]["param"]["target"], [x, 422])
 
     def test_unverified_options_use_exact_japanese_ocr_labels(self) -> None:
