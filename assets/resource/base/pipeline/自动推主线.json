@@ -156,6 +156,12 @@
     "recognition": {
       "type": "TemplateMatch",
       "param": {
+        "roi": [
+          860,
+          0,
+          420,
+          720
+        ],
         "template": [
           "助战选择界面标记.png",
           "support/助战编入确认.png",

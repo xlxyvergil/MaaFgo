@@ -211,23 +211,60 @@
         }
     },
     "战斗_卡1_封印_识别3": {
+        "doc": "仅在面卡下方色卡标识区整体变暗（无法行动/封印暗态叠加）时触发多语言 OCR，避免正常亮态卡牌每回合白跑全量 OCR。",
         "recognition": {
-            "type": "OCR",
+            "type": "And",
             "param": {
-                "roi": [
-                    35,
-                    455,
-                    215,
-                    105
+                "all_of": [
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [
+                                    55,
+                                    565,
+                                    175,
+                                    55
+                                ],
+                                "method": 40,
+                                "lower": [
+                                    0,
+                                    0,
+                                    0
+                                ],
+                                "upper": [
+                                    180,
+                                    255,
+                                    155
+                                ],
+                                "count": 7200
+                            }
+                        }
+                    },
+                    {
+                        "sub_name": "base/自动战斗_卡牌状态/战斗_卡1_封印_识别3/OCR1",
+                        "recognition": {
+                            "type": "OCR",
+                            "param": {
+                                "roi": [
+                                    35,
+                                    455,
+                                    215,
+                                    105
+                                ],
+                                "expected": [
+                                    "无法行动",
+                                    "行动不能",
+                                    "行動不能",
+                                    "Cannot (Act|Move)",
+                                    "Immobilized"
+                                ],
+                                "threshold": 0.65
+                            }
+                        }
+                    }
                 ],
-                "expected": [
-                    "无法行动",
-                    "行动不能",
-                    "行動不能",
-                    "Cannot (Act|Move)",
-                    "Immobilized"
-                ],
-                "threshold": 0.65
+                "box_index": 1
             }
         }
     },
@@ -270,23 +307,60 @@
         }
     },
     "战斗_卡2_封印_识别3": {
+        "doc": "仅在面卡下方色卡标识区整体变暗（无法行动/封印暗态叠加）时触发多语言 OCR，避免正常亮态卡牌每回合白跑全量 OCR。",
         "recognition": {
-            "type": "OCR",
+            "type": "And",
             "param": {
-                "roi": [
-                    292,
-                    455,
-                    215,
-                    105
+                "all_of": [
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [
+                                    312,
+                                    565,
+                                    175,
+                                    55
+                                ],
+                                "method": 40,
+                                "lower": [
+                                    0,
+                                    0,
+                                    0
+                                ],
+                                "upper": [
+                                    180,
+                                    255,
+                                    155
+                                ],
+                                "count": 7200
+                            }
+                        }
+                    },
+                    {
+                        "sub_name": "base/自动战斗_卡牌状态/战斗_卡2_封印_识别3/OCR1",
+                        "recognition": {
+                            "type": "OCR",
+                            "param": {
+                                "roi": [
+                                    292,
+                                    455,
+                                    215,
+                                    105
+                                ],
+                                "expected": [
+                                    "无法行动",
+                                    "行动不能",
+                                    "行動不能",
+                                    "Cannot (Act|Move)",
+                                    "Immobilized"
+                                ],
+                                "threshold": 0.65
+                            }
+                        }
+                    }
                 ],
-                "expected": [
-                    "无法行动",
-                    "行动不能",
-                    "行動不能",
-                    "Cannot (Act|Move)",
-                    "Immobilized"
-                ],
-                "threshold": 0.65
+                "box_index": 1
             }
         }
     },
@@ -329,23 +403,60 @@
         }
     },
     "战斗_卡3_封印_识别3": {
+        "doc": "仅在面卡下方色卡标识区整体变暗（无法行动/封印暗态叠加）时触发多语言 OCR，避免正常亮态卡牌每回合白跑全量 OCR。",
         "recognition": {
-            "type": "OCR",
+            "type": "And",
             "param": {
-                "roi": [
-                    549,
-                    455,
-                    215,
-                    105
+                "all_of": [
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [
+                                    569,
+                                    565,
+                                    175,
+                                    55
+                                ],
+                                "method": 40,
+                                "lower": [
+                                    0,
+                                    0,
+                                    0
+                                ],
+                                "upper": [
+                                    180,
+                                    255,
+                                    155
+                                ],
+                                "count": 7200
+                            }
+                        }
+                    },
+                    {
+                        "sub_name": "base/自动战斗_卡牌状态/战斗_卡3_封印_识别3/OCR1",
+                        "recognition": {
+                            "type": "OCR",
+                            "param": {
+                                "roi": [
+                                    549,
+                                    455,
+                                    215,
+                                    105
+                                ],
+                                "expected": [
+                                    "无法行动",
+                                    "行动不能",
+                                    "行動不能",
+                                    "Cannot (Act|Move)",
+                                    "Immobilized"
+                                ],
+                                "threshold": 0.65
+                            }
+                        }
+                    }
                 ],
-                "expected": [
-                    "无法行动",
-                    "行动不能",
-                    "行動不能",
-                    "Cannot (Act|Move)",
-                    "Immobilized"
-                ],
-                "threshold": 0.65
+                "box_index": 1
             }
         }
     },
@@ -388,23 +499,60 @@
         }
     },
     "战斗_卡4_封印_识别3": {
+        "doc": "仅在面卡下方色卡标识区整体变暗（无法行动/封印暗态叠加）时触发多语言 OCR，避免正常亮态卡牌每回合白跑全量 OCR。",
         "recognition": {
-            "type": "OCR",
+            "type": "And",
             "param": {
-                "roi": [
-                    806,
-                    455,
-                    215,
-                    105
+                "all_of": [
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [
+                                    826,
+                                    565,
+                                    175,
+                                    55
+                                ],
+                                "method": 40,
+                                "lower": [
+                                    0,
+                                    0,
+                                    0
+                                ],
+                                "upper": [
+                                    180,
+                                    255,
+                                    155
+                                ],
+                                "count": 7200
+                            }
+                        }
+                    },
+                    {
+                        "sub_name": "base/自动战斗_卡牌状态/战斗_卡4_封印_识别3/OCR1",
+                        "recognition": {
+                            "type": "OCR",
+                            "param": {
+                                "roi": [
+                                    806,
+                                    455,
+                                    215,
+                                    105
+                                ],
+                                "expected": [
+                                    "无法行动",
+                                    "行动不能",
+                                    "行動不能",
+                                    "Cannot (Act|Move)",
+                                    "Immobilized"
+                                ],
+                                "threshold": 0.65
+                            }
+                        }
+                    }
                 ],
-                "expected": [
-                    "无法行动",
-                    "行动不能",
-                    "行動不能",
-                    "Cannot (Act|Move)",
-                    "Immobilized"
-                ],
-                "threshold": 0.65
+                "box_index": 1
             }
         }
     },
@@ -447,23 +595,60 @@
         }
     },
     "战斗_卡5_封印_识别3": {
+        "doc": "仅在面卡下方色卡标识区整体变暗（无法行动/封印暗态叠加）时触发多语言 OCR，避免正常亮态卡牌每回合白跑全量 OCR。",
         "recognition": {
-            "type": "OCR",
+            "type": "And",
             "param": {
-                "roi": [
-                    1063,
-                    455,
-                    215,
-                    105
+                "all_of": [
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [
+                                    1083,
+                                    565,
+                                    175,
+                                    55
+                                ],
+                                "method": 40,
+                                "lower": [
+                                    0,
+                                    0,
+                                    0
+                                ],
+                                "upper": [
+                                    180,
+                                    255,
+                                    155
+                                ],
+                                "count": 7200
+                            }
+                        }
+                    },
+                    {
+                        "sub_name": "base/自动战斗_卡牌状态/战斗_卡5_封印_识别3/OCR1",
+                        "recognition": {
+                            "type": "OCR",
+                            "param": {
+                                "roi": [
+                                    1063,
+                                    455,
+                                    215,
+                                    105
+                                ],
+                                "expected": [
+                                    "无法行动",
+                                    "行动不能",
+                                    "行動不能",
+                                    "Cannot (Act|Move)",
+                                    "Immobilized"
+                                ],
+                                "threshold": 0.65
+                            }
+                        }
+                    }
                 ],
-                "expected": [
-                    "无法行动",
-                    "行动不能",
-                    "行動不能",
-                    "Cannot (Act|Move)",
-                    "Immobilized"
-                ],
-                "threshold": 0.65
+                "box_index": 1
             }
         }
     },
@@ -487,27 +672,64 @@
         }
     },
     "战斗_宝具卡1_封印_识别2": {
+        "doc": "仅在宝具卡顶部边框变暗（封印/无法行动暗态叠加）时触发多语言 OCR，避免正常亮态宝具每回合白跑全量 OCR。",
         "recognition": {
-            "type": "OCR",
+            "type": "And",
             "param": {
-                "roi": [
-                    290,
-                    145,
-                    240,
-                    160
+                "all_of": [
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [
+                                    325,
+                                    115,
+                                    170,
+                                    30
+                                ],
+                                "method": 40,
+                                "lower": [
+                                    0,
+                                    0,
+                                    0
+                                ],
+                                "upper": [
+                                    180,
+                                    255,
+                                    155
+                                ],
+                                "count": 4200
+                            }
+                        }
+                    },
+                    {
+                        "sub_name": "base/自动战斗_卡牌状态/战斗_宝具卡1_封印_识别2/OCR1",
+                        "recognition": {
+                            "type": "OCR",
+                            "param": {
+                                "roi": [
+                                    290,
+                                    145,
+                                    240,
+                                    160
+                                ],
+                                "expected": [
+                                    "无法行动",
+                                    "行动不能",
+                                    "行動不能",
+                                    "Cannot (Act|Move)",
+                                    "Immobilized",
+                                    "宝具封印",
+                                    "寶具封印",
+                                    "NP (Seal|Sealed)",
+                                    "宝具使用不可"
+                                ],
+                                "threshold": 0.65
+                            }
+                        }
+                    }
                 ],
-                "expected": [
-                    "无法行动",
-                    "行动不能",
-                    "行動不能",
-                    "Cannot (Act|Move)",
-                    "Immobilized",
-                    "宝具封印",
-                    "寶具封印",
-                    "NP (Seal|Sealed)",
-                    "宝具使用不可"
-                ],
-                "threshold": 0.65
+                "box_index": 1
             }
         }
     },
@@ -531,27 +753,64 @@
         }
     },
     "战斗_宝具卡2_封印_识别2": {
+        "doc": "仅在宝具卡顶部边框变暗（封印/无法行动暗态叠加）时触发多语言 OCR，避免正常亮态宝具每回合白跑全量 OCR。",
         "recognition": {
-            "type": "OCR",
+            "type": "And",
             "param": {
-                "roi": [
-                    520,
-                    145,
-                    240,
-                    160
+                "all_of": [
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [
+                                    555,
+                                    115,
+                                    170,
+                                    30
+                                ],
+                                "method": 40,
+                                "lower": [
+                                    0,
+                                    0,
+                                    0
+                                ],
+                                "upper": [
+                                    180,
+                                    255,
+                                    155
+                                ],
+                                "count": 4200
+                            }
+                        }
+                    },
+                    {
+                        "sub_name": "base/自动战斗_卡牌状态/战斗_宝具卡2_封印_识别2/OCR1",
+                        "recognition": {
+                            "type": "OCR",
+                            "param": {
+                                "roi": [
+                                    520,
+                                    145,
+                                    240,
+                                    160
+                                ],
+                                "expected": [
+                                    "无法行动",
+                                    "行动不能",
+                                    "行動不能",
+                                    "Cannot (Act|Move)",
+                                    "Immobilized",
+                                    "宝具封印",
+                                    "寶具封印",
+                                    "NP (Seal|Sealed)",
+                                    "宝具使用不可"
+                                ],
+                                "threshold": 0.65
+                            }
+                        }
+                    }
                 ],
-                "expected": [
-                    "无法行动",
-                    "行动不能",
-                    "行動不能",
-                    "Cannot (Act|Move)",
-                    "Immobilized",
-                    "宝具封印",
-                    "寶具封印",
-                    "NP (Seal|Sealed)",
-                    "宝具使用不可"
-                ],
-                "threshold": 0.65
+                "box_index": 1
             }
         }
     },
@@ -575,27 +834,64 @@
         }
     },
     "战斗_宝具卡3_封印_识别2": {
+        "doc": "仅在宝具卡顶部边框变暗（封印/无法行动暗态叠加）时触发多语言 OCR，避免正常亮态宝具每回合白跑全量 OCR。",
         "recognition": {
-            "type": "OCR",
+            "type": "And",
             "param": {
-                "roi": [
-                    750,
-                    145,
-                    240,
-                    160
+                "all_of": [
+                    {
+                        "recognition": {
+                            "type": "ColorMatch",
+                            "param": {
+                                "roi": [
+                                    785,
+                                    115,
+                                    170,
+                                    30
+                                ],
+                                "method": 40,
+                                "lower": [
+                                    0,
+                                    0,
+                                    0
+                                ],
+                                "upper": [
+                                    180,
+                                    255,
+                                    155
+                                ],
+                                "count": 4200
+                            }
+                        }
+                    },
+                    {
+                        "sub_name": "base/自动战斗_卡牌状态/战斗_宝具卡3_封印_识别2/OCR1",
+                        "recognition": {
+                            "type": "OCR",
+                            "param": {
+                                "roi": [
+                                    750,
+                                    145,
+                                    240,
+                                    160
+                                ],
+                                "expected": [
+                                    "无法行动",
+                                    "行动不能",
+                                    "行動不能",
+                                    "Cannot (Act|Move)",
+                                    "Immobilized",
+                                    "宝具封印",
+                                    "寶具封印",
+                                    "NP (Seal|Sealed)",
+                                    "宝具使用不可"
+                                ],
+                                "threshold": 0.65
+                            }
+                        }
+                    }
                 ],
-                "expected": [
-                    "无法行动",
-                    "行动不能",
-                    "行動不能",
-                    "Cannot (Act|Move)",
-                    "Immobilized",
-                    "宝具封印",
-                    "寶具封印",
-                    "NP (Seal|Sealed)",
-                    "宝具使用不可"
-                ],
-                "threshold": 0.65
+                "box_index": 1
             }
         }
     },
