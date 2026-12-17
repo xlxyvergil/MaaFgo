@@ -168,7 +168,9 @@ class StoryRunner:
 
     def _restriction_action(self, name, result):
         counts = self._restriction_action_counts
-        if counts.get(name, 0) >= 3 or sum(counts.values()) >= 20:
+        # 多位指定从者可能依次弹出同名的编制限制提示。
+        limit = 8 if name == "主线限制-关闭提示" else 3
+        if counts.get(name, 0) >= limit or sum(counts.values()) >= 20:
             raise StoryStopped(f"限制编队处理重复无效：{name}，已停止，请手动检查")
         counts[name] = counts.get(name, 0) + 1
         self.action(name, result)

@@ -352,13 +352,15 @@ class RestrictedStateTests(unittest.TestCase):
         self.assertEqual(context.actions, [])
         self.assertEqual(context.tasks, [])
 
-    def test_repeated_same_popup_has_three_click_budget(self):
-        runtime, context = runner()
-        for _ in range(3):
-            runtime._handle_restricted_formation({"主线限制-关闭提示"})
-        with self.assertRaisesRegex(StoryStopped, "重复|停止"):
-            runtime._handle_restricted_formation({"主线限制-关闭提示"})
-        self.assertEqual(len(context.actions), 3)
+    def test_only_restriction_notices_allow_eight_clicks(self):
+        for name, limit in (("主线限制-关闭提示", 8), ("主线限制-关闭确认设定", 3)):
+            with self.subTest(name=name):
+                runtime, context = runner()
+                for _ in range(limit):
+                    self.assertTrue(runtime._handle_restricted_formation({name}))
+                with self.assertRaisesRegex(StoryStopped, "重复|停止"):
+                    runtime._handle_restricted_formation({name})
+                self.assertEqual([action for action, _ in context.actions], [name] * limit)
 
     def test_combined_action_budget_is_bounded_and_reset_per_quest(self):
         runtime, context = runner()
