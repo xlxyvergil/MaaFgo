@@ -113,6 +113,7 @@ class CardSubmissionTests(unittest.TestCase):
             clock[0] += seconds
 
         if run:
+            runtime.ctx.run_task = Mock(return_value=None)
             state = BattleState(Scene.COMMAND_SELECTION, Confidence(1),
                 tuple(CommandCard(i, CardColor.BUSTER, None, Confidence(1)) for i in range(1, 6)),
                 (), ())
@@ -140,14 +141,80 @@ class CardSubmissionTests(unittest.TestCase):
         runtime.executor.tap_top_right_close.assert_not_called()
         runtime._handle_post_attack_story.assert_not_called()
 
-    def test_run_preserves_failure_reason_and_does_not_advance_or_reselect(self):
+    def test_failed_return_preserves_reason_and_does_not_advance_or_reselect(self):
         result, runtime, elapsed, _ = self.wait([(Scene.COMMAND_SELECTION, 0)], run=True)
+        runtime.ctx.run_task.assert_called_once_with("战斗_选卡返回主界面")
         self.assertFalse(result.ok)
         self.assertEqual(result.reason, 'card_selection_not_submitted')
         self.assertEqual(result.turns, 0)
         self.assertEqual(elapsed, 3.0)
         runtime._execute_selection.assert_called_once()
         runtime.executor.tap_top_right_close.assert_not_called()
+
+    def retry_runtime(self, scenes, settled):
+        runtime = self.runtime()
+        runtime.ctx.run_task = Mock(return_value=NS(status=NS(succeeded=True)))
+        runtime._open_command_cards = Mock(return_value=True)
+        runtime._wait_until = Mock(return_value=True)
+        runtime._observe = Mock(side_effect=[
+            BattleState(scene, Confidence(1), tuple(
+                CommandCard(i, CardColor.BUSTER, None, Confidence(1)) for i in range(1, 6)
+            ), (), ()) for scene in scenes
+        ])
+        runtime.decider.decide = Mock(wraps=runtime.decider.decide)
+        runtime._execute_selection = Mock(return_value=True)
+        runtime._execute_skills = Mock(side_effect=AssertionError("重选不应重新释放技能"))
+        runtime._post_attack_failure_reason = "card_selection_not_submitted"
+        runtime._post_attack_returned_to_map = False
+        runtime._wait_turn_settled = Mock(side_effect=settled)
+        return runtime
+
+    @patch('battle.runtime.runtime.perception.detect_scene', return_value=Scene.MAIN_BATTLE)
+    def test_reselect_observes_new_hand_once_per_turn_without_replaying_skills(self, detect):
+        runtime = self.retry_runtime([Scene.COMMAND_SELECTION] * 4 + [Scene.VICTORY],
+                                     [False, True, False, True])
+        result = runtime.run()
+        self.assertTrue(result.ok)
+        self.assertEqual(result.turns, 2)
+        self.assertEqual(runtime.ctx.run_task.call_count, 2)
+        self.assertEqual(runtime._open_command_cards.call_count, 2)
+        self.assertEqual(runtime._wait_until.call_count, 2)
+        self.assertEqual(runtime._execute_selection.call_count, 4)
+        calls = runtime.decider.decide.call_args_list
+        self.assertEqual([c.kwargs['turn_index'] for c in calls], [0, 0, 1, 1])
+        self.assertIsNot(calls[0].args[0], calls[1].args[0])
+        runtime._execute_skills.assert_not_called()
+
+    @patch('battle.runtime.runtime.perception.detect_scene', return_value=Scene.MAIN_BATTLE)
+    def test_second_miss_stops_without_looping(self, detect):
+        runtime = self.retry_runtime([Scene.COMMAND_SELECTION] * 2, [False, False])
+        result = runtime.run()
+        self.assertEqual((result.ok, result.reason, result.turns), (False, 'card_selection_not_submitted', 0))
+        runtime.ctx.run_task.assert_called_once_with("战斗_选卡返回主界面")
+        self.assertEqual(runtime._execute_selection.call_count, 2)
+
+    def test_no_replay_if_reopening_is_uncertain(self):
+        for scene, clicked, opened in ((Scene.UNKNOWN, True, True), (Scene.MAIN_BATTLE, False, True),
+                                       (Scene.MAIN_BATTLE, True, False), (Scene.MAIN_BATTLE, True, True)):
+            with self.subTest(scene=scene, clicked=clicked, opened=opened), \
+                    patch('battle.runtime.runtime.perception.detect_scene', return_value=scene):
+                runtime = self.retry_runtime([Scene.COMMAND_SELECTION, Scene.MAIN_BATTLE], [False])
+                runtime._open_command_cards.return_value = clicked
+                runtime._wait_until.return_value = opened
+                result = runtime.run()
+                self.assertEqual(result.reason, 'card_selection_not_submitted')
+                runtime._execute_selection.assert_called_once()
+                if scene is Scene.UNKNOWN:
+                    runtime._open_command_cards.assert_not_called()
+
+    def test_stop_during_return_does_not_click_attack(self):
+        runtime = self.retry_runtime([Scene.COMMAND_SELECTION], [False])
+        def stop(_):
+            runtime.ctx.tasker.stopping = True
+            return NS(status=NS(succeeded=True))
+        runtime.ctx.run_task.side_effect = stop
+        self.assertEqual(runtime.run().reason, 'stopped')
+        runtime._open_command_cards.assert_not_called()
 
     def test_transient_selection_can_start_animation_and_finish_normally(self):
         ok, runtime, _, _ = self.wait([(Scene.COMMAND_SELECTION, 0)] * 3
