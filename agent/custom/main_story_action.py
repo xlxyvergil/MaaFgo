@@ -215,7 +215,7 @@ class StoryRunner:
             return ()
 
         # 使用本任务实际生效的识别配置。区域、模型、预处理或阈值有差异就逐项检查。
-        common, expected = None, []
+        common, expected, grouped = None, [], []
         for name in names:
             node = self.ctx.get_node_data(name) or {}
             reco = node.get("recognition", {})
@@ -224,6 +224,9 @@ class StoryRunner:
                     or not parts or not isinstance(parts[0], dict)):
                 return ()
             title = parts[0].get("recognition", {})
+            # 日服幕间缺员弹窗独立匹配模板，不能被其他标题的 OCR 未命中排除。
+            if title.get("type") == "TemplateMatch":
+                continue
             params = title.get("param", {}).copy()
             patterns = params.pop("expected", None)
             if (title.get("type") != "OCR" or not patterns or params.get("index", 0) != 0
@@ -232,13 +235,16 @@ class StoryRunner:
                 return ()
             common = params
             expected.extend(patterns)
+            grouped.append(name)
+        if len(grouped) < 2:
+            return ()
         try:
             query = JOCR(expected=expected, **common)
         except TypeError:
             # 新版框架可能返回当前 Python 绑定尚未支持的 OCR 参数。
             return ()
         result = direct("OCR", query, image)
-        return names if result is not None and not result.hit else ()
+        return tuple(grouped) if result is not None and not result.hit else ()
 
     def _handle_restricted_formation(self, image, *, formation_confirmed=False, allow_auto_open=True,
                                      missing_titles=None):

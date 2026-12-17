@@ -373,6 +373,16 @@ class FrontlineShortageTests(unittest.TestCase):
             with self.assertRaises(StoryStopped):
                 runtime._handle_restricted_formation(frame)
 
+    def test_jp_shortage_template_is_independent_of_shared_ocr_miss(self):
+        runtime, _ = runner()
+        jp = load("assets/resource/jp/pipeline/自动幕间副本资源.json")
+        runtime.ctx.nodes[self.shortage] = jp[self.shortage]
+        with patch.object(runtime.ctx, "run_recognition_direct", create=True,
+                          return_value=NS(hit=False)) as direct:
+            missing = runtime._missing_formation_titles(self.popup, self.shortage)
+            self.assertEqual(missing, ("主线限制-关闭提示", "主线限制-编成条件未满足"))
+            direct.assert_called_once()
+
     def test_shared_title_falls_back_on_changed_parameters_or_missing_result(self):
         notice = "主线限制-关闭提示"
         for override in ({}, {"threshold": 0.9}, {"roi": [340, 55, 620, 110]}, {"only_rec": True}):

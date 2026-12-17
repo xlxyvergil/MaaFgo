@@ -7,6 +7,11 @@
 !unit/
 !component/
 !fixtures/
+!fixtures/skill_choices/
+!fixtures/skill_choices/jp-yu-s2.png
+!fixtures/skill_choices/jp-ha-s3.png
+!fixtures/skill_choices/jp-ch-s3.png
+!fixtures/skill_choices/jp-gr-s3.png
 !android/
 !android/*.kt
 # Real-image regressions for NP glare and support HUD recognition only.
