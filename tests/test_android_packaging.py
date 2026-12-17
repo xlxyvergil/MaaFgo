@@ -6,6 +6,7 @@ import io
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -81,6 +82,46 @@ class AndroidSkillCatalogTests(unittest.TestCase):
                     self.assertEqual(packed._untargeted_servant_skills(), frozenset())
 
 
+class AndroidBuildLockTests(unittest.TestCase):
+    def test_build_and_prepare_share_workspace_lock_and_release_on_error(self):
+        # 用独立进程争用同一个工作区，首次需要等待就返回，避免在测试里真的阻塞。
+        probe = """
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from android_build_common import android_build_lock
+with patch('android_build_common.time.sleep', side_effect=TimeoutError):
+    try:
+        with android_build_lock(Path(sys.argv[1])):
+            print('free')
+    except TimeoutError:
+        print('busy')
+"""
+        def state(root):
+            result = subprocess.run([sys.executable, "-c", probe, str(root)], cwd=ROOT / "tools",
+                                    capture_output=True, check=True, timeout=15)
+            return result.stdout.splitlines()[-1]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def fail_while_locked(*args, **kwargs):
+                self.assertEqual(state(root), b"busy")
+                raise RuntimeError("模拟构建失败")
+
+            with patch.object(build, "ROOT", root), patch.object(build, "environment", return_value=(root, root, [])), \
+                    patch.object(build, "build_apk_locked", side_effect=fail_while_locked), \
+                    patch.object(sys, "argv", ["build_android.py", "--abi", "arm64-v8a", "--skip-runtime"]), \
+                    patch.dict(build.os.environ):
+                with self.assertRaisesRegex(RuntimeError, "模拟构建失败"):
+                    build.main()
+            self.assertEqual(state(root), b"free")
+            with patch.object(android, "prepare_locked", side_effect=fail_while_locked):
+                with self.assertRaisesRegex(RuntimeError, "模拟构建失败"):
+                    android.prepare(root, root / "Android/assets", abi="x86_64")
+            self.assertEqual(state(root), b"free")
+
+
 class AndroidApkTests(unittest.TestCase):
     @staticmethod
     def archive(files):
@@ -131,6 +172,11 @@ class AndroidApkTests(unittest.TestCase):
 
                 with self.subTest(abi=abi):
                     validate(agent)
+                    detector = "resource/model/ocr/det.onnx"
+                    self.assertIn(detector, models)
+                    # 即使清单也来自同一个空文件，不能仅凭哈希相符放行。
+                    with self.assertRaisesRegex(RuntimeError, r"resource/model/ocr/det\.onnx 为空"):
+                        validate({**agent, detector: b""}, {**manifest, detector: hashlib.sha256(b"").hexdigest()})
                     wrong = "det.onnx" if abi == "arm64-v8a" else "det.ncnn.bin"
                     extra = "resource/base/model/ocr/" + wrong
                     with self.assertRaisesRegex(RuntimeError, "不应打包"):
@@ -196,6 +242,21 @@ class AndroidNcnnTests(unittest.TestCase):
 
 
 class AndroidInterfaceTests(unittest.TestCase):
+    def test_prepare_rejects_empty_or_incomplete_python_ocr_before_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.write_prepare_support(root)
+            android.write_json(root / "assets/interface.json", self.fixture())
+            detector = root / "assets/resource/model/ocr/det.onnx"
+            detector.write_bytes(b"")
+            with self.assertRaisesRegex(ValueError, r"det\.onnx"):
+                android.prepare(root, root / "Android/assets", abi="arm64-v8a")
+            detector.unlink()
+            (root / "assets/MaaCommonAssets/OCR/ppocr_v6/medium").mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, r"det\.onnx"):
+                android.prepare(root, root / "Android/assets", abi="x86_64")
+            self.assertFalse((root / "Android/out/resource-sha256.json").exists())
+
     def test_x86_preserves_base_onnx_without_converter(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

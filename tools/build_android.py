@@ -13,6 +13,9 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from android_build_common import PYTHON_OCR_FILES, android_build_lock
+
 SHELL = ROOT / "Android/MaaFwApp"
 VERSIONS = json.loads((ROOT / "Android/versions.json").read_text(encoding="utf-8"))
 
@@ -21,7 +24,8 @@ def inference_files(abi: str) -> tuple[str, ...]:
     formats = {"arm64-v8a": ("ncnn.bin", "ncnn.param"), "x86_64": ("onnx",)}
     return (
         *(f"resource/base/model/ocr/{kind}.{ext}" for kind in ("det", "rec") for ext in formats[abi]),
-        "resource/base/model/ocr/keys.txt", "resource/model/ocr/rec.onnx", "resource/model/ocr/keys.txt",
+        "resource/base/model/ocr/keys.txt",
+        *(f"resource/model/ocr/{name}" for name in PYTHON_OCR_FILES),
         "agent/utils/quest_detect.onnx", "agent/utils/support_det.onnx",
     )
 
@@ -130,6 +134,14 @@ def main():
         return 0
     if args.release and not all(os.environ.get(name) for name in ("KEYSTORE_PATH", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")):
         parser.error("release 需要 KEYSTORE_PATH、KEYSTORE_PASSWORD、KEY_ALIAS、KEY_PASSWORD；日常测试使用默认 debug")
+    with android_build_lock(ROOT):
+        return build_apk_locked(args, sdk, ndk)
+
+
+def build_apk_locked(args, sdk: Path, ndk: Path):
+    # 在同一进程中准备资源，避免子进程再次等待当前构建持有的锁。
+    from prepare_android import prepare_locked
+
     if not args.skip_runtime:
         run([sys.executable, SHELL / "scripts/build_agent_bundle.py", "--out", ROOT / "Android/agent-dist",
              "--abi", args.abi, "--core-tag", VERSIONS["python_core"]])
@@ -140,7 +152,7 @@ def main():
             raise RuntimeError(f"Python 运行时缺少 {name}，请去掉 --skip-runtime 重新构建")
     validate_core(json.loads((bundle / "agent-core.json").read_bytes()), args.abi)
     run([sys.executable, SHELL / "scripts/setup_maa_framework.py", "--abi", args.abi, "--tag", VERSIONS["maafw"]])
-    run([sys.executable, ROOT / "tools/prepare_android.py", "--abi", args.abi])
+    prepare_locked(ROOT, ROOT / "Android/assets", abi=args.abi)
     # 保留开发者已有的机器配置，只补充本次构建所需键。
     props = SHELL / "local.properties"
     lines = props.read_text(encoding="utf-8-sig").splitlines() if props.exists() else []
