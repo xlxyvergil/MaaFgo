@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,7 +55,8 @@ class AndroidScreenshotPathTests(unittest.TestCase):
             originals = {path: path.read_bytes() for path in (root / "assets").rglob("*") if path.is_file()}
 
             output = root / "Android/assets"
-            android.prepare(root, output)
+            with patch.object(android, "prepare_ncnn_ocr"):
+                android.prepare(root, output)
 
             converted = android.read_json(output / "resource/base/pipeline/截图.json")
             message = converted["截图"]["focus"]["Node.Action.Succeeded"]

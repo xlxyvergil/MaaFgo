@@ -153,6 +153,7 @@ jobs:
           --tests 'com.aliothmoon.maafw.bridge.DriverTapHoldTest'
           --tests 'com.aliothmoon.maafw.bridge.InputControlGestureDisplayTest'
           --tests 'com.aliothmoon.maafw.runner.MaaFrameworkRunnerPortTest'
+          --tests 'com.aliothmoon.maafw.runner.PrepareFailureMessagesTest'
       - name: Verify Android shell source stays clean
         working-directory: Android/MaaFwApp
         run: |
