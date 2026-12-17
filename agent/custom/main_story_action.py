@@ -204,42 +204,66 @@ class StoryRunner:
         return True
 
     def _missing_formation_titles(self, image, *extra):
-        """仅排除本帧明确未命中的标题。疑似弹窗仍由原 And 节点复核标题和按钮。"""
+        """仅排除本帧明确未命中的标题。疑似弹窗仍由原节点按各自精确 ROI 和按钮复核。"""
         direct = getattr(self.ctx, "run_recognition_direct", None)
         if image is None or not self.auto_handle_restrictions or direct is None:
             return ()
-        names = (*extra, _FORMATION_NOTICE)
+        names = (
+            *extra,
+            _FORMATION_NOTICE,
+            "主线限制-取消编队来源",
+            "主线限制-自动编成确认",
+            "主线-编制限制",
+        )
         if self._start_rejection_until is None or self.clock() < self._start_rejection_until:
             names += (_FORMATION_REJECTION,)
         if len(names) < 2:
             return ()
 
-        # 使用本任务实际生效的识别配置。区域、模型、预处理或阈值有差异就逐项检查。
+        # 使用本任务实际生效的识别配置。除 ROI 外，模型、预处理或阈值有差异就逐项检查；
+        # 仅当所有标题 ROI 的外接并集仍落在顶部弹窗标题带内时合并为一次联合 OCR。
         common, expected, grouped = None, [], []
+        union = None
         for name in names:
             node = self.ctx.get_node_data(name) or {}
             reco = node.get("recognition", {})
-            parts = reco.get("param", {}).get("all_of", [])
-            if (not node.get("enabled", True) or reco.get("type") != "And"
-                    or not parts or not isinstance(parts[0], dict)):
+            if not node.get("enabled", True):
                 return ()
-            title = parts[0].get("recognition", {})
+            if reco.get("type") == "OCR":
+                title = reco
+            elif reco.get("type") == "And":
+                parts = reco.get("param", {}).get("all_of", [])
+                if not parts or not isinstance(parts[0], dict):
+                    return ()
+                title = parts[0].get("recognition", {})
+            else:
+                return ()
             # 日服幕间缺员弹窗独立匹配模板，不能被其他标题的 OCR 未命中排除。
             if title.get("type") == "TemplateMatch":
                 continue
             params = title.get("param", {}).copy()
             patterns = params.pop("expected", None)
+            roi = params.pop("roi", None)
             if (title.get("type") != "OCR" or not patterns or params.get("index", 0) != 0
-                    or not isinstance(params.get("roi"), list)
-                    or common is not None and params != common):
+                    or not isinstance(roi, list) or len(roi) != 4
+                    or any(not isinstance(v, int) or v < 0 for v in roi)
+                    or roi[2] <= 0 or roi[3] <= 0
+                    or (common is not None and params != common)):
                 return ()
+            x1, y1, x2, y2 = roi[0], roi[1], roi[0] + roi[2], roi[1] + roi[3]
+            union = (x1, y1, x2, y2) if union is None else (
+                min(union[0], x1), min(union[1], y1), max(union[2], x2), max(union[3], y2)
+            )
             common = params
             expected.extend(patterns)
             grouped.append(name)
-        if len(grouped) < 2:
+        if len(grouped) < 2 or union is None:
+            return ()
+        union_roi = [union[0], union[1], union[2] - union[0], union[3] - union[1]]
+        if union_roi[2] > 620 or union_roi[3] > 145:
             return ()
         try:
-            query = JOCR(expected=expected, **common)
+            query = JOCR(roi=union_roi, expected=expected, **common)
         except TypeError:
             # 新版框架可能返回当前 Python 绑定尚未支持的 OCR 参数。
             return ()
@@ -278,7 +302,7 @@ class StoryRunner:
                 self._restriction_needs_decide = True
             return True
         # 标题已确认但尚未出现关闭按钮时，不让后面的通用保底或背景开始按钮抢先操作。
-        if self.reco("主线-编制限制", image):
+        if "主线-编制限制" not in missing_titles and self.reco("主线-编制限制", image):
             self._mark_restricted("编成限制提示")
             self.pause()
             return True

@@ -871,9 +871,10 @@ class AutoBattleRuntime:
             self._count_wait("terminal_reuse")
         elif scene is Scene.MAIN_BATTLE:
             deadline = (confirmed_at if confirmed_at is not None else time.monotonic()) + _MAIN_BATTLE_SETTLE_S
-            # 无需读 CD 的固定回合可在确认前排后提前采用该帧。
+            # 无需读 CD 的固定回合可在确认前排后提前采用该帧；安卓仅在已核验固定前排时早放行。
             if (captured_at < deadline and not read_skill_cooldowns and not self._reads_cooldowns_after_observation
-                    and not self._use_positional_skills and all(frontline) and not is_android()
+                    and not self._use_positional_skills and all(frontline)
+                    and (not is_android() or use_planned_frontline)
                     and (not self._startup_frontline_pending or self.initial_formation is not None)
                     and perception.occupied_frontline_slots(self.ctx, img) == (1, 2, 3)):
                 candidate = perception.build(self.ctx, img, **perception_args)
@@ -1748,7 +1749,8 @@ class AutoBattleRuntime:
         deadline = time.monotonic() + _PLANNED_SWAP_CONFIRM_TIMEOUT_S
         while not self.ctx.tasker.stopping and time.monotonic() < deadline:
             image = self.controller.post_screencap().wait().get()
-            if image is not None and perception.detect_scene(self.ctx, image, only=targets) is Scene.MAIN_BATTLE:
+            if (image is not None and perception.detect_scene(
+                    self.ctx, image, only=targets, order_change_close_only=True) is Scene.MAIN_BATTLE):
                 identities = self.servant_recognizer.detect(image, self.candidate_servant_ids, slots=(slot,))
                 if self.ctx.tasker.stopping:
                     return False
@@ -2129,10 +2131,15 @@ class AutoBattleRuntime:
         mfaalog.diagnostic(f"[AutoBattle] _wait_turn_settled() result={result}")
         return result
 
-    def _handle_post_attack_story(self, image) -> bool | None:
+    def _handle_post_attack_story(self, image, story_flags: dict[str, bool] | None = None) -> bool | None:
         """None=不是剧情，True=已处理/按选项等待，False=处理失败。"""
         name = "跳过剧情-点击跳过"
-        enabled = (self.ctx.get_node_data(name) or {}).get("enabled", True)
+        if story_flags is not None and name in story_flags:
+            enabled = story_flags[name]
+        else:
+            enabled = (self.ctx.get_node_data(name) or {}).get("enabled", True)
+            if story_flags is not None:
+                story_flags[name] = enabled
         # 灰显 SKIP 的强制选项必须先处理；关闭自动跳过时仅识别，阻止右上盲点。
         for advance_name, message, failure_message in (
             ("跳过剧情-强制选项", "出卡后检测到强制剧情选项，选择后继续等待战斗或结算",
@@ -2140,7 +2147,12 @@ class AutoBattleRuntime:
             ("跳过剧情-灰色继续", "出卡后检测到不可跳过的剧情，点击对话区域后重新识别",
              "未能继续当前剧情，已保留画面。请手动点击对话区域，并处理出现的选项后重试。"),
         ):
-            advance_enabled = (self.ctx.get_node_data(advance_name) or {}).get("enabled", True)
+            if story_flags is not None and advance_name in story_flags:
+                advance_enabled = story_flags[advance_name]
+            else:
+                advance_enabled = (self.ctx.get_node_data(advance_name) or {}).get("enabled", True)
+                if story_flags is not None:
+                    story_flags[advance_name] = advance_enabled
             result = self.ctx.run_recognition(advance_name, image,
                                              pipeline_override={advance_name: {"enabled": True}})
             if not result or not result.hit:
@@ -2199,6 +2211,7 @@ class AutoBattleRuntime:
             scenes is _KNOWN_SCENES or waiting_for_cards)
         reopen_cards = False
         local_misses = 0
+        story_flags: dict[str, bool] = {}
         while (now := time.monotonic()) < deadline:
             if self.ctx.tasker.stopping:
                 mfaalog.info("[AutoBattle] _wait_until() detected stop signal, aborting wait")
@@ -2271,8 +2284,28 @@ class AutoBattleRuntime:
                 mfaalog.diagnostic(f"[AutoBattle] _wait_until() matched scene={scene.name}")
                 return True
             # 下一回合、胜利或失败优先；均未命中才检查下载重试按钮。
+            # 国服仅需匹配中文断网重连模板，跳过仅面向日服的「やり直す」OCR；日服保留完整 Or。
             if retry_download:
-                retry = self.ctx.run_recognition("战斗-出卡后下载重试", img)
+                retry_override = None
+                if card_region(self.ctx) == "CN":
+                    getter = getattr(self.ctx, "get_node_data", None)
+                    reconnect = getter("进本-断网重连") if callable(getter) else None
+                    if isinstance(reconnect, dict) and (reconnect.get("recognition") or {}).get("type") == "Or":
+                        retry_override = {
+                            "进本-断网重连": {
+                                "recognition": {
+                                    "type": "TemplateMatch",
+                                    "param": {
+                                        "template": "断网重连.png",
+                                        "roi": [650, 450, 430, 200],
+                                        "threshold": 0.85,
+                                    },
+                                }
+                            }
+                        }
+                retry = (self.ctx.run_recognition("战斗-出卡后下载重试", img, retry_override)
+                         if retry_override is not None
+                         else self.ctx.run_recognition("战斗-出卡后下载重试", img))
                 if retry and retry.hit:
                     if self.ctx.tasker.stopping:
                         return False
@@ -2306,7 +2339,10 @@ class AutoBattleRuntime:
             command_selection_since = None
             command_selection_observations = 0
             if handle_story and scene is Scene.UNKNOWN:
-                handled = self._handle_post_attack_story(img)
+                handled = (self._handle_post_attack_story(img, story_flags=story_flags)
+                           if callable(getattr(self.ctx, "get_node_data", None))
+                           and type(self._handle_post_attack_story).__name__ == "method"
+                           else self._handle_post_attack_story(img))
                 if handled is False:
                     return False
                 if handled is True:
@@ -2331,7 +2367,7 @@ class AutoBattleRuntime:
             # 仅查过局部时暂不盲点，避免漏过异位的「下一步」。剧情由前面的分支处理。
             if tap_close and not story_seen and not local_only:
                 self.executor.tap_top_right_close()
-            time.sleep(0.5)
+            time.sleep(0.15 if (skill_wait or waiting_for_cards) else 0.5)
         mfaalog.info(f"[AutoBattle] _wait_until() timed out")
         # 只在出卡等待自然超时时补查。停止、截图失败、剧情处理失败等提前返回不走这里。
         if handle_story and self._check_story_return_on_timeout():

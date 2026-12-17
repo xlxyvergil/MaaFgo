@@ -299,6 +299,12 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
+                "roi": [
+                    300,
+                    460,
+                    680,
+                    200
+                ],
                 "template": "close_botton.png",
                 "threshold": 0.8
             }

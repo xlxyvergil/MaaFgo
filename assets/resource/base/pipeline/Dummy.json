@@ -149,14 +149,44 @@
     "全局空节点": {},
     "全局-战前吃体力": {
         "recognition": {
-            "type": "TemplateMatch",
+            "type": "Or",
             "param": {
-                "template": [
-                    "AP_replenishment‌_UI.png",
-                    "apple_stone.png",
-                    "apple_gold.png",
-                    "apple_silver.png",
-                    "AP_replenishment‌_UI2.png"
+                "any_of": [
+                    {
+                        "recognition": {
+                            "type": "TemplateMatch",
+                            "param": {
+                                "roi": [
+                                    320,
+                                    0,
+                                    640,
+                                    175
+                                ],
+                                "template": [
+                                    "AP_replenishment‌_UI.png",
+                                    "AP_replenishment‌_UI2.png"
+                                ]
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "TemplateMatch",
+                            "param": {
+                                "roi": [
+                                    275,
+                                    100,
+                                    200,
+                                    500
+                                ],
+                                "template": [
+                                    "apple_stone.png",
+                                    "apple_gold.png",
+                                    "apple_silver.png"
+                                ]
+                            }
+                        }
+                    }
                 ]
             }
         },

@@ -16,6 +16,7 @@ from dataclasses import replace
 import re
 from typing import List, Optional, Sequence, Tuple
 
+import numpy as np
 import mfaalog
 
 from ..core.enums import CardColor, Scene
@@ -42,8 +43,12 @@ def build(
     enemy_slots: Sequence[int] | None = None,
     read_skill_cooldowns: bool = True,
     use_verified_frontline: bool = False,
+    known_scene: Tuple[Scene, float] | None = None,
 ) -> BattleState:
-    scene, sconf = _detect_scene(context, img)
+    if known_scene is not None:
+        scene, sconf = known_scene
+    else:
+        scene, sconf = _detect_scene(context, img)
 
     # 只有选卡界面才需要解析卡牌；主界面/动画等无卡可读
     cards: Tuple[CommandCard, ...] = ()
@@ -322,12 +327,26 @@ def supports_local_victory(context) -> bool:
             and local.pop("roi", None) is not None and full == local)
 
 
+def _supports_order_change_close_gate(context) -> bool:
+    getter = getattr(context, "get_node_data", None)
+    if not callable(getter):
+        return False
+    data = getter(config.ORDER_CHANGE_CLOSE_NODE)
+    return isinstance(data, dict) and data.get("enabled", True) and (
+        (data.get("recognition") or {}).get("type") == "TemplateMatch"
+    )
+
+
 def detect_scene(context, img, *, check_order_change: bool = True, local_victory: bool = False,
-                 only: tuple[Scene, ...] | None = None) -> Scene:
+                 only: tuple[Scene, ...] | None = None,
+                 order_change_close_only: bool = False) -> Scene:
     """操作后的定向等待按传入顺序查指定节点。未指定范围时保留完整场景判断。"""
     if only is not None:
         for scene in only:
-            result = _reco(context, config.SCENE_NODES[scene.value], img)
+            node = (config.ORDER_CHANGE_CLOSE_NODE
+                    if order_change_close_only and scene is Scene.ORDER_CHANGE
+                    else config.SCENE_NODES[scene.value])
+            result = _reco(context, node, img)
             if result and result.hit:
                 return scene
         return Scene.UNKNOWN
@@ -338,10 +357,15 @@ def detect_scene(context, img, *, check_order_change: bool = True, local_victory
 def _detect_scene(context, img, *, check_order_change: bool = True,
                   local_victory: bool = False) -> Tuple[Scene, float]:
     # 命中哪个场景节点就是哪个；都不命中 -> UNKNOWN
+    is_full_frame = isinstance(img, np.ndarray) and img.shape == (720, 1280, 3) and img.dtype == np.uint8
     for scene_key, node in config.SCENE_NODES.items():
         # 仅用于明确不等待换人的轮询；完整感知/首次接管保留换人识别。
-        if scene_key == "order_change" and not check_order_change:
-            continue
+        if scene_key == "order_change":
+            if not check_order_change:
+                continue
+            # 完整 1280×720 截图先用日/国服共用的换人关闭按钮模板（69×67）替代 1070×79 标题 OCR。
+            if is_full_frame and _supports_order_change_close_gate(context):
+                node = config.ORDER_CHANGE_CLOSE_NODE
         if scene_key == "victory" and local_victory:
             node = config.LOCAL_VICTORY_NODE
         r = _reco(context, node, img)

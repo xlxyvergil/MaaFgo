@@ -250,6 +250,12 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
+                "roi": [
+                    660,
+                    280,
+                    420,
+                    340
+                ],
                 "template": "battle/撤退决定.png",
                 "threshold": 0.8
             }
@@ -339,6 +345,12 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
+                "roi": [
+                    150,
+                    240,
+                    680,
+                    320
+                ],
                 "template": "battle/撤退.png",
                 "threshold": 0.8
             }

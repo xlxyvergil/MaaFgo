@@ -354,11 +354,13 @@ class FrontlineShortageTests(unittest.TestCase):
             self.assertEqual(kind, "OCR")
             self.assertIs(image, frame)
             self.assertEqual(params.threshold, 0.8)
-            self.assertEqual(list(params.roi), [360, 55, 620, 110])
-            for name in (self.shortage, notice, rejection):
+            self.assertEqual(list(params.roi), [360, 40, 620, 145])
+            for name in (self.shortage, notice, "主线限制-取消编队来源",
+                         self.confirm_auto, "主线-编制限制", rejection):
                 self.assertNotIn(name, context.recognitions)
-                first = context.nodes[name]["recognition"]["param"]["all_of"][0]
-                for pattern in first["recognition"]["param"]["expected"]:
+                reco = context.nodes[name]["recognition"]
+                first = reco if reco["type"] == "OCR" else reco["param"]["all_of"][0]["recognition"]
+                for pattern in first["param"]["expected"]:
                     self.assertIn(pattern, params.expected)
 
             # 同一截图缓冲区可被复用，连续同名弹窗也必须每次重新看标题和关闭按钮。
@@ -380,7 +382,11 @@ class FrontlineShortageTests(unittest.TestCase):
         with patch.object(runtime.ctx, "run_recognition_direct", create=True,
                           return_value=NS(hit=False)) as direct:
             missing = runtime._missing_formation_titles(self.popup, self.shortage)
-            self.assertEqual(missing, ("主线限制-关闭提示", "主线限制-编成条件未满足"))
+            self.assertEqual(missing, (
+                "主线限制-关闭提示", "主线限制-取消编队来源",
+                "主线限制-自动编成确认", "主线-编制限制", "主线限制-编成条件未满足",
+            ))
+            self.assertNotIn(self.shortage, missing)
             direct.assert_called_once()
 
     def test_shared_title_falls_back_on_changed_parameters_or_missing_result(self):
