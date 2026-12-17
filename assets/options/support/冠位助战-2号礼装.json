@@ -13009,6 +13009,72 @@
                             }
                         }
                     }
+                },
+                {
+                    "name": "support-ce:9409800",
+                    "label": "狡黠微笑",
+                    "pipeline_override": {
+                        "助战action": {
+                            "attach": {
+                                "冠位助战-2号礼装-满破-扩展候选:support-ce:9409800": true
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "support-ce:9409810",
+                    "label": "圣夜的一页",
+                    "pipeline_override": {
+                        "助战action": {
+                            "attach": {
+                                "冠位助战-2号礼装-满破-扩展候选:support-ce:9409810": true
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "support-ce:9409820",
+                    "label": "嗤笑的旁听者",
+                    "pipeline_override": {
+                        "助战action": {
+                            "attach": {
+                                "冠位助战-2号礼装-满破-扩展候选:support-ce:9409820": true
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "support-ce:9409830",
+                    "label": "白雪相伴",
+                    "pipeline_override": {
+                        "助战action": {
+                            "attach": {
+                                "冠位助战-2号礼装-满破-扩展候选:support-ce:9409830": true
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "support-ce:9312720",
+                    "label": "身后推我前行之物",
+                    "pipeline_override": {
+                        "助战action": {
+                            "attach": {
+                                "冠位助战-2号礼装-满破-扩展候选:support-ce:9312720": true
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "support-ce:9312730",
+                    "label": "坏孩子专用礼物袋",
+                    "pipeline_override": {
+                        "助战action": {
+                            "attach": {
+                                "冠位助战-2号礼装-满破-扩展候选:support-ce:9312730": true
+                            }
+                        }
+                    }
                 }
             ]
         },
@@ -26614,6 +26680,72 @@
                         "助战action": {
                             "attach": {
                                 "冠位助战-2号礼装-非满破-扩展候选:support-ce:9409790": true
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "support-ce:9409800",
+                    "label": "狡黠微笑",
+                    "pipeline_override": {
+                        "助战action": {
+                            "attach": {
+                                "冠位助战-2号礼装-非满破-扩展候选:support-ce:9409800": true
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "support-ce:9409810",
+                    "label": "圣夜的一页",
+                    "pipeline_override": {
+                        "助战action": {
+                            "attach": {
+                                "冠位助战-2号礼装-非满破-扩展候选:support-ce:9409810": true
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "support-ce:9409820",
+                    "label": "嗤笑的旁听者",
+                    "pipeline_override": {
+                        "助战action": {
+                            "attach": {
+                                "冠位助战-2号礼装-非满破-扩展候选:support-ce:9409820": true
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "support-ce:9409830",
+                    "label": "白雪相伴",
+                    "pipeline_override": {
+                        "助战action": {
+                            "attach": {
+                                "冠位助战-2号礼装-非满破-扩展候选:support-ce:9409830": true
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "support-ce:9312720",
+                    "label": "身后推我前行之物",
+                    "pipeline_override": {
+                        "助战action": {
+                            "attach": {
+                                "冠位助战-2号礼装-非满破-扩展候选:support-ce:9312720": true
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "support-ce:9312730",
+                    "label": "坏孩子专用礼物袋",
+                    "pipeline_override": {
+                        "助战action": {
+                            "attach": {
+                                "冠位助战-2号礼装-非满破-扩展候选:support-ce:9312730": true
                             }
                         }
                     }

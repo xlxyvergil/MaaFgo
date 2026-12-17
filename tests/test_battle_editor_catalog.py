@@ -898,7 +898,7 @@ class BundledCatalogTests(unittest.TestCase):
         self.assertEqual(sum(equip["common"] and equip["recognizable"]
                              for equip in catalog["equips"]), 49)
         recognized = json.loads((ROOT / "agent/custom/equip_list.json").read_text(encoding="utf-8"))["equips"]
-        self.assertEqual(len(recognized), 1176)
+        self.assertEqual(len(recognized), 1182)
         expected_equip_ids = {int(row["id"]) for row in recognized
                               if any(resolve_media(ROOT, "equip", image) for image in row.get("images", []))}
         self.assertEqual({equip["id"] for equip in catalog["equips"] if equip["recognizable"]}, expected_equip_ids)
@@ -1004,6 +1004,37 @@ class BundledCatalogTests(unittest.TestCase):
         for eid in (9809900, 9809910):
             self.assertNotIn(eid, local_by_id)
             self.assertFalse(equips[eid]["recognizable"])
+
+    def test_christmas_2026_servants_costumes_and_extension_equips(self):
+        catalog = build_catalog(ROOT)
+        servants = {row["id"]: row for row in catalog["servants"]}
+        for sid, number, class_key, np_id, color in (
+            (306500, 488, "lancer", 306501, 1),
+            (506100, 489, "caster", 506101, 2),
+        ):
+            with self.subTest(servant=sid):
+                row = servants[sid]
+                self.assertEqual((row["collectionNo"], row["classKey"]), (number, class_key))
+                self.assertEqual((row["np"]["id"], row["np"]["cardType"]), (np_id, color))
+                self.assertEqual((len(row["skills"]), len(row["appendSkills"])), (3, 5))
+                self.assertEqual((row["portraitWidth"], row["portraitHeight"]), (358, 507))
+
+        roster = json.loads((ROOT / "agent/custom/servant_list.json").read_text(encoding="utf-8"))
+        images = ROOT / "assets/resource/base/image"
+        for sid, face in (("306500", "f_3065300.png"), ("600700", "f_6007300.png")):
+            self.assertIn(face, next(s for s in roster["servants"] if s["id"] == sid)["images"])
+            for folder in ("servant_face", "NarrowFigures"):
+                self.assertTrue((images / folder / face).is_file())
+            self.assertTrue((images / "ServantStatus" / sid / "status_servant_11.png").is_file())
+
+        equips = {row["id"]: row for row in catalog["equips"]}
+        for eid in (9409800, 9409810, 9409820, 9409830, 9312720, 9312730):
+            with self.subTest(equip=eid):
+                self.assertTrue(equips[eid]["recognizable"])
+                self.assertFalse(equips[eid]["common"])
+                for folder in ("list", "team"):
+                    self.assertTrue((images / "EquipFaces" / folder / f"f_{eid}0.png").is_file())
+                self.assertTrue((ROOT / "extras/support-ce/sources" / f"f_{eid}0.png").is_file())
 
     def test_bundled_servants_have_official_decks_and_media_hashes_match(self):
         directory = ROOT / "agent/battle_editor/data"
