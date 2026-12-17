@@ -159,7 +159,9 @@ python tools/build_android.py --skip-runtime
 python tools/build_android.py --abi x86_64 --skip-runtime
 ```
 
-上述命令每次都会重新生成安卓资源，包括从编队编辑器的从者目录提取的无目标技能清单，以及从 `extras/support-ce` 生成的助战模板。即使使用 `--skip-runtime`，也会对照 `Android/out/resource-sha256.json` 核对 APK 内 `assets/pi.zip` 的全部 `agent/` 和 `resource/SupportCE/` 文件。缺少清单、打入旧代码或文件范围不一致时，构建会停止，原有输出包不会更新。直接运行 Gradle 会跳过这两步，修改战斗代码或识别资料后请使用 `tools/build_android.py`。
+同一工作目录中的 `tools/build_android.py` 和 `tools/prepare_android.py` 会自动排队，共用的资源和 Gradle 配置会保留到当前 APK 校验并复制完成。需要并行构建两种架构时，请使用独立的工作目录。
+
+上述命令每次都会重新生成安卓资源，包括从编队编辑器的从者目录提取的无目标技能清单，以及从 `extras/support-ce` 生成的助战模板。即使使用 `--skip-runtime`，也会对照 `Android/out/resource-sha256.json` 核对 APK 内 `assets/pi.zip` 的全部 `agent/` 和 `resource/SupportCE/` 文件。两种架构都要求 Python OCR 目录 `resource/model/ocr/` 中的 `det.onnx`、`rec.onnx` 和 `keys.txt` 存在、非空且哈希相符。校验失败时，原有输出包不会更新。直接运行 Gradle 会跳过排队、资源生成和校验，修改战斗代码或识别资料后请使用 `tools/build_android.py`。
 
 正式签名包使用 `python tools/build_android.py --release`，需设置 `KEYSTORE_PATH`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`。tag 构建通过 GitHub Secrets 使用固定正式密钥，签名及验证说明见 [signing/README.md](signing/README.md)。`profile.yaml` 中的 `update.mirrorchyanRid` 固定为 `MaaFgo_exec`，APK 原样上传，不套 ZIP。Windows 上传到 `MaaFgo`，Android ARM64 / x86_64 上传到 `MaaFgo_exec`；更新日志也分别同步两个项目。安卓稳定版上传到 stable，alpha / beta / rc / dev / ci 预发布上传到 beta。
 

@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # 只导入纯数据规则，避免构建时初始化 Chaldea 的网络与日志模块。
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/chaldea"), str(ROOT / "tools")]
 import build_support_extension as support_ce
+from android_build_common import PYTHON_OCR_FILES, android_build_lock
 from battle.data.servant_identity import UNTARGETED_SKILLS_FILE, collect_untargeted_servant_skills
 from servant_aliases import build_servant_lookup
 
@@ -476,6 +477,12 @@ def prepare_ncnn_ocr(base_ocr: Path, cache: Path):
 
 
 def prepare(root: Path = ROOT, output: Path = OUTPUT, *, abi: str = "arm64-v8a") -> dict:
+    with android_build_lock(root):
+        return prepare_locked(root, output, abi=abi)
+
+
+def prepare_locked(root: Path, output: Path, *, abi: str) -> dict:
+    """调用方持有当前工程的 android_build_lock，直到资源不再被打包流程使用。"""
     if abi not in ("arm64-v8a", "x86_64"):
         raise ValueError(f"不支持的安卓架构 {abi}")
     assets = root / "assets"
@@ -532,11 +539,19 @@ def prepare(root: Path = ROOT, output: Path = OUTPUT, *, abi: str = "arm64-v8a")
         prepare_ncnn_ocr(output / "resource/base/model/ocr", root / "Android/.cache")
     # Python 助战等功能独立使用 ONNX 模型。
     ocr = output / "resource/model/ocr"
-    if not all((ocr / file).is_file() for file in ("rec.onnx", "det.onnx", "keys.txt")):
+    missing = [name for name in PYTHON_OCR_FILES if not (ocr / name).is_file()]
+    if missing:
         common = assets / "MaaCommonAssets/OCR/ppocr_v6/medium"
         if not common.is_dir():
-            raise ValueError("OCR 模型缺失，请运行 git submodule update --init assets/MaaCommonAssets")
+            raise ValueError(f"安卓 Python OCR 缺少 {', '.join(missing)}，无法生成资源。"
+                             "请恢复 assets/resource/model/ocr 中的文件，或运行 "
+                             "git submodule update --init assets/MaaCommonAssets 后重新构建")
         shutil.copytree(common, ocr, dirs_exist_ok=True)
+    for name in PYTHON_OCR_FILES:
+        path = ocr / name
+        if not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"安卓 Python OCR 文件 {path} 缺失或为空，"
+                             "请检查 assets/resource/model/ocr 和 assets/MaaCommonAssets 后重新构建")
     # 对生成包记录哈希；不触碰既有桌面打包目录。
     hashes = {path.relative_to(output).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
               for path in sorted(output.rglob("*")) if path.is_file()}
