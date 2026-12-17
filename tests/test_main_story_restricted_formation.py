@@ -352,13 +352,31 @@ class RestrictedStateTests(unittest.TestCase):
         self.assertEqual(context.actions, [])
         self.assertEqual(context.tasks, [])
 
-    def test_repeated_same_popup_has_three_click_budget(self):
+    def test_only_restriction_notices_allow_eight_clicks(self):
+        for name, limit in (("主线限制-关闭提示", 8), ("主线限制-关闭确认设定", 3)):
+            with self.subTest(name=name):
+                runtime, context = runner()
+                for _ in range(limit):
+                    self.assertTrue(runtime._handle_restricted_formation({name}))
+                with self.assertRaisesRegex(StoryStopped, "重复|停止"):
+                    runtime._handle_restricted_formation({name})
+                self.assertEqual([action for action, _ in context.actions], [name] * limit)
+
+    def test_shared_title_respects_start_rejection_window_and_other_popup_priority(self):
         runtime, context = runner()
-        for _ in range(3):
-            runtime._handle_restricted_formation({"主线限制-关闭提示"})
-        with self.assertRaisesRegex(StoryStopped, "重复|停止"):
-            runtime._handle_restricted_formation({"主线限制-关闭提示"})
-        self.assertEqual(len(context.actions), 3)
+        rejection = "主线限制-编成条件未满足"
+        confirm = "主线限制-自动编成确认"
+        with patch.object(runtime.ctx, "run_recognition_direct", create=True) as direct:
+            direct.return_value.hit = False
+            runtime._start_rejection_until = runtime.clock()
+            self.assertFalse(runtime._handle_restricted_formation({rejection}))
+            self.assertNotIn(rejection, context.recognitions)
+            direct.assert_not_called()
+            runtime._start_rejection_until = None
+            self.assertTrue(runtime._handle_restricted_formation({confirm}))
+            self.assertNotIn(rejection, context.recognitions)
+            self.assertEqual([name for name, _ in context.actions], [confirm])
+            direct.assert_called_once()
 
     def test_combined_action_budget_is_bounded_and_reset_per_quest(self):
         runtime, context = runner()

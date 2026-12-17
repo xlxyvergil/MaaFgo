@@ -6252,6 +6252,32 @@
           },
           "icon": "resource/base/image/servant_face/f_25017000.png",
           "description": "炸药利休 · ID 2501700\n\n<img src=\"resource/base/image/servant_face/f_25017000.png\" width=\"79\" alt=\"炸药利休\" />"
+        },
+        {
+          "name": "306500",
+          "label": "488. 贞德·Alter·Santa（5星·枪(lancer)）[306500]",
+          "pipeline_override": {
+            "执行搓丸子": {
+              "attach": {
+                "target_5_id": "306500"
+              }
+            }
+          },
+          "icon": "resource/base/image/servant_face/f_3065000.png",
+          "description": "贞德·Alter·Santa · ID 306500\n\n<img src=\"resource/base/image/servant_face/f_3065000.png\" width=\"79\" alt=\"贞德·Alter·Santa\" />"
+        },
+        {
+          "name": "506100",
+          "label": "489. 天草四郎〔圣诞〕（4星·术(caster)）[506100]",
+          "pipeline_override": {
+            "执行搓丸子": {
+              "attach": {
+                "target_5_id": "506100"
+              }
+            }
+          },
+          "icon": "resource/base/image/servant_face/f_5061000.png",
+          "description": "天草四郎〔圣诞〕 · ID 506100\n\n<img src=\"resource/base/image/servant_face/f_5061000.png\" width=\"79\" alt=\"天草四郎〔圣诞〕\" />"
         }
       ],
       "description": "可搜索名称或 ID。目录复用工程已有资料；缺少可用识别图的保留目标会在启动前说明并停止。"
@@ -38525,6 +38551,84 @@
           },
           "icon": "resource/base/image/EquipFaces/team/f_94097900.png",
           "description": "无慈悲而无余地 · ID 9409790\n\n<img src=\"resource/base/image/EquipFaces/team/f_94097900.png\" width=\"79\" alt=\"无慈悲而无余地\" />"
+        },
+        {
+          "name": "9409800",
+          "label": "2725. 狡黠微笑（5星）[9409800]",
+          "pipeline_override": {
+            "执行搓丸子": {
+              "attach": {
+                "target_5_id": "9409800"
+              }
+            }
+          },
+          "icon": "resource/base/image/EquipFaces/team/f_94098000.png",
+          "description": "狡黠微笑 · ID 9409800\n\n<img src=\"resource/base/image/EquipFaces/team/f_94098000.png\" width=\"79\" alt=\"狡黠微笑\" />"
+        },
+        {
+          "name": "9409810",
+          "label": "2726. 圣夜的一页（4星）[9409810]",
+          "pipeline_override": {
+            "执行搓丸子": {
+              "attach": {
+                "target_5_id": "9409810"
+              }
+            }
+          },
+          "icon": "resource/base/image/EquipFaces/team/f_94098100.png",
+          "description": "圣夜的一页 · ID 9409810\n\n<img src=\"resource/base/image/EquipFaces/team/f_94098100.png\" width=\"79\" alt=\"圣夜的一页\" />"
+        },
+        {
+          "name": "9409820",
+          "label": "2727. 嗤笑的旁听者（3星）[9409820]",
+          "pipeline_override": {
+            "执行搓丸子": {
+              "attach": {
+                "target_5_id": "9409820"
+              }
+            }
+          },
+          "icon": "resource/base/image/EquipFaces/team/f_94098200.png",
+          "description": "嗤笑的旁听者 · ID 9409820\n\n<img src=\"resource/base/image/EquipFaces/team/f_94098200.png\" width=\"79\" alt=\"嗤笑的旁听者\" />"
+        },
+        {
+          "name": "9409830",
+          "label": "2728. 白雪相伴（5星）[9409830]",
+          "pipeline_override": {
+            "执行搓丸子": {
+              "attach": {
+                "target_5_id": "9409830"
+              }
+            }
+          },
+          "icon": "resource/base/image/EquipFaces/team/f_94098300.png",
+          "description": "白雪相伴 · ID 9409830\n\n<img src=\"resource/base/image/EquipFaces/team/f_94098300.png\" width=\"79\" alt=\"白雪相伴\" />"
+        },
+        {
+          "name": "9312720",
+          "label": "2729. 身后推我前行之物（4星）[9312720]",
+          "pipeline_override": {
+            "执行搓丸子": {
+              "attach": {
+                "target_5_id": "9312720"
+              }
+            }
+          },
+          "icon": "resource/base/image/EquipFaces/team/f_93127200.png",
+          "description": "身后推我前行之物 · ID 9312720\n\n<img src=\"resource/base/image/EquipFaces/team/f_93127200.png\" width=\"79\" alt=\"身后推我前行之物\" />"
+        },
+        {
+          "name": "9312730",
+          "label": "2730. 坏孩子专用礼物袋（4星）[9312730]",
+          "pipeline_override": {
+            "执行搓丸子": {
+              "attach": {
+                "target_5_id": "9312730"
+              }
+            }
+          },
+          "icon": "resource/base/image/EquipFaces/team/f_93127300.png",
+          "description": "坏孩子专用礼物袋 · ID 9312730\n\n<img src=\"resource/base/image/EquipFaces/team/f_93127300.png\" width=\"79\" alt=\"坏孩子专用礼物袋\" />"
         },
         {
           "name": "90086002",

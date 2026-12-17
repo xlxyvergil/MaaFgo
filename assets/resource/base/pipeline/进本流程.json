@@ -726,6 +726,7 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "开始.png",
+                "roi": [580, 450, 420, 200],
                 "threshold": 0.8
             }
         },

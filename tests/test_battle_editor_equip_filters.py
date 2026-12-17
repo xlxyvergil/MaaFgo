@@ -225,7 +225,14 @@ class BundledEquipFilterTests(unittest.TestCase):
         curated_path = ROOT / "agent/custom/equip_list.json"
         curated = json.loads(curated_path.read_text(encoding="utf-8"))["equips"]
         self.assertEqual(set(index["equips"]), {row["id"] for row in curated})
-        self.assertEqual(len(index["equips"]), 1176)
+        self.assertEqual(len(index["equips"]), 1182)
+        self.assertTrue({"9312700", "9312710"}.isdisjoint(index["equips"]))
+        for eid, owner in (("9312720", 306500), ("9312730", 506100)):
+            bond_ce = index["equips"][eid]
+            self.assertEqual((bond_ce["kind"], bond_ce["bondOwner"]), ("bond", owner))
+            self.assertNotIn("bond", bond_ce["base"]["tags"])
+        snow = index["equips"]["9409830"]
+        self.assertEqual((snow["base"]["initialNp"], snow["mlb"]["initialNp"]), (30, 50))
         self.assertEqual(
             index["version"]["curatedSha256"], hashlib.sha256(curated_path.read_bytes()).hexdigest(),
             "礼装清单已变更，筛选索引仍记录旧的来源。请运行 "

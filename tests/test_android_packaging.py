@@ -90,11 +90,16 @@ class AndroidApkTests(unittest.TestCase):
                 zf.writestr(path, content)
         return data.getvalue()
 
+    def test_skip_runtime_rejects_stale_python_core(self):
+        with self.assertRaisesRegex(RuntimeError, "skip-runtime"):
+            build.validate_core({"abi": "arm64-v8a", "python": "3.13.15",
+                                 "provides": {"maafw": "5.14.3"}}, "arm64-v8a")
+
     def test_final_apk_rejects_missing_skill_table_and_stale_agent(self):
         skill_file = "agent/battle/data/" + android.UNTARGETED_SKILLS_FILE
         repeat = "agent/custom/auto_battle_repeat_action.py"
         executor = "agent/battle/execution/executor.py"
-        agent = {skill_file: b'[["704700",1]]', repeat: b"repeat", "interface.json": b"{}",
+        common = {skill_file: b'[["704700",1]]', repeat: b"repeat", "interface.json": b"{}",
                  executor: b"executor",
                  "agent/custom/support_action.py": b"support",
                  "agent/support_ce.py": b"resolver",
@@ -102,16 +107,21 @@ class AndroidApkTests(unittest.TestCase):
                  "resource/SupportCE/满破/f_1020.png": b"image",
                  "agent/battle/data/servant_identity.py": b"identity",
                  "agent/battle/runtime/runtime.py": b"runtime"}
-        manifest = {path: hashlib.sha256(data).hexdigest() for path, data in agent.items()}
         with tempfile.TemporaryDirectory() as tmp, patch.object(build, "ROOT", Path(tmp)):
             apk = Path(tmp) / "test.apk"
             hashes = Path(tmp) / "Android/out/resource-sha256.json"
             for abi in ("arm64-v8a", "x86_64"):
+                models = build.inference_files(abi)
+                agent = {**common, **{path: b"model" for path in models}}
+                manifest = {path: hashlib.sha256(data).hexdigest() for path, data in agent.items()}
                 files = {f"lib/{abi}/{name}": b"" for name in (
-                    "libMaaFramework.so", "libMaaAgentServer.so", "libonnxruntime.so", "libc++_shared.so")}
+                    "libMaaFramework.so", "libMaaAgentServer.so", "libncnn.so", "libonnxruntime.so", "libc++_shared.so")}
                 files["assets/agent/agent-runtime.json"] = b"{}"
+                core = {"abi": abi, "python": build.VERSIONS["python_core"].split("-")[0],
+                        "provides": {"maafw": build.VERSIONS["maafw"].removeprefix("v")}}
                 files["assets/agent/bundle.zip"] = self.archive(
-                    {f"{abi}/bin/python3": b"", f"{abi}/site-packages/cv2.so": b""})
+                    {f"{abi}/bin/python3": b"", f"{abi}/site-packages/cv2.so": b"",
+                     f"{abi}/agent-core.json": json.dumps(core)})
 
                 def validate(contents, expected=manifest):
                     android.write_json(hashes, expected)
@@ -121,7 +131,16 @@ class AndroidApkTests(unittest.TestCase):
 
                 with self.subTest(abi=abi):
                     validate(agent)
-                    for path in (repeat, skill_file, executor, "resource/SupportCE/manifest.json", "interface.json"):
+                    wrong = "det.onnx" if abi == "arm64-v8a" else "det.ncnn.bin"
+                    extra = "resource/base/model/ocr/" + wrong
+                    with self.assertRaisesRegex(RuntimeError, "不应打包"):
+                        validate({**agent, extra: b"old"}, {**manifest, extra: hashlib.sha256(b"old").hexdigest()})
+                    del files[f"lib/{abi}/libncnn.so"]
+                    with self.assertRaisesRegex(RuntimeError, "libncnn.so"):
+                        validate(agent)
+                    files[f"lib/{abi}/libncnn.so"] = b"lib"
+                    for path in (repeat, skill_file, executor, "resource/SupportCE/manifest.json",
+                                 "interface.json", *models):
                         with self.assertRaisesRegex(RuntimeError, path):
                             validate({**agent, path: b"old"})
                         missing = {k: v for k, v in agent.items() if k != path}
@@ -140,7 +159,55 @@ class AndroidApkTests(unittest.TestCase):
                             validate({**agent, f"{folder}/f_1020.png": b"unexpected"})
 
 
+class AndroidNcnnTests(unittest.TestCase):
+    def test_converter_changes_only_android_base_model(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = root / "assets/resource/base/model/ocr"
+            output = root / "Android/assets/resource/base/model/ocr"
+            source.mkdir(parents=True)
+            for name in ("det.onnx", "rec.onnx", "keys.txt"):
+                (source / name).write_bytes(name.encode())
+            shutil.copytree(source, output)
+
+            def convert(args, cwd, check):
+                self.assertTrue(check)
+                self.assertIn("fp16=0", args)
+                self.assertTrue(any(arg.startswith("inputshape2=") for arg in args))
+                model = cwd / args[1]
+                for ext in (".ncnn.bin", ".ncnn.param"):
+                    model.with_suffix(ext).write_bytes(model.read_bytes())
+
+            with patch.object(android, "extract_pnnx", return_value="pnnx"), \
+                    patch.object(android.subprocess, "run", side_effect=convert):
+                android.prepare_ncnn_ocr(output, root / "cache")
+            self.assertEqual({p.name for p in output.iterdir()},
+                             {"det.ncnn.bin", "det.ncnn.param", "rec.ncnn.bin", "rec.ncnn.param", "keys.txt"})
+            for name in ("det.onnx", "rec.onnx", "keys.txt"):
+                self.assertEqual((source / name).read_bytes(), name.encode())
+            self.assertEqual((output / "keys.txt").read_bytes(), b"keys.txt")
+
+    def test_converter_rejects_corrupt_download(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(android.platform, "system", return_value="Linux"), \
+                patch.object(android.platform, "machine", return_value="x86_64"), \
+                patch.object(android, "urlopen", return_value=io.BytesIO(b"bad archive")):
+            with self.assertRaisesRegex(RuntimeError, "SHA-256"):
+                android.extract_pnnx(Path(tmp), Path(tmp))
+
+
 class AndroidInterfaceTests(unittest.TestCase):
+    def test_x86_preserves_base_onnx_without_converter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.write_prepare_support(root)
+            android.write_json(root / "assets/interface.json", self.fixture())
+            models = Path("resource/base/model/ocr")
+            shutil.copytree(root / "assets/resource/model/ocr", root / "assets" / models)
+            output = root / "Android/assets"
+            android.prepare(root, output, abi="x86_64")
+            android.prepare_ncnn_ocr.assert_not_called()
+            self.assertEqual({x.name for x in (output / models).iterdir()}, {"rec.onnx", "det.onnx", "keys.txt"})
+
     def test_apk_includes_only_support_templates_and_filters_by_state(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -272,6 +339,7 @@ class AndroidInterfaceTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), data, str(path.relative_to(root)))
 
     def write_prepare_support(self, root):
+        self.enterContext(patch.object(android, "prepare_ncnn_ocr"))
         android.write_json(root / "assets/resource/base/pipeline/日常战斗.json", {"通用战斗调度": {}})
         for server, package in (("cn", "com.bilibili.fatego"), ("jp", "com.aniplex.fategrandorder")):
             android.write_json(root / f"assets/resource/{server}/pipeline/关闭游戏.json", {

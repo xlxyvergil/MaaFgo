@@ -9713,6 +9713,52 @@
         "source_sha256": "2064e16dbfdde5017384cbde8180fcf257012aac764dbfacacfe274f078cae7c"
       }
     ],
+    "306500": [
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "306500/card_servant_1.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "1",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "fffc0ae66fac62b35f623d26bc3a0de87465a2c946b0d2cea97729cec3206611",
+        "source": "https://static.atlasacademy.io/JP/Servants/Commands/306500/card_servant_1.png",
+        "source_sha256": "385a2bd4a88a86e13a1964a5df79e6561d8eca47c07c89d4d7d89f0980963135"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "306500/card_servant_11.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "costume",
+        "key": "306530",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "750607e536ec23ba1c614f45304debec11dd6817879ebba7e3838619128e9298",
+        "source": "https://static.atlasacademy.io/JP/Servants/Commands/306500/card_servant_11.png",
+        "source_sha256": "3051ab7a4af5bc78596f49ee1035e80b1b84e6f0916c99e7e800a045837b7918"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "306500/card_servant_2.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "2",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "e2db7429e9abe7bded49fa56c6a2a79a97e9966d7700a669b61f78b296aac1c0",
+        "source": "https://static.atlasacademy.io/JP/Servants/Commands/306500/card_servant_2.png",
+        "source_sha256": "a30e59473a264022efacc59a7e4628fb5355f5fd2688c48275bcfaaae4ba492b"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "306500/card_servant_3.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "3",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "1558a34a29ae19d01f12fa8e3017b025264f24669b636526bd0449e55dd373bc",
+        "source": "https://static.atlasacademy.io/JP/Servants/Commands/306500/card_servant_3.png",
+        "source_sha256": "a2734dfe382e5a176523d6cd7523ab9a46f89fe5c0e5cd3ee828fc77b6a3f986"
+      }
+    ],
     "3300100": [
       {
         "alpha_mask_changed_pixels": 0,
@@ -13791,6 +13837,41 @@
         "sha256": "c957b72f1e6c1f10303147298ecbb438febbd4ca46258b73266347d95a66295b",
         "source": "https://static.atlasacademy.io/JP/Servants/Commands/506000/card_servant_3.png",
         "source_sha256": "b2c9ec0372bf4fbe95c400c136c32f4d34d3e4a0200e9b9a531fdb220544d591"
+      }
+    ],
+    "506100": [
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "506100/card_servant_1.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "1",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "d3be35479f5247c3bef1bc9ef206aa2b413f2ee2bea20f6503e2535050415c48",
+        "source": "https://static.atlasacademy.io/JP/Servants/Commands/506100/card_servant_1.png",
+        "source_sha256": "f0ad0a92f23027851fd2cbb23bab589066460f4d02e83f79ef482a707a026750"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "506100/card_servant_2.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "2",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "d3be35479f5247c3bef1bc9ef206aa2b413f2ee2bea20f6503e2535050415c48",
+        "source": "https://static.atlasacademy.io/JP/Servants/Commands/506100/card_servant_2.png",
+        "source_sha256": "f0ad0a92f23027851fd2cbb23bab589066460f4d02e83f79ef482a707a026750"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
+        "file": "506100/card_servant_3.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "ascension",
+        "key": "3",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "d3be35479f5247c3bef1bc9ef206aa2b413f2ee2bea20f6503e2535050415c48",
+        "source": "https://static.atlasacademy.io/JP/Servants/Commands/506100/card_servant_3.png",
+        "source_sha256": "f0ad0a92f23027851fd2cbb23bab589066460f4d02e83f79ef482a707a026750"
       }
     ],
     "600100": [

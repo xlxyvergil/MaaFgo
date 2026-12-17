@@ -10288,6 +10288,26 @@
       ]
     },
     {
+      "id": "9312720",
+      "name": "身后推我前行之物",
+      "name_jp": "背を押してくれたもの",
+      "rarity": 4,
+      "images": [
+        "EquipFaces/list/f_93127200.png",
+        "EquipFaces/team/f_93127200.png"
+      ]
+    },
+    {
+      "id": "9312730",
+      "name": "坏孩子专用礼物袋",
+      "name_jp": "悪い子用プレゼント袋",
+      "rarity": 4,
+      "images": [
+        "EquipFaces/list/f_93127300.png",
+        "EquipFaces/team/f_93127300.png"
+      ]
+    },
+    {
       "id": "9400010",
       "name": "顽强",
       "name_jp": "頑強",
@@ -18946,6 +18966,46 @@
       ]
     },
     {
+      "id": "9409800",
+      "name": "狡黠微笑",
+      "name_jp": "アーチ・スマイリング",
+      "rarity": 5,
+      "images": [
+        "EquipFaces/list/f_94098000.png",
+        "EquipFaces/team/f_94098000.png"
+      ]
+    },
+    {
+      "id": "9409810",
+      "name": "圣夜的一页",
+      "name_jp": "聖夜の一頁",
+      "rarity": 4,
+      "images": [
+        "EquipFaces/list/f_94098100.png",
+        "EquipFaces/team/f_94098100.png"
+      ]
+    },
+    {
+      "id": "9409820",
+      "name": "嗤笑的旁听者",
+      "name_jp": "嗤う傍聴者",
+      "rarity": 3,
+      "images": [
+        "EquipFaces/list/f_94098200.png",
+        "EquipFaces/team/f_94098200.png"
+      ]
+    },
+    {
+      "id": "9409830",
+      "name": "白雪相伴",
+      "name_jp": "白雪と共に",
+      "rarity": 5,
+      "images": [
+        "EquipFaces/list/f_94098300.png",
+        "EquipFaces/team/f_94098300.png"
+      ]
+    },
+    {
       "id": "9800300",
       "name": "概念礼装经验卡：冲太",
       "name_jp": "概念礼装EXPカード：おき太",
@@ -23319,6 +23379,7 @@
         "servant_face/f_6007102.png",
         "servant_face/f_6007103.png",
         "servant_face/f_6007104.png",
+        "servant_face/f_6007300.png",
         "NarrowFigures/f_6007000.png",
         "NarrowFigures/f_6007001.png",
         "NarrowFigures/f_6007002.png",
@@ -23326,7 +23387,8 @@
         "NarrowFigures/f_6007100.png",
         "NarrowFigures/f_6007101.png",
         "NarrowFigures/f_6007102.png",
-        "NarrowFigures/f_6007103.png"
+        "NarrowFigures/f_6007103.png",
+        "NarrowFigures/f_6007300.png"
       ]
     },
     {
@@ -31208,6 +31270,40 @@
         "NarrowFigures/f_25017002.png",
         "NarrowFigures/f_25017003.png",
         "NarrowFigures/f_25017300.png"
+      ]
+    },
+    {
+      "id": "306500",
+      "name": "贞德·Alter·Santa",
+      "name_jp": "ジャンヌ・ダルク・オルタ・サンタ",
+      "rarity": 5,
+      "images": [
+        "servant_face/f_3065000.png",
+        "servant_face/f_3065001.png",
+        "servant_face/f_3065002.png",
+        "servant_face/f_3065003.png",
+        "servant_face/f_3065300.png",
+        "NarrowFigures/f_3065000.png",
+        "NarrowFigures/f_3065001.png",
+        "NarrowFigures/f_3065002.png",
+        "NarrowFigures/f_3065003.png",
+        "NarrowFigures/f_3065300.png"
+      ]
+    },
+    {
+      "id": "506100",
+      "name": "天草四郎〔圣诞〕",
+      "name_jp": "天草四郎〔サンタ〕",
+      "rarity": 4,
+      "images": [
+        "servant_face/f_5061000.png",
+        "servant_face/f_5061001.png",
+        "servant_face/f_5061002.png",
+        "servant_face/f_5061003.png",
+        "NarrowFigures/f_5061000.png",
+        "NarrowFigures/f_5061001.png",
+        "NarrowFigures/f_5061002.png",
+        "NarrowFigures/f_5061003.png"
       ]
     }
   ]

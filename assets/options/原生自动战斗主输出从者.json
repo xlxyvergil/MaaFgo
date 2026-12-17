@@ -1522,6 +1522,18 @@
           }
         },
         {
+          "name": "306500",
+          "label": "488. 贞德·Alter·Santa",
+          "pipeline_override": {
+            "原生自动战斗-高级策略配置": {
+              "attach": {
+                "native_battle_preferred_attacker": "306500"
+              }
+            }
+          },
+          "icon": "resource/base/image/servant_face/f_3065000.png"
+        },
+        {
           "name": "306300",
           "label": "473. 格蕾·Lily",
           "pipeline_override": {
@@ -2852,6 +2864,18 @@
               }
             }
           }
+        },
+        {
+          "name": "506100",
+          "label": "489. 天草四郎〔圣诞〕",
+          "pipeline_override": {
+            "原生自动战斗-高级策略配置": {
+              "attach": {
+                "native_battle_preferred_attacker": "506100"
+              }
+            }
+          },
+          "icon": "resource/base/image/servant_face/f_5061000.png"
         },
         {
           "name": "506000",

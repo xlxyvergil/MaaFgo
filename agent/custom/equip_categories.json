@@ -2384,6 +2384,16 @@
       "acquisition_category_jp": "絆礼装",
       "filter_tag": "羁绊礼装",
       "bondOwner": 2501700
+    },
+    "9312720": {
+      "acquisition_category_jp": "絆礼装",
+      "filter_tag": "羁绊礼装",
+      "bondOwner": 306500
+    },
+    "9312730": {
+      "acquisition_category_jp": "絆礼装",
+      "filter_tag": "羁绊礼装",
+      "bondOwner": 506100
     }
   }
 }

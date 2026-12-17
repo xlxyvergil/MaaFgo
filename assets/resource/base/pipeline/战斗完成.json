@@ -23,6 +23,7 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "battle/下一步.png",
+                "roi": [920, 580, 340, 120],
                 "threshold": 0.8
             }
         },

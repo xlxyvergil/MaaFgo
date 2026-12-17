@@ -1354,7 +1354,8 @@
         "f_6007101.png",
         "f_6007102.png",
         "f_6007103.png",
-        "f_6007104.png"
+        "f_6007104.png",
+        "f_6007300.png"
       ],
       "name_jp": "ヘンリー・ジキル＆ハイド",
       "bond": {
@@ -21051,6 +21052,121 @@
           "treasureDeviceId": 2501701,
           "name_jp": "渾然一体",
           "type": "单体输出",
+          "card": "Buster"
+        }
+      ]
+    },
+    {
+      "id": "306500",
+      "collection_no": 488,
+      "name": "贞德·Alter·Santa",
+      "class": "lancer",
+      "rarity": 5,
+      "images": [
+        "f_3065000.png",
+        "f_3065001.png",
+        "f_3065002.png",
+        "f_3065003.png",
+        "f_3065300.png"
+      ],
+      "name_jp": "ジャンヌ・ダルク・オルタ・サンタ",
+      "bond": {
+        "tags": [
+          "female",
+          "lancer_class",
+          "chaotic",
+          "good"
+        ],
+        "tags_by_ascension": {},
+        "tags_by_costume": {},
+        "alignment": "chaotic",
+        "attribute": "good",
+        "gender": "female",
+        "sub_attribute": "human",
+        "atlas_tags_raw": [
+          "genderFemale",
+          "classLancer",
+          "attributeHuman",
+          "alignmentChaotic",
+          "alignmentGood",
+          "fiveStarServant",
+          "servant",
+          "humanoid",
+          "saberface",
+          "weakToEnumaElish",
+          "hominidaeServant",
+          "hasCostume",
+          "standardClassServant",
+          "canBeInBattle",
+          "unknown",
+          "unknown",
+          "unknown"
+        ]
+      },
+      "np_type": "群体输出",
+      "np_card": "Arts",
+      "np_variants": [
+        {
+          "treasureDeviceId": 306501,
+          "name_jp": "我が夢はここにありき",
+          "type": "群体输出",
+          "card": "Arts"
+        }
+      ]
+    },
+    {
+      "id": "506100",
+      "collection_no": 489,
+      "name": "天草四郎〔圣诞〕",
+      "class": "caster",
+      "rarity": 4,
+      "images": [
+        "f_5061000.png",
+        "f_5061001.png",
+        "f_5061002.png",
+        "f_5061003.png"
+      ],
+      "name_jp": "天草四郎〔サンタ〕",
+      "bond": {
+        "tags": [
+          "male",
+          "caster_class",
+          "chaotic",
+          "good"
+        ],
+        "tags_by_ascension": {},
+        "tags_by_costume": {},
+        "alignment": "chaotic",
+        "attribute": "good",
+        "gender": "male",
+        "sub_attribute": "human",
+        "atlas_tags_raw": [
+          "genderMale",
+          "classCaster",
+          "attributeHuman",
+          "alignmentChaotic",
+          "alignmentGood",
+          "fourStarServant",
+          "servant",
+          "humanoid",
+          "weakToEnumaElish",
+          "hominidaeServant",
+          "childServant",
+          "hasCostume",
+          "standardClassServant",
+          "unknown",
+          "canBeInBattle",
+          "unknown",
+          "unknown"
+        ]
+      },
+      "np_type": "辅助宝具",
+      "np_card": "Buster",
+      "np_variants": [
+        {
+          "treasureDeviceId": 506101,
+          "name_jp": "暗黒聖夜に祝福を！",
+          "type": "辅助宝具",
           "card": "Buster"
         }
       ]

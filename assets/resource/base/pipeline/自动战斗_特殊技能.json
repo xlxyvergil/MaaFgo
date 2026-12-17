@@ -482,26 +482,16 @@
         ]
     },
     "战斗_玉兔2技能_宝具类型选择": {
-        "doc": "玉兔S2默认月下（全体），与右侧日轮分开识别。",
+        "doc": "玉兔S2默认月下（全体）。只匹配月亮图标和月下文字，点击按钮中心。日服实测命中后进入冷却，右侧日轮参考战斗_玉兔2技能_单体宝具选择。",
         "recognition": {
             "type": "TemplateMatch",
             "param": {
-                "roi": [
-                    489,
-                    381,
-                    302,
-                    83
-                ],
+                "roi": [480, 380, 172, 84],
                 "template": "battle/skill/玉兔技能_2技能_全体宝具.png",
                 "threshold": 0.8
             }
         },
-        "action": {
-            "type": "Click",
-            "param": {
-                "target": true
-            }
-        },
+        "action": {"type": "Click", "param": {"target": [640, 422]}},
         "post_delay": 600,
         "next": [
             "战斗_技能目标子屏",
@@ -509,16 +499,11 @@
         ]
     },
     "战斗_静希草十郎3技能_红卡选择": {
-        "doc": "静希草十郎S3默认Buster，右侧按钮。",
+        "doc": "静希草十郎S3默认Buster。日服实测右侧红卡生效，参考战斗_静希草十郎3技能_蓝卡选择，仅在目标按钮匹配卡色文字。",
         "recognition": {
             "type": "TemplateMatch",
             "param": {
-                "roi": [
-                    886,
-                    377,
-                    224,
-                    86
-                ],
+                "roi": [943, 380, 166, 84],
                 "template": "battle/skill/静希草十郎技能_3技能_红卡.png",
                 "threshold": 0.8
             }
@@ -662,9 +647,9 @@
         "next": ["战斗_技能目标子屏", "战斗_技能末步加速"]
     },
     "战斗_夏洛特3技能_Arts选择": {
-        "doc": "夏洛特 S3 固定默认：Arts 强化（SelectAddInfo index 0）。日服强化后三项均实测命中按钮文字模板，宝具威力已实测释放。",
+        "doc": "夏洛特 S3 固定默认：Arts 强化（SelectAddInfo index 0）。日服强化后三项只匹配关键词，避免共有的アップ后缀。暴击威力与宝具威力已实测释放。",
         "recognition": {"type": "Or", "param": {"any_of": [
-            {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_Arts选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [425, 380, 224, 84], "template": "battle/skill/夏洛特技能_3技能_Arts.png", "threshold": 0.85}}},
+            {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_Arts选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [420, 380, 140, 84], "template": "battle/skill/夏洛特技能_3技能_Arts.png", "threshold": 0.85}}},
             {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_Arts选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [425, 380, 224, 84], "expected": ["Artsアップ"]}}}
         ]}},
         "action": {"type": "Click", "param": {"target": [537, 422]}},
@@ -674,8 +659,8 @@
     "战斗_夏洛特3技能_暴击威力选择": {
         "doc": "夏洛特 S3 备选：暴击威力强化（index 1），未挂入默认入口。",
         "recognition": {"type": "Or", "param": {"any_of": [
-            {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_暴击威力选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [657, 380, 224, 84], "template": "battle/skill/夏洛特技能_3技能_暴击威力.png", "threshold": 0.85}}},
-            {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_暴击威力选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [657, 380, 224, 84], "expected": ["クリティカル威力アップ"]}}}
+            {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_暴击威力选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [646, 380, 158, 84], "template": "battle/skill/夏洛特技能_3技能_暴击威力.png", "threshold": 0.85}}},
+            {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_暴击威力选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [657, 380, 224, 84], "expected": ["クリティカル威力アップ"], "replace": [["威カアップ", "威力アップ"]]}}}
         ]}},
         "action": {"type": "Click", "param": {"target": [769, 422]}},
         "post_delay": 600,
@@ -684,8 +669,8 @@
     "战斗_夏洛特3技能_宝具威力选择": {
         "doc": "夏洛特 S3 备选：宝具威力强化（index 2），未挂入默认入口。",
         "recognition": {"type": "Or", "param": {"any_of": [
-            {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_宝具威力选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [888, 380, 224, 84], "template": "battle/skill/夏洛特技能_3技能_宝具威力.png", "threshold": 0.85}}},
-            {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_宝具威力选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [888, 380, 224, 84], "expected": ["宝具威力アップ"]}}}
+            {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_宝具威力选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [878, 380, 164, 84], "template": "battle/skill/夏洛特技能_3技能_宝具威力.png", "threshold": 0.85}}},
+            {"sub_name": "base/自动战斗_特殊技能/战斗_夏洛特3技能_宝具威力选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [888, 380, 224, 84], "expected": ["宝具威力アップ"], "replace": [["威カアップ", "威力アップ"]]}}}
         ]}},
         "action": {"type": "Click", "param": {"target": [1000, 422]}},
         "post_delay": 600,
@@ -779,12 +764,12 @@
         "on_error": []
     },
     "战斗_玉兔2技能_单体宝具选择": {
-        "doc": "日轮，国服使用缩放后的单体按钮，日服使用日轮实图。",
+        "doc": "日轮，国日服各取太阳图标与名称。识别框在按钮左侧，点击中心。国服单体模板来自缩放校准，保留文字回退。",
         "recognition": {"type": "Or", "param": {"any_of": [
-            {"sub_name": "base/自动战斗_特殊技能/战斗_玉兔2技能_单体宝具选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [792, 370, 337, 105], "template": "battle/skill/玉兔技能_2技能_单体宝具.png", "threshold": 0.83}}},
+            {"sub_name": "base/自动战斗_特殊技能/战斗_玉兔2技能_单体宝具选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [797, 380, 172, 84], "template": "battle/skill/玉兔技能_2技能_单体宝具.png", "threshold": 0.83}}},
             {"sub_name": "base/自动战斗_特殊技能/战斗_玉兔2技能_单体宝具选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [792, 370, 337, 105], "expected": ["日輪|日轮|単体タイプ|单体宝具|單體寶具|单体类型|單體類型"]}}}
         ]}},
-        "action": {"type": "Click"},
+        "action": {"type": "Click", "param": {"target": [960, 422]}},
         "post_delay": 600,
         "next": ["战斗_技能目标子屏", "战斗_技能末步加速"],
         "on_error": []
@@ -814,7 +799,7 @@
     "战斗_静希草十郎3技能_绿卡选择": {
         "doc": "Quick，只检查第一个色卡按钮。",
         "recognition": {"type": "Or", "param": {"any_of": [
-            {"sub_name": "base/自动战斗_特殊技能/战斗_静希草十郎3技能_绿卡选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [410, 375, 238, 94], "template": "battle/skill/静希草十郎技能_3技能_绿卡.png", "threshold": 0.83}}},
+            {"sub_name": "base/自动战斗_特殊技能/战斗_静希草十郎3技能_绿卡选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [488, 380, 158, 84], "template": "battle/skill/静希草十郎技能_3技能_绿卡.png", "threshold": 0.83}}},
             {"sub_name": "base/自动战斗_特殊技能/战斗_静希草十郎3技能_绿卡选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [410, 375, 238, 94], "expected": ["^Quick$|绿卡|綠卡"]}}}
         ]}},
         "action": {"type": "Click"},
@@ -825,7 +810,7 @@
     "战斗_静希草十郎3技能_蓝卡选择": {
         "doc": "Arts，只检查第二个色卡按钮。日服三色模板均命中，已实测选择 Quick 和 Arts。",
         "recognition": {"type": "Or", "param": {"any_of": [
-            {"sub_name": "base/自动战斗_特殊技能/战斗_静希草十郎3技能_蓝卡选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [654, 375, 226, 94], "template": "battle/skill/静希草十郎技能_3技能_蓝卡.png", "threshold": 0.83}}},
+            {"sub_name": "base/自动战斗_特殊技能/战斗_静希草十郎3技能_蓝卡选择/Template1", "recognition": {"type": "TemplateMatch", "param": {"roi": [730, 380, 140, 84], "template": "battle/skill/静希草十郎技能_3技能_蓝卡.png", "threshold": 0.83}}},
             {"sub_name": "base/自动战斗_特殊技能/战斗_静希草十郎3技能_蓝卡选择/OCR1", "recognition": {"type": "OCR", "param": {"roi": [654, 375, 226, 94], "expected": ["^Arts$|蓝卡|藍卡"]}}}
         ]}},
         "action": {"type": "Click"},
