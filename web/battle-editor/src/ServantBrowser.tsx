@@ -140,7 +140,7 @@ export function ServantBrowser(props:BrowserProps){
     </div>
    </div>
   </div>
-  <AdvancedServantFilters value={advanced} onChange={setAdvanced}/>
+  <AdvancedServantFilters catalog={catalog} value={advanced} onChange={setAdvanced}/>
   {excluding?<div className="bond-bulk">
    <div role="status">筛选结果 <b>{filtered.length}</b> 名<span>其中已排除 {checkedCount} 名</span></div>
    <div className="bond-bulk-actions">
@@ -165,7 +165,7 @@ export function ServantBrowser(props:BrowserProps){
        {npSummary&&<small className="np-filter-summary" title={npSummary}>{npSummary}</small>}
        {level!==undefined&&<span className="servant-bond-level" title={`羁绊等级 ${level}`}><Heart size={12} fill="currentColor" aria-hidden="true"/>羁绊 {level}</span>}
       </span>}
-      {advancedMatch.conditionalOnly&&<em className="conditional-form-match" title={advancedMatch.matchedForms.join(' · ')}>部分灵基 / 灵衣</em>}
+      {advancedMatch.conditionalOnly&&<em className="conditional-form-match" title={advancedMatch.matchedForms.join(' · ')}>{advanced.bondTargets?.length?advancedMatch.matchedForms.join(' / '):'部分灵基 / 灵衣'}</em>}
       <code>{item.collectionNo?`No.${item.collectionNo} · `:''}{item.id}</code>
      </div>
      {excluding&&<span className="bond-card-check" aria-hidden="true">{checked&&<Check size={13} strokeWidth={3}/>}</span>}

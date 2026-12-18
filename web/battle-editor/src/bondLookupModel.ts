@@ -1,4 +1,5 @@
-import {bondLookupForms,type ServantBond} from './model';
+import type {ServantBond} from './model';
+import {bondLookupForms} from './bondProjection';
 
 // One representative per permanent target. The seven 英灵逢魔 cards share a scope and rate.
 export const bondScopes = [
@@ -18,7 +19,7 @@ export const bondScopes = [
  [9308100,'英灵逢魔系列','FSN 从者','fsn'],
 ] as const;
 
-type Target = typeof bondScopes[number][3];
+export type Target = typeof bondScopes[number][3];
 const seven = ['saber','archer','lancer','rider','caster','assassin','berserker'].map(key=>key+'_class');
 
 type Forms = ReturnType<typeof bondLookupForms>;
@@ -35,23 +36,27 @@ function matches(target:Target,{tags,alignment,attribute,gender}:Forms['base']) 
 
 // null means ineligible, [] means no form restriction. An aggregate base tag
 // cannot override a narrower ascension rule (e.g. U-Olga's star power).
-function matchForms({base,ascensions,costumes}:Forms,target:Target):string[]|null {
- const stages=ascensions.filter(([,projection])=>matches(target,projection));
- if(ascensions.length ? stages.length===ascensions.length : matches(target,base))return [];
+export function matchScope(forms:Forms,target:Target) {
+ return matchingForms(forms,projection=>matches(target,projection));
+}
+
+export function matchingForms({base,ascensions,costumes}:Forms,test:(form:Forms['base'])=>boolean):string[]|null {
+ const stages=ascensions.filter(([,projection])=>test(projection));
+ if(ascensions.length ? stages.length===ascensions.length : test(base))return [];
  const forms=stages.map(([key])=>'灵基 '+key);
  for(const [name,projection] of costumes){
-  if(!matches(target,base)&&matches(target,projection))forms.push(name);
+  if(!test(base)&&test(projection))forms.push(name);
  }
  return forms.length?forms:null;
 }
 
 export function eligibleForms(bond:ServantBond|null|undefined,target:Target) {
- return matchForms(bondLookupForms(bond),target);
+ return matchScope(bondLookupForms(bond),target);
 }
 
 export function lookupHits(bond:ServantBond|null|undefined) {
  const forms=bondLookupForms(bond);
- return bondScopes.map(([,,,target])=>matchForms(forms,target));
+ return bondScopes.map(([,,,target])=>matchScope(forms,target));
 }
 
 // Base matches hold in every form. For an intersection, require one shared form.

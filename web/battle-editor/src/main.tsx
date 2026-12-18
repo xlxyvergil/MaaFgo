@@ -12,6 +12,7 @@ import './localBattleImport.css';
 import './cardEditor.css';
 import './selection.css';
 import './servantBrowser.css';
+import './servantBondScopes.css';
 import './advancedStrategy.css';
 import './extraTurns.css';
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);
