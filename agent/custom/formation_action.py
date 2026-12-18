@@ -253,6 +253,7 @@ EMPTY_EQUIP_STD_MAX = 35.0
 EMPTY_EQUIP_SATURATED_RATIO_MAX = 0.30
 EQUIP_SLOT_VERIFY_TIMEOUT_SECONDS = platform_timeout(6.0, 20.0)
 SCREENSHOT_SETTLE_SECONDS = 0.2
+FORMATION_LOAD_SECONDS = platform_timeout(3.0, 5.0)
 SLOT_LAYOUT_VERIFY_TIMEOUT_SECONDS = platform_timeout(5.0, 30.0)
 SLOT_LAYOUT_VERIFY_INTERVAL_SECONDS = 0.4
 TEMPLATE_APPEAR_TIMEOUT_SECONDS = platform_timeout(3.0, 10.0)
@@ -453,11 +454,25 @@ def _match_servant_list_cards(image, templates, sx=1.0, sy=1.0):
     return best[0], best[1], best[2], best[0] - second_score
 
 
+def _wait_for_formation_load(context, entered_at, session=None):
+    """仅首次读取从者前补足加载时间。等待时不占用会话锁，允许随时停止。"""
+    if session is not None:
+        entered_at = sessions.formation_entry_time(*session, entered_at)
+    deadline = entered_at + FORMATION_LOAD_SECONDS
+    while not context.tasker.stopping:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return True
+        time.sleep(min(remaining, 0.1))
+    return False
+
+
 @AgentServer.custom_action("auto_formation_from_chaldea")
 class AutoFormationFromChaldea(CustomAction):
     """将 Chaldea 队伍编入当前游戏编队。"""
 
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
+        entered_at = time.monotonic()
         self._release_run_images()
         try:
             self.context = context
@@ -523,6 +538,8 @@ class AutoFormationFromChaldea(CustomAction):
             self.list_view_prepared = False
             self.equip_list_view_prepared = False
             # 分享链接可能需要联网。等方案、模板都准备好再截图，尺寸和编队取自同一帧。
+            if not self._wait_initial_load(entered_at):
+                return CustomAction.RunResult(success=False)
             current, confirmed_frame = self._initial_formation()
             if current is None:
                 return CustomAction.RunResult(success=False)
@@ -1127,18 +1144,38 @@ class AutoFormationFromChaldea(CustomAction):
         # 因而至少使用三帧，避免确认页与编辑页切换动画造成误判。
         return state if self._wait_for(predicate, SLOT_LAYOUT_VERIFY_TIMEOUT_SECONDS) else None
 
+    def _wait_initial_load(self, entered_at):
+        update = getattr(self, "_formation_update", None)
+        return _wait_for_formation_load(self.context, entered_at, update[:2] if update else None)
+
     def _initial_formation(self):
         """返回槽位和可供御主礼装复用的确认帧。只有无需编辑的普通队伍才传递原图。"""
         started = time.monotonic()
         image = self._init_scale()
         current = self._confirmation_slots(image)
-        if current is None:
-            return self._detect_slots_stable(), None
-        if self._matches_confirmation_layout(image, current):
+        if current is not None and self._matches_confirmation_layout(image, current):
             return current, image
-        return self._detect_slots_stable(first_observation=(started, current)), None
+        # 保留复核末帧，不能沿用首帧的页面/礼装证据，也不再对末帧重扫六槽。
+        last_image = None
 
-    def _confirmation_slots(self, image):
+        def read_slots():
+            nonlocal last_image
+            last_image = self._shot()
+            return self._detect_slots(last_image) if last_image is not None else None
+
+        stable = self._detect_slots_stable(
+            first_observation=(started, current) if current is not None else None,
+            read_slots=read_slots,
+        )
+        # 目标从者不符时直接沿用编辑或清空分支，不额外复核页面。
+        if stable is None or last_image is None or self._first_mismatch(stable) is not None:
+            return stable, None
+        if (self._confirmation_slots(last_image, stable) is None
+                or not self._matches_confirmation_layout(last_image, stable)):
+            return stable, None
+        return stable, last_image
+
+    def _confirmation_slots(self, image, current=None):
         """仅在可编辑的队伍确认页采纳六槽观测。试炼空冠位格仍必须进编辑页补正。"""
         if (not isinstance(image, np.ndarray) or image.shape[:2] != (BASE_H, BASE_W)
                 or self.trial_grand_slot_repair_enabled or self.context.tasker.stopping
@@ -1153,7 +1190,8 @@ class AutoFormationFromChaldea(CustomAction):
         # 开始任务亮起时，固定编队仍可能禁用变更配置。
         if _button_brightness(image, CONFIG_BUTTON_BOX) <= DISABLED_CONFIG_MAX_BRIGHTNESS:
             return None
-        current = self._detect_slots(image)
+        if current is None:
+            current = self._detect_slots(image)
         if not current or len(current) != 6 or any(item.get("hidden_servant") for item in current):
             return None
         return current
@@ -1228,7 +1266,7 @@ class AutoFormationFromChaldea(CustomAction):
                 detected.append({"kind": "OTHER", "svt_id": None, "score": best[0] if best else 0.0})
         return detected
 
-    def _detect_slots_stable(self, *, first_observation=None):
+    def _detect_slots_stable(self, *, first_observation=None, read_slots=None):
         """连续两帧类型和所需身份一致；不限定人物的助战仅核对标记。"""
         any_support_identity = any(
             item["kind"] == "SUPPORT" and item.get("svt_id") is None
@@ -1237,6 +1275,8 @@ class AutoFormationFromChaldea(CustomAction):
         deadline = time.monotonic() + SLOT_LAYOUT_VERIFY_TIMEOUT_SECONDS
         previous = None
         initial_check = first_observation is not None
+        if read_slots is None:
+            read_slots = self._detect_slots
         attempts = 0
         while (started := time.monotonic()) < deadline:
             if self.context.tasker.stopping:
@@ -1245,7 +1285,7 @@ class AutoFormationFromChaldea(CustomAction):
                 started, latest = first_observation
                 first_observation = None
             else:
-                latest = self._detect_slots()
+                latest = read_slots()
             attempts += 1
             if latest is not None:
                 signature = tuple(
@@ -2665,6 +2705,7 @@ class ValidateFormationFromChaldea(AutoFormationFromChaldea):
     """核对当前编队；仅在从者相同而位置不同时执行换位。"""
 
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
+        entered_at = time.monotonic()
         self._release_run_images()
         try:
             self.context = context
@@ -2708,6 +2749,8 @@ class ValidateFormationFromChaldea(AutoFormationFromChaldea):
                 self._fail("not_on_formation_page: 未稳定识别到编队确认页或编辑页")
                 return CustomAction.RunResult(success=False)
 
+            if page_state == "confirm" and not self._wait_initial_load(entered_at):
+                return CustomAction.RunResult(success=False)
             current = self._detect_slots_stable()
             if current is None:
                 return CustomAction.RunResult(success=False)
@@ -3416,6 +3459,7 @@ class FormationIdentityFrame(CustomRecognition):
 @AgentServer.custom_action("capture_initial_formation")
 class CaptureInitialFormation(CustomAction):
     def run(self, context: Context, argv: CustomAction.RunArg):
+        entered_at = time.monotonic()
         root, token = context_session(context)
         try:
             if context.tasker.stopping:
@@ -3435,6 +3479,8 @@ class CaptureInitialFormation(CustomAction):
                     skipped = "、".join(str(slot.slot) for slot in verified.slots if slot.status == "unknown")
                     mfaalog.info(f"[初始编队] 固定方案未使用候补第{skipped}槽，开战前跳过这些槽位的身份识别")
                     return CustomAction.RunResult(success=True)
+            if verified is None and not _wait_for_formation_load(context, entered_at, (root, token)):
+                return CustomAction.RunResult(success=False)
             revision = sessions.begin_capture(root, token, reuse_verified=True)
             node = context.get_node_data(argv.node_name) or {}
             config = (node.get("attach") or {}).get("calibration", {})

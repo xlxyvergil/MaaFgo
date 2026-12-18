@@ -77,7 +77,7 @@ class FormationMemoryTests(unittest.TestCase):
                         setattr(action, key, object())
                     for name in (
                         "_begin_verified_formation_update", "_discard_unpublished_formation",
-                        "_fail", "_init_paths", "_init_scale", "_prepare_target_templates",
+                        "_fail", "_init_paths", "_init_scale", "_prepare_target_templates", "_wait_initial_load",
                         "_log_layout", "_configure_support_target", "_confirmed_now",
                         "_relocate_unexpected_support", "_reorder_existing", "_replace_local_servants",
                         "_repair_trial_grand_slot", "_log_support_identity_if_possible",

@@ -49,6 +49,7 @@ class _Session:
     support_fallback: bool = False
     restricted: bool = False
     restricted_continuation_battle: int = 0
+    formation_entered_at: float | None = None
     capture_seed: tuple[FormationSlot, ...] = ()
     continuation: InitialFormation | None = None
     continuation_battle: int = 0
@@ -123,6 +124,14 @@ class FormationSessions:
             session.teapot_state = desired
             return True
 
+    def formation_entry_time(self, task_id: int, token: str, now: float) -> float:
+        """同一场的编队检查与出击前采集共用加载起点，不随换位、补齐等快照更新重置。"""
+        with self._lock:
+            session = self._get(task_id, token)
+            if session.formation_entered_at is None:
+                session.formation_entered_at = now
+            return session.formation_entered_at
+
     def battle_started(self, task_id: int, token: str, battle: int) -> None:
         with self._lock:
             session = self._get(task_id, token)
@@ -137,6 +146,7 @@ class FormationSessions:
             if session.continuation is not None and battle != session.continuation_battle:
                 self._invalidate(session, "")
             if battle != session.battle:
+                session.formation_entered_at = None
                 session.restricted = battle == session.restricted_continuation_battle
                 session.restricted_continuation_battle = 0
             session.battle = battle
@@ -208,6 +218,7 @@ class FormationSessions:
                           and int(servant_id) > 0)
             error = session.error or ("unfinished_capture" if session.collecting else "")
             self._invalidate(session, "" if fallback else error)
+            session.formation_entered_at = None
             session.support_fallback = fallback
             if previous is None or (servant_id is not None and not identified):
                 bond_stops.clear_formation(task_id)
