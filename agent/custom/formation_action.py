@@ -1134,10 +1134,10 @@ class AutoFormationFromChaldea(CustomAction):
         return self._detect_slots_stable(first_observation=(started, current)), None
 
     def _confirmation_slots(self, image):
-        """仅在可编辑的普通队伍确认页采纳完整的六槽观测。"""
+        """仅在可编辑的队伍确认页采纳六槽观测。试炼空冠位格仍必须进编辑页补正。"""
         if (not isinstance(image, np.ndarray) or image.shape[:2] != (BASE_H, BASE_W)
                 or self.trial_grand_slot_repair_enabled or self.context.tasker.stopping
-                or len(self.expected) != 6 or any(item.get("grand_svt") for item in self.expected)):
+                or len(self.expected) != 6):
             return None
         # 需要借同名助战替换自有从者时，目标槽位须先按原流程重算。
         if self.use_support_substitution and not any(item["kind"] == "SUPPORT" for item in self.expected):
@@ -1157,11 +1157,19 @@ class AutoFormationFromChaldea(CustomAction):
         if self._first_mismatch(current) is not None:
             return False
         for index, (expected, actual) in enumerate(zip(self.expected, current)):
+            # 未指定的候补无需清空。保留实测结果交给羁绊补齐和战斗采集，
+            # 不把 OTHER 当成空位，也不放过额外助战或未指定的前排成员。
+            if index >= 3 and expected["kind"] == "EMPTY":
+                if actual["kind"] in ("EMPTY", "OTHER") or (
+                        actual["kind"] == "LOCAL" and actual.get("svt_id")):
+                    continue
+                return False
             if (actual["kind"] != expected["kind"]
                     or (actual["kind"] != "EMPTY" and not actual.get("svt_id"))):
                 return False
             equip_id = expected.get("equip_id")
-            if not self.auto_equip or actual["kind"] != "LOCAL" or not equip_id:
+            # 与 _replace_equips 一致，普通冠位从者只核对身份和位置，沿用游戏内冠位礼装。
+            if not self.auto_equip or actual["kind"] != "LOCAL" or expected.get("grand_svt") or not equip_id:
                 continue
             if expected.get("equip_status") != "ready":
                 return False

@@ -107,8 +107,54 @@ class FormationMysticCodeIntegrationTests(unittest.TestCase):
         action._publish_verified_layout.assert_not_called()
         action._run_pipeline.assert_not_called()
 
+    def test_grand_party_skips_edit_but_checks_all_required_ordinary_equips(self):
+        action, frame = self.matched_party()
+        self.expected[0].update(grand_svt=True, equip_status=None)
+        self.expected[1].update(grand_svt=True, equip_id=901)
+        for index in (2, 3, 4):
+            self.current[index] = dict(kind="LOCAL", svt_id=300100 + index)
+            self.expected[index] = dict(self.current[index], slot=index, equip_id=900 + index,
+                                        equip_status="ready")
+        self.current[5] = dict(kind="OTHER", svt_id=None)
+        self.assertTrue(self.run_action(action))
+        self.assertEqual([call.args[1:] for call in action._match_equip.call_args_list], [
+            (900 + i, f.EQUIP_TEAM_MATCH_ROIS[i]) for i in (2, 3, 4)
+        ])
+        action._detect_slots_stable.assert_not_called()
+        action._run_pipeline.assert_not_called()
+        self.assertIs(self.ensure.call_args.kwargs["confirmed_frame"], frame)
+        action._publish_verified_layout.assert_called_once_with(self.current)
+
+    def test_only_unspecified_own_reserves_can_be_left_in_place(self):
+        for index, kind, sid, allowed in (
+            (3, "LOCAL", 300100, True), (4, "OTHER", None, True), (5, "EMPTY", None, True),
+            (5, "SUPPORT", 300100, False), (5, "LOCAL", None, False), (2, "OTHER", None, False),
+        ):
+            with self.subTest(index=index, kind=kind):
+                action, frame = self.matched_party()
+                action.expected = self.expected
+                action.auto_equip = True
+                current = list(self.current)
+                current[index] = dict(kind=kind, svt_id=sid)
+                self.assertEqual(action._matches_confirmation_layout(frame, current), allowed)
+
+    def test_grand_party_still_rejects_wrong_identity_reserve_or_ordinary_equip(self):
+        action, frame = self.matched_party()
+        action.expected = self.expected
+        action.auto_equip = True
+        self.expected[0].update(grand_svt=True)
+        self.expected[5] = dict(kind="LOCAL", svt_id=300100, slot=5, equip_id=901, equip_status="ready")
+        self.current[5] = dict(kind="OTHER", svt_id=None)
+        self.assertFalse(action._matches_confirmation_layout(frame, self.current))
+        self.current[5] = dict(kind="LOCAL", svt_id=300100)
+        action._match_equip.return_value = (0.4, None)
+        self.assertFalse(action._matches_confirmation_layout(frame, self.current))
+        action._match_equip.return_value = (0.96, None)
+        self.current[0]["svt_id"] = 400100
+        self.assertFalse(action._matches_confirmation_layout(frame, self.current))
+
     def test_uncertain_or_different_party_keeps_full_flow(self):
-        for case in ("page", "dim", "equip", "resource", "member", "support", "hidden", "trial"):
+        for case in ("page", "dim", "equip", "resource", "member", "support", "hidden", "hidden_reserve", "trial"):
             with self.subTest(case=case):
                 action, frame = self.matched_party()
                 action.context = self.context
@@ -131,10 +177,14 @@ class FormationMysticCodeIntegrationTests(unittest.TestCase):
                     action._detect_slots.return_value[1]["kind"] = "LOCAL"
                 if case == "hidden":
                     action._detect_slots.return_value[0]["hidden_servant"] = True
+                if case == "hidden_reserve":
+                    action._detect_slots.return_value[5] = dict(kind="OTHER", svt_id=None, hidden_servant=True)
+                if case == "trial":
+                    self.expected[0].update(grand_svt=True)
                 layout, confirmed_frame = action._initial_formation()
                 self.assertIsNone(confirmed_frame)
                 self.assertIs(layout, self.current)
-                if case in ("page", "dim", "hidden", "trial"):
+                if case in ("page", "dim", "hidden", "hidden_reserve", "trial"):
                     action._detect_slots_stable.assert_called_once_with()
                 else:
                     action._detect_slots_stable.assert_called_once()

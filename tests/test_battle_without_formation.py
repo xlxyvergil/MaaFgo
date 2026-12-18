@@ -221,13 +221,19 @@ class WithoutFormationTests(unittest.TestCase):
 
     @patch("battle.runtime.runtime.time.sleep")
     def test_extra_turn_identifies_deferred_reserve_when_it_reaches_frontline(self, _sleep):
+        for reserve in (5, 6):
+            with self.subTest(reserve=reserve):
+                self._check_deferred_reserve_recovery(reserve)
+
+    def _check_deferred_reserve_recovery(self, reserve):
         frontline = ("504400", "1100300", "504500")
+        deferred = FormationSlot(reserve, "unknown", is_support=False, reason=DEFERRED_FORMATION_SLOT_REASON)
         initial = InitialFormation(
             slots=(*(FormationSlot(slot, "identified", sid, is_support=slot == 1)
                      for slot, sid in enumerate(frontline, 1)),
                    FormationSlot(4, "identified", "500800", is_support=False),
-                   FormationSlot(5, "unknown", is_support=False, reason=DEFERRED_FORMATION_SLOT_REASON),
-                   FormationSlot(6, "empty", is_support=False)),
+                   deferred if reserve == 5 else FormationSlot(5, "identified", "500100", is_support=False),
+                   deferred if reserve == 6 else FormationSlot(6, "empty", is_support=False)),
             task_id=1, session_id="test", revision=1, captured_at="", captured_battle=1,
             source=VERIFIED_FORMATION_SOURCE, calibration_id="test-calibration",
         )
