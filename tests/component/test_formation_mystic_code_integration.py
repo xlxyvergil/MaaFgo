@@ -11,6 +11,7 @@ from formation_test_support import formation as f
 
 class FormationMysticCodeIntegrationTests(unittest.TestCase):
     def setUp(self):
+        self.patch("FORMATION_LOAD_SECONDS", new=0)
         for name in ("info", "warning", "error"):
             patcher = patch.object(f.mfaalog, name)
             patcher.start()
@@ -99,6 +100,32 @@ class FormationMysticCodeIntegrationTests(unittest.TestCase):
         action._publish_verified_layout.assert_called_once_with(self.current)
         self.assertEqual(self.events, [("mystic", 210, True), "publish"])
 
+    def test_only_remaining_load_time_before_first_read(self):
+        for manual, budget, preparation in ((False, 3, 1.25), (True, 5, 2), (False, 5, 7)):
+            with self.subTest(manual=manual, budget=budget, preparation=preparation):
+                action = self.action(manual=manual)
+                clock = [0.0]
+                def advance(seconds):
+                    clock[0] += seconds
+                action._prepare_target_templates.side_effect = lambda: advance(preparation)
+                starts = []
+                action._detect_slots_stable.side_effect = lambda **kw: starts.append(clock[0]) or self.current
+                with patch.object(f, "FORMATION_LOAD_SECONDS", budget), \
+                        patch.object(f.time, "monotonic", lambda: clock[0]), patch.object(f.time, "sleep", advance):
+                    self.assertTrue(self.run_action(action))
+                self.assertTrue(starts)
+                for start in starts:
+                    self.assertAlmostEqual(start, max(preparation, budget))
+
+    def test_stop_during_initial_wait_prevents_capture_and_edit(self):
+        action, _ = self.matched_party()
+        with patch.object(f, "FORMATION_LOAD_SECONDS", 5), patch.object(
+                f.time, "sleep", side_effect=lambda _: setattr(self.context.tasker, "stopping", True)):
+            self.assertFalse(self.run_action(action))
+        action._init_scale.assert_not_called()
+        action._detect_slots.assert_not_called()
+        action._should_clear_formation.assert_not_called()
+
     def test_confirmed_party_still_requires_mystic_code(self):
         action, _ = self.matched_party()
         self.ensure.side_effect = None
@@ -185,7 +212,8 @@ class FormationMysticCodeIntegrationTests(unittest.TestCase):
                 self.assertIsNone(confirmed_frame)
                 self.assertIs(layout, self.current)
                 if case in ("page", "dim", "hidden", "hidden_reserve", "trial"):
-                    action._detect_slots_stable.assert_called_once_with()
+                    action._detect_slots_stable.assert_called_once()
+                    self.assertIsNone(action._detect_slots_stable.call_args.kwargs["first_observation"])
                 else:
                     action._detect_slots_stable.assert_called_once()
                     first = action._detect_slots_stable.call_args.kwargs["first_observation"]
@@ -200,6 +228,8 @@ class FormationMysticCodeIntegrationTests(unittest.TestCase):
         action.trial_grand_slot_repair_enabled = False
         action.use_support_substitution = False
         action._match_equip.return_value = (0.5, None)
+        last = frame.copy()
+        action._shot = Mock(return_value=last)
         second = [dict(slot) for slot in self.current]
         action._detect_slots.side_effect = [self.current, second]
         with patch.object(f.time, "sleep"):
@@ -208,7 +238,60 @@ class FormationMysticCodeIntegrationTests(unittest.TestCase):
         self.assertIs(layout, second)
         first_call, second_call = action._detect_slots.call_args_list
         self.assertIs(first_call.args[0], frame)
-        self.assertEqual(second_call.args, ())
+        self.assertIs(second_call.args[0], last)
+        self.assertIs(action._match_equip.call_args.args[0], last)
+
+    def test_recovered_confirmation_reuses_last_frame_without_editing(self):
+        for case in ("member", "equip", "page"):
+            with self.subTest(case=case):
+                action, frame = self.matched_party()
+                del action._detect_slots_stable
+                last = frame.copy()
+                frames = [frame.copy(), last] if case != "equip" else [last]
+                action._shot = Mock(side_effect=frames)
+                if case == "member":
+                    loading = [dict(kind="OTHER", svt_id=None), *self.current[1:]]
+                    action._detect_slots.side_effect = [loading, self.current, self.current]
+                elif case == "equip":
+                    action._match_equip.side_effect = [(0.4, None), (0.95, None)]
+                else:
+                    self.context.run_recognition.side_effect = [NS(hit=False), NS(hit=True)]
+                with patch.object(f.time, "sleep"):
+                    self.assertTrue(self.run_action(action))
+                self.assertEqual(action._detect_slots.call_count, 3 if case == "member" else 2)
+                self.assertIs(action._detect_slots.call_args.args[0], last)
+                self.assertIs(self.context.run_recognition.call_args.args[1], last)
+                self.assertIs(action._match_equip.call_args.args[0], last)
+                self.assertIs(self.ensure.call_args.kwargs["confirmed_frame"], last)
+                action._should_clear_formation.assert_not_called()
+                action._run_pipeline.assert_not_called()
+                action._publish_verified_layout.assert_called_once_with(self.current)
+
+    def test_stable_identity_does_not_override_obscured_last_frame(self):
+        action, frame = self.matched_party()
+        del action._detect_slots_stable
+        action._shot = Mock(return_value=frame.copy())
+        action._match_equip.side_effect = [(0.4, None), (0.95, None)]
+        self.context.run_recognition.side_effect = [NS(hit=True), NS(hit=False)]
+        with patch.object(f.time, "sleep"):
+            self.assertTrue(self.run_action(action))
+        self.assertIsNone(self.ensure.call_args.kwargs["confirmed_frame"])
+        action._should_clear_formation.assert_called_once()
+
+    def test_stable_mismatch_keeps_clear_threshold_without_extra_check(self):
+        action, frame = self.matched_party()
+        del action._detect_slots_stable, action._should_clear_formation
+        action._shot = Mock(return_value=frame.copy())
+        action._detect_slots.return_value = [dict(kind="OTHER", svt_id=None), *self.current[1:]]
+        action._confirmed_now.return_value = False
+        # 到达原清空入口即中止，不操作真实队伍。
+        action._try_clear_formation = Mock(return_value="failed")
+        with patch.object(f.time, "sleep"):
+            self.assertFalse(self.run_action(action))
+        action._try_clear_formation.assert_called_once_with()
+        action._shot.assert_called_once_with()
+        self.assertEqual(action._detect_slots.call_count, 2)
+        self.context.run_recognition.assert_called_once_with("进本-队伍确认页可开始", frame)
 
     def test_auto_checks_after_save_even_when_conceptual_equip_automation_is_disabled(self):
         action = self.action()

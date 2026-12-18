@@ -639,7 +639,7 @@ class SupportFallbackTests(unittest.TestCase):
 
     def test_switch_defaults_by_task_and_is_available_in_both_support_modes(self):
         options = json.loads((ROOT / "assets/options/原生自动战斗助战方式.json").read_text("utf-8"))["option"]
-        task_method = "幕间与强化-助战方式"
+        task_method = "幕间与强化-使用Chaldea队伍"
         tasks_with_fallback_enabled = {"自动幕间副本", "挑战强化本"}
         self.assertEqual({
             task["name"]
@@ -648,12 +648,13 @@ class SupportFallbackTests(unittest.TestCase):
             if task_method in task.get("option", [])
         }, tasks_with_fallback_enabled)
 
-        for method, switch_name, default in (
-            ("原生自动战斗助战方式", "多次查找失败随机选择助战", "No"),
-            (task_method, "幕间与强化-多次查找失败随机选择助战", "Yes"),
+        for method, switch_name, default, mode in (
+            ("原生自动战斗助战方式", "多次查找失败随机选择助战", "No", "首个助战"),
+            ("原生自动战斗-启用方案助战方式", "多次查找失败随机选择助战", "No", "使用Chaldea配置"),
+            ("幕间与强化-启用方案助战方式", "幕间与强化-多次查找失败随机选择助战", "Yes", "使用Chaldea配置"),
         ):
             with self.subTest(method=method):
-                self.assertEqual(options[method]["default_case"], "首个助战")
+                self.assertEqual(options[method]["default_case"], mode)
                 switch = options[switch_name]
                 self.assertEqual(switch["default_case"], default)
                 cases = {case["name"]: case for case in options[method]["cases"]}
@@ -673,7 +674,7 @@ class SupportFallbackTests(unittest.TestCase):
         star_map = "原生自动战斗星图等级"
         for case in battle_mode["cases"]:
             self.assertNotIn(star_map, case.get("option", []))
-        for method in ("原生自动战斗助战方式", "幕间与强化-助战方式"):
+        for method in (key for key, value in methods.items() if value["label"] == "助战方式"):
             with self.subTest(method=method):
                 self.assertEqual([case["name"] for case in methods[method]["cases"]
                                   if star_map in case.get("option", [])], ["自定义助战"])

@@ -11,6 +11,30 @@ def read(relative):
 
 
 class BattleModeDefaultTests(unittest.TestCase):
+    def test_editor_switch_selects_one_support_method_per_branch(self):
+        switches = read("assets/options/Chaldea导入手动输入.json")["option"]
+        methods = read("assets/options/原生自动战斗助战方式.json")["option"]
+        trial = methods["原生自动战斗助战方式"]
+        self.assertEqual(trial["default_case"], "首个助战")
+        for key in ("原生自动战斗使用Chaldea队伍", "幕间与强化-使用Chaldea队伍"):
+            with self.subTest(key=key):
+                switch = switches[key]
+                self.assertEqual(switch["default_case"], "No")
+                branches = {case["name"]: case for case in switch["cases"]}
+                off, = branches["No"]["option"]
+                *formation, on = branches["Yes"]["option"]
+                self.assertEqual(formation, ["Chaldea导入手动输入", "Chaldea编队方式"])
+                self.assertNotEqual(off, on)
+                self.assertEqual(methods[off]["default_case"], "首个助战")
+                self.assertEqual(methods[on]["default_case"], "使用Chaldea配置")
+                for name, branch in branches.items():
+                    attach = branch["pipeline_override"]["Chaldea助战action"]["attach"]
+                    self.assertIs(attach["chaldea_enabled"], name == "Yes")
+                cases = methods[on]["cases"]
+                self.assertEqual(methods[off]["cases"], [c for c in cases if c["name"] != "使用Chaldea配置"])
+                routes = {c["name"]: c["pipeline_override"] for c in cases}
+                self.assertEqual(routes, {c["name"]: c["pipeline_override"] for c in trial["cases"]})
+
     def test_all_backend_selectors_default_to_native_with_recommendation(self):
         found = set()
         for path in (ROOT / "assets/options").rglob("*.json"):

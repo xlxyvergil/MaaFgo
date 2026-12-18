@@ -190,6 +190,11 @@ FACE_THRESHOLD = 0.62
 # “能力弱化”覆盖窄头像右侧。复核使用左侧头像，且只在原模板能完整落入槽位的
 # 位置搜索，避免裁片在职阶图标、助战标记等其他区域命中。
 NARROW_FIGURE_SHAPE = (184, 185)
+# 1280×720 确认页的窄头像从 y=224 开始。模板取 155×92，搜索下界
+# 止于 y=331，避开 y≈334 起的“出击成员固定”和“编队限制”横幅。
+FAST_PORTRAIT_ROI = (7, 67, 171, 104)  # 相对 SLOT_ROIS
+FAST_IDENTITY_THRESHOLD = 0.90
+FAST_IDENTITY_MARGIN = 0.15
 STATUS_OVERLAY_PORTRAIT_CROP = (0.08, 0.05, 0.56, 0.80)
 STATUS_OVERLAY_IDENTITY_THRESHOLD = 0.80
 STATUS_OVERLAY_IDENTITY_MARGIN = 0.15
@@ -248,6 +253,7 @@ EMPTY_EQUIP_STD_MAX = 35.0
 EMPTY_EQUIP_SATURATED_RATIO_MAX = 0.30
 EQUIP_SLOT_VERIFY_TIMEOUT_SECONDS = platform_timeout(6.0, 20.0)
 SCREENSHOT_SETTLE_SECONDS = 0.2
+FORMATION_LOAD_SECONDS = platform_timeout(3.0, 5.0)
 SLOT_LAYOUT_VERIFY_TIMEOUT_SECONDS = platform_timeout(5.0, 30.0)
 SLOT_LAYOUT_VERIFY_INTERVAL_SECONDS = 0.4
 TEMPLATE_APPEAR_TIMEOUT_SECONDS = platform_timeout(3.0, 10.0)
@@ -448,11 +454,25 @@ def _match_servant_list_cards(image, templates, sx=1.0, sy=1.0):
     return best[0], best[1], best[2], best[0] - second_score
 
 
+def _wait_for_formation_load(context, entered_at, session=None):
+    """仅首次读取从者前补足加载时间。等待时不占用会话锁，允许随时停止。"""
+    if session is not None:
+        entered_at = sessions.formation_entry_time(*session, entered_at)
+    deadline = entered_at + FORMATION_LOAD_SECONDS
+    while not context.tasker.stopping:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return True
+        time.sleep(min(remaining, 0.1))
+    return False
+
+
 @AgentServer.custom_action("auto_formation_from_chaldea")
 class AutoFormationFromChaldea(CustomAction):
     """将 Chaldea 队伍编入当前游戏编队。"""
 
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
+        entered_at = time.monotonic()
         self._release_run_images()
         try:
             self.context = context
@@ -518,6 +538,8 @@ class AutoFormationFromChaldea(CustomAction):
             self.list_view_prepared = False
             self.equip_list_view_prepared = False
             # 分享链接可能需要联网。等方案、模板都准备好再截图，尺寸和编队取自同一帧。
+            if not self._wait_initial_load(entered_at):
+                return CustomAction.RunResult(success=False)
             current, confirmed_frame = self._initial_formation()
             if current is None:
                 return CustomAction.RunResult(success=False)
@@ -1122,18 +1144,38 @@ class AutoFormationFromChaldea(CustomAction):
         # 因而至少使用三帧，避免确认页与编辑页切换动画造成误判。
         return state if self._wait_for(predicate, SLOT_LAYOUT_VERIFY_TIMEOUT_SECONDS) else None
 
+    def _wait_initial_load(self, entered_at):
+        update = getattr(self, "_formation_update", None)
+        return _wait_for_formation_load(self.context, entered_at, update[:2] if update else None)
+
     def _initial_formation(self):
         """返回槽位和可供御主礼装复用的确认帧。只有无需编辑的普通队伍才传递原图。"""
         started = time.monotonic()
         image = self._init_scale()
         current = self._confirmation_slots(image)
-        if current is None:
-            return self._detect_slots_stable(), None
-        if self._matches_confirmation_layout(image, current):
+        if current is not None and self._matches_confirmation_layout(image, current):
             return current, image
-        return self._detect_slots_stable(first_observation=(started, current)), None
+        # 保留复核末帧，不能沿用首帧的页面/礼装证据，也不再对末帧重扫六槽。
+        last_image = None
 
-    def _confirmation_slots(self, image):
+        def read_slots():
+            nonlocal last_image
+            last_image = self._shot()
+            return self._detect_slots(last_image) if last_image is not None else None
+
+        stable = self._detect_slots_stable(
+            first_observation=(started, current) if current is not None else None,
+            read_slots=read_slots,
+        )
+        # 目标从者不符时直接沿用编辑或清空分支，不额外复核页面。
+        if stable is None or last_image is None or self._first_mismatch(stable) is not None:
+            return stable, None
+        if (self._confirmation_slots(last_image, stable) is None
+                or not self._matches_confirmation_layout(last_image, stable)):
+            return stable, None
+        return stable, last_image
+
+    def _confirmation_slots(self, image, current=None):
         """仅在可编辑的队伍确认页采纳六槽观测。试炼空冠位格仍必须进编辑页补正。"""
         if (not isinstance(image, np.ndarray) or image.shape[:2] != (BASE_H, BASE_W)
                 or self.trial_grand_slot_repair_enabled or self.context.tasker.stopping
@@ -1148,7 +1190,8 @@ class AutoFormationFromChaldea(CustomAction):
         # 开始任务亮起时，固定编队仍可能禁用变更配置。
         if _button_brightness(image, CONFIG_BUTTON_BOX) <= DISABLED_CONFIG_MAX_BRIGHTNESS:
             return None
-        current = self._detect_slots(image)
+        if current is None:
+            current = self._detect_slots(image)
         if not current or len(current) != 6 or any(item.get("hidden_servant") for item in current):
             return None
         return current
@@ -1223,7 +1266,7 @@ class AutoFormationFromChaldea(CustomAction):
                 detected.append({"kind": "OTHER", "svt_id": None, "score": best[0] if best else 0.0})
         return detected
 
-    def _detect_slots_stable(self, *, first_observation=None):
+    def _detect_slots_stable(self, *, first_observation=None, read_slots=None):
         """连续两帧类型和所需身份一致；不限定人物的助战仅核对标记。"""
         any_support_identity = any(
             item["kind"] == "SUPPORT" and item.get("svt_id") is None
@@ -1232,6 +1275,8 @@ class AutoFormationFromChaldea(CustomAction):
         deadline = time.monotonic() + SLOT_LAYOUT_VERIFY_TIMEOUT_SECONDS
         previous = None
         initial_check = first_observation is not None
+        if read_slots is None:
+            read_slots = self._detect_slots
         attempts = 0
         while (started := time.monotonic()) < deadline:
             if self.context.tasker.stopping:
@@ -1240,7 +1285,7 @@ class AutoFormationFromChaldea(CustomAction):
                 started, latest = first_observation
                 first_observation = None
             else:
-                latest = self._detect_slots()
+                latest = read_slots()
             attempts += 1
             if latest is not None:
                 signature = tuple(
@@ -2660,6 +2705,7 @@ class ValidateFormationFromChaldea(AutoFormationFromChaldea):
     """核对当前编队；仅在从者相同而位置不同时执行换位。"""
 
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
+        entered_at = time.monotonic()
         self._release_run_images()
         try:
             self.context = context
@@ -2703,6 +2749,8 @@ class ValidateFormationFromChaldea(AutoFormationFromChaldea):
                 self._fail("not_on_formation_page: 未稳定识别到编队确认页或编辑页")
                 return CustomAction.RunResult(success=False)
 
+            if page_state == "confirm" and not self._wait_initial_load(entered_at):
+                return CustomAction.RunResult(success=False)
             current = self._detect_slots_stable()
             if current is None:
                 return CustomAction.RunResult(success=False)
@@ -3028,6 +3076,7 @@ class FormationIdentityReader(AutoFormationFromChaldea):
         self._frame_match_cache = None
         self.identity_templates = {}
         self.multi_support_templates = None
+        self.fast_templates = {}
         if not defer_identity:
             self._load_identity_templates()
         self.page_marker_paths = {
@@ -3059,6 +3108,13 @@ class FormationIdentityReader(AutoFormationFromChaldea):
         )
         if self.calibration.identity_crop:
             self.identity_templates = self._crop_identity_templates(self.calibration.identity_crop, templates)
+        if self.calibration.template_family == "NarrowFigures":
+            # 缓存切片视图。异形头像和混合尺寸的同一从者仍按原尺寸比较所有灵基。
+            self.fast_templates = {
+                sid: tuple((name, t[9:101, 15:170]) for name, t in variants)
+                for sid, variants in templates.items()
+                if variants and all(t.shape[:2] == NARROW_FIGURE_SHAPE for _, t in variants)
+            }
         self.templates = templates
 
     @staticmethod
@@ -3073,9 +3129,11 @@ class FormationIdentityReader(AutoFormationFromChaldea):
         return {sid: tuple((name, crop(template)) for name, template in variants)
                 for sid, variants in templates.items()}
 
-    def _rank(self, image, roi, identities, *, cropped=False, multi_support_crop=False):
+    def _rank(self, image, roi, identities, *, cropped=False, multi_support_crop=False, fast=False):
         scores = []
         templates = self.identity_templates if cropped else self.templates
+        if fast:
+            templates = self.fast_templates
         if multi_support_crop:
             if self.multi_support_templates is None:
                 self.multi_support_templates = self._crop_identity_templates(
@@ -3083,7 +3141,7 @@ class FormationIdentityReader(AutoFormationFromChaldea):
             templates = self.multi_support_templates
         cache = {}
         if self._frame_match_cache is not None:
-            cache = self._frame_match_cache.setdefault((tuple(roi), cropped, multi_support_crop), {})
+            cache = self._frame_match_cache.setdefault((tuple(roi), cropped, multi_support_crop, fast), {})
         identities = tuple(identities)
         pending = [sid for sid in identities if sid not in cache]
         # 只给工作线程分配未匹配的身份。所有灵基仍在同一组内取最高分。
@@ -3095,6 +3153,22 @@ class FormationIdentityReader(AutoFormationFromChaldea):
             if match is not None and np.isfinite(match[0]):
                 scores.append((match[0], sid, match[2]))
         return sorted(scores, key=lambda x: (-x[0], x[1]))
+
+    def _fast_identity(self, image, roi, identities):
+        dx, dy, w, h = FAST_PORTRAIT_ROI
+        area = (roi[0] + dx, roi[1] + dy, w, h)
+        standard = [sid for sid in identities if sid in self.fast_templates]
+        ranked = self._rank(image, area, standard, fast=True)
+        if len(standard) != len(identities):
+            # 不能丢掉异形候选，否则可能虚增第一、二名的分差。原图结果可供回退复用。
+            other = [sid for sid in identities if sid not in self.fast_templates]
+            ranked.extend(self._rank(image, roi, other))
+            ranked.sort(key=lambda x: (-x[0], x[1]))
+        if (self._accepted(ranked) and ranked[0][1] in self.fast_templates
+                and ranked[0][0] >= FAST_IDENTITY_THRESHOLD
+                and ranked[0][0] - ranked[1][0] >= FAST_IDENTITY_MARGIN):
+            return ranked
+        return []
 
     def _accepted(self, ranked):
         c = self.calibration
@@ -3195,8 +3269,9 @@ class FormationIdentityReader(AutoFormationFromChaldea):
         if pending and (c.verified or diagnostics):
             self._load_identity_templates()
         pools = None
-        if (pending and not full_audit and (c.verified or diagnostics)
-                and len(self.templates) >= IDENTITY_COARSE_MIN_IDENTITIES):
+        use_coarse = (bool(pending) and not full_audit and (c.verified or diagnostics)
+                      and len(self.templates) >= IDENTITY_COARSE_MIN_IDENTITIES)
+        if use_coarse:
             coarse_started = time.perf_counter()
             try:
                 if self._candidate_index is None:
@@ -3206,8 +3281,9 @@ class FormationIdentityReader(AutoFormationFromChaldea):
                 pools = dict(zip((i for i, _ in pending),
                                  self._candidate_index.shortlists(base, [roi for _, roi in pending])))
             except (ValueError, cv2.error) as exc:
-                mfaalog.warning(f"[初始编队] 粗筛失败，回退原图匹配: {exc}")
+                mfaalog.diagnostic(f"[初始编队] 粗筛失败，回退原图匹配: {exc}")
             self.last_match_stats["coarse_ms"] = (time.perf_counter() - coarse_started) * 1000
+        fallback_notified = False
         for index, roi in enumerate(SLOT_ROIS):
             slot_started = time.perf_counter()
             if index in hidden_slots:
@@ -3235,7 +3311,17 @@ class FormationIdentityReader(AutoFormationFromChaldea):
             class_id, class_conf = self._class(image, roi)
             ranked, scope = [], "not_calibrated"
             pool = pools.get(index) if pools is not None else None
-            if pool is not None and not pool.fallback:
+            shortlist = pool is not None and not pool.fallback
+            if use_coarse and c.verified and self.fast_templates:
+                # 单助战仅看到部分锁定标记时，不能按已确认的单骑阵容放行。
+                if shortlist and not (is_support and locked_slots and not use_support_portrait_crop):
+                    ranked = self._fast_identity(image, roi, pool.ids)
+                if not ranked and not fallback_notified and not diagnostics:
+                    mfaalog.progress("部分从者未能快速确认，正在进一步识别编队，可能需要多等一会儿。")
+                    fallback_notified = True
+            if ranked:
+                scope = "fast_crop"
+            elif shortlist:
                 # 全库粗筛，不以职阶限制候选；仍以原图阈值和不同 ID 分差发布。
                 ranked = self._rank(image, roi, pool.ids)
                 scope = "coarse"
@@ -3373,6 +3459,7 @@ class FormationIdentityFrame(CustomRecognition):
 @AgentServer.custom_action("capture_initial_formation")
 class CaptureInitialFormation(CustomAction):
     def run(self, context: Context, argv: CustomAction.RunArg):
+        entered_at = time.monotonic()
         root, token = context_session(context)
         try:
             if context.tasker.stopping:
@@ -3392,6 +3479,8 @@ class CaptureInitialFormation(CustomAction):
                     skipped = "、".join(str(slot.slot) for slot in verified.slots if slot.status == "unknown")
                     mfaalog.info(f"[初始编队] 固定方案未使用候补第{skipped}槽，开战前跳过这些槽位的身份识别")
                     return CustomAction.RunResult(success=True)
+            if verified is None and not _wait_for_formation_load(context, entered_at, (root, token)):
+                return CustomAction.RunResult(success=False)
             revision = sessions.begin_capture(root, token, reuse_verified=True)
             node = context.get_node_data(argv.node_name) or {}
             config = (node.get("attach") or {}).get("calibration", {})

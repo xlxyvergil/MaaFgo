@@ -23,11 +23,11 @@ from pathlib import Path
 sys.path[:0]=[str(Path('agent').resolve()),str(Path('agent/custom').resolve())]
 import formation_action as f, bond_completion_action as b, inventory_scan_action as i, box_action as box
 from battle.runtime import runtime as r
-print('BUDGETS='+json.dumps([f.SLOT_LAYOUT_VERIFY_TIMEOUT_SECONDS,f.FORMATION_CONFIRM_APPEAR_TIMEOUT_SECONDS,
+print('BUDGETS='+json.dumps([f.FORMATION_LOAD_SECONDS,f.SLOT_LAYOUT_VERIFY_TIMEOUT_SECONDS,f.FORMATION_CONFIRM_APPEAR_TIMEOUT_SECONDS,
     b.SERVANT_BOND_OCR_TIMEOUT_SECONDS,b.COST_VERIFY_TIMEOUT_SECONDS,i.ICON_LAYOUT_TRANSITION_TIMEOUT_SECONDS,
     box.LJBH_NAV_TIMEOUT,r._SKILL_ANIM_TIMEOUT_S,r.AutoBattleRuntime._wait_until_enemy_targeted.__defaults__[0]]))
 """
-        for platform, expected in [("desktop", [5,3,5,5,2,10,60,3]), ("android", [30,4,30,20,8,20,60,20])]:
+        for platform, expected in [("desktop", [3,5,3,5,5,2,10,60,3]), ("android", [5,30,4,30,20,8,20,60,20])]:
             with self.subTest(platform=platform):
                 env = dict(os.environ, MAAFGO_PLATFORM=platform, PYTHONUTF8="1")
                 output = subprocess.check_output([sys.executable, "-X", "utf8", "-c", script], cwd=ROOT, env=env, text=True)
@@ -39,6 +39,29 @@ print('BUDGETS='+json.dumps([f.SLOT_LAYOUT_VERIFY_TIMEOUT_SECONDS,f.FORMATION_CO
         def sleep(seconds):
             now[0] += seconds
         return now, sleep
+
+    def test_formation_loading_is_shared_until_new_battle_or_support_selection(self):
+        now, sleep = self.clock()
+        context = SimpleNamespace(tasker=SimpleNamespace(stopping=False))
+        store = formation.sessions
+        token = store.begin(783, repeat=True)
+        session = (783, token)
+        self.addCleanup(store.finish, *session)
+        with patch.object(formation, "FORMATION_LOAD_SECONDS", 5), \
+                patch.object(formation.time, "monotonic", lambda: now[0]), \
+                patch.object(formation.time, "sleep", sleep):
+            now[0] = 1.7
+            self.assertTrue(formation._wait_for_formation_load(context, 0, session))
+            self.assertAlmostEqual(now[0], 5)
+            store.begin_update(*session)
+            self.assertTrue(formation._wait_for_formation_load(context, now[0], session))
+            self.assertAlmostEqual(now[0], 5)
+            store.battle_started(*session, 2)
+            self.assertTrue(formation._wait_for_formation_load(context, now[0], session))
+            self.assertAlmostEqual(now[0], 10)
+            store.support_selected(*session, "100100")
+            self.assertTrue(formation._wait_for_formation_load(context, now[0], session))
+            self.assertAlmostEqual(now[0], 15)
 
     def test_slow_slot_layout_gets_two_complete_observations(self):
         action = formation.AutoFormationFromChaldea()
