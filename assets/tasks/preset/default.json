@@ -40,8 +40,27 @@
             "label": "$preset.story.label",
             "description": "$preset.story.description",
             "task": [
+                { "name": "地图导航", "enabled": false },
                 { "name": "自动清free本", "enabled": false },
                 { "name": "自动推主线（beta）", "enabled": false }
+            ]
+        },
+        {
+            "name": "interlude_rank_up",
+            "label": "$preset.interlude_rank_up.label",
+            "description": "$preset.interlude_rank_up.description",
+            "task": [
+                { "name": "登录", "enabled": false },
+                {
+                    "name": "地图导航",
+                    "enabled": false,
+                    "option": {
+                        "地图导航-目的地类型": "其他常驻",
+                        "地图导航-其他常驻列表": "幕间副本"
+                    }
+                },
+                { "name": "自动幕间副本" },
+                { "name": "挑战强化本", "enabled": false }
             ]
         },
         {
