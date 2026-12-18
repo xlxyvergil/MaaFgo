@@ -310,6 +310,7 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
+                "roi": [1020, 600, 260, 120],
                 "template": [
                     "battle/开始任务.png",
                     "battle/战斗开始.png"

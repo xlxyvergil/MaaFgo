@@ -50,6 +50,14 @@ from battle.runtime.formation_session import context_session, restriction_settin
 
 
 BASE_W, BASE_H = 1280, 720
+CONFIG_BUTTON_BOX = (188, 653, 66, 53)
+DISABLED_CONFIG_MAX_BRIGHTNESS = 140
+
+
+def _button_brightness(image, box):
+    x, y, width, height = box
+    gray = cv2.cvtColor(image[y:y + height, x:x + width], cv2.COLOR_BGR2GRAY)
+    return float(np.percentile(gray, 90))
 
 
 @AgentServer.custom_recognition("formation_confirmation_lighting")
@@ -62,7 +70,7 @@ class FormationConfirmationLighting(CustomRecognition):
         if button == "start":
             box = (1079, 630, 168, 77)
         elif button == "disabled_config":
-            box = (188, 653, 66, 53)
+            box = CONFIG_BUTTON_BOX
         elif button == "auto_formation":
             box = (267, 652, 64, 52)
             x, y, width, height = box
@@ -74,11 +82,9 @@ class FormationConfirmationLighting(CustomRecognition):
             return None
         else:
             return None
-        x, y, width, height = box
-        gray = cv2.cvtColor(image[y:y + height, x:x + width], cv2.COLOR_BGR2GRAY)
-        brightness = float(np.percentile(gray, 90))
+        brightness = _button_brightness(image, box)
         # 单骑样本灰显配置为 108，日服正常配置为 184；亮起的开始按钮约 239。
-        visible = brightness >= 200 if button == "start" else brightness <= 140
+        visible = brightness >= 200 if button == "start" else brightness <= DISABLED_CONFIG_MAX_BRIGHTNESS
         if visible:
             return CustomRecognition.AnalyzeResult(box=box, detail={"brightness": brightness})
         return None
@@ -227,7 +233,7 @@ EMPTY_SLOT_CORE_Y_START_RATIO = 0.08
 EMPTY_SLOT_CORE_Y_END_RATIO = 0.36
 FORMATION_CONFIRM_ROI = (724, 583, 232, 101)
 FORMATION_CONFIRM_DELAY_SECONDS = 1.0
-FORMATION_CONFIRM_APPEAR_TIMEOUT_SECONDS = platform_timeout(3.0, 8.0)
+FORMATION_CONFIRM_APPEAR_TIMEOUT_SECONDS = platform_timeout(3.0, 4.0)
 SELECT_PAGE_SCALE_ROI = (2, 598, 110, 122)
 SELECT_PAGE_SCALE_THRESHOLD = 0.85
 EQUIP_FILTER_TAG_THRESHOLD = 0.92
@@ -492,7 +498,6 @@ class AutoFormationFromChaldea(CustomAction):
                 return CustomAction.RunResult(success=False)
 
             self._init_paths()
-            self._init_scale()
             share_data, _quest_id, _team_id = fetch_share_data(source)
             expected = self._build_expected(share_data)
             if expected is None:
@@ -512,12 +517,20 @@ class AutoFormationFromChaldea(CustomAction):
             self._prepare_target_templates()
             self.list_view_prepared = False
             self.equip_list_view_prepared = False
-            current = self._detect_slots_stable()
+            # 分享链接可能需要联网。等方案、模板都准备好再截图，尺寸和编队取自同一帧。
+            current, skip_edit = self._initial_formation()
             if current is None:
                 return CustomAction.RunResult(success=False)
-            self._log_layout("初始", current)
+            self._log_layout("确认页已匹配" if skip_edit else "初始", current)
             if not self._configure_support_target(current, expected_support_count):
                 return CustomAction.RunResult(success=False)
+            if skip_edit:
+                self._log_support_identity_if_possible(current)
+                if not self._ensure_mystic_code(allow_change=True):
+                    return CustomAction.RunResult(success=False)
+                self._publish_verified_layout(current)
+                mfaalog.diagnostic("[自动编队] 确认页站位及所需礼装已匹配，跳过配置变更")
+                return CustomAction.RunResult(success=True)
             expected_support_count = sum(
                 item["kind"] == "SUPPORT" for item in self.expected
             )
@@ -805,6 +818,7 @@ class AutoFormationFromChaldea(CustomAction):
             mfaalog.diagnostic(
                 f"[自动编队] 实际分辨率 {width}x{height}，坐标缩放 {self.sx:.3f}x{self.sy:.3f}"
             )
+        return screenshot
 
     def _shot(self):
         """触发截图并读取控制器缓存，避开底层作业状态异常挂起。
@@ -1108,8 +1122,57 @@ class AutoFormationFromChaldea(CustomAction):
         # 因而至少使用三帧，避免确认页与编辑页切换动画造成误判。
         return state if self._wait_for(predicate, SLOT_LAYOUT_VERIFY_TIMEOUT_SECONDS) else None
 
-    def _detect_slots(self):
-        image = self._shot()
+    def _initial_formation(self):
+        """首帧只在本次只读检查内复用，切页或操作后的复核从新截图开始。"""
+        started = time.monotonic()
+        image = self._init_scale()
+        current = self._confirmation_slots(image)
+        if current is None:
+            return self._detect_slots_stable(), False
+        if self._matches_confirmation_layout(image, current):
+            return current, True
+        return self._detect_slots_stable(first_observation=(started, current)), False
+
+    def _confirmation_slots(self, image):
+        """仅在可编辑的普通队伍确认页采纳完整的六槽观测。"""
+        if (not isinstance(image, np.ndarray) or image.shape[:2] != (BASE_H, BASE_W)
+                or self.trial_grand_slot_repair_enabled or self.context.tasker.stopping
+                or len(self.expected) != 6 or any(item.get("grand_svt") for item in self.expected)):
+            return None
+        # 需要借同名助战替换自有从者时，目标槽位须先按原流程重算。
+        if self.use_support_substitution and not any(item["kind"] == "SUPPORT" for item in self.expected):
+            return None
+        page = self.context.run_recognition("进本-队伍确认页可开始", image)
+        if not page or not page.hit:
+            return None
+        # 开始任务亮起时，固定编队仍可能禁用变更配置。
+        if _button_brightness(image, CONFIG_BUTTON_BOX) <= DISABLED_CONFIG_MAX_BRIGHTNESS:
+            return None
+        current = self._detect_slots(image)
+        if not current or len(current) != 6 or any(item.get("hidden_servant") for item in current):
+            return None
+        return current
+
+    def _matches_confirmation_layout(self, image, current):
+        if self._first_mismatch(current) is not None:
+            return False
+        for index, (expected, actual) in enumerate(zip(self.expected, current)):
+            if (actual["kind"] != expected["kind"]
+                    or (actual["kind"] != "EMPTY" and not actual.get("svt_id"))):
+                return False
+            equip_id = expected.get("equip_id")
+            if not self.auto_equip or actual["kind"] != "LOCAL" or not equip_id:
+                continue
+            if expected.get("equip_status") != "ready":
+                return False
+            match = self._match_equip(image, equip_id, EQUIP_TEAM_MATCH_ROIS[index])
+            if match is None or not match[0] >= EQUIP_TEAM_THRESHOLD:
+                return False
+        return True
+
+    def _detect_slots(self, image=None):
+        if image is None:
+            image = self._shot()
         if image is None:
             self._fail("slot_unknown: 无法获取截图")
             return None
@@ -1152,7 +1215,7 @@ class AutoFormationFromChaldea(CustomAction):
                 detected.append({"kind": "OTHER", "svt_id": None, "score": best[0] if best else 0.0})
         return detected
 
-    def _detect_slots_stable(self):
+    def _detect_slots_stable(self, *, first_observation=None):
         """连续两帧类型和所需身份一致；不限定人物的助战仅核对标记。"""
         any_support_identity = any(
             item["kind"] == "SUPPORT" and item.get("svt_id") is None
@@ -1160,12 +1223,16 @@ class AutoFormationFromChaldea(CustomAction):
         )
         deadline = time.monotonic() + SLOT_LAYOUT_VERIFY_TIMEOUT_SECONDS
         previous = None
-        latest = None
+        initial_check = first_observation is not None
         attempts = 0
-        while time.monotonic() < deadline:
+        while (started := time.monotonic()) < deadline:
             if self.context.tasker.stopping:
                 return None
-            latest = self._detect_slots()
+            if first_observation is not None:
+                started, latest = first_observation
+                first_observation = None
+            else:
+                latest = self._detect_slots()
             attempts += 1
             if latest is not None:
                 signature = tuple(
@@ -1183,7 +1250,12 @@ class AutoFormationFromChaldea(CustomAction):
                 previous = signature
             else:
                 previous = None
-            time.sleep(SLOT_LAYOUT_VERIFY_INTERVAL_SECONDS)
+            # 初始确认页只要求截图请求相隔至少 0.4 秒。编辑、换人后的等待保持原样。
+            delay = SLOT_LAYOUT_VERIFY_INTERVAL_SECONDS
+            if initial_check:
+                delay -= time.monotonic() - started
+            if delay > 0:
+                time.sleep(delay)
         mfaalog.warning(
             f"[自动编队] 编队槽位布局在"
             f"{SLOT_LAYOUT_VERIFY_TIMEOUT_SECONDS:.0f}秒内未稳定"

@@ -1,6 +1,7 @@
 """独立主线调度：支持编队页继续，每关重判地图/列表，战斗复用单场入口。"""
 import html
 import time
+from contextlib import contextmanager
 
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
@@ -33,6 +34,22 @@ _FORMATION_POPUP_FEATURES = {
     "进本-编成条件提示": "进本-编成条件提示特征",
     "进本-自动编队确认": "进本-自动编队确认特征",
 }
+# 这些判断仅把队伍确认作为前置条件，不使用其命中框作为操作位置。
+_FORMATION_GATED_CHECKS = frozenset((
+    "主线限制-空槽", "主线限制-单骑出击", "进本-灰色变更配置", "主线限制-固定成员",
+))
+
+
+@contextmanager
+def _formation_frame(runner, image):
+    """限本轮交接、当前截图；中断、换帧或异常时均丢弃结果。"""
+    runner._formation_probe = (image, {})
+    try:
+        yield
+    finally:
+        del runner._formation_probe
+
+
 _GENERIC_FORMATION_POPUPS = ("主线-编队弹窗关闭保底", "进本-普通告知弹窗关闭")
 # 补点前的二次确认超过此时间即丢弃，不能把慢识别期间的旧坐标点到助战页。
 _QUEST_RETRY_FRAME_MAX_AGE = 2.0
@@ -370,6 +387,10 @@ class StoryRunner:
         return image
 
     def reco(self, name, image):
+        probe = getattr(self, "_formation_probe", None)
+        cached = probe[1] if probe is not None and probe[0] is image else None
+        if cached is not None and name in cached:
+            return cached[name]
         data = self.ctx.get_node_data(name)
         if data and not data.get("enabled", True):
             return None
@@ -378,8 +399,15 @@ class StoryRunner:
             result = self.ctx.run_recognition(name, image, {
                 "主线-配置": {"attach": {"mictlan": True}},
             })
+        elif name in _FORMATION_GATED_CHECKS and cached and cached.get("进本-队伍确认"):
+            # 仅本次识别覆盖已命中的前置模板。空槽、固定成员、按钮亮度等仍逐项判断。
+            result = self.ctx.run_recognition(name, image, {
+                "进本-队伍确认": {"recognition": {"type": "DirectHit"}},
+            })
         else:
             result = self.ctx.run_recognition(name, image)
+        if cached is not None and name == "进本-队伍确认" and result is not None:
+            cached[name] = result if result.hit else None
         return result if result and result.hit else None
 
     def action(self, name, result=None, override=None):
@@ -912,26 +940,29 @@ class StoryRunner:
                 support_seen = False
             can_retry = self.clock() >= retry_after
             image = self.frame()
-            confirmed_page = None
-            # 已保存限制编队且看到开始按钮时，只检查限制编队自身的弹窗和卡位。
-            after_decide = getattr(self, "_post_formation_decide_deadline", 0)
-            formation_confirmed = bool(after_decide and self.reco("进本-队伍确认", image))
-            if formation_confirmed:
-                interrupted = self._handle_restricted_formation(image, formation_confirmed=True)
-            else:
-                interrupted, confirmed_page = self._check_formation_handoff(image)
+            with _formation_frame(self, image):
+                confirmed_page = None
+                # 已保存限制编队且看到开始按钮时，只检查限制编队自身的弹窗和卡位。
+                after_decide = getattr(self, "_post_formation_decide_deadline", 0)
+                formation_confirmed = bool(after_decide and self.reco("进本-队伍确认", image))
+                if formation_confirmed:
+                    interrupted = self._handle_restricted_formation(image, formation_confirmed=True)
+                else:
+                    interrupted, confirmed_page = self._check_formation_handoff(image)
+                if not interrupted:
+                    if confirmed_page == "进本-战斗主界面已出现" or (
+                        confirmed_page is None and self.reco("进本-战斗主界面已出现", image)
+                    ):
+                        return
+                    formation_confirmed = formation_confirmed or confirmed_page == "进本-队伍确认" or (
+                        confirmed_page is None and self.reco("进本-队伍确认", image)
+                    )
             if interrupted:
                 formation_since = None
                 support_seen = False
                 self.pause()
                 continue
-            if confirmed_page == "进本-战斗主界面已出现" or (
-                confirmed_page is None and self.reco("进本-战斗主界面已出现", image)
-            ):
-                return
-            if formation_confirmed or confirmed_page == "进本-队伍确认" or (
-                confirmed_page is None and self.reco("进本-队伍确认", image)
-            ):
+            if formation_confirmed:
                 support_seen = False
                 if formation_since is None:
                     formation_since = self.clock()

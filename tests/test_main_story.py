@@ -49,7 +49,7 @@ class Context:
         child.nodes = copy.deepcopy(self.nodes)
         return child
 
-    def run_recognition(self, name, image):
+    def run_recognition(self, name, image, pipeline_override=None):
         self.recognitions.append(name)
         if name == "主线-剧情选择-公共边框":
             return NS(hit=any(item.startswith("主线-剧情选择-") for item in image))
@@ -91,6 +91,16 @@ def runner(frames=(), config=None):
 
 
 class RoutingTests(unittest.TestCase):
+    def test_formation_handoff_checks_start_once_per_frame_even_on_miss(self):
+        page = "进本-队伍确认"
+        r, ctx = runner([set(), {page}, {page}, {page}])
+        r.reach_formation()
+        self.assertEqual(ctx.recognitions.count(page), 4)
+        self.assertEqual(ctx.recognitions.count("主线限制-空槽"), 3)
+        self.assertEqual(ctx.recognitions.count("主线限制-固定成员"), 3)
+        self.assertEqual(ctx.actions, [])
+        self.assertFalse(hasattr(r, "_formation_probe"))
+
     def test_chapter_title_retries_unreadable_frame_and_caches_only_for_this_run(self):
         r, ctx = runner()
         title = "主线-黄金树海标题"
@@ -398,7 +408,7 @@ class RoutingTests(unittest.TestCase):
         r, c = runner([{popup}, {decide}, {formation}, {formation}], {"transition_timeout": 10})
         recognize = c.run_recognition
 
-        def slow_recognition(name, image):
+        def slow_recognition(name, image, pipeline_override=None):
             if name == "主线限制-空槽" and formation in image:
                 r.sleep(12)
             return recognize(name, image)
@@ -418,7 +428,7 @@ class RoutingTests(unittest.TestCase):
         recognize = c.run_recognition
         formation_checks = []
 
-        def record_recognition(name, image):
+        def record_recognition(name, image, pipeline_override=None):
             if formation in image:
                 formation_checks.append(name)
             return recognize(name, image)

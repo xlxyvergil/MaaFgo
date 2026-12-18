@@ -12,11 +12,12 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 sys.path.insert(0, str(ROOT / "tests"))
 from formation_test_support import battle_action, formation
+from main_story_action import StoryRunner, _formation_frame
 from test_main_story_framework import FrameworkResources, ScreenController
 
 
 class SoloSortieRestrictionFrameworkTests(FrameworkResources, unittest.TestCase):
-    def recognize(self, folder, name, server, nodes, *, enabled=True, dimmed=False):
+    def recognize(self, folder, name, server, nodes, *, enabled=True, dimmed=False, probe=None):
         image = cv2.imdecode(np.fromfile(ROOT / "tests/fixtures" / folder / name, np.uint8), 1)
         self.assertIsNotNone(image)
         if dimmed:
@@ -35,6 +36,8 @@ class SoloSortieRestrictionFrameworkTests(FrameworkResources, unittest.TestCase)
                 try:
                     for node in nodes:
                         outcomes[node] = context.run_recognition(node, image)
+                    if probe is not None:
+                        probe(context, image, outcomes)
                     return True
                 except Exception as exc:
                     errors.append(repr(exc))
@@ -60,6 +63,31 @@ class SoloSortieRestrictionFrameworkTests(FrameworkResources, unittest.TestCase)
             return outcomes
         finally:
             tasker.post_stop().wait()
+
+    def test_same_frame_reuse_keeps_guards_and_does_not_change_other_callers(self):
+        def check(context, image, outcomes):
+            runner = StoryRunner.__new__(StoryRunner)
+            runner.ctx = context
+            name = "进本-队伍确认"
+            with _formation_frame(runner, image):
+                first = runner.reco(name, image)
+                self.assertIsNotNone(first)
+                for node, reference in outcomes.items():
+                    self.assertEqual(bool(runner.reco(node, image)), reference.hit, node)
+                self.assertIs(runner.reco(name, image), first)
+                self.assertIsNone(runner.reco(name, np.zeros_like(image)))
+            self.assertIsNone(context.run_recognition(name, np.zeros_like(image)).best_result)
+            self.assertFalse(hasattr(runner, "_formation_probe"))
+
+        for folder, name, server, dimmed in (
+            ("main_story", "cn_solo_sortie_confirm.png", "cn", False),
+            ("main_story", "cn_solo_sortie_confirm.png", "cn", True),
+            ("strengthening", "jp_formation_start.png", "jp", False),
+        ):
+            with self.subTest(name=name, dimmed=dimmed):
+                self.recognize(folder, name, server, (
+                    "主线限制-空槽", "主线限制-单骑出击", "进本-灰色变更配置", "主线限制-固定成员",
+                ), dimmed=dimmed, probe=check)
 
     def test_live_cn_solo_sortie_confirmation_is_restricted_formation(self):
         outcomes = self.recognize("main_story", "cn_solo_sortie_confirm.png", "cn", (

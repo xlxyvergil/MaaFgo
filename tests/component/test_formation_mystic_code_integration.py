@@ -73,6 +73,92 @@ class FormationMysticCodeIntegrationTests(unittest.TestCase):
     def run_action(self, action):
         return action.run(self.context, NS(node_name="test")).success
 
+    def matched_party(self):
+        action = self.action()
+        self.context.get_node_data.return_value["attach"]["auto_equip"] = True
+        self.context.run_recognition = Mock(return_value=NS(hit=True))
+        self.current[1] = dict(kind="SUPPORT", svt_id=200100)
+        self.expected[1] = dict(self.current[1], slot=1)
+        self.expected[0].update(equip_id=900, equip_status="ready")
+        frame = f.np.full((720, 1280, 3), 200, dtype=f.np.uint8)
+        action._init_scale.return_value = frame
+        action._detect_slots = Mock(return_value=self.current)
+        action._first_mismatch = f.AutoFormationFromChaldea._first_mismatch.__get__(action)
+        action._match_equip = Mock(return_value=(0.96, None))
+        return action, frame
+
+    def test_confirmed_party_uses_one_frame_without_opening_or_saving(self):
+        action, frame = self.matched_party()
+        self.assertTrue(self.run_action(action))
+        self.context.run_recognition.assert_called_once_with("进本-队伍确认页可开始", frame)
+        action._detect_slots.assert_called_once_with(frame)
+        action._match_equip.assert_called_once_with(frame, 900, f.EQUIP_TEAM_MATCH_ROIS[0])
+        action._detect_slots_stable.assert_not_called()
+        action._run_pipeline.assert_not_called()
+        action._publish_verified_layout.assert_called_once_with(self.current)
+        self.assertEqual(self.events, [("mystic", 210, True), "publish"])
+
+    def test_confirmed_party_still_requires_mystic_code(self):
+        action, _ = self.matched_party()
+        self.ensure.side_effect = None
+        self.ensure.return_value = False
+        self.assertFalse(self.run_action(action))
+        action._publish_verified_layout.assert_not_called()
+        action._run_pipeline.assert_not_called()
+
+    def test_uncertain_or_different_party_keeps_full_flow(self):
+        for case in ("page", "dim", "equip", "resource", "member", "support", "hidden", "trial"):
+            with self.subTest(case=case):
+                action, frame = self.matched_party()
+                action.context = self.context
+                action.auto_equip = True
+                action.expected = self.expected
+                action.trial_grand_slot_repair_enabled = case == "trial"
+                action.use_support_substitution = False
+                action._detect_slots.return_value = [dict(slot) for slot in self.current]
+                if case == "page":
+                    self.context.run_recognition.return_value.hit = False
+                if case == "dim":
+                    frame.fill(100)
+                if case == "equip":
+                    action._match_equip.return_value = (0.5, None)
+                if case == "resource":
+                    self.expected[0]["equip_status"] = "resource_missing"
+                if case == "member":
+                    action._detect_slots.return_value[0]["svt_id"] = 123
+                if case == "support":
+                    action._detect_slots.return_value[1]["kind"] = "LOCAL"
+                if case == "hidden":
+                    action._detect_slots.return_value[0]["hidden_servant"] = True
+                layout, skip_edit = action._initial_formation()
+                self.assertFalse(skip_edit)
+                self.assertIs(layout, self.current)
+                if case in ("page", "dim", "hidden", "trial"):
+                    action._detect_slots_stable.assert_called_once_with()
+                else:
+                    action._detect_slots_stable.assert_called_once()
+                    first = action._detect_slots_stable.call_args.kwargs["first_observation"]
+                    self.assertIs(first[1], action._detect_slots.return_value)
+
+    def test_equip_mismatch_reuses_first_scan_and_returns_fresh_layout(self):
+        action, frame = self.matched_party()
+        del action._detect_slots_stable
+        action.context = self.context
+        action.expected = self.expected
+        action.auto_equip = True
+        action.trial_grand_slot_repair_enabled = False
+        action.use_support_substitution = False
+        action._match_equip.return_value = (0.5, None)
+        second = [dict(slot) for slot in self.current]
+        action._detect_slots.side_effect = [self.current, second]
+        with patch.object(f.time, "sleep"):
+            layout, skip_edit = action._initial_formation()
+        self.assertFalse(skip_edit)
+        self.assertIs(layout, second)
+        first_call, second_call = action._detect_slots.call_args_list
+        self.assertIs(first_call.args[0], frame)
+        self.assertEqual(second_call.args, ())
+
     def test_auto_checks_after_save_even_when_conceptual_equip_automation_is_disabled(self):
         action = self.action()
         self.assertTrue(self.run_action(action))
