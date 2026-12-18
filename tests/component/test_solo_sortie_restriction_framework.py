@@ -86,7 +86,8 @@ class SoloSortieRestrictionFrameworkTests(FrameworkResources, unittest.TestCase)
         ):
             with self.subTest(name=name, dimmed=dimmed):
                 self.recognize(folder, name, server, (
-                    "主线限制-空槽", "主线限制-单骑出击", "进本-灰色变更配置", "主线限制-固定成员",
+                    "进本-队伍确认页可开始", "主线限制-空槽", "主线限制-单骑出击",
+                    "进本-灰色变更配置", "主线限制-固定成员",
                 ), dimmed=dimmed, probe=check)
 
     def test_live_cn_solo_sortie_confirmation_is_restricted_formation(self):

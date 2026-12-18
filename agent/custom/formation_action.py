@@ -518,15 +518,15 @@ class AutoFormationFromChaldea(CustomAction):
             self.list_view_prepared = False
             self.equip_list_view_prepared = False
             # 分享链接可能需要联网。等方案、模板都准备好再截图，尺寸和编队取自同一帧。
-            current, skip_edit = self._initial_formation()
+            current, confirmed_frame = self._initial_formation()
             if current is None:
                 return CustomAction.RunResult(success=False)
-            self._log_layout("确认页已匹配" if skip_edit else "初始", current)
+            self._log_layout("确认页已匹配" if confirmed_frame is not None else "初始", current)
             if not self._configure_support_target(current, expected_support_count):
                 return CustomAction.RunResult(success=False)
-            if skip_edit:
+            if confirmed_frame is not None:
                 self._log_support_identity_if_possible(current)
-                if not self._ensure_mystic_code(allow_change=True):
+                if not self._ensure_mystic_code(allow_change=True, confirmed_frame=confirmed_frame):
                     return CustomAction.RunResult(success=False)
                 self._publish_verified_layout(current)
                 mfaalog.diagnostic("[自动编队] 确认页站位及所需礼装已匹配，跳过配置变更")
@@ -702,11 +702,11 @@ class AutoFormationFromChaldea(CustomAction):
 
     # ---------- Chaldea 队伍规格 ----------
 
-    def _ensure_mystic_code(self, *, allow_change):
+    def _ensure_mystic_code(self, *, allow_change, confirmed_frame=None):
         if self.expected_mystic_code_id is None:
             return True
         return ensure_mystic_code(
-            self, self.expected_mystic_code_id, allow_change=allow_change,
+            self, self.expected_mystic_code_id, allow_change=allow_change, confirmed_frame=confirmed_frame,
         )
 
     def _build_expected(self, share_data):
@@ -1123,15 +1123,15 @@ class AutoFormationFromChaldea(CustomAction):
         return state if self._wait_for(predicate, SLOT_LAYOUT_VERIFY_TIMEOUT_SECONDS) else None
 
     def _initial_formation(self):
-        """首帧只在本次只读检查内复用，切页或操作后的复核从新截图开始。"""
+        """返回槽位和可供御主礼装复用的确认帧。只有无需编辑的普通队伍才传递原图。"""
         started = time.monotonic()
         image = self._init_scale()
         current = self._confirmation_slots(image)
         if current is None:
-            return self._detect_slots_stable(), False
+            return self._detect_slots_stable(), None
         if self._matches_confirmation_layout(image, current):
-            return current, True
-        return self._detect_slots_stable(first_observation=(started, current)), False
+            return current, image
+        return self._detect_slots_stable(first_observation=(started, current)), None
 
     def _confirmation_slots(self, image):
         """仅在可编辑的普通队伍确认页采纳完整的六槽观测。"""

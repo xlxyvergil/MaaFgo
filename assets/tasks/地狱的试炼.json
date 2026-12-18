@@ -160,6 +160,8 @@
             "use_teapot": "skip"
           }
         },
+        "原生战斗-校验茶壶": {"pre_delay": 0, "post_delay": 0},
+        "原生战斗-兜底校验茶壶": {"pre_delay": 0, "post_delay": 0},
         "执行羁绊补齐自动编队": {
           "attach": {
             "bond_completion_enabled": false

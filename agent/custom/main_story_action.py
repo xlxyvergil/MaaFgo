@@ -36,7 +36,7 @@ _FORMATION_POPUP_FEATURES = {
 }
 # 这些判断仅把队伍确认作为前置条件，不使用其命中框作为操作位置。
 _FORMATION_GATED_CHECKS = frozenset((
-    "主线限制-空槽", "主线限制-单骑出击", "进本-灰色变更配置", "主线限制-固定成员",
+    "进本-队伍确认页可开始", "主线限制-空槽", "主线限制-单骑出击", "进本-灰色变更配置", "主线限制-固定成员",
 ))
 
 
@@ -399,6 +399,11 @@ class StoryRunner:
             result = self.ctx.run_recognition(name, image, {
                 "主线-配置": {"attach": {"mictlan": True}},
             })
+        elif name == "进本-灰色变更配置" and cached and cached.get("进本-队伍确认页可开始"):
+            # 交接时已核对配置标记和开始按钮亮度，仍需单独检查配置按钮是否灰显。
+            result = self.ctx.run_recognition(name, image, {
+                "进本-队伍确认页可开始": {"recognition": {"type": "DirectHit"}},
+            })
         elif name in _FORMATION_GATED_CHECKS and cached and cached.get("进本-队伍确认"):
             # 仅本次识别覆盖已命中的前置模板。空槽、固定成员、按钮亮度等仍逐项判断。
             result = self.ctx.run_recognition(name, image, {
@@ -406,7 +411,7 @@ class StoryRunner:
             })
         else:
             result = self.ctx.run_recognition(name, image)
-        if cached is not None and name == "进本-队伍确认" and result is not None:
+        if cached is not None and name in ("进本-队伍确认", "进本-队伍确认页可开始") and result is not None:
             cached[name] = result if result.hit else None
         return result if result and result.hit else None
 
@@ -915,7 +920,16 @@ class StoryRunner:
                 return_since = None
 
     def _check_formation_handoff(self, image):
-        return self.interrupt(image, forming=True), None
+        # 弹窗后仍可能露出开始按钮。仅同帧确认左下配置标记和开始按钮亮度后，
+        # 才省去剧情和奖励检查。编队限制、攻略提示和关闭弹窗仍由 interrupt 处理。
+        page = None
+        if self.reco("进本-队伍确认", image) and self.reco("进本-队伍确认页可开始", image):
+            page = "进本-队伍确认"
+        interrupted = self.interrupt(image, forming=True, confirmed_page=page)
+        # 保留原交接顺序。若两种特征同时出现，优先接管已经开始的战斗。
+        if not interrupted and page and self.reco("进本-战斗主界面已出现", image):
+            return False, "进本-战斗主界面已出现"
+        return interrupted, page
 
     def reach_formation(self):
         """从助战交接到编队；特殊编制限制保留现场，避免通用进本反复关弹窗。"""
@@ -1009,9 +1023,17 @@ class StoryRunner:
     def _start_formation_battle(self):
         """保留队伍确认的助战兜底门控，点击开始后交回 Python 轮询限制。"""
         for _ in range(3):
+            # reach_formation 已检查过渡弹窗，仅在本次交接省去空动作等待。
+            # 仍用新截图确认页面，实际点击沿用原来的前后延时。
             override = {
-                "进本流程": {"next": ["进本-战斗主界面已出现", "进本-队伍确认"], "on_error": []},
-                "进本-队伍确认": {"next": ["进本-助战兜底跳过编队", "进本-编队处理"]},
+                "进本流程": {
+                    "pre_delay": 0, "post_delay": 0,
+                    "next": ["进本-战斗主界面已出现", "进本-队伍确认"], "on_error": [],
+                },
+                "进本-队伍确认": {
+                    "pre_delay": 0, "post_delay": 0,
+                    "next": ["进本-助战兜底跳过编队", "进本-编队处理"],
+                },
                 "进本-实际点击队伍确认": {"next": [], "on_error": []},
             }
             if self._restriction_direct_start:

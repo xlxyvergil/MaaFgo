@@ -40,7 +40,7 @@ class FormationMysticCodeIntegrationTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         return result
 
-    def check(self, action, mystic_id, *, allow_change):
+    def check(self, action, mystic_id, *, allow_change, confirmed_frame):
         self.events.append(("mystic", mystic_id, allow_change))
         return True
 
@@ -95,6 +95,7 @@ class FormationMysticCodeIntegrationTests(unittest.TestCase):
         action._match_equip.assert_called_once_with(frame, 900, f.EQUIP_TEAM_MATCH_ROIS[0])
         action._detect_slots_stable.assert_not_called()
         action._run_pipeline.assert_not_called()
+        self.assertIs(self.ensure.call_args.kwargs["confirmed_frame"], frame)
         action._publish_verified_layout.assert_called_once_with(self.current)
         self.assertEqual(self.events, [("mystic", 210, True), "publish"])
 
@@ -130,8 +131,8 @@ class FormationMysticCodeIntegrationTests(unittest.TestCase):
                     action._detect_slots.return_value[1]["kind"] = "LOCAL"
                 if case == "hidden":
                     action._detect_slots.return_value[0]["hidden_servant"] = True
-                layout, skip_edit = action._initial_formation()
-                self.assertFalse(skip_edit)
+                layout, confirmed_frame = action._initial_formation()
+                self.assertIsNone(confirmed_frame)
                 self.assertIs(layout, self.current)
                 if case in ("page", "dim", "hidden", "trial"):
                     action._detect_slots_stable.assert_called_once_with()
@@ -152,8 +153,8 @@ class FormationMysticCodeIntegrationTests(unittest.TestCase):
         second = [dict(slot) for slot in self.current]
         action._detect_slots.side_effect = [self.current, second]
         with patch.object(f.time, "sleep"):
-            layout, skip_edit = action._initial_formation()
-        self.assertFalse(skip_edit)
+            layout, confirmed_frame = action._initial_formation()
+        self.assertIsNone(confirmed_frame)
         self.assertIs(layout, second)
         first_call, second_call = action._detect_slots.call_args_list
         self.assertIs(first_call.args[0], frame)
@@ -166,7 +167,7 @@ class FormationMysticCodeIntegrationTests(unittest.TestCase):
         self.assertEqual(self.events, [
             "自动编队-编队决定", "confirm_popup", ("mystic", 210, True), "publish",
         ])
-        self.ensure.assert_called_once_with(action, 210, allow_change=True)
+        self.ensure.assert_called_once_with(action, 210, allow_change=True, confirmed_frame=None)
 
     def test_auto_checks_after_conceptual_equips_and_save(self):
         self.context.get_node_data.return_value["attach"]["auto_equip"] = True
@@ -215,13 +216,13 @@ class FormationMysticCodeIntegrationTests(unittest.TestCase):
                 action = self.action(manual=manual)
                 self.assertTrue(self.run_action(action))
                 self.assertTrue(self.run_action(action))
-                self.ensure.assert_called_once_with(action, 210, allow_change=not manual)
+                self.ensure.assert_called_once_with(action, 210, allow_change=not manual, confirmed_frame=None)
                 self.assertIsNone(action.expected_mystic_code_id)
 
     def test_manual_ready_formation_checks_without_changing_or_saving(self):
         action = self.action(manual=True)
         self.assertTrue(self.run_action(action))
-        self.ensure.assert_called_once_with(action, 210, allow_change=False)
+        self.ensure.assert_called_once_with(action, 210, allow_change=False, confirmed_frame=None)
         action._run_pipeline.assert_not_called()
         self.assertEqual(self.events, [("mystic", 210, False), "publish"])
 
