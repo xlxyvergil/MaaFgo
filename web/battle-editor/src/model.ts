@@ -184,6 +184,16 @@ function conditionalProjections(base:BondProjection,groups:[string,string[]][]):
   return [name,result];
  });
 }
+// The lookup needs the full set of forms, including those that do not match.
+export function bondLookupForms(bond:ServantBond|null|undefined) {
+ const base=baseBondProjection(bond);
+ const ascensions=conditionalProjections(base,Object.entries(bond?.tags_by_ascension??{}));
+ const costumes=bond?.tags_by_costume;
+ const groups:[string,string[]][]=Array.isArray(costumes)
+  ? (costumes.length?[['特定灵衣',costumes]]:[])
+  : Object.entries(costumes??{}).map(([key,tags])=>['灵衣 '+key,tags]);
+ return {base,ascensions,costumes:conditionalProjections(base,groups)};
+}
 export function matchServantAdvanced(servant:Servant,filters:ServantAdvancedFilters):ServantAdvancedMatch {
  if(!matchesNPFilter(servant,filters))return {matches:false,conditionalOnly:false,matchedForms:[]};
  const bond=servant.bond,base=baseBondProjection(bond),baseMatches=projectionMatches(base,filters),matchedForms:string[]=baseMatches?['基础']:[];

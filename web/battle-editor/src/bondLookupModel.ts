@@ -1,4 +1,4 @@
-import type {ServantBond} from './model';
+import {bondLookupForms,type ServantBond} from './model';
 
 // One representative per permanent target. The seven 英灵逢魔 cards share a scope and rate.
 export const bondScopes = [
@@ -21,28 +21,51 @@ export const bondScopes = [
 type Target = typeof bondScopes[number][3];
 const seven = ['saber','archer','lancer','rider','caster','assassin','berserker'].map(key=>key+'_class');
 
-// Same semantics as agent/custom/bond_matcher.py. Never combine two different forms.
-function matches(target:Target, tags:Set<string>) {
+type Forms = ReturnType<typeof bondLookupForms>;
+function matches(target:Target,{tags,alignment,attribute,gender}:Forms['base']) {
  switch(target){
-  case 'lawful_good': return tags.has('lawful') && tags.has('good');
-  case 'lawful_female': return tags.has('lawful') && tags.has('female');
-  case 'star_or_evil': return tags.has('star_power') || tags.has('evil');
-  case 'chaotic_seven': return tags.has('chaotic') && seven.some(key=>tags.has(key));
+  case 'lawful_good': return alignment.has('lawful') && attribute.has('good');
+  case 'lawful_female': return alignment.has('lawful') && gender.has('female');
+  case 'star_or_evil': return tags.has('star_power') || attribute.has('evil');
+  case 'chaotic_seven': return alignment.has('chaotic') && seven.some(key=>tags.has(key));
+  case 'neutral': return alignment.has('neutral');
   default: return tags.has(target);
  }
 }
 
-// null means ineligible, an empty list means the base tags suffice.
-export function eligibleForms(bond:ServantBond|null|undefined,target:Target):string[]|null {
- const base = bond?.tags ?? [];
- if(matches(target,new Set(base))) return [];
- const forms:string[] = [];
- const check = (name:string,tags:string[])=>{
-  if(matches(target,new Set([...base,...tags]))) forms.push(name);
- };
- for(const [key,tags] of Object.entries(bond?.tags_by_ascension??{})) check('灵基 '+key,tags);
- const costumes = bond?.tags_by_costume;
- if(Array.isArray(costumes)) check('特定灵衣',costumes);
- else for(const [key,tags] of Object.entries(costumes??{})) check('灵衣 '+key,tags);
- return forms.length ? forms : null;
+// null means ineligible, [] means no form restriction. An aggregate base tag
+// cannot override a narrower ascension rule (e.g. U-Olga's star power).
+function matchForms({base,ascensions,costumes}:Forms,target:Target):string[]|null {
+ const stages=ascensions.filter(([,projection])=>matches(target,projection));
+ if(ascensions.length ? stages.length===ascensions.length : matches(target,base))return [];
+ const forms=stages.map(([key])=>'灵基 '+key);
+ for(const [name,projection] of costumes){
+  if(!matches(target,base)&&matches(target,projection))forms.push(name);
+ }
+ return forms.length?forms:null;
+}
+
+export function eligibleForms(bond:ServantBond|null|undefined,target:Target) {
+ return matchForms(bondLookupForms(bond),target);
+}
+
+export function lookupHits(bond:ServantBond|null|undefined) {
+ const forms=bondLookupForms(bond);
+ return bondScopes.map(([,,,target])=>matchForms(forms,target));
+}
+
+// Base matches hold in every form. For an intersection, require one shared form.
+export function combineForms(matches:(string[]|null)[],mode:'all'|'any'):string[]|null {
+ if(!matches.length)return [];
+ const hits=matches.filter((forms):forms is string[]=>forms!==null);
+ if(mode==='any'){
+  if(!hits.length)return null;
+  if(hits.some(forms=>!forms.length))return [];
+  return [...new Set(hits.flat())];
+ }
+ if(hits.length!==matches.length)return null;
+ const conditions=hits.filter(forms=>forms.length);
+ if(!conditions.length)return [];
+ const shared=conditions[0].filter(form=>conditions.every(forms=>forms.includes(form)));
+ return shared.length?shared:null;
 }
