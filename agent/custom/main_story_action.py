@@ -452,26 +452,32 @@ class StoryRunner:
 
     def failure(self, image):
         if self.is_defeat(image):
+            # 战败页可能在结算轮询中才出现。Free 本也复用此方法，没有主线重进选项。
+            if (getattr(self, "retry_without_spirit_stone", False)
+                    and self.mode == "native" and not self.use_spirit_stone):
+                self.retreat_and_retry(image)
             raise StoryStopped("战斗失败，需要人工处理")
 
     def is_defeat(self, image):
         return any(self.reco(n, image) for n in ("战斗失败_不回主界面", "失败2_不回主界面"))
 
     def continue_with_spirit_stone(self, image):
-        """仅处理明确的灵脉石按钮；每次续关最多一次选道具、一次确认。"""
+        """未启用灵脉石时按重进选项处理，否则优先核实灵脉石续关。"""
+        if self.mode != "native":
+            raise StoryStopped("战斗失败，BBC 模式不支持自动续关或重进。请手动处理战败后重试。")
+        if not self.use_spirit_stone:
+            if self.retry_without_spirit_stone:
+                self.retreat_and_retry(image)
+            raise StoryStopped("战斗失败，未开启自动续关或重进。请手动处理本次战败。如需自动重进，请开启“战败后自动退出重进”。")
         confirm = self.reco("主线-灵脉石确认", image)
         offer = None if confirm else self.reco("主线-使用灵脉石", image)
-        if (not confirm and not offer and self.mode == "native"
-                and self.retry_without_spirit_stone
-                and self.reco("主线-灵脉石不足", image)):
+        if not confirm and not offer and self.retry_without_spirit_stone:
             self.retreat_and_retry(image)
-        if not self.use_spirit_stone or self.mode != "native":
-            raise StoryStopped("战斗失败，未开启“是否自动使用灵脉石”。请开启该选项或手动处理；未使用令咒或圣晶石。")
         if self._spirit_stones_used >= 3:
             raise StoryStopped("本关已使用3次灵脉石，仍未通关，停止任务")
         if not confirm:
             if not offer:
-                raise StoryStopped("战斗失败：没有可确认的灵脉石按钮或正数库存，已保留续关画面。请检查道具库存；确认灵脉石不足时，可开启“灵脉石不足时退出重进”后重试。未使用令咒或圣晶石。")
+                raise StoryStopped("战斗失败，未能确认灵脉石按钮或正数库存，已保留续关画面。请检查道具库存，若希望缺石时重新挑战，可开启“战败后自动退出重进”后重试。")
             self.action("主线-使用灵脉石", offer)
             deadline = self.clock() + min(self.timeout, 15)
             while self.clock() < deadline:
@@ -496,19 +502,25 @@ class StoryRunner:
         raise StoryStopped("灵脉石确认后未返回战斗，停止任务；未重复消费")
 
     def retreat_and_retry(self, image):
-        """仅明确缺石的续关页允许撤退；两个正向按钮各点一次，再确认地图。"""
-        if (self.mode != "native" or not self.retry_without_spirit_stone
-                or not self.reco("主线-灵脉石不足", image)):
-            raise StoryStopped("尚未确认战败且灵脉石不足，无法自动退出重进。请检查续关画面后重试。")
+        """仅启用灵脉石续关时要求明确缺石，撤退后须确认返回选关界面。"""
+        if self.mode != "native" or not self.retry_without_spirit_stone:
+            raise StoryStopped("当前未启用战败重进。请手动处理，或在原生自动战斗中开启“战败后自动退出重进”后重试。")
+        if self.use_spirit_stone:
+            if not self.reco("主线-灵脉石不足", image):
+                raise StoryStopped("未能确认灵脉石按钮或正数库存，也无法确认灵脉石不足，已保留续关画面。请检查库存并手动处理本次战败。")
+        elif self.reco("主线-灵脉石确认", image):
+            # 消费确认框可能透出下层的撤退按钮。
+            raise StoryStopped("当前显示灵脉石使用确认框，无法自动撤退。请取消弹窗并手动处理本次战败。")
         if self._defeat_retries >= self.defeat_retry_limit:
             raise StoryStopped(f"本关已战败重进{self._defeat_retries}次，仍未通关，已保留现场停止。请调整队伍或战斗方案后重试；可在“战败重进次数上限”修改限制。")
         retreat = self.reco("战斗失败_不回主界面", image)
         if not retreat:
-            raise StoryStopped("已确认灵脉石不足，但未找到“撤退”按钮，已保留现场。请手动退出战斗后重试。")
+            raise StoryStopped("未找到续关页的“撤退”按钮，无法自动重进。请检查当前弹窗，手动处理战败后重试。")
         if not self._withdraw_to_selection(retreat, "主线-撤退确认"):
             raise StoryStopped("确认撤退后未返回主线地图或副本列表，已停止。请回到当前章节后重试；未再次开战。")
         self._defeat_retries += 1
-        raise StoryQuestRetry(f"灵脉石不足，已退出战斗；本关第{self._defeat_retries}/{self.defeat_retry_limit}次重新进本，不计为通关")
+        reason = "灵脉石不足" if self.use_spirit_stone else "未开启自动使用灵脉石"
+        raise StoryQuestRetry(f"战败后已撤退（{reason}），本关第{self._defeat_retries}/{self.defeat_retry_limit}次重新挑战，不计为通关")
 
     def _withdraw_to_selection(self, retreat, confirm_node):
         """只点击已确认的撤退和对应确认框，连续两次识别到选关界面后才交回调度。"""
