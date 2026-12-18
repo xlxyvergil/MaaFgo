@@ -38,7 +38,7 @@ class BondCompletionOptionTest(unittest.TestCase):
             if case["name"] == "Yes"
         )
         self.assertEqual(
-            enabled["option"], ["Chaldea导入手动输入", "Chaldea编队方式"]
+            enabled["option"], ["Chaldea导入手动输入", "Chaldea编队方式", "原生自动战斗-启用方案助战方式"]
         )
 
         mode = options["Chaldea编队方式"]
