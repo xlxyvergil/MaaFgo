@@ -225,6 +225,64 @@ class ChatTests(unittest.TestCase):
         self.assertCountEqual([(r["collectionNo"], r["id"], r["className"]) for r in result["results"]],
                               [(440, 705100, "狂"), (478, 405900, "骑")])
 
+    def test_lookup_bond_chat_is_read_only_and_filters_the_requested_ascension(self):
+        rows = [{"id": 444, "name": "奥尔加玛丽", "aliases": [445], "cost": 16,
+                 "bond": {"tags": ["star_power", "female", "lawful"],
+                          "tags_by_ascension": {"1-2": ["lawful_evil", "star_power"], "3-4": ["lawful_good"]}}}]
+        args = {"servantId": 445, "scopes": [], "mode": "all", "ascension": 3, "ownedOnly": False, "page": 1}
+        before = deepcopy(rows)
+        with patch.dict(CATALOG, servants=rows):
+            events = dict(self.events("她灵基3能吃哪些礼装？", assistant(tool("lookup_bond", args)), reply()))
+        self.assertNotIn("plan", events)
+        self.assertEqual(rows, before)
+        self.assertEqual(events["step"]["text"], "查询羁绊户口：奥尔加玛丽、灵基 3")
+        result = self.result()
+        self.assertNotIn("私有库存内容", str(result))
+        self.assertEqual(result["results"][0]["matches"], {"秩序且善": ["灵基 3-4"], "秩序且女性": ["不限形态"]})
+        self.assertEqual(result["equips"]["秩序且善"], "检查报告")
+
+    def test_lookup_bond_keeps_costumes_separate_from_ascensions(self):
+        data = {"servants": [{"id": 1, "name": "形态测试", "bond": {
+            "tags": ["female", "has_sprite"], "tags_by_costume": ["beast_species"],
+            "tags_by_ascension": {"1-2": ["lawful_good"], "3-4": ["lawful_neutral"]}}}]}
+        tools = chat_tools.WorkshopTools(self.root, {"turns": []}, data, EMPTY_PLAN, 117)
+        args = {"servantId": 1, "scopes": ["兽科", "秩序且善"], "mode": "all",
+                "ascension": None, "ownedOnly": False, "page": 1}
+        self.assertEqual(tools.lookup_bond(**args)[0]["total"], 0)
+        either, _ = tools.lookup_bond(**(args | {"mode": "any"}))
+        self.assertEqual(either["results"][0]["matches"], {"兽科": ["特定灵衣"], "秩序且善": ["灵基 1-2"]})
+        specific, _ = tools.lookup_bond(**(args | {"scopes": [], "ascension": 4}))
+        self.assertEqual(set(specific["results"][0]["matches"]), {"拥有灵衣之人", "秩序且女性"})
+
+    def test_lookup_bond_invalid_queries_are_recoverable(self):
+        args = {"servantId": None, "scopes": [], "mode": "all", "ascension": None, "ownedOnly": False, "page": 1}
+        for extra in ({}, {"scopes": ["不存在"]}, {"ascension": 5, "scopes": ["兽科"]}, {"servantId": 999}):
+            with self.subTest(extra=extra):
+                list(self.events("查户口", assistant(tool("lookup_bond", args | extra)), reply()))
+                self.assertEqual(self.result()["error"]["code"], "ai_team_tool_arguments")
+
+    def test_lookup_bond_intersection_union_cost_pagination_and_partial_inventory(self):
+        rows = [{"id": n, "name": f"从者{n}", "cost": 30 - n, "bond": {"tags": ["beast_species", "has_sprite"]}}
+                for n in range(1, 27)]
+        rows.extend([{"id": 27, "name": "形态互斥", "bond": {"tags_by_ascension": {"1": ["has_sprite"],
+                       "2-4": ["beast_species"]}}}, {"id": 28, "name": "未收录"}])
+        rows[0]["aliases"] = [101]
+        catalog = {"servants": rows, "inventory": {"servants": [101]}}
+        tools = chat_tools.WorkshopTools(self.root, {"turns": []}, catalog, EMPTY_PLAN, 117)
+        args = {"servantId": None, "scopes": ["兽科", "拥有灵衣之人", "兽科"], "mode": "all",
+                "ascension": None, "ownedOnly": False, "page": 1}
+        first, _ = tools.lookup_bond(**args)
+        self.assertEqual((first["total"], first["nextPage"], first["results"][0]["id"]), (26, 2, 26))
+        self.assertIn("缺少羁绊资料", str(first["notes"]))
+        second, _ = tools.lookup_bond(**(args | {"page": 2}))
+        self.assertEqual([item["id"] for item in second["results"]], [1])
+        self.assertIsNone(second["nextPage"])
+        union, _ = tools.lookup_bond(**(args | {"mode": "any"}))
+        self.assertEqual(union["total"], 27)
+        owned, _ = tools.lookup_bond(**(args | {"ownedOnly": True}))
+        self.assertEqual([item["id"] for item in owned["results"]], [1])
+        self.assertIn("持有情况未知", str(owned["notes"]))
+
     def test_quest_search_lists_candidates_and_binds_nothing(self):
         events = list(self.events("光狐的幕间",
             assistant(tool("search", {"kind": "quest", "query": "幕间", "page": 1})), reply("有两个候选。")))

@@ -10,7 +10,7 @@ from ..validation import card_color
 from ..common_teams import PAGE_SIZE
 from .bond import optimize_preview
 from .mxu_tasks import IMPORT_GUIDE, TaskCatalog
-from . import damage, enemies
+from . import bond_lookup, damage, enemies
 from .planner_data import battle_formula, planner_data, servant_data
 from .plan import MAX_IMPORTED_TURNS
 from .plan_names import PlanNames
@@ -383,7 +383,7 @@ _STEP_PARTS = {"skills": "技能", "np": "宝具", "stats": "数值", "traits": 
 _STEP_ACTIONS = {
     "search": "搜索", "get_servant": "查看从者", "get_equip": "查看礼装", "get_quest": "查看关卡", "estimate_damage": "估算宝具伤害",
     "search_teams": "搜索分享队", "get_team": "读取分享队", "show_teams": "标记推荐", "write_plan": "写方案预览",
-    "optimize_bond": "羁绊优化", "ask_choice": "请你选择", "record_training": "登记练度",
+    "lookup_bond": "查询羁绊户口", "optimize_bond": "羁绊优化", "ask_choice": "请你选择", "record_training": "登记练度",
     "inspect_mxu_task": "查询 MXU 任务", "plan_mxu_tasks": "编排 MXU 任务",
     "show_mxu_import": "显示 MXU 导入说明",
 }
@@ -462,6 +462,7 @@ class WorkshopTools:
             "get_team": self.get_team,
             "show_teams": self.show_teams,
             "write_plan": self.write_plan,
+            "lookup_bond": self.lookup_bond,
             "optimize_bond": self.optimize_bond,
             "ask_choice": self.ask_choice,
             "record_training": self.record_training,
@@ -546,6 +547,11 @@ class WorkshopTools:
                 "teamIds 和替补 key 须来自本对话 search_teams 的结果。",
                 object_schema({"teamIds": _array(_POSITIVE), "substitutions": _array(_TEXT)})),
             "write_plan": (_WRITE, plan_schema()),
+            "lookup_bond": (
+                bond_lookup.DESCRIPTION,
+                object_schema({"servantId": _nullable(_POSITIVE), "scopes": _array(_enum(bond_lookup.SCOPES)),
+                               "mode": _enum(("all", "any")), "ascension": _nullable_id(range(1, 5)),
+                               "ownedOnly": _BOOL, "page": page})),
             "optimize_bond": (
                 "估算总羁绊并补位。起点依次是：本轮 write_plan 的预览；本轮没写时，本对话上一张尚未应用的预览；"
                 "都没有时才是工坊当前编队。起点里已有的成员保持不动，只补空位和礼装。"
@@ -612,6 +618,11 @@ class WorkshopTools:
             return row and row["name"]
         if name == "get_quest":
             return self._quest_label(args["key"])
+        if name == "lookup_bond":
+            labels = [self._servant_name(args["servantId"]), *dict.fromkeys(args["scopes"])]
+            if args["ascension"] is not None:
+                labels.append(f'灵基 {args["ascension"]}')
+            return "、".join(label for label in labels if label)
         if name == "optimize_bond":
             return self._quest_label(args["questKey"])
         if name == "search_teams":
@@ -717,6 +728,37 @@ class WorkshopTools:
         elif any(row.get("owned", False) is None for row in results):
             result["note"] = _UNKNOWN_OWNED
         return result, None
+
+    def lookup_bond(self, servantId, scopes, mode, ascension, ownedOnly, page):
+        if not scopes and servantId is None:
+            raise invalid("请指定羁绊户口，或用 search 找到从者 ID 后反查。")
+        rows = [self._row("servants", servantId)] if servantId is not None else self.catalog["servants"]
+        filters = list(dict.fromkeys(scopes))
+        results, missing, unknown = [], 0, 0
+        for row in rows:
+            owned = self._owned("servants", row)
+            if ownedOnly and owned is not True:
+                unknown += int(owned is None)
+                continue
+            if not row.get("bond"):
+                missing += 1
+                continue
+            hits = bond_lookup.match(row["bond"], filters or bond_lookup.SCOPES, mode if filters else "any", ascension)
+            if hits:
+                fields = ("id", "name", "className", "collectionNo", "rarity", "cost")
+                results.append({key: row[key] for key in fields if key in row} | {"owned": owned, "matches": hits})
+        results.sort(key=lambda item: (item.get("cost") is None, item.get("cost"), item["id"]))
+        items, next_page = _page(results, page, _SEARCH_LIMIT)
+        notes = []
+        if missing:
+            notes.append(f"{missing} 骑缺少羁绊资料，无法判断。")
+        if unknown:
+            notes.append(f"{unknown} 骑持有情况未知，已排除，不能据此断言未持有。")
+        if any(item["owned"] is None for item in items):
+            notes.append(_UNKNOWN_OWNED)
+        labels = filters or [scope for row in items for scope in row["matches"]]
+        return {"results": items, "total": len(results), "nextPage": next_page, "notes": notes,
+                "equips": {label: bond_lookup.SCOPES[label][0] for label in labels}}, None
 
     def _declared(self, row):
         aliases = {row["id"]} | {int(value) for value in row.get("aliases", ()) if str(value).isdecimal()}
