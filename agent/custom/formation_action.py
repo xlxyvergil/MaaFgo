@@ -190,6 +190,11 @@ FACE_THRESHOLD = 0.62
 # “能力弱化”覆盖窄头像右侧。复核使用左侧头像，且只在原模板能完整落入槽位的
 # 位置搜索，避免裁片在职阶图标、助战标记等其他区域命中。
 NARROW_FIGURE_SHAPE = (184, 185)
+# 1280×720 确认页的窄头像从 y=224 开始。模板取 155×92，搜索下界
+# 止于 y=331，避开 y≈334 起的“出击成员固定”和“编队限制”横幅。
+FAST_PORTRAIT_ROI = (7, 67, 171, 104)  # 相对 SLOT_ROIS
+FAST_IDENTITY_THRESHOLD = 0.90
+FAST_IDENTITY_MARGIN = 0.15
 STATUS_OVERLAY_PORTRAIT_CROP = (0.08, 0.05, 0.56, 0.80)
 STATUS_OVERLAY_IDENTITY_THRESHOLD = 0.80
 STATUS_OVERLAY_IDENTITY_MARGIN = 0.15
@@ -3028,6 +3033,7 @@ class FormationIdentityReader(AutoFormationFromChaldea):
         self._frame_match_cache = None
         self.identity_templates = {}
         self.multi_support_templates = None
+        self.fast_templates = {}
         if not defer_identity:
             self._load_identity_templates()
         self.page_marker_paths = {
@@ -3059,6 +3065,13 @@ class FormationIdentityReader(AutoFormationFromChaldea):
         )
         if self.calibration.identity_crop:
             self.identity_templates = self._crop_identity_templates(self.calibration.identity_crop, templates)
+        if self.calibration.template_family == "NarrowFigures":
+            # 缓存切片视图。异形头像和混合尺寸的同一从者仍按原尺寸比较所有灵基。
+            self.fast_templates = {
+                sid: tuple((name, t[9:101, 15:170]) for name, t in variants)
+                for sid, variants in templates.items()
+                if variants and all(t.shape[:2] == NARROW_FIGURE_SHAPE for _, t in variants)
+            }
         self.templates = templates
 
     @staticmethod
@@ -3073,9 +3086,11 @@ class FormationIdentityReader(AutoFormationFromChaldea):
         return {sid: tuple((name, crop(template)) for name, template in variants)
                 for sid, variants in templates.items()}
 
-    def _rank(self, image, roi, identities, *, cropped=False, multi_support_crop=False):
+    def _rank(self, image, roi, identities, *, cropped=False, multi_support_crop=False, fast=False):
         scores = []
         templates = self.identity_templates if cropped else self.templates
+        if fast:
+            templates = self.fast_templates
         if multi_support_crop:
             if self.multi_support_templates is None:
                 self.multi_support_templates = self._crop_identity_templates(
@@ -3083,7 +3098,7 @@ class FormationIdentityReader(AutoFormationFromChaldea):
             templates = self.multi_support_templates
         cache = {}
         if self._frame_match_cache is not None:
-            cache = self._frame_match_cache.setdefault((tuple(roi), cropped, multi_support_crop), {})
+            cache = self._frame_match_cache.setdefault((tuple(roi), cropped, multi_support_crop, fast), {})
         identities = tuple(identities)
         pending = [sid for sid in identities if sid not in cache]
         # 只给工作线程分配未匹配的身份。所有灵基仍在同一组内取最高分。
@@ -3095,6 +3110,22 @@ class FormationIdentityReader(AutoFormationFromChaldea):
             if match is not None and np.isfinite(match[0]):
                 scores.append((match[0], sid, match[2]))
         return sorted(scores, key=lambda x: (-x[0], x[1]))
+
+    def _fast_identity(self, image, roi, identities):
+        dx, dy, w, h = FAST_PORTRAIT_ROI
+        area = (roi[0] + dx, roi[1] + dy, w, h)
+        standard = [sid for sid in identities if sid in self.fast_templates]
+        ranked = self._rank(image, area, standard, fast=True)
+        if len(standard) != len(identities):
+            # 不能丢掉异形候选，否则可能虚增第一、二名的分差。原图结果可供回退复用。
+            other = [sid for sid in identities if sid not in self.fast_templates]
+            ranked.extend(self._rank(image, roi, other))
+            ranked.sort(key=lambda x: (-x[0], x[1]))
+        if (self._accepted(ranked) and ranked[0][1] in self.fast_templates
+                and ranked[0][0] >= FAST_IDENTITY_THRESHOLD
+                and ranked[0][0] - ranked[1][0] >= FAST_IDENTITY_MARGIN):
+            return ranked
+        return []
 
     def _accepted(self, ranked):
         c = self.calibration
@@ -3195,8 +3226,9 @@ class FormationIdentityReader(AutoFormationFromChaldea):
         if pending and (c.verified or diagnostics):
             self._load_identity_templates()
         pools = None
-        if (pending and not full_audit and (c.verified or diagnostics)
-                and len(self.templates) >= IDENTITY_COARSE_MIN_IDENTITIES):
+        use_coarse = (bool(pending) and not full_audit and (c.verified or diagnostics)
+                      and len(self.templates) >= IDENTITY_COARSE_MIN_IDENTITIES)
+        if use_coarse:
             coarse_started = time.perf_counter()
             try:
                 if self._candidate_index is None:
@@ -3206,8 +3238,9 @@ class FormationIdentityReader(AutoFormationFromChaldea):
                 pools = dict(zip((i for i, _ in pending),
                                  self._candidate_index.shortlists(base, [roi for _, roi in pending])))
             except (ValueError, cv2.error) as exc:
-                mfaalog.warning(f"[初始编队] 粗筛失败，回退原图匹配: {exc}")
+                mfaalog.diagnostic(f"[初始编队] 粗筛失败，回退原图匹配: {exc}")
             self.last_match_stats["coarse_ms"] = (time.perf_counter() - coarse_started) * 1000
+        fallback_notified = False
         for index, roi in enumerate(SLOT_ROIS):
             slot_started = time.perf_counter()
             if index in hidden_slots:
@@ -3235,7 +3268,17 @@ class FormationIdentityReader(AutoFormationFromChaldea):
             class_id, class_conf = self._class(image, roi)
             ranked, scope = [], "not_calibrated"
             pool = pools.get(index) if pools is not None else None
-            if pool is not None and not pool.fallback:
+            shortlist = pool is not None and not pool.fallback
+            if use_coarse and c.verified and self.fast_templates:
+                # 单助战仅看到部分锁定标记时，不能按已确认的单骑阵容放行。
+                if shortlist and not (is_support and locked_slots and not use_support_portrait_crop):
+                    ranked = self._fast_identity(image, roi, pool.ids)
+                if not ranked and not fallback_notified and not diagnostics:
+                    mfaalog.progress("部分从者未能快速确认，正在进一步识别编队，可能需要多等一会儿。")
+                    fallback_notified = True
+            if ranked:
+                scope = "fast_crop"
+            elif shortlist:
                 # 全库粗筛，不以职阶限制候选；仍以原图阈值和不同 ID 分差发布。
                 ranked = self._rank(image, roi, pool.ids)
                 scope = "coarse"

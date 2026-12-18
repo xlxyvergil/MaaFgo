@@ -404,12 +404,21 @@ class SoloSortieIdentityTests(unittest.TestCase):
         )
 
     def test_fixed_support_portrait_is_identified_in_cn_solo_sortie(self):
-        support, *locked = self.reader.read_frame(self.image)
+        with patch.object(f.mfaalog, "progress") as notice:
+            support, *locked = self.reader.read_frame(self.image)
+        notice.assert_not_called()
         self.assertEqual((support.status, support.is_support, support.servant_id),
                          ("identified", True, "2300300"))
-        self.assertEqual(support.search_scope, "solo_support_crop")
+        self.assertEqual(support.search_scope, "fast_crop")
         self.assertEqual([(slot.status, slot.reason) for slot in locked],
                          [("empty", "restricted_slot_locked")] * 5)
+
+    def test_solo_sortie_preserves_original_full_library_fallback(self):
+        with patch.object(self.reader, "_fast_identity", return_value=[]), \
+                patch.object(f.mfaalog, "progress") as notice:
+            support = self.reader.read_frame(self.image)[0]
+        notice.assert_called_once()
+        self.assertEqual((support.servant_id, support.search_scope), ("2300300", "solo_support_crop"))
 
     def test_ordinary_empty_slot_does_not_count_as_locked(self):
         image = self.image.copy()
