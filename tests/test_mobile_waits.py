@@ -23,9 +23,11 @@ from pathlib import Path
 sys.path[:0]=[str(Path('agent').resolve()),str(Path('agent/custom').resolve())]
 import formation_action as f, bond_completion_action as b, inventory_scan_action as i, box_action as box
 from battle.runtime import runtime as r
-print('BUDGETS='+json.dumps([f.SLOT_LAYOUT_VERIFY_TIMEOUT_SECONDS,b.SERVANT_BOND_OCR_TIMEOUT_SECONDS,b.COST_VERIFY_TIMEOUT_SECONDS,i.ICON_LAYOUT_TRANSITION_TIMEOUT_SECONDS,box.LJBH_NAV_TIMEOUT,r._SKILL_ANIM_TIMEOUT_S,r.AutoBattleRuntime._wait_until_enemy_targeted.__defaults__[0]]))
+print('BUDGETS='+json.dumps([f.SLOT_LAYOUT_VERIFY_TIMEOUT_SECONDS,f.FORMATION_CONFIRM_APPEAR_TIMEOUT_SECONDS,
+    b.SERVANT_BOND_OCR_TIMEOUT_SECONDS,b.COST_VERIFY_TIMEOUT_SECONDS,i.ICON_LAYOUT_TRANSITION_TIMEOUT_SECONDS,
+    box.LJBH_NAV_TIMEOUT,r._SKILL_ANIM_TIMEOUT_S,r.AutoBattleRuntime._wait_until_enemy_targeted.__defaults__[0]]))
 """
-        for platform, expected in [("desktop", [5,5,5,2,10,60,3]), ("android", [30,30,20,8,20,60,20])]:
+        for platform, expected in [("desktop", [5,3,5,5,2,10,60,3]), ("android", [30,4,30,20,8,20,60,20])]:
             with self.subTest(platform=platform):
                 env = dict(os.environ, MAAFGO_PLATFORM=platform, PYTHONUTF8="1")
                 output = subprocess.check_output([sys.executable, "-X", "utf8", "-c", script], cwd=ROOT, env=env, text=True)
@@ -50,6 +52,40 @@ print('BUDGETS='+json.dumps([f.SLOT_LAYOUT_VERIFY_TIMEOUT_SECONDS,b.SERVANT_BOND
         with patch.object(formation, "SLOT_LAYOUT_VERIFY_TIMEOUT_SECONDS", 30), patch.object(formation.time, "monotonic", lambda: now[0]), patch.object(formation.time, "sleep", sleep):
             self.assertEqual(action._detect_slots_stable(), slots)
         self.assertEqual(action._detect_slots.call_count, 2)
+
+    def test_initial_slot_check_counts_time_already_spent_on_first_frame(self):
+        for elapsed in (0.25, 1.2):
+            with self.subTest(elapsed=elapsed):
+                action = formation.AutoFormationFromChaldea()
+                action.context = SimpleNamespace(tasker=SimpleNamespace(stopping=False))
+                now, sleep = self.clock()
+                now[0] = elapsed
+                first = [dict(kind="LOCAL", svt_id=i) for i in range(1, 7)]
+                second = [dict(slot) for slot in first]
+                starts = []
+                def detect():
+                    starts.append(now[0])
+                    return second
+                action._detect_slots = detect
+                with patch.object(formation.time, "monotonic", lambda: now[0]), patch.object(formation.time, "sleep", sleep):
+                    result = action._detect_slots_stable(first_observation=(0.0, first))
+                self.assertIs(result, second)
+                self.assertEqual(starts, [max(0.4, elapsed)])
+
+    def test_initial_slot_check_requires_consecutive_matches_and_never_seeds_next_check(self):
+        action = formation.AutoFormationFromChaldea()
+        action.context = SimpleNamespace(tasker=SimpleNamespace(stopping=False))
+        now, sleep = self.clock()
+        first = [dict(kind="LOCAL", svt_id=i) for i in range(1, 7)]
+        changed = list(reversed(first))
+        confirmed = [dict(slot) for slot in changed]
+        after_edit = [dict(slot) for slot in changed]
+        action._detect_slots = Mock(side_effect=[changed, None, changed, confirmed, changed, after_edit])
+        with patch.object(formation.time, "monotonic", lambda: now[0]), patch.object(formation.time, "sleep", sleep):
+            self.assertIs(action._detect_slots_stable(first_observation=(0.0, first)), confirmed)
+            self.assertEqual(action._detect_slots.call_count, 4)
+            self.assertIs(action._detect_slots_stable(), after_edit)
+            self.assertEqual(action._detect_slots.call_count, 6)
 
     def test_slow_cost_ocr_can_confirm_consistency(self):
         action = bond.CompleteBondFormation()

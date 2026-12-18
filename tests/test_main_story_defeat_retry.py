@@ -1,4 +1,4 @@
-"""主线缺石撤退重进：仅重试当前进度，禁止改用其他续关资源。"""
+"""主线战败撤退重进：仅重试当前进度，禁止改用其他续关资源。"""
 import unittest
 import json
 from pathlib import Path
@@ -44,8 +44,36 @@ class DefeatRetryTests(unittest.TestCase):
         r.retreat_and_retry.assert_not_called()
         self.assertEqual([name for name,_ in c.actions],[OFFER])
 
-    def test_zero_stock_can_retry_even_when_stone_use_off(self):
-        r,c = runner([{CONFIRM},MAP,MAP],{'retry_without_spirit_stone':True})
+    def test_retry_without_stone_use_skips_inventory_and_restarts_current_quest(self):
+        for defeat in ({OFFER, RETREAT}, {EMPTY, RETREAT}, {RETREAT}):
+            with self.subTest(defeat=defeat):
+                r, c = runner([defeat, {CONFIRM}, MAP, MAP], {'retry_without_spirit_stone': True})
+                r.reach_formation = Mock()
+                r._start_formation_battle = Mock()
+                with self.assertRaises(StoryQuestRetry):
+                    r._fight_current()
+                self.assertNotIn(OFFER, c.recognitions)
+                self.assertNotIn(EMPTY, c.recognitions)
+                self.assertEqual([name for name, _ in c.actions], [RETREAT, CONFIRM])
+                self.assertEqual(r._defeat_retries, 1)
+                self.assertEqual((r.completed, r.battles, r._spirit_stones_used), (0, 0, 0))
+
+    def test_retry_without_stone_use_rejects_consumption_dialog_and_generic_decide(self):
+        for image in ({'主线-灵脉石确认', RETREAT}, {'失败2_不回主界面'}):
+            with self.subTest(image=image):
+                r, c = runner(config={'retry_without_spirit_stone': True})
+                with self.assertRaises(StoryStopped):
+                    r.continue_with_spirit_stone(image)
+                self.assertEqual(c.actions, [])
+
+    def test_defeat_first_seen_during_settlement_also_retries_without_stones(self):
+        r, c = runner([{OFFER, RETREAT}, {CONFIRM}, MAP, MAP], {'retry_without_spirit_stone': True})
+        with self.assertRaises(StoryQuestRetry):
+            r.settle()
+        self.assertEqual([name for name, _ in c.actions], [RETREAT, CONFIRM])
+
+    def test_zero_stock_can_retry_when_stone_use_on(self):
+        r,c = runner([{CONFIRM},MAP,MAP],{'use_spirit_stone':True,'retry_without_spirit_stone':True})
         with self.assertRaises(StoryQuestRetry):
             r.continue_with_spirit_stone({EMPTY,RETREAT})
         self.assertEqual([name for name,_ in c.actions],[RETREAT,CONFIRM])

@@ -4,7 +4,45 @@ import {assertEditable,clone,newBattle,newServantDefaults,newTeamSupportSlot,res
 import type {Json,Catalog} from './model';
 import {hasServantIdentity,isUnspecifiedSupport,isSupportMember,memberLabel,clearSupportServantRequirement,setMemberEquipRequirement,setMemberSupportType,actionTitle} from './model';
 import {startPartyDrag,updatePartyDrag,finishPartyDrag} from './partyDrag';
+import {allPlanActions,canChange,clearMysticCode,isMasterSkill,removeMasterSteps} from './model';
+import {reconcileSpecialSkillChoices} from './specialSkillChoices';
 const catalog:Catalog={servants:[{id:1,name:'甲',cards:[2,1,1,3,2]},{id:4,name:'丁',cards:[]}],equips:[],mysticCodes:[]};
+
+test('clearing master equipment removes legacy fallback, skills and swaps in main and extra turns',()=>{
+ const skill={type:'skill',svt:0,skill:1},swap={type:'skill',svt:null,skill:2};
+ const attack={type:'attack',attacks:[{svt:0,isTD:true,card:-1}]};
+ const before=newBattle();
+ before.mysticCode={id:20};
+ before.team.onFieldSvts[0]={svtId:1};
+ before.team.backupSvts[0]={svtId:4};
+ before.delegate={replaceMemberIndexes:[[0,0]],future:1};
+ before.actions=[skill,swap,{...attack,maaExtraTurns:[{
+  actions:[swap,{type:'skill',skill:0},skill,attack],
+  delegate:{replaceMemberIndexes:[[0,0]],future:2},
+ }]},{type:'skill',svt:null,skill:0}];
+ const data=clone(before);
+ clearMysticCode(data);
+ reconcileSpecialSkillChoices(before,data,catalog);
+ removeMasterSteps(data);
+ assertEditable(data);
+ assert.equal(data.team.mysticCode,null);
+ assert.ok(!('mysticCode' in data));
+ assert.equal(canChange(data),false);
+ assert.deepEqual(data.delegate,{future:1});
+ assert.equal(allPlanActions(data).some(isMasterSkill),false);
+ assert.deepEqual(data.actions,[skill,{...attack,maaExtraTurns:[{actions:[skill,attack],delegate:{future:2}}]},{type:'attack',attacks:[]}]);
+ assert.equal(before.team.mysticCode.mysticCodeId,210);
+ assert.equal(before.actions.length,4);
+});
+
+test('an empty master slot leaves automatic combat untouched and rejects new master skills',()=>{
+ const data=newBattle();
+ clearMysticCode(data);
+ removeMasterSteps(data);
+ assert.throws(()=>appendSkillEntry(data,0,{raw:{type:'skill',svt:null,skill:1},index:0},catalog),/选择御主礼装/);
+ assert.deepEqual(data.actions,[]);
+ assert.ok(!('delegate' in data));
+});
 test('CE-only friend support is a real requirement with unknown identity, never an invented servant',()=>{
  for(const svtId of [undefined,null,0]){
   const member={supportType:'friend',svtId,equip1:{id:10}};

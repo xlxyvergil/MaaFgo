@@ -1,5 +1,5 @@
-import {useId} from 'react';
-import {Layers,Plus,SlidersHorizontal,UserRound,UserRoundMinus,Zap} from 'lucide-react';
+import {useId,useState} from 'react';
+import {Layers,SlidersHorizontal,UserRound,UserRoundMinus,Zap} from 'lucide-react';
 import {SkillIcon} from './PartyCard';
 import {appendSkillAt,fillMissingTaskSkillDefaults,hasServantIdentity,isSupportMember,isUnspecifiedSupport,setMemberSupportType,skillAt,updateValue} from './model';
 import type {Json,Servant} from './model';
@@ -38,37 +38,41 @@ function SkillLevels({member,servant,editMember,append=false}:{
  member:Json;servant?:Servant;editMember:EditMember;append?:boolean;
 }){
  const key=append?'appendLvs':'skillLvs';
- const count=append?Math.max(3,member.appendLvs?.length??0):3;
+ const count=append?5:3;
  const title=append?'追加技能':'主动技能等级';
+ const [clearedIndex,setClearedIndex]=useState<number|null>(null);
  const changeLevel=(index:number,value:number|undefined)=>editMember(m=>{
   const levels=m[key]??=[];
-  if(value===undefined){
-   if(index===levels.length-1)levels.pop();
-   else levels[index]=0;
-  }else{
-   while(levels.length<=index)levels.push(0);
-   levels[index]=value;
+  if(!append&&value===undefined&&index===levels.length-1){
+   levels.pop();
+   return;
   }
+  // 旧方案可只存三项追加技能，编辑第 4、5 项时再补齐五项。
+  const length=append&&index>=3?count:index+1;
+  while(levels.length<length)levels.push(0);
+  levels[index]=value??0;
  });
  return <section className="member-group" aria-label={title}>
   <div className="member-group-heading">
    <strong>{append?<Layers size={15}/>:<Zap size={15}/>}{title}</strong>
    <small>{append?'新选默认 0，表示不限':'新选默认 10，未填或 0 不限'}</small>
-   {append?(member.appendLvs?.length??0)<5&&<button className="text-button" onClick={()=>editMember(m=>{
-    m.appendLvs??=[];
-    if(m.appendLvs.length<5)m.appendLvs.push(0);
-   })}><Plus size={13}/>添加一项</button>:
-   <button className="text-button" title="主动默认 10/10/10，追加默认 0/0/0/0/0。仅补空项，保留已有等级" onClick={()=>editMember(fillMissingTaskSkillDefaults)}>补齐技能默认值</button>}
+   {!append&&<button className="text-button" title="主动默认 10/10/10，追加默认 0/0/0/0/0。仅补空项，保留已有等级" onClick={()=>editMember(fillMissingTaskSkillDefaults)}>补齐技能默认值</button>}
   </div>
   <div className={`member-levels${append?' member-append-levels':''}`}>
    {Array.from({length:count},(_,i)=>{
     const prefix=append?'追加':'技能';
     const skill=append?appendSkillAt(servant,i):skillAt(member,servant,i);
+    const level=member[key]?.[i];
     return <label className="member-level" key={i}>
      <SkillIcon skill={skill} index={i} append={append}/>
      <span><span className="level-prefix">{prefix} </span>{i+1}</span>
-     <input type="number" aria-label={`${prefix} ${i+1}`} min={0} max={10} value={member[key]?.[i]??''} placeholder="未指定"
-      onChange={e=>changeLevel(i,e.target.value===''?undefined:Number(e.target.value))}/>
+     <input type="number" aria-label={`${prefix} ${i+1}`} min={0} max={10} value={clearedIndex===i&&level===0?'':level??''} placeholder="未指定"
+      onBlur={()=>setClearedIndex(null)}
+      onChange={e=>{
+       const value=e.target.value===''?undefined:Number(e.target.value);
+       if(append)setClearedIndex(value===undefined?i:null);
+       changeLevel(i,value);
+      }}/>
     </label>;
    })}
   </div>

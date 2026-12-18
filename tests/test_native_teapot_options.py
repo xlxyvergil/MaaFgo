@@ -40,6 +40,8 @@ class NativeTeapotOptionTests(unittest.TestCase):
                     self.assertNotIn("native_battle_trial_profile", attach)
         trial = read("assets/tasks/地狱的试炼.json")["task"][0]["pipeline_override"]
         self.assertEqual(trial[CONFIG]["attach"], {"use_teapot": "skip"})
+        for node in (CHECK, FALLBACK_CHECK):
+            self.assertEqual(trial[node], {"pre_delay": 0, "post_delay": 0})
         self.assertIs(trial["执行自动编队"]["attach"]["trial_grand_slot_repair"], True)
 
     def test_task_option_defaults_to_skipping_teapot_detection(self):
@@ -51,8 +53,11 @@ class NativeTeapotOptionTests(unittest.TestCase):
         self.assertEqual([case["label"] for case in option["cases"]], ["使用", "不使用", "不检测"])
         self.assertEqual(set(cases), {"No", "Yes", "Skip"})
         for name, expected in (("No", False), ("Yes", True), ("Skip", "skip")):
+            delay = 0 if name == "Skip" else 200
             self.assertEqual(cases[name]["pipeline_override"], {
                 CONFIG: {"attach": {"use_teapot": expected}},
+                CHECK: {"pre_delay": delay, "post_delay": delay},
+                FALLBACK_CHECK: {"pre_delay": delay, "post_delay": delay},
             })
         nodes = pipeline_nodes()
         self.assertIs(nodes[CONFIG]["attach"]["use_teapot"], False)

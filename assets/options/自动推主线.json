@@ -21,8 +21,8 @@
     },
     "主线-灵脉石不足时退出重进": {
       "type": "switch",
-      "label": "灵脉石不足时退出重进",
-      "description": "仅在确认战败且灵脉石库存为0或无法使用时，撤退回当前主线并重新挑战",
+      "label": "战败后自动退出重进",
+      "description": "战败后直接撤退重进。若同时开启自动使用灵脉石，则优先续战，仅在确认灵脉石不足或无法使用时重进。重进会再次消耗 AP。",
       "default_case": "No",
       "cases": [
         {"name": "No", "label": "关闭", "pipeline_override": {"主线-配置": {"attach": {"retry_without_spirit_stone": false}}}},

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from urllib.error import HTTPError
 import zipfile
 from unittest.mock import patch
 
@@ -20,6 +21,36 @@ spec.loader.exec_module(android)
 spec = importlib.util.spec_from_file_location("build_android", ROOT / "tools/build_android.py")
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
+spec = importlib.util.spec_from_file_location("build_android_opencv", ROOT / "tools/build_android_opencv.py")
+opencv = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(opencv)
+
+
+class AndroidOpenCVHeadersTests(unittest.TestCase):
+    def test_404_uses_same_artifact_and_reuses_verified_cache(self):
+        data = b"arm64 headers"
+        abi = "arm64-v8a"
+        filename = f"target-{opencv.HEADERS_VERSION}-{abi}.zip"
+        path = f"/maven2/com/chaquo/python/target/{opencv.HEADERS_VERSION}/{filename}"
+        primary = f"https://repo.maven.apache.org{path}"
+        fallback = f"https://repo1.maven.org{path}"
+        responses = [HTTPError(primary, 404, "Not Found", {}, None), io.BytesIO(data)]
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.dict(opencv.HEADERS_SHA256, {abi: hashlib.sha256(data).hexdigest()}), \
+                patch("urllib.request.urlopen", side_effect=responses) as request:
+            cache = Path(tmp)
+            (cache / filename).write_bytes(b"broken cache")
+            for _ in range(2):
+                archive = opencv.download_headers(cache, abi)
+                self.assertEqual(archive.read_bytes(), data)
+            self.assertEqual([call.args[0] for call in request.call_args_list], [primary, fallback])
+
+    def test_wrong_content_and_timeout_leave_no_partial_archive(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("urllib.request.urlopen", side_effect=[io.BytesIO(b"wrong file"), TimeoutError("timeout")]):
+            with self.assertRaisesRegex(SystemExit, r"x86_64.*SHA-256.*timeout"):
+                opencv.download_headers(Path(tmp), "x86_64")
+            self.assertEqual(list(Path(tmp).iterdir()), [])
 
 
 class AndroidSkillCatalogTests(unittest.TestCase):

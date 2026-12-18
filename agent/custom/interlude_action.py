@@ -269,7 +269,7 @@ class InterludeRunner(StoryRunner):
         ):
             if self.reco(page, image):
                 return super().interrupt(image, forming=True, confirmed_page=page), page
-        return super()._check_formation_handoff(image)
+        return self.interrupt(image, forming=True), None
 
     def interrupt(self, image, *, entering=False, forming=False):
         # 奖励可能透出原列表，必须先处理，再允许地图/列表作为结算出口。

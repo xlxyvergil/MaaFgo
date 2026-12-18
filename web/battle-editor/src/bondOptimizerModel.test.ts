@@ -5,7 +5,7 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {BondBreakdown} from './BondBreakdown';
 import {ServantBrowser} from './ServantBrowser';
 import {bondResultTeam,reservedBondSupport} from './bondOptimizerModel';
-import {newBattle} from './model';
+import {newBattle,type Catalog} from './model';
 import {getBondLevel,hasBondLevels,matchesBondRange,updateBondExclusions} from './servantBondFilter';
 
 const browserCatalog=(servantBondLevels?:Record<string,number>)=>({
@@ -17,11 +17,24 @@ const renderExclusions=(catalog:ReturnType<typeof browserCatalog>,excluded:numbe
 const visibleText=(html:string)=>html.replace(/<[^>]+>/g,' ').replace(/\s+/g,' ').trim();
 const exclusionCards=(html:string)=>html.match(/<button\b[^>]*role="checkbox"[^>]*>.*?<\/button>/gs)??[];
 
-test('the formation picker hides inventory bond data until owned-only is enabled',()=>{
- const catalog=browserCatalog({100:0,200:15});
- const html=renderToStaticMarkup(createElement(ServantBrowser,{mode:'pick',catalog,onSelect:()=>{},onClose:()=>{}}));
- for(const text of ['仅持有','甲从者','乙从者','丙从者'])assert.ok(visibleText(html).includes(text));
- assert.doesNotMatch(html,/羁绊等级|羁绊\s*\d+|只看已排除/);
+const renderPicker=(catalog:Catalog)=>
+ renderToStaticMarkup(createElement(ServantBrowser,{mode:'pick',catalog,onSelect:()=>{},onClose:()=>{}}));
+
+test('the formation picker defaults to owned servants and shows available bond data',()=>{
+ const html=renderPicker(browserCatalog({100:0,200:15}));
+ assert.match(html,/<input[^>]*checked=""[^>]*\/>仅持有/);
+ for(const text of ['甲从者','乙从者','羁绊 0','羁绊 15'])assert.ok(visibleText(html).includes(text));
+ assert.doesNotMatch(html,/丙从者|只看已排除/);
+});
+
+test('ownership filtering needs servant IDs, not bond data, equipment or a completed empty scan',()=>{
+ const catalog=browserCatalog();
+ assert.doesNotMatch(renderPicker(catalog),/丙从者|羁绊等级/);
+ for(const inventory of [undefined,{equips:[100]},{servants:[],servantsStatus:{available:true,scanComplete:true}}]){
+  const html=renderPicker({...catalog,inventory});
+  assert.doesNotMatch(html,/<input[^>]*checked=""[^>]*\/>仅持有/);
+  for(const text of ['甲从者','乙从者','丙从者'])assert.ok(visibleText(html).includes(text));
+ }
 });
 
 test('the exclusion browser shows both bond bounds, zero and maximum levels but no unknown badge',()=>{
