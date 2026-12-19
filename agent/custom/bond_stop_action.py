@@ -71,7 +71,7 @@ def _settings(context) -> tuple[str, int | tuple[int, ...], bool]:
     mode, target = _max_settings(attach)
     nine = attach.get("native_bond_nine_enabled", False)
     if type(nine) is not bool:
-        raise ValueError("无法读取“羁绊9时停止”开关，请重新选择开启或关闭后重试。")
+        raise ValueError("无法读取“任意羁绊9时停止”开关，请重新选择开启或关闭后重试。")
     if mode in {"slot", "slots"} and bond_stops.restricted(_root(context)):
         mode = "off"
     return mode, target, nine

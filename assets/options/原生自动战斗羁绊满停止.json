@@ -141,7 +141,7 @@
     },
     "原生自动战斗羁绊9停止": {
       "type": "switch",
-      "label": "羁绊9时停止",
+      "label": "任意羁绊9时停止",
       "default_case": "No",
       "cases": [
         {
