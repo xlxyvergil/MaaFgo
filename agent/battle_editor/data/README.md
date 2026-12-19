@@ -61,8 +61,10 @@ python tools/build_battle_editor_catalog.py --refresh
 
 ```powershell
 python tools/build_battle_editor_missing_portraits.py --source-root <原始图片缓存目录> --source-kind atlas-cache --servant-ids 205600 405900 506000 705300 705400 2301200 2801300
-python tools/build_battle_editor_missing_portraits.py --source-root <FGO整包目录> --source-kind fgo-dump --servant-ids 1700100 9935530
+python tools/build_battle_editor_missing_portraits.py --source-root <FGO整包目录> --source-kind fgo-dump --servant-ids 9935530
 python -m unittest tests.test_battle_editor_missing_portraits tests.test_battle_editor_ui_assets tests.test_battle_editor_mash_portraits
 ```
+
+冠位术所罗门（`1700100`）已从编队候选中移除。保留已有卡图，增量补图时请勿将该 ID 传入 `--servant-ids`，否则工具会拒绝整批请求。
 
 2026-11-09 补齐莉莉丝（骑）、红阎魔（狂）、Kingprotea（月）、比肖内（术）、小野小町（弓）、哈贝特洛特（伪）、代达罗斯（狂）七位从者，并补充两条所罗门敌方资料明确声明的灵基 0 单卡。统一沿用 358×507、不透明 RGB、LANCZOS、WebP Q90/method6；源图哈希、URL、裁区和编码配方记录于 UI manifest。无图鉴编号且被实际目录排除的 `1002100` 不补图。提交 `ui/manifest.json` 和新增 `ui/media/formation_*.webp`；原始下载缓存不随包发布，无需新增玩家运行依赖。后续若全量重建 UI，须重新应用增量卡图及玛修形态卡图，避免丢失已有映射。

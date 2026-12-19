@@ -79,6 +79,13 @@ class BattleEnemyTargetsFrameworkTests(FrameworkResources, unittest.TestCase):
         self.assertEqual(self.targets("jp", image, slots=(2, 5)), [(2, False), (5, True)])
         self.assertEqual(self.targets("jp", image, slots=(7, 8, 9)), [])
 
+    def test_double_row_gauge_regions_keep_outer_slots_at_position_tolerance(self):
+        image = self.fixture("battle_enemy_targets/jp_bone_shattering_slot_5.png")
+        for dx, dy in ((-5, -5), (4, 5)):
+            with self.subTest(dx=dx, dy=dy):
+                shifted = np.roll(image, (dy, dx), axis=(0, 1))
+                self.assertEqual([slot for slot, _ in self.targets("jp", shifted)], [1, 2, 3, 4, 5, 6])
+
     def test_jp_ex1_distinguishes_horns_by_in_game_letters_and_boss(self):
         for name in ("l", "r", "boss"):
             with self.subTest(name=name):

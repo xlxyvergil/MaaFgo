@@ -74,7 +74,7 @@ class AndroidScreenshotPathTests(unittest.TestCase):
                 with self.subTest(description=description):
                     self.assertIn("log/screencap/", description)
                     self.assertNotIn("debug/screencap/", description)
-            self.assertEqual(summon_screenshot["default_case"], "no")
+            self.assertEqual(summon_screenshot["default_case"], "yes")
             self.assertEqual(summon_screenshot["cases"], summon_options[option_name]["cases"])
             self.assertEqual(interface["version"], source["version"])
             for path, content in originals.items():

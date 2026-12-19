@@ -295,13 +295,23 @@ def fetch_share_data(source: str, *, allow_network: bool = True):
             else:
                 logger.error("[Chaldea] 该关卡无可用队伍数据。")
                 mfaalog.error(f"[Chaldea] 该关卡无可用队伍数据: quest_id={quest_id}")
-    else:
+    elif allow_network:
         logger.error("[Chaldea] 无法解析输入来源。")
         mfaalog.error(f"[Chaldea] 无法解析输入来源: {source[:100]}")
 
     mfaalog.info(f"[Chaldea] fetch_share_data 完成: share_data={'有' if share_data else '无'} quest_id={quest_id} team_id={team_id}")
 
     return share_data, quest_id, team_id
+
+
+def try_read_cached_share(source: str) -> Optional[dict]:
+    """供编队预检和跳过方案时的提醒使用。缓存缺失或内容损坏时沿用原流程。"""
+    try:
+        data, _, _ = fetch_share_data(source, allow_network=False)
+    except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
+        logger.warning("[Chaldea] 无法预读本地方案：%s", exc)
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def fetch_and_convert(source: str, output_dir: Optional[str] = None) -> Optional[str]:
@@ -320,6 +330,14 @@ def fetch_and_convert(source: str, output_dir: Optional[str] = None) -> Optional
         logger.error("[Chaldea] 数据结构提取失败。")
         return None
 
+    # 编辑器的独立分享导入进程只需解码数据，转换 BBC 时才加载战斗模块。
+    try:
+        from ..battle.data.chaldea_roster import rotation_enabled
+    except ImportError:
+        from battle.data.chaldea_roster import rotation_enabled
+
+    if rotation_enabled(share_data.get("maaBondRotation")):
+        mfaalog.warning("外置 BBC 战斗不支持「满羁绊自动换人」，已忽略该设置并继续转换方案。需要自动换人时，请选择原生自动战斗连续刷同一关。")
     bbc_config = chaldea_to_bbc(share_data)
 
     if not bbc_config:

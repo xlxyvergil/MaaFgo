@@ -35,6 +35,7 @@ def build(
     screenshot_id: str = "",
     *,
     frontline_servant_ids: Sequence[str | int | None] | None = None,
+    support_slot: int | None = None,
     owner_recognizer: CommandCardOwnerRecognizer | None = None,
     candidate_servant_ids: Sequence[str | int | None] | None = None,
     servant_recognizer: FrontlineServantRecognizer | None = None,
@@ -61,10 +62,12 @@ def build(
             recognizer = composed_recognizer or ComposedCardRecognizer.for_context(context)
             roster = frontline_servant_ids if frontline_servant_ids is not None else (None, None, None)
             if callable(getattr(recognizer, "detect_all", None)):
+                options = {}
                 if any(candidate_servant_ids or ()) and not all(roster):
-                    faces, nps = recognizer.detect_all(img, roster, candidate_servant_ids=candidate_servant_ids)
-                else:
-                    faces, nps = recognizer.detect_all(img, roster)
+                    options["candidate_servant_ids"] = candidate_servant_ids
+                if support_slot is not None:
+                    options["support_slot"] = support_slot
+                faces, nps = recognizer.detect_all(img, roster, **options)
             else:
                 faces, nps = recognizer.detect(img, roster), recognizer.detect_np(img, roster)
             composed_faces = {item.ui_slot: item for item in faces}
@@ -500,10 +503,12 @@ def _detect_enemies(context, img, *, slots: Sequence[int] | None = None) -> Tupl
         if slots is not None and all(slot in OLGA_TARGETS for slot in slots):
             return ()
 
-    # 即使只复核一个目标，也从整个敌方 HUD 确认阵型，避免双排空位误用单排坐标。
-    gauges = _reco(context, config.DOUBLE_ROW_ENEMY_GAUGE_NODE, img)
+    # 同帧查完两排再筛目标，即使目标所在排已空，也不能退回单排坐标。
     double_row_scores = {}
-    if gauges and gauges.hit:
+    for node in config.DOUBLE_ROW_ENEMY_GAUGE_NODES:
+        gauges = _reco(context, node, img)
+        if not gauges or not gauges.hit:
+            continue
         for match in gauges.filtered_results:
             mx, my, _, _ = match.box
             for slot, (x, y) in zip(REGULAR_ENEMY_SLOTS, config.DOUBLE_ROW_ENEMY_GAUGE_POINTS):

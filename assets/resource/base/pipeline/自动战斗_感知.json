@@ -736,10 +736,16 @@
             }
         }
     },
-    "战斗_双排敌人血条": {
-        "doc": "日服「粉骨砕骨」实测，上排比下排右移半格，两排均与单排的血条位置不同。模板只保留血条右端固定边框，避开会因受伤消失的红色血量。占用位置按 HUD 判断，选中另由「战斗_双排敌人1_选中」及同系列节点确认。",
+    "战斗_双排敌人血条_下排": {
+        "doc": "日服「粉骨砕骨」下排 1~3 槽。只匹配血条右端固定边框，保留各槽位 ±5 像素容差，选中态另查。",
         "recognition": {"type": "TemplateMatch", "param": {
-            "roi": [175, 21, 529, 126], "template": "battle/敌人血条右端.png", "threshold": 0.82
+            "roi": [178, 120, 424, 26], "template": "battle/敌人血条右端.png", "threshold": 0.82
+        }}
+    },
+    "战斗_双排敌人血条_上排": {
+        "doc": "上排 4~6 槽向右错开半格。感知层合并同帧上下两排全部命中框。",
+        "recognition": {"type": "TemplateMatch", "param": {
+            "roi": [278, 21, 424, 26], "template": "battle/敌人血条右端.png", "threshold": 0.82
         }}
     },
     "战斗_双排敌人1_选中": {
@@ -910,7 +916,7 @@
     "战斗_战后RESULT": {
         "recognition": {"type": "TemplateMatch", "param": {
             "template": "battle/bond/战后结果标题.png",
-            "roi": [450, 0, 400, 120], "threshold": 0.8
+            "roi": [462, 8, 356, 100], "threshold": 0.8
         }}
     },
     "战斗_战利品弹窗": {
@@ -921,14 +927,14 @@
     },
     "战斗_战利品下一步": {
         "recognition": {"type": "TemplateMatch", "param": {
-            "template": "battle/下一步.png", "roi": [900, 570, 380, 150], "threshold": 0.8
+            "template": "battle/下一步.png", "roi": [985, 580, 245, 120], "threshold": 0.8
         }}
     },
     "战斗_经验结算页": {
         "doc": "匹配经验面板内的黄色双箭头和“获得经验值”或“獲得EXP”，国服用 cn 同名模板。顶部结果标题可能被每日任务通知遮挡。主线-结算界面沿用此处命中框点击继续。",
         "recognition": {"type": "TemplateMatch", "param": {
             "template": "battle/bond/战后经验标题.png",
-            "roi": [640, 165, 220, 80], "threshold": 0.9
+            "roi": [640, 172, 210, 66], "threshold": 0.9
         }}
     },
     "战斗_选卡场景": {

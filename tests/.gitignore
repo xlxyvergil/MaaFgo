@@ -28,11 +28,17 @@
 # Retained bond-result and automatic level-up overlay regressions.
 !fixtures/bond_stop/
 !fixtures/bond_stop/jp_bond_slot5_max.png
+!fixtures/bond_stop/jp_bond_short_2.png
+!fixtures/bond_stop/jp_bond_short_3.png
+!fixtures/bond_stop/jp_bond_short_4.png
 !fixtures/bond_stop/jp_bond_level_up_overlay.png
 !fixtures/bond_stop/jp_bond_upgrade_banner_occluded.png
 !fixtures/bond_stop/jp_bond_before_upgrade.png
 !fixtures/bond_stop/jp_bond_upgrade_panel.png
 !fixtures/bond_stop/cn_experience_result.png
+!fixtures/bond_rotation/
+!fixtures/bond_rotation/cn_0_10.png
+!fixtures/bond_rotation/jp_grand_12_13.png
 # Retained CN partial-card cancellation and preset-recovery regressions.
 !fixtures/battle_preset_fallback_cn/
 !fixtures/battle_preset_fallback_cn/partial_cards.png
@@ -59,6 +65,7 @@
 !fixtures/main_story/cn_story_skip_enabled.png
 !fixtures/main_story/cn_forced_choice_wait.png
 !fixtures/main_story/cn_solo_sortie_confirm.png
+!fixtures/main_story/jp_battle_start.png
 !fixtures/main_story/cn_battle_tutorial_forward.png
 !fixtures/main_story/cn_quest_complete_reward.png
 !fixtures/main_story/cn_ce_detail.png

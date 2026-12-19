@@ -258,6 +258,7 @@
             "label": "满破礼装缺失时",
             "description": "",
             "default": "查找非满破礼装",
+            "default_case": "查找非满破礼装",
             "cases": [
                 {
                     "name": "跳过礼装",

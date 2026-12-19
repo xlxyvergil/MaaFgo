@@ -43,11 +43,14 @@ def select(label, cases, default=None, description=None):
     return result
 
 
-def toggle(label, field, *, default=False, children=(), description=None):
-    return select(label, [
+def toggle(label, field, *, default=None, children=(), description=None):
+    result = select(label, [
         choice("off", "不启用", {field: False}),
         choice("on", "启用", {field: True}, children),
     ], "on" if default else "off", description)
+    if default is not None:
+        result["default_case"] = result["default"]
+    return result
 
 
 def integer(label, field, default, verify=POSITIVE, description=None):
@@ -183,7 +186,7 @@ def build(root=ROOT):
                    ["搓丸子-升级从者", "搓丸子-目标等级"]),
         ], "normal", "从者选择测试只查找配置的从者，不抽取、贩卖或强化。"),
         "搓丸子-自动搓丸子": toggle(
-            "自动搓丸子", "make_ball", default=True,
+            "自动搓丸子", "make_ball", default=False,
             children=["搓丸子-丸子星级", "搓丸子-额外材料", "搓丸子-推荐素材", "搓丸子-礼装强化批次上限",
                       "搓丸子-礼装强化QP上限", "搓丸子-成品入库"],
         ),
@@ -293,7 +296,7 @@ def build(root=ROOT):
         "name": "搓丸子", "label": "🍡 搓丸子", "entry": "搓丸子",
         "description": (
             "将允许消耗的概念礼装强化为1星或2星经验丸子，可按配置联动友情召唤、保留对象、存储、贩卖和从者升级。\n\n"
-            "默认只搓现有礼装，不抽友情、不贩卖。丸子星级决定成品，额外材料星级决定哪些礼装会被消耗。"
+            "「自动搓丸子」默认不启用。要用现有礼装搓丸子，请将「自动搓丸子」设为「启用」。丸子星级决定成品，额外材料星级决定哪些礼装会被消耗。"
             "单次任务礼装强化累计上限默认为10批、100,000 QP。"
             "重要对象请预先锁定；请核对游戏友情点自动变还设置。\n\n"
             "首版仅从未锁定、未标记的Lv1底卡开始，本轮半成品会锁定保护；跨次自动续接历史半成品尚未开放。"

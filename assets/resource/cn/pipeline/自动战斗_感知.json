@@ -1,4 +1,10 @@
 {
+  "战斗_战后RESULT": {
+    "doc": "国服只匹配战斗结果的首字，日服仍使用完整 RESULT 标题。",
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [498, 15, 120, 90], "template": "battle/bond/战后结果标题.png", "threshold": 0.8
+    }}
+  },
   "战斗失败_不回主界面": {
     "doc": "国服三按钮左侧、四按钮中下方的撤退文字。相对命中框核对同一按钮的亮白底，排除灵脉石确认窗下的暗色文字。点击位置仍取文字框。",
     "recognition": {"type": "And", "param": {"all_of": [

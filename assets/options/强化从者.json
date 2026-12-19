@@ -14331,6 +14331,7 @@
             "type": "select",
             "label": "星级",
             "default": "5",
+            "default_case": "5",
             "cases": [
                 {
                     "name": "0",

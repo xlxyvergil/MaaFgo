@@ -13,6 +13,19 @@
   "source_note": "JP/CN complete bond-page and upgrade text comes from the corresponding extracted FGO game assets. JP MAX/RESULT retain local screenshot sources. CN MAX/RESULT remain temporary BBC references pending device calibration. No BBC executable or module was run.",
   "templates": [
     {
+      "source": "tests/fixtures/bond_stop/jp_bond_short_3.png",
+      "source_sha256": "8b8369b60983010f013014a2c752544afac500e8d26066491525ac2297753a29",
+      "source_size": [1280, 720],
+      "source_mode": "RGB",
+      "server": "JP",
+      "output": "assets/resource/base/image/battle/bond/羁绊结算空位.png",
+      "output_size": [88, 112],
+      "output_sha256": "889921d45ee85b31d3d58794b7189acc94e0bed565cd392eed788f975e1eb9b9",
+      "operation": "crop grey placeholder emblem from original JP result column 4 at crop_xywh without resizing",
+      "crop_xywh": [819, 269, 88, 112],
+      "calibration_note": "JP two, three and four owned servant results keep a five-column grid. Require a grey placeholder or the occupied nameplate in each column, and agreement with the pre-battle count. CN short layouts are unverified."
+    },
+    {
       "source": "tests/fixtures/bond_stop/jp_bond_slot5_max.png",
       "source_sha256": "7d818261241ea05f488441f2c27d09c3fef4fdba0578bc6c444b672df8497dd3",
       "source_size": [
@@ -375,6 +388,24 @@
   ],
   "result_header_note": "JP complete RESULT header cropped from the retained local screenshot. CH uses the BBC battleFinish character as temporary fallback. The enabled option replaces only the existing victory TemplateMatch; the default remains the original next-step template. ROI [450,0,400,120] was checked against 33 battle negatives; CH positive screen remains uncalibrated.",
   "regression_fixtures": [
+    {
+      "file": "tests/fixtures/bond_stop/jp_bond_short_2.png",
+      "sha256": "24dea0f6a70c5ec3d7df390d65a89d7c12efa997480d1053f8e12fc9a080bbcb",
+      "role": "JP two owned servants, columns 3 to 5 empty. Retains only the page title and card strips.",
+      "capture_source": ".workbuddy/runtime/np-switch-live-20261113/test-battle-result.png"
+    },
+    {
+      "file": "tests/fixtures/bond_stop/jp_bond_short_3.png",
+      "sha256": "8b8369b60983010f013014a2c752544afac500e8d26066491525ac2297753a29",
+      "role": "JP three owned servants including a Grand, columns 4 and 5 empty. Retains only the page title and card strips.",
+      "capture_source": ".workbuddy/runtime/maa-mcp-data/screenshots/screenshot_20261114_052535_612962.png"
+    },
+    {
+      "file": "tests/fixtures/bond_stop/jp_bond_short_4.png",
+      "sha256": "3135be8bd7bbc06b5453dafd572cbb4b519a8f7eccc43f7f726cf4927e85d5d5",
+      "role": "JP four owned servants including a bronze, column 5 empty. Retains only the page title and card strips.",
+      "capture_source": ".workbuddy/runtime/jp-dialogue-1217/end3.png"
+    },
     {
       "file": "tests/fixtures/bond_stop/jp_bond_slot5_max.png",
       "sha256": "7d818261241ea05f488441f2c27d09c3fef4fdba0578bc6c444b672df8497dd3",

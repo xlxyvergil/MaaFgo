@@ -5,6 +5,43 @@ SUPPORT_STAR_MAP_FIELDS = {"starMapLevel": "星图等级", "grandStarMapLevel": 
 SUPPORT_STAR_MAP_MAX_LEVEL = 9999
 
 
+def rotation_enabled(settings) -> bool:
+    """未选候选时沿用任务的羁绊停止设置。只将缺省和空数组视为未选，其他格式交给校验。"""
+    return (isinstance(settings, dict) and settings.get("enabled") is True
+            and "servantIds" in settings and settings["servantIds"] != [])
+
+
+def validate_rotation(settings) -> None:
+    """供离线编辑器与原生任务共用。未启用时不要求填写触发条件、号位、候选和 COST。"""
+    if settings is None:
+        return
+    if not isinstance(settings, dict) or type(settings.get("enabled")) is not bool:
+        raise ValueError("无法读取“满羁绊自动换人”开关。请在编队编辑器中重新设置开关并保存方案。")
+    if not rotation_enabled(settings):
+        return
+    ids = settings["servantIds"]
+    if not isinstance(ids, list) or any(type(sid) is not int or sid <= 0 for sid in ids):
+        raise ValueError("无法读取候选从者名单。请在“满羁绊自动换人”中重新选择候选从者并保存方案。")
+    if len(ids) > 1000:
+        raise ValueError("换人候选超过 1000 名。请在“满羁绊自动换人”中减少候选人数并保存方案。")
+    if any(type(settings.get(key)) is not bool for key in ("replaceMax", "replaceNine")):
+        raise ValueError("无法读取换人条件。请在“满羁绊自动换人”中重新勾选触发条件并保存方案。")
+    if not settings["replaceMax"] and not settings["replaceNine"]:
+        raise ValueError("已开启自动换人，但没有触发条件。请至少勾选“满羁绊换人”或“羁绊9换人”中的一项。")
+    # 旧方案没有 slots，沿用所有自有从者均参与的行为。
+    if "slots" in settings:
+        slots = settings["slots"]
+        if slots == []:
+            raise ValueError("请至少选择一个参与换人的号位。")
+        if not isinstance(slots, list) or any(type(slot) is not int or not 1 <= slot <= 6 for slot in slots):
+            raise ValueError("无法确定参与换人的号位。请在“满羁绊自动换人”中重新选择 1 至 6 号位并保存方案。")
+        if len(slots) != len(set(slots)):
+            raise ValueError("参与换人的号位有重复。请在“满羁绊自动换人”中重新选择号位并保存方案。")
+    limit = settings.get("costLimit")
+    if type(limit) is not int or not 1 <= limit <= 300:
+        raise ValueError("无法确定换人后的 COST 是否超限。请在“队伍COST上限”中填写 1 到 300 的整数。")
+
+
 def support_class_filter(member: dict) -> str:
     """Match the native support selector. ALL is a single tab, distinct from MIX."""
     value = member.get("supportClassFilter")

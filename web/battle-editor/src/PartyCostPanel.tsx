@@ -25,7 +25,7 @@ export function PartyCostSettings({summary,limit,onSave,onClose}:{summary:Summar
    <div className="party-cost-summary"><span>{summary.complete?'当前已配置COST':'当前可确认小计'}</span><strong>{summary.knownTotal}{!summary.complete&&<small> + 未知</small>}</strong></div>
    <p>只统计已配置的从者与礼装，助战不计费；未要求的位置和礼装请在游戏中核对。</p>
    {summary.issues.length>0&&<ul className="party-cost-issues">{summary.issues.map((issue,index)=><li key={`${issue.slot}-${index}`}>第{issue.slot+1}槽：{issue.message}</li>)}</ul>}
-   <label className="field"><span>队伍COST上限</span><input aria-label="队伍COST上限" aria-invalid={!valid} aria-describedby="party-cost-limit-help" type="number" min={1} max={300} step={1} value={value} onChange={event=>setValue(event.target.value)}/><small id="party-cost-limit-help">默认117，填写1–300的整数；当前浏览器记忆，并同步到自动羁绊最大化。</small></label>
+   <label className="field"><span>队伍COST上限</span><input aria-label="队伍COST上限" aria-invalid={!valid} aria-describedby="party-cost-limit-help" type="number" min={1} max={300} step={1} value={value} onChange={event=>setValue(event.target.value)}/><small id="party-cost-limit-help">默认 117，请填写 1～300 的整数。浏览器会记住上限。开启“满羁绊自动换人”后，上限也会随方案保存。</small></label>
    {!valid&&<p className="party-cost-invalid" role="alert">请输入1–300的整数。</p>}
    <div className="modal-bottom"><button className="button subtle" type="button" onClick={()=>setValue(String(DEFAULT_PARTY_COST_LIMIT))}><RotateCcw size={15}/>恢复117</button><div><button className="button" type="button" onClick={onClose}>取消</button><button className="button primary" type="submit" disabled={!valid}><Check size={16}/>保存上限</button></div></div>
   </form>

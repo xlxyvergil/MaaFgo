@@ -3,7 +3,8 @@
         "apple_type": {
             "type": "select",
             "label": "苹果类型",
-            "default": "gold",
+            "default": "copper",
+            "default_case": "copper",
             "cases": [
                 {
                     "name": "copper",

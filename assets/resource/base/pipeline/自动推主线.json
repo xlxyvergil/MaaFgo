@@ -220,6 +220,7 @@
           "战斗_经验结算页",
           {"recognition": {"type": "TemplateMatch", "param": {
             "template": "battle/scene_postbattle.png",
+            "roi": [900, 560, 380, 160],
             "threshold": 0.8
           }}}
         ]

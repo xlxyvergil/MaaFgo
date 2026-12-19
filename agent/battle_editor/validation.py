@@ -15,6 +15,7 @@ try:  # Both packaged ``battle_editor`` and repository ``agent.battle_editor``.
     from ..battle.data.support_forms import OLGA_ID, support_form_for
     from ..battle.data.chaldea_roster import (
         SUPPORT_STAR_MAP_FIELDS, is_empty_member, is_star_map_level, laplace_team_order, support_class_filter,
+        validate_rotation,
     )
 except ImportError:
     from battle.core.advanced_strategy import default_advanced_strategy, validate_advanced_strategy
@@ -22,6 +23,7 @@ except ImportError:
     from battle.data.support_forms import OLGA_ID, support_form_for
     from battle.data.chaldea_roster import (
         SUPPORT_STAR_MAP_FIELDS, is_empty_member, is_star_map_level, laplace_team_order, support_class_filter,
+        validate_rotation,
     )
 
 ORDER_CHANGE_IDS = {20, 210, 440}
@@ -118,7 +120,12 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
     if not isinstance(data, dict):
         error("$", "invalid_root", "需要 Chaldea BattleShareData JSON 对象")
         return result()
-    known_root = {"minBuild", "appBuild", "quest", "options", "team", "delegate", "actions", "isCritTeam", "maaAdvancedStrategy"}
+    known_root = {"minBuild", "appBuild", "quest", "options", "team", "delegate", "actions", "isCritTeam", "maaAdvancedStrategy", "maaBondRotation"}
+    if "maaBondRotation" in data:
+        try:
+            validate_rotation(data["maaBondRotation"])
+        except ValueError as exc:
+            error("maaBondRotation", "invalid_bond_rotation", str(exc))
     if "maaAdvancedStrategy" in data:
         for item in validate_advanced_strategy(data["maaAdvancedStrategy"]):
             issue(item["severity"], item["path"], item["code"], item["message"])

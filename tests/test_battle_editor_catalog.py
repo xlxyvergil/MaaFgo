@@ -157,7 +157,7 @@ class EditorCatalogTests(unittest.TestCase):
         self.assertFalse(equips[901]["recognizable"])
         self.assertFalse(equips[902]["recognizable"])
 
-    def test_bundled_cost_index_covers_every_canonical_servant_and_preserves_special_costs(self):
+    def test_bundled_cost_index_covers_every_selectable_servant_and_preserves_special_costs(self):
         catalog = build_catalog(ROOT)
         servants = {item["id"]: item for item in catalog["servants"]}
         costs = json.loads((ROOT / "agent/custom/bond_completion_costs.json").read_text(encoding="utf-8"))["servants"]
@@ -169,7 +169,7 @@ class EditorCatalogTests(unittest.TestCase):
                 self.assertGreaterEqual(servant["cost"], 0)
                 self.assertLessEqual(servant["cost"], 100)
                 self.assertEqual(servant["cost"], costs[str(sid)])
-        for sid, cost in ((1700100, 16), (705400, 16), (800100, 0), (1100100, 4)):
+        for sid, cost in ((705400, 16), (800100, 0), (1100100, 4)):
             self.assertEqual(servants[sid]["cost"], cost)
         # The stale Hassan record is a registered Flora form, not a third gap.
         self.assertNotIn(1002100, servants)
@@ -828,6 +828,15 @@ class EditorCatalogTests(unittest.TestCase):
 
 
 class BundledCatalogTests(unittest.TestCase):
+    def test_only_lore_grand_caster_solomon_is_hidden_from_both_catalogs(self):
+        for build in (build_initial_catalog, build_catalog):
+            with self.subTest(build=build.__name__):
+                servants = build(ROOT)["servants"]
+                ids = {row["id"] for row in servants}
+                self.assertNotIn(1700100, ids)
+                self.assertTrue({9935530, 2801200} <= ids)
+                self.assertNotIn("loreGrandCaster", {row["classKey"] for row in servants})
+
     def test_bundled_advanced_fields_keep_canonical_local_classifications(self):
         local = json.loads((ROOT / "agent/custom/servant_list.json").read_text(encoding="utf-8"))
         by_id = {int(item["id"]): item for item in local["servants"]}
@@ -882,7 +891,7 @@ class BundledCatalogTests(unittest.TestCase):
             expected_size = manifest["files"][expected_portrait] if expected_portrait else {}
             self.assertEqual((servant["portraitWidth"], servant["portraitHeight"]),
                              (expected_size.get("width"), expected_size.get("height")))
-            if servant["id"] in {1700100, 9935530}:
+            if servant["id"] == 9935530:
                 self.assertIsNone(servant["statusImage"])
             else:
                 self.assertIsNotNone(servant["statusImage"], servant["id"])

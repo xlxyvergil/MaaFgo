@@ -71,7 +71,7 @@ class PerceptionCostTests(unittest.TestCase):
         ctx = Mock()
         def reco(name, image):
             # 第二帧目标已消失，不能沿用上一帧的存活/选中态。
-            return NS(hit=name != config.DOUBLE_ROW_ENEMY_GAUGE_NODE and image is frames[0],
+            return NS(hit=name not in config.DOUBLE_ROW_ENEMY_GAUGE_NODES and image is frames[0],
                       best_result=NS(score=.99))
         ctx.run_recognition.side_effect = reco
         first = perception._detect_enemies(ctx, frames[0], slots=(2,))
@@ -79,8 +79,8 @@ class PerceptionCostTests(unittest.TestCase):
         self.assertEqual([(e.slot, e.targeted) for e in first], [(2, True)])
         self.assertEqual(second, ())
         self.assertEqual([c.args[0] for c in ctx.run_recognition.call_args_list],
-                         [config.DOUBLE_ROW_ENEMY_GAUGE_NODE, config.ENEMY_NODE.format(slot=2),
-                          config.ENEMY_TARGET_NODE.format(slot=2), config.DOUBLE_ROW_ENEMY_GAUGE_NODE,
+                         [*config.DOUBLE_ROW_ENEMY_GAUGE_NODES, config.ENEMY_NODE.format(slot=2),
+                          config.ENEMY_TARGET_NODE.format(slot=2), *config.DOUBLE_ROW_ENEMY_GAUGE_NODES,
                           config.ENEMY_NODE.format(slot=2)])
 
     def test_normal_decision_keeps_all_enemies(self):

@@ -47,6 +47,7 @@ import mfaalog
 from battle.core.models import Confidence, FormationSlot, UNCONFIGURED_RESERVE_REASON
 from battle.perception.formation_candidates import FormationCandidateIndex
 from battle.runtime.formation_session import context_session, restriction_settings, sessions
+from battle.runtime.bond_stop_state import bond_stops
 
 
 BASE_W, BASE_H = 1280, 720
@@ -271,6 +272,7 @@ EQUIP_SLOT_CLICK_Y = 477
 GRAND_EQUIP_POPUP_CONTENT_ROI = (267, 218, 776, 171)
 GRAND_EQUIP_POPUP_THRESHOLD = 0.80
 
+MASH_ID = "800100"
 CLASS_TEMPLATE = {
     "saber": "剑士",
     "archer": "弓兵",
@@ -1722,9 +1724,12 @@ class AutoFormationFromChaldea(CustomAction):
 
     # ---------- 从者选择、筛选、替换 ----------
 
-    def _replace_local_servants(self):
+    def _replace_local_servants(self, *, indices=None):
         current = None
-        for index, expected in enumerate(self.expected):
+        if indices is None:
+            indices = range(len(self.expected))
+        for index in indices:
+            expected = self.expected[index]
             if expected["kind"] != "LOCAL":
                 continue
             if self.context.tasker.stopping:
@@ -1838,13 +1843,15 @@ class AutoFormationFromChaldea(CustomAction):
             }
         }
         rarity = int(servant.get("rarity", 0))
-        if 1 <= rarity <= 5:
+        # 玛修的各形态共用 ID，目录中的三星不能代表游戏内星级。零星从者也没有筛选按钮。
+        # 同一 Context 会保留覆盖，每次都指定重置后的下一步，避免影响后续从者。
+        if str(servant["id"]) != MASH_ID and 1 <= rarity <= 5:
+            override["自动编队-筛重置"] = {"next": ["自动编队-筛选星级"]}
             override["自动编队-筛选星级"] = {
                 "recognition": {"param": {"template": f"整理礼物盒/{rarity}星未选中.png"}}
             }
         else:
-            # 0 星从者没有对应筛选按钮，只按职阶筛选。
-            override["自动编队-筛选星级"] = {"recognition": "DirectHit"}
+            override["自动编队-筛重置"] = {"next": ["自动编队-筛选职介"]}
         self.context.override_pipeline(override)
         if not self._run_pipeline("自动编队-筛选准备"):
             return False
@@ -2718,7 +2725,9 @@ class ValidateFormationFromChaldea(AutoFormationFromChaldea):
                 or attach.get("chaldea_import_source_file")
                 or ""
             ).strip()
-            if not source:
+            update = getattr(self, "_formation_update", None)
+            rotation = bond_stops.rotation(update[0]) if update else None
+            if not source and not (rotation is not None and rotation.completed):
                 self._fail("invalid_chaldea_team: 未提供 Chaldea 分享链接/ID/本地文件")
                 return CustomAction.RunResult(success=False)
 
@@ -2729,7 +2738,10 @@ class ValidateFormationFromChaldea(AutoFormationFromChaldea):
             self.equip_database = {}
             self._init_paths()
             self._init_scale()
-            share_data, _quest_id, _team_id = fetch_share_data(source)
+            if rotation is not None and rotation.completed:
+                share_data = rotation.plan
+            else:
+                share_data, _quest_id, _team_id = fetch_share_data(source)
             expected = self._build_expected(share_data)
             if expected is None:
                 return CustomAction.RunResult(success=False)

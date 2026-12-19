@@ -260,6 +260,26 @@ class AutoBattleRuntime:
         return (self._tracks_planned_frontline()
                 and self.roster_servant_ids[:3] == self._semantic_roster()[:3])
 
+    def _duplicate_support_slot(self) -> int | None:
+        """只把本场已核验的一借一自有映射到当前前排，不从方案猜助战位置。"""
+        initial = getattr(self, "initial_formation", None)
+        front = self.roster_servant_ids[:3]
+        if (initial is None or not getattr(self, "_verified_frontline", False) or not all(front)
+                or len(set(front)) != 2 or front != self._semantic_roster()[:3]):
+            return None
+        # 换入的候补可能只有方案身份，没有现场核验记录。
+        supports = []
+        for pos, sid in enumerate(front, 1):
+            if front.count(sid) != 2:
+                continue
+            member = initial.slots[self._member_order[pos - 1]]
+            if (member.status != "identified" or type(member.is_support) is not bool
+                    or canonical_servant_id(member.servant_id) != sid):
+                return None
+            if member.is_support:
+                supports.append(pos)
+        return supports[0] if len(supports) == 1 else None
+
     def _count_wait(self, key: str) -> None:
         if self._wait_counts is not None:
             self._wait_counts[key] += 1
@@ -851,6 +871,8 @@ class AutoBattleRuntime:
             perception_args = dict(frontline_servant_ids=frontline,
                                    candidate_servant_ids=candidates,
                                    servant_recognizer=self.servant_recognizer)
+        if not verify_frontline and (support_slot := self._duplicate_support_slot()) is not None:
+            perception_args["support_slot"] = support_slot
         # 普通观察无需读敌人。点名目标时，初次识别用当前帧，复核用新截图。
         perception_args["enemy_slots"] = () if enemy_slots is None else enemy_slots
         read_skill_cooldowns = self._should_read_skill_cooldowns()

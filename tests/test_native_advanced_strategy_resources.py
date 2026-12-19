@@ -112,6 +112,10 @@ class NativeAdvancedStrategyResourcesTests(unittest.TestCase):
         self.assertEqual(set(documents), {ATTACKER_FILE, OPENING_FILE})
         for relative, expected in documents.items():
             self.assertEqual(load(relative), expected)
+            names = {case["name"] for option in expected["option"].values() for case in option["cases"]}
+            self.assertNotIn("1700100", names)
+            self.assertNotIn("loreGrandCaster", names)
+            self.assertTrue({"9935530", "2801200"} <= names)
         attacker = load(ATTACKER_FILE)["option"]
         opening = load(OPENING_FILE)["option"]
         for name, option in attacker.items():

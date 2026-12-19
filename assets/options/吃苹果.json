@@ -3,7 +3,8 @@
         "吃苹果": {
             "type": "select",
             "label": "是否吃苹果",
-            "default": "gold",
+            "default": "none",
+            "default_case": "none",
             "cases": [
                 {
                     "name": "none",

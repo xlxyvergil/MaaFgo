@@ -200,9 +200,7 @@ class TicketSummonTests(unittest.TestCase):
         self.assertTrue(success)
         self.assertEqual((screen.opens, screen.spent, screen.returns), (3, 3, 3))
 
-    def test_screenshot_default_and_off_never_save(self):
-        options = json.loads((ROOT / "assets/options/自动抽护符.json").read_text("utf-8"))["option"]
-        self.assertEqual(options[P + "抽卡完后是否保存截图"]["default"], "no")
+    def test_screenshot_without_override_or_explicitly_off_never_saves(self):
         for screenshot in (None, False):
             with self.subTest(screenshot=screenshot):
                 success, screen = self.run_scenario(2, screenshot=screenshot)
@@ -210,10 +208,13 @@ class TicketSummonTests(unittest.TestCase):
                 self.assertEqual(screen.screenshots_at, [])
                 self.assertEqual(screen.saved_screenshots, [])
 
-    def test_screenshot_on_saves_each_result_before_return_including_bonus(self):
+    def test_screenshot_ui_default_saves_each_result_before_return_including_bonus(self):
+        options = json.loads((ROOT / "assets/options/自动抽护符.json").read_text("utf-8"))["option"]
+        default_case = options[P + "抽卡完后是否保存截图"]["default_case"]
+        self.assertEqual(default_case, "yes")
         for bonus in (False, True):
             with self.subTest(bonus=bonus):
-                success, screen = self.run_scenario(3, screenshot=True, bonus=bonus)
+                success, screen = self.run_scenario(3, screenshot=default_case == "yes", bonus=bonus)
                 self.assertTrue(success)
                 self.assertEqual(screen.screenshots_at, [("result", 0), ("result", 1), ("result", 2)])
                 self.assertEqual(len(screen.saved_screenshots), 3)

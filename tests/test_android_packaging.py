@@ -273,6 +273,41 @@ class AndroidNcnnTests(unittest.TestCase):
 
 
 class AndroidInterfaceTests(unittest.TestCase):
+    def test_desktop_and_android_use_explicit_task_defaults(self):
+        assets = ROOT / "assets"
+        desktop = android.load_interface(assets)
+        mobile = android.adapt_interface(desktop, assets)["option"]
+        expected = {
+            "吃苹果": "none",
+            "apple_type": "copper",
+            "每日1石-抽卡完后是否保存截图": "yes",
+            "常驻每日1抽-抽卡完后是否保存截图": "yes",
+            "自动抽护符-抽卡完后是否保存截图": "yes",
+            "搓丸子-自动搓丸子": "off",
+            "整理礼物盒-整理大类": "No",
+            "整理礼物盒-一键领取三星": "No",
+            "整理礼物盒-一键领取四星": "No",
+            "整理礼物盒-一键领取五星": "No",
+            "英灵选择": "不要求英灵",
+            "自动编队礼装缺失处理": "查找非满破礼装",
+            "强化从者-星级": "5",
+            "chaldea_gate_quest_subtype_ember": "剑骑60",
+            "chaldea_gate_quest_ember_level": "60",
+            "chaldea_gate_quest_training_level": "80",
+            "冠位助战-羁绊礼装": "any",
+            "职介筛选": "默认",
+        }
+        for name, value in expected.items():
+            with self.subTest(option=name):
+                option = desktop["option"][name]
+                self.assertEqual(option["default"], value)
+                self.assertEqual(option["default_case"], value)
+                self.assertIn(value, {case["name"] for case in option["cases"]})
+                if name == "apple_type":  # 仅外置 BBC 使用
+                    self.assertNotIn(name, mobile)
+                else:
+                    self.assertEqual(mobile[name]["default_case"], value)
+
     def test_prepare_rejects_empty_or_incomplete_python_ocr_before_manifest(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

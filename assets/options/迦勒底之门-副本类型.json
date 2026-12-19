@@ -52,6 +52,7 @@
       "type": "select",
       "label": "种火职阶",
       "default": "剑骑60",
+      "default_case": "剑骑60",
       "cases": [
         {
           "name": "弓术60",
@@ -150,6 +151,7 @@
       "type": "select",
       "label": "种火难度",
       "default": "60",
+      "default_case": "60",
       "cases": [
         {
           "name": "5",
@@ -320,6 +322,7 @@
       "type": "select",
       "label": "修炼场难度",
       "default": "80",
+      "default_case": "80",
       "cases": [
         {
           "name": "10",
