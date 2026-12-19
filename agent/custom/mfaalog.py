@@ -3,11 +3,12 @@ import time
 import logging
 import os
 import threading
+from html import escape
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 
-# 界面日志开关：False 只发送 warning/error 和 focus 指令；
+# 界面日志开关：False 只发送 progress、warning/error 和 focus 指令；
 # 改成 True 可恢复 info/debug 界面输出。本地文件日志始终保留全部级别。
 # 修改后需停止并重新启动任务，让新 Agent 加载此值。
 SHOW_VERBOSE_LOGS_IN_GUI = False
@@ -102,6 +103,16 @@ def info(msg):
     diagnostic(msg)
     if SHOW_VERBOSE_LOGS_IN_GUI:
         _print_to_gui("info:", f"🟣 >>> {msg}")
+
+def progress(msg):
+    """始终显示给玩家的进度提示。安卓客户端通过富文本标签区分进度与普通输出。"""
+    from platform_waits import is_android
+
+    diagnostic(msg)
+    if is_android():
+        _print_to_gui("", f"<span>{escape(str(msg))}</span>")
+    else:
+        _print_to_gui("info:", msg)
 
 def warning(msg):
     """警告同时保存在本地并显示在客户端。"""

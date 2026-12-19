@@ -51,7 +51,6 @@ class FreeQuestRunner:
     on_map = StoryRunner.on_map
     failure = StoryRunner.failure
     is_defeat = StoryRunner.is_defeat
-    _check_formation_handoff = StoryRunner._check_formation_handoff
     reach_formation = StoryRunner.reach_formation
     settle = StoryRunner.settle
 
@@ -83,6 +82,10 @@ class FreeQuestRunner:
             return True
         return bool(self.interludes and self.reco("幕间-关闭按钮地图", image)
                     and not self.reco("幕间-列表界面", image))
+
+    def _check_formation_handoff(self, image):
+        # Free 本没有剧情或奖励分支，交接时只需保留原有弹窗检查。
+        return self.interrupt(image, forming=True), None
 
     def interrupt(self, image, *, entering=False, forming=False):
         if entering and self.reco("全局-战前吃体力", image):

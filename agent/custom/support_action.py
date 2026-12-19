@@ -37,6 +37,7 @@
 import json
 import os
 import re
+import stat
 import sys
 import time
 import unicodedata
@@ -308,9 +309,14 @@ class _NpcSupportScan:
 def _imread_cached(path, gray, mtime_ns, size):
     import cv2
     flag = cv2.IMREAD_GRAYSCALE if gray else cv2.IMREAD_COLOR
-    img = cv2.imdecode(np.fromfile(path, dtype=np.uint8), flag)
-    if img is not None:
-        img.setflags(write=False)
+    try:
+        img = cv2.imdecode(np.fromfile(path, dtype=np.uint8), flag)
+    except cv2.error as exc:
+        raise OSError(path) from exc
+    # lru_cache 不缓存异常，文件暂时不可读时下次仍会重试。
+    if img is None:
+        raise OSError(path)
+    img.setflags(write=False)
     return img
 
 
@@ -318,20 +324,17 @@ def _imread(path, gray=False):
     """支持中文路径读取图片并按文件元数据缓存; gray=True 返回灰度图"""
     try:
         st = os.stat(path)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        return _imread_cached(path, bool(gray), st.st_mtime_ns, st.st_size).copy()
     except OSError:
         return None
-    if not os.path.isfile(path):
-        return None
-    img = _imread_cached(path, bool(gray), st.st_mtime_ns, st.st_size)
-    return None if img is None else img.copy()
 
 
 @lru_cache(maxsize=16)
 def _bond_template_cached(path, mtime_ns, size):
     import cv2
     t_bgr = _imread_cached(path, False, mtime_ns, size)
-    if t_bgr is None:
-        return None
     # 以绿幕生成掩膜；不能将绿幕涂白后当成有效特征参与匹配。
     b = t_bgr[:, :, 0].astype(int)
     g = t_bgr[:, :, 1].astype(int)
@@ -345,21 +348,18 @@ def _bond_template_cached(path, mtime_ns, size):
 
 
 @lru_cache(maxsize=16)
-def _np_templates_cached(np_dir, entries):
+def _np_templates_cached(path, mtime_ns, size):
     import cv2
+    tpl = _imread_cached(path, True, mtime_ns, size)
+    th, tw = tpl.shape
     prepared = []
-    for fname, lv, mtime_ns, size in entries:
-        tpl = _imread_cached(os.path.join(np_dir, fname), True, mtime_ns, size)
-        if tpl is None:
+    for sc in NP_SCALES:
+        sw, sh = round(tw * sc), round(th * sc)
+        if sw <= 0 or sh <= 0:
             continue
-        th, tw = tpl.shape
-        for sc in NP_SCALES:
-            sw, sh = round(tw * sc), round(th * sc)
-            if sw <= 0 or sh <= 0:
-                continue
-            resized = cv2.resize(tpl, (sw, sh), interpolation=cv2.INTER_CUBIC)
-            resized.setflags(write=False)
-            prepared.append((lv, fname, resized))
+        resized = cv2.resize(tpl, (sw, sh), interpolation=cv2.INTER_CUBIC)
+        resized.setflags(write=False)
+        prepared.append(resized)
     return tuple(prepared)
 
 
@@ -518,7 +518,7 @@ class SupportAction(CustomAction):
         """Read the device resolution and initialize reference-to-device scaling."""
         self.sx = self.sy = 1.0
         self._screen_size = (BASE_W, BASE_H)
-        return self._shot_base(controller)
+        self._shot_base(controller)
 
     def _shot_base(self, controller):
         """Return each screenshot in the 1280x720 reference coordinate system.
@@ -807,12 +807,9 @@ class SupportAction(CustomAction):
             path = os.path.join(_image_dir("base", "skill"), name)
             try:
                 st = os.stat(path)
+                t, mask = _bond_template_cached(path, st.st_mtime_ns, st.st_size)
             except OSError:
                 return False
-            prepared = _bond_template_cached(path, st.st_mtime_ns, st.st_size)
-            if prepared is None:
-                return False
-            t, mask = prepared
             if (t.shape[0] > g_roi.shape[0] or t.shape[1] > g_roi.shape[1]
                     or not np.any(mask)):
                 return False
@@ -862,26 +859,26 @@ class SupportAction(CustomAction):
         if roi is None:
             return False
         roi_gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
-        entries = []
+        best = (TH_NP, None, None)   # (score, 等级, 文件名)
         for f in sorted(os.listdir(np_dir)):
             if not f.endswith(".png"):
                 continue
             m = re.search(r"(\d+)", f)
             if not m:
                 continue
+            lv = int(m.group(1))
             path = os.path.join(np_dir, f)
             try:
                 st = os.stat(path)
+                templates = _np_templates_cached(path, st.st_mtime_ns, st.st_size)
             except OSError:
                 continue
-            entries.append((f, int(m.group(1)), st.st_mtime_ns, st.st_size))
-        best = (TH_NP, None, None)   # (score, 等级, 文件名)
-        for lv, f, t in _np_templates_cached(np_dir, tuple(entries)):
-            if t.shape[1] > roi_gray.shape[1] or t.shape[0] > roi_gray.shape[0]:
-                continue
-            score = float(cv2.matchTemplate(roi_gray, t, cv2.TM_CCOEFF_NORMED).max())
-            if score > best[0]:
-                best = (score, lv, f)
+            for t in templates:
+                if t.shape[1] > roi_gray.shape[1] or t.shape[0] > roi_gray.shape[0]:
+                    continue
+                score = float(cv2.matchTemplate(roi_gray, t, cv2.TM_CCOEFF_NORMED).max())
+                if score > best[0]:
+                    best = (score, lv, f)
         if best[1] is None:
             mfaalog.diagnostic("[SupportAction] 宝具等级无命中")
             return False
@@ -1572,7 +1569,7 @@ class SupportAction(CustomAction):
             detector = self._get_detector()
 
             controller = context.tasker.controller
-            init_img = self._init_scale(controller)
+            self._init_scale(controller)
 
             # 不要求英灵时沿用游戏当前页签；指定英灵时才按职介筛选设置切换。
             tab = _support_class_tab(attach, class_name, class_all)
@@ -1581,16 +1578,9 @@ class SupportAction(CustomAction):
             if skip_servant:
                 mfaalog.info("[SupportAction] 不要求英灵，保留当前职介页签")
             if tab is not None:
-                if isinstance(init_img, np.ndarray) and _active_support_tab(init_img) == tab:
-                    mfaalog.diagnostic(f"[SupportAction] 已在目标职介页签 @ {tab}，跳过切换点击")
-                else:
-                    for attempt in range(3):
-                        self._tap(controller, tab[0], tab[1])
-                        time.sleep(0.5)
-                        if isinstance(init_img, np.ndarray) and attempt < 2:
-                            check_img = self._shot_base(controller)
-                            if isinstance(check_img, np.ndarray) and _active_support_tab(check_img) == tab:
-                                break
+                for _ in range(3):
+                    self._tap(controller, tab[0], tab[1])
+                    time.sleep(0.5)
                 if attach.get("search_all_support_slots") is True:
                     mfaalog.info(f"[SupportAction] 点击 MIX 跨全部助战栏查找指定英灵: {class_name} @ {tab}")
                 else:

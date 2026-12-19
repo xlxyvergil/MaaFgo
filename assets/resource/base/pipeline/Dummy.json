@@ -175,9 +175,9 @@
                             "param": {
                                 "roi": [
                                     275,
-                                    100,
+                                    80,
                                     200,
-                                    500
+                                    520
                                 ],
                                 "template": [
                                     "apple_stone.png",

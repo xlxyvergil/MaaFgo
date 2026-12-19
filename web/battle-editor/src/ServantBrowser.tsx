@@ -66,13 +66,13 @@ export function ServantBrowser(props:BrowserProps){
  const [formServant,setFormServant]=useState(()=>!excluding?props.initialFormServant:undefined);
  const [remembered]=useState(()=>excluding?defaultServantSelectorPreferences():loadServantSelectorPreferences(catalog.servants.length?catalog.servants.flatMap(s=>s.classKey?[s.classKey]:[]):undefined));
  const [query,setQuery]=useState(''),[classKey,setClassKey]=useState(remembered.classKey),[rarity,setRarity]=useState(remembered.rarity);
- const [owned,setOwned]=useState(remembered.owned),[onlyExcluded,setOnlyExcluded]=useState(false),[range,setRange]=useState<BondRange>({});
+ const [ownedOverride,setOwnedOverride]=useState(remembered.ownedOverride),[onlyExcluded,setOnlyExcluded]=useState(false),[range,setRange]=useState<BondRange>({});
  const [sortKey,setSortKey]=useState<ServantSortKey>(remembered.sortKey),[direction,setDirection]=useState<SortDirection>(remembered.direction);
  const [advanced,setAdvanced]=useState(newServantAdvancedFilters);
  const [page,setPage]=useState(0),bodyRef=useRef<HTMLDivElement>(null);
  const ownIds=catalog.inventory?.servants,status=catalog.inventory?.servantsStatus;
  const hasInventory=Array.isArray(ownIds)&&(ownIds.length>0||(status?.available===true&&status?.scanComplete===true));
- const ownedActive=owned&&hasInventory;
+ const ownedActive=hasInventory&&(ownedOverride??(!excluding&&ownIds.length>0));
  const records=catalog.inventory?.servantBondLevels;
  const levels=useMemo(()=>(excluding||ownedActive)&&hasBondLevels(records)?records:undefined,[records,excluding,ownedActive]);
  const excluded=excluding?props.excluded:noExclusions;
@@ -99,10 +99,10 @@ export function ServantBrowser(props:BrowserProps){
  const pages=Math.max(1,Math.ceil(filtered.length/pageSize)),current=Math.min(page,pages-1);
  const shown=filtered.slice(current*pageSize,(current+1)*pageSize);
  useEffect(()=>setPage(0),[query,classKey,rarity,ownedActive,advanced,range,onlyExcluded,sortKey,direction,levels]);
- useEffect(()=>{if(!excluding)saveServantSelectorPreferences({version:1,classKey,rarity,owned,sortKey,direction});},[excluding,classKey,rarity,owned,sortKey,direction]);
+ useEffect(()=>{if(!excluding)saveServantSelectorPreferences({version:1,classKey,rarity,ownedOverride,sortKey,direction});},[excluding,classKey,rarity,ownedOverride,sortKey,direction]);
  useEffect(()=>{if(catalog.servants.length&&classKey&&!catalog.servants.some(s=>s.classKey===classKey))setClassKey('');},[catalog.servants,classKey]);
  const clearFilters=()=>{
-  setQuery('');setClassKey('');setRarity('');setOwned(false);setOnlyExcluded(false);setRange({});setAdvanced(newServantAdvancedFilters());
+  setQuery('');setClassKey('');setRarity('');setOwnedOverride(false);setOnlyExcluded(false);setRange({});setAdvanced(newServantAdvancedFilters());
   bodyRef.current?.scrollTo({top:0});
  };
  const flip=(delta:number)=>{
@@ -125,7 +125,7 @@ export function ServantBrowser(props:BrowserProps){
  const body=<div className={`selector-body servant-browser${excluding?' bond-browser':''}`} ref={bodyRef}>
   <div className="selector-filters">
    <label className="search-field"><Search size={18} aria-hidden="true"/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="中文 / 日文 / 别名 / ID / 图鉴编号" aria-label={excluding?'搜索排除从者':'搜索图鉴'}/></label>
-   <label className="check-field" title={!hasInventory?'未扫描或没有可靠库存数据':undefined}><input type="checkbox" checked={ownedActive} disabled={!hasInventory} onChange={e=>{setOwned(e.target.checked);if(!excluding)setRange({});}}/>仅持有</label>
+   <label className="check-field" title={!hasInventory?'未扫描或没有可靠库存数据':undefined}><input type="checkbox" checked={ownedActive} disabled={!hasInventory} onChange={e=>{setOwnedOverride(e.target.checked);if(!excluding)setRange({});}}/>仅持有</label>
    {excluding&&<label className="check-field"><input type="checkbox" checked={onlyExcluded} onChange={e=>setOnlyExcluded(e.target.checked)}/>只看已排除</label>}
    <button type="button" className="text-button servant-reset" onClick={clearFilters}><RotateCcw size={13}/>重置筛选</button>
   </div>

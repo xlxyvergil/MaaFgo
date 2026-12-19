@@ -22,6 +22,8 @@ TEAM_ROI = (10, 640, 85, 80)
 SELECTED_ROI = (594, 160, 154, 154)
 LIST_ROI = (552, 611, 662, 80)
 THRESHOLD = 0.90
+# 单帧只接受高分的完整图标匹配，临界分数和内区复核仍需连续两帧确认。
+CONFIRMED_FRAME_THRESHOLD = 0.95
 TEAM_FALLBACK_PRIMARY_MIN = 0.88
 # 1280×720 编队截图中，王室品牌女款的 49×53 小图比常规取整尺寸小一像素。
 TEAM_EXTRA_AREA_SIZES = {"masterequip00062.png": (49, 53)}
@@ -236,7 +238,7 @@ def _error(formation, message):
     return formation._fail(message)
 
 
-def ensure_mystic_code(formation, mystic_code_id, *, allow_change):
+def ensure_mystic_code(formation, mystic_code_id, *, allow_change, confirmed_frame=None):
     """只读校验，或在不匹配时更换；任何失败均原地停止并保留现场。"""
     if mystic_code_id is None:
         return True
@@ -248,6 +250,16 @@ def ensure_mystic_code(formation, mystic_code_id, *, allow_change):
             return _error(formation, f"御主礼装资源缺失：ID {mystic_code_id}，请更新资源后重试。")
         name = f"{item['name']} (ID {mystic_code_id})"
         icons = _icons(formation, item)
+        if confirmed_frame is not None and allow_change:
+            match = match_icon(confirmed_frame, icons, "team")
+            if formation.context.tasker.stopping:
+                return False
+            if (match is not None and match.primary_score is None
+                    and match.score >= CONFIRMED_FRAME_THRESHOLD):
+                mfaalog.diagnostic(f"[御主礼装] 复用编队确认帧：{name} 最高分={match.score:.4f}")
+                mfaalog.info(f"[御主礼装] 编队已匹配：{name}")
+                return True
+            # 首帧未通过不代表需要换装，沿用原有流程从新截图开始复核。
         if _stable_match(formation, icons, "team", name):
             mfaalog.info(f"[御主礼装] 编队已匹配：{name}")
             return True

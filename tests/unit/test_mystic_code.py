@@ -92,9 +92,10 @@ class MysticCodeSelectionTests(unittest.TestCase):
         )
         self.catalog = self.patcher("_catalog", return_value={210: self.item})
         self.icons = self.patcher("_icons", return_value=[("fixture.png", object())])
+        self.real_stable = m._stable_match
         self.stable = self.patcher("_stable_match")
         self.patcher("time.sleep")
-        for name in ("info", "warning", "error"):
+        for name in ("info", "warning", "error", "diagnostic"):
             self.patcher("mfaalog." + name)
 
     def patcher(self, name, **kwargs):
@@ -132,6 +133,40 @@ class MysticCodeSelectionTests(unittest.TestCase):
         self.formation._run_pipeline.assert_not_called()
         self.formation.controller.post_click.assert_not_called()
         self.formation._fail.assert_not_called()
+
+    def test_high_confidence_confirmation_frame_needs_no_new_screenshot(self):
+        frame = object()
+        match = self.patcher("match_icon", return_value=self.match)
+        self.assertTrue(m.ensure_mystic_code(
+            self.formation, 210, allow_change=True, confirmed_frame=frame))
+        match.assert_called_once_with(frame, self.icons.return_value, "team")
+        self.stable.assert_not_called()
+        self.formation._run_pipeline.assert_not_called()
+
+    def test_uncertain_confirmation_frame_does_not_count_towards_two_fresh_matches(self):
+        self.stable.side_effect = self.real_stable
+        first, second, third = object(), object(), object()
+        for candidate in (None, m.IconMatch(0.72, (50, 680), "wrong.png"),
+                          m.IconMatch(0.93, self.match.center, "borderline.png"),
+                          m.IconMatch(0.98, self.match.center, "inner.png", primary_score=0.89)):
+            with self.subTest(candidate=candidate):
+                self.formation._shot = Mock(side_effect=[second, third])
+                with patch.object(m, "match_icon", side_effect=[candidate, self.match, self.match]) as match:
+                    self.assertTrue(m.ensure_mystic_code(
+                        self.formation, 210, allow_change=True, confirmed_frame=first))
+                self.assertEqual([c.args[0] for c in match.call_args_list], [first, second, third])
+                self.formation._run_pipeline.assert_not_called()
+
+    def test_stop_during_confirmation_frame_match_does_not_accept_or_change_code(self):
+        def stop(*args):
+            self.formation.context.tasker.stopping = True
+            return self.match
+
+        self.patcher("match_icon", side_effect=stop)
+        self.assertFalse(m.ensure_mystic_code(
+            self.formation, 210, allow_change=True, confirmed_frame=object()))
+        self.stable.assert_not_called()
+        self.formation._run_pipeline.assert_not_called()
 
     def test_manual_mismatch_prompts_without_clicking_or_changing(self):
         self.stable.return_value = None

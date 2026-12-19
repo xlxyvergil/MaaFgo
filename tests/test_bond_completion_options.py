@@ -38,7 +38,7 @@ class BondCompletionOptionTest(unittest.TestCase):
             if case["name"] == "Yes"
         )
         self.assertEqual(
-            enabled["option"], ["Chaldea导入手动输入", "Chaldea编队方式"]
+            enabled["option"], ["Chaldea导入手动输入", "Chaldea编队方式", "原生自动战斗-启用方案助战方式"]
         )
 
         mode = options["Chaldea编队方式"]
@@ -81,6 +81,13 @@ class BondCompletionOptionTest(unittest.TestCase):
         self.assertEqual(options["使用本地从者库"]["default_case"], "No")
         self.assertEqual(options["使用本地礼装库"]["default_case"], "No")
         attach = pipeline["执行羁绊补齐自动编队"]["attach"]
+        node = pipeline["执行羁绊补齐自动编队"]
+        self.assertFalse(attach["bond_completion_enabled"])
+        self.assertEqual((node["pre_delay"], node["post_delay"]), (0, 0))
+        for case in options["自动补齐从者和羁绊礼装"]["cases"]:
+            override = case["pipeline_override"]["执行羁绊补齐自动编队"]
+            delay = 200 if case["name"] == "Yes" else 0
+            self.assertEqual((override["pre_delay"], override["post_delay"]), (delay, delay))
         self.assertIs(attach["use_local_servant_inventory"], False)
         self.assertIs(attach["use_local_equip_inventory"], False)
         self.assertIs(attach["prefer_full_equips"], False)

@@ -169,6 +169,15 @@ class SettlementTests(unittest.TestCase):
                 blind = [n for n in seen if n.startswith("结算推进_点击右上角")]
                 self.assertEqual(blind, [entry] if entry.startswith("结算推进_") else [])
 
+    def test_quest_detail_preempts_escape_in_every_settlement_poll(self):
+        detail, escape = "结算-已返回副本详情", "结算-活动报酬返回地图"
+        polls = [name for name, node in self.source.items() if escape in node.get("next", [])]
+        self.assertTrue(polls)
+        for entry in polls:
+            with self.subTest(entry=entry):
+                seen = self.run_scenario(entry, [{entry}, {detail, escape}])
+                self.assertEqual(seen, [entry, detail, "全局空节点"])
+
     def test_activity_escape_without_map_confirmation_fails_without_extra_input(self):
         seen = self.run_scenario("结束战斗_不回主界面", [
             {"结算-活动报酬返回地图"},
@@ -189,7 +198,7 @@ class SettlementTests(unittest.TestCase):
                 seen = self.run_scenario(entry, [
                     {entry},
                     {"结算-奖励详情返回", "剧情奖励-礼装详情关闭",
-                     "结算-活动报酬返回地图"},
+                     "结算-已返回副本详情", "结算-活动报酬返回地图"},
                     {"结算-奖励详情返回"},
                     {terminal},
                 ])

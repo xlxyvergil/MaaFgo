@@ -13,10 +13,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 from functools import lru_cache
-import hashlib
-import os
 from pathlib import Path
-import tempfile
 from threading import Lock
 from types import MappingProxyType
 import math
@@ -121,72 +118,12 @@ class StatusCatalogRecognizer:
         else:
             index = self._load_index(self.roots)
         self._ids, self._templates, self._groups, stats = index
-        self._loaded_templates: dict[str, tuple[tuple[np.ndarray, np.ndarray, str], ...]] = {}
         self.index_stats = dict(stats)
 
     @classmethod
     @lru_cache(maxsize=1)
     def _shared_index(cls, roots):
         return cls._load_index(roots)
-
-    @staticmethod
-    def _scaled_shapes():
-        left, top, right, bottom = TEMPLATE_CROP
-        crop_w, crop_h = right - left, bottom - top
-        return tuple(dict.fromkeys(
-            (round(crop_h * scale * ANALYSIS_SCALE), round(crop_w * scale * ANALYSIS_SCALE))
-            for scale in TEMPLATE_SCALES
-        ))
-
-    @classmethod
-    def _cache_path(cls, fingerprint: str) -> Path:
-        return Path(tempfile.gettempdir()) / f"maafgo-status-catalog-{fingerprint[:24]}.npz"
-
-    @classmethod
-    def _try_load_cache(cls, cache_path: Path, expected_count: int):
-        if not cache_path.is_file():
-            return None
-        try:
-            with np.load(cache_path, allow_pickle=False) as data:
-                owners = _readonly(np.asarray(data["owners"], dtype=np.intp))
-                centered = _readonly(np.asarray(data["centered"], dtype=np.float32))
-                mask_bits = np.asarray(data["mask_bits"], dtype=np.uint8)
-                counts = _readonly(np.asarray(data["counts"], dtype=np.float32))
-            if (len(owners) != expected_count or centered.shape != (expected_count, FEATURE_SIZE[0] * FEATURE_SIZE[1] * 3)
-                    or mask_bits.shape[0] != expected_count or len(counts) != expected_count):
-                return None
-            pixel_count = FEATURE_SIZE[0] * FEATURE_SIZE[1]
-            mask_flat = np.unpackbits(mask_bits, axis=1)[:, :pixel_count].astype(np.float32)
-            weights = _readonly(np.repeat(mask_flat, 3, axis=1))
-            return tuple((shape, owners, centered, weights, counts) for shape in cls._scaled_shapes())
-        except Exception:
-            return None
-
-    @classmethod
-    def _save_cache(cls, cache_path: Path, owners, centered, mask_bits, counts):
-        tmp_path = None
-        try:
-            cache_path.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp_name = tempfile.mkstemp(prefix=cache_path.stem + ".", suffix=".tmp.npz", dir=cache_path.parent)
-            os.close(fd)
-            tmp_path = Path(tmp_name)
-            np.savez(
-                tmp_path,
-                owners=owners.astype(np.int32),
-                centered=centered.astype(np.float16),
-                mask_bits=mask_bits,
-                counts=counts.astype(np.float32),
-            )
-            os.replace(tmp_path, cache_path)
-            tmp_path = None
-        except OSError:
-            pass
-        finally:
-            if tmp_path is not None:
-                try:
-                    tmp_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
 
     @classmethod
     def _load_index(cls, roots):
@@ -203,136 +140,64 @@ class StatusCatalogRecognizer:
                     "请检查 --status-root 是否直接指向 ServantStatus，而不是上一级 image 目录。"
                 )
 
-        template_sources = defaultdict(list)
+        templates = defaultdict(list)
         seen = set()
         directory_ids = {}
-        entries = []
-        hasher = hashlib.sha256()
-        hasher.update(repr((TEMPLATE_CROP, TEMPLATE_SCALES, ANALYSIS_SCALE, FEATURE_SIZE, "v2")).encode("utf-8"))
+        source_count = 0
         for root in roots:
-            try:
-                subdirs = sorted((e for e in os.scandir(root) if e.is_dir()), key=lambda e: e.name)
-            except OSError:
-                continue
-            for subdir in subdirs:
-                dir_name = subdir.name
-                if dir_name not in directory_ids:
-                    identities = servant_template_ids(dir_name)
-                    directory_ids[dir_name] = identities[0] if identities else None
-                sid = directory_ids[dir_name]
-                if sid is None:
+            for path in sorted(root.glob("*/*.png")):
+                # This helper reads only the local catalog and applies explicit
+                # aliases before old duplicate records. canonical_servant_id
+                # would import the wider Chaldea package (and its GUI/network
+                # dependencies), which a screenshot-only utility does not need.
+                if path.parent.name not in directory_ids:
+                    identities = servant_template_ids(path.parent.name)
+                    directory_ids[path.parent.name] = identities[0] if identities else None
+                sid = directory_ids[path.parent.name]
+                if sid is None or path.resolve() in seen:
                     continue
-                try:
-                    files = sorted(
-                        (e for e in os.scandir(subdir.path) if e.name.endswith(".png") and e.is_file()),
-                        key=lambda e: e.name,
-                    )
-                except OSError:
-                    continue
-                for entry in files:
-                    path = Path(entry.path)
-                    if path in seen:
-                        continue
-                    seen.add(path)
-                    try:
-                        st = entry.stat()
-                    except OSError as exc:
-                        raise cls._bad_template(path) from exc
-                    name = f"{dir_name}/{entry.name}"
-                    template_sources[sid].append((path, name))
-                    entries.append((sid, path, name))
-                    hasher.update(f"{entry.path}\0{sid}\0{st.st_mtime_ns}\0{st.st_size}\n".encode("utf-8"))
-        if not template_sources:
-            raise ValueError(
-                "ServantStatus 目录中没有可用的头像模板，无法开始识别。"
-                "请检查 --status-root 是否直接指向 ServantStatus，"
-                "并补齐数字从者目录下的 256×256 RGBA PNG 资源后重试。"
-            )
-        ids = tuple(sorted(template_sources))
-        id_to_owner = {sid: owner for owner, sid in enumerate(ids)}
-        prepared = MappingProxyType({sid: tuple(template_sources[sid]) for sid in ids})
-        source_count = len(entries)
-        cache_path = cls._cache_path(hasher.hexdigest())
-        groups = cls._try_load_cache(cache_path, source_count)
-        cache_hit = groups is not None
-        if groups is None:
-            left, top, right, bottom = TEMPLATE_CROP
-            owners_list, centered_list, weights_list, mask_bits_list, counts_list = [], [], [], [], []
-            for sid, path, _ in entries:
+                seen.add(path.resolve())
                 try:
                     image = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_UNCHANGED)
                 except (OSError, cv2.error) as exc:
                     raise cls._bad_template(path) from exc
                 if image is None or image.shape != (256, 256, 4):
                     raise cls._bad_template(path)
+                left, top, right, bottom = TEMPLATE_CROP
                 crop = image[top:bottom, left:right]
                 mask = np.where(crop[:, :, 3] >= 128, 255, 0).astype(np.uint8)
                 if cv2.countNonZero(mask) < 100:
                     raise cls._bad_template(path)
-                values = _feature(crop[:, :, :3])
-                mask_small = cv2.resize(mask, FEATURE_SIZE, interpolation=cv2.INTER_NEAREST).reshape(-1) > 0
-                weights = np.repeat(mask_small.astype(np.float32), 3)
-                count = float(weights.sum())
-                if count < 100:
-                    continue
-                centered = (values - (weights * values).sum() / count) * weights
-                length = float(np.linalg.norm(centered))
-                if length < 1e-6:
-                    continue
-                owners_list.append(id_to_owner[sid])
-                centered_list.append(centered / length)
-                weights_list.append(weights)
-                mask_bits_list.append(np.packbits(mask_small.astype(np.uint8)))
-                counts_list.append(count)
-            if not owners_list:
-                raise ValueError(
-                    "头像模板没有可区分的图像特征，无法建立识别索引。"
-                    "请检查 ServantStatus 资源是否损坏或被替换为空白图片后重试。"
-                )
-            owners_arr = _readonly(np.asarray(owners_list, dtype=np.intp))
-            centered_arr = _readonly(np.stack(centered_list))
-            weights_arr = _readonly(np.stack(weights_list))
-            counts_arr = _readonly(np.asarray(counts_list, dtype=np.float32))
-            groups = tuple((shape, owners_arr, centered_arr, weights_arr, counts_arr)
-                           for shape in cls._scaled_shapes())
-            if len(owners_list) == source_count:
-                cls._save_cache(cache_path, owners_arr, centered_arr, np.stack(mask_bits_list), counts_arr)
+                name = f"{path.parent.name}/{path.name}"
+                for scale in TEMPLATE_SCALES:
+                    size = (round(crop.shape[1] * scale * ANALYSIS_SCALE),
+                            round(crop.shape[0] * scale * ANALYSIS_SCALE))
+                    pixels = cv2.resize(crop[:, :, :3], size, interpolation=cv2.INTER_CUBIC)
+                    scaled_mask = cv2.resize(mask, size, interpolation=cv2.INTER_NEAREST)
+                    templates[sid].append((_readonly(pixels), _readonly(scaled_mask), name))
+                source_count += 1
+        if not templates:
+            raise ValueError(
+                "ServantStatus 目录中没有可用的头像模板，无法开始识别。"
+                "请检查 --status-root 是否直接指向 ServantStatus，"
+                "并补齐数字从者目录下的 256×256 RGBA PNG 资源后重试。"
+            )
+        ids = tuple(sorted(templates))
+        prepared = MappingProxyType({sid: tuple(templates[sid]) for sid in ids})
+        groups = cls._build_index(ids, prepared)
+        if not groups:
+            raise ValueError(
+                "头像模板没有可区分的图像特征，无法建立识别索引。"
+                "请检查 ServantStatus 资源是否损坏或被替换为空白图片后重试。"
+            )
         stats = MappingProxyType({
             "identity_count": len(ids),
             "template_count": source_count,
             "prepared_template_count": source_count * len(TEMPLATE_SCALES),
             "index_group_count": len(groups),
             "build_seconds": time.perf_counter() - started,
-            "cache_hit": cache_hit,
         })
         return ids, prepared, groups, stats
-
-    def _servant_templates(self, sid: str):
-        cached = self._loaded_templates.get(sid)
-        if cached is not None:
-            return cached
-        left, top, right, bottom = TEMPLATE_CROP
-        built = []
-        for path, name in self._templates[sid]:
-            try:
-                image = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_UNCHANGED)
-            except (OSError, cv2.error) as exc:
-                raise self._bad_template(path) from exc
-            if image is None or image.shape != (256, 256, 4):
-                raise self._bad_template(path)
-            crop = image[top:bottom, left:right]
-            mask = np.where(crop[:, :, 3] >= 128, 255, 0).astype(np.uint8)
-            if cv2.countNonZero(mask) < 100:
-                raise self._bad_template(path)
-            for scale in TEMPLATE_SCALES:
-                size = (round(crop.shape[1] * scale * ANALYSIS_SCALE),
-                        round(crop.shape[0] * scale * ANALYSIS_SCALE))
-                pixels = cv2.resize(crop[:, :, :3], size, interpolation=cv2.INTER_CUBIC)
-                scaled_mask = cv2.resize(mask, size, interpolation=cv2.INTER_NEAREST)
-                built.append((_readonly(pixels), _readonly(scaled_mask), name))
-        result = tuple(built)
-        self._loaded_templates[sid] = result
-        return result
 
     @staticmethod
     def _bad_template(path):
@@ -434,7 +299,7 @@ class StatusCatalogRecognizer:
         ranked = []
         for sid in candidates:
             best_score, best_name = 0.0, ""
-            for pixels, mask, name in self._servant_templates(sid):
+            for pixels, mask, name in self._templates[sid]:
                 if pixels.shape[0] > region.shape[0] or pixels.shape[1] > region.shape[1]:
                     continue
                 response = cv2.matchTemplate(region, pixels, cv2.TM_CCOEFF_NORMED, mask=mask)

@@ -43,7 +43,9 @@ class StrengtheningRunner(StoryRunner):
     def on_map(self, image):
         return False
 
-    def interrupt(self, image, *, entering=False, forming=False):
+    def interrupt(self, image, *, entering=False, forming=False, confirmed_page=None):
+        if forming and not entering and confirmed_page == "进本-队伍确认":
+            return super().interrupt(image, forming=True, confirmed_page=confirmed_page)
         if entering:
             retry = self.reco("进本-断网重连", image)
             if retry:

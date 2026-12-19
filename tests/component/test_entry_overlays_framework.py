@@ -102,6 +102,67 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
                 self.assertEqual(observed[-1], (original, True, True))
                 self.assertEqual(controller.clicks, [])
 
+    def test_settlement_checks_quest_markers_before_escape_on_the_same_frame(self):
+        detail, escape = "结算-已返回副本详情", "结算-活动报酬返回地图"
+        entry = "测试-结算左上关闭"
+
+        class Replay(ScreenController):
+            def screencap(self):
+                self.frames += 1
+                return super().screencap()
+
+            def click_key(self, key):
+                self.keys.append(key)
+                return True
+
+        for server, fixture in (("cn", "cn_list_direct.png"), ("jp", "jp_list_direct_locked.png")):
+            resource = self.resource(server)
+            image = cv2.imdecode(np.fromfile(ROOT / "tests/fixtures/interlude" / fixture, np.uint8), 1)
+            controller = Replay(image)
+            self.assertTrue(controller.post_connection().wait().succeeded)
+            tasker = Tasker()
+            self.assertTrue(tasker.bind(resource, controller))
+            overrides = {
+                entry: {"next": [detail, escape, "全局空节点"], "post_delay": 0},
+                "结算-已返回幕间列表": {"enabled": False},
+                **{name: {"pre_delay": 0, "post_delay": 0, "next": []}
+                   for name in (detail, escape, "全局空节点")},
+            }
+
+            def check(frame, expected):
+                controller.image, controller.keys, controller.frames = frame, [], 0
+                job = tasker.post_task(entry, overrides).wait()
+                self.assertTrue(job.succeeded)
+                self.assertEqual(job.get().nodes[-1].name, expected)
+                self.assertEqual(controller.frames, 1)
+                self.assertEqual(controller.keys, [111] if expected == escape else [])
+                self.assertEqual(controller.clicks, [])
+
+            try:
+                check(image, detail)  # 实拍幕间列表，四种进本标记均不存在。
+                close = np.zeros_like(image)
+                close[:100, :230] = image[:100, :230]
+                check(close, escape)
+                for template, x, y in (
+                    ("battle/上次执行.png", 675, 135), ("副本打开标记-感叹号.png", 1185, 392),
+                    # 与右上标题 OCR 区错开，确保红色标识本身能拦住 ESC。
+                    ("幕间物语_红.png", 990, 120), ("强化任务_红.png", 990, 120),
+                    ("dungeon_enter.png", 835, 510),
+                ):
+                    with self.subTest(server=server, marker=template):
+                        path = ROOT / "assets/resource" / server / "image" / template
+                        if not path.is_file():
+                            path = ROOT / "assets/resource/base/image" / template
+                        marker = cv2.imdecode(np.fromfile(path, np.uint8), 1)
+                        h, w = marker.shape[:2]
+                        frame = close.copy()
+                        frame[y:y+h, x:x+w] = marker
+                        check(frame, detail)
+                        frame[:100, :230] = 0
+                        check(frame, "全局空节点")
+            finally:
+                tasker.post_stop().wait()
+
     def test_ce_detail_requires_both_templates_and_clicks_only_close(self):
         node = "剧情奖励-礼装详情关闭"
         entry = "测试-礼装详情"
