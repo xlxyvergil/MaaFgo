@@ -47,6 +47,7 @@ import mfaalog
 from battle.core.models import Confidence, FormationSlot, UNCONFIGURED_RESERVE_REASON
 from battle.perception.formation_candidates import FormationCandidateIndex
 from battle.runtime.formation_session import context_session, restriction_settings, sessions
+from battle.runtime.bond_stop_state import bond_stops
 
 
 BASE_W, BASE_H = 1280, 720
@@ -1723,9 +1724,12 @@ class AutoFormationFromChaldea(CustomAction):
 
     # ---------- 从者选择、筛选、替换 ----------
 
-    def _replace_local_servants(self):
+    def _replace_local_servants(self, *, indices=None):
         current = None
-        for index, expected in enumerate(self.expected):
+        if indices is None:
+            indices = range(len(self.expected))
+        for index in indices:
+            expected = self.expected[index]
             if expected["kind"] != "LOCAL":
                 continue
             if self.context.tasker.stopping:
@@ -2721,7 +2725,9 @@ class ValidateFormationFromChaldea(AutoFormationFromChaldea):
                 or attach.get("chaldea_import_source_file")
                 or ""
             ).strip()
-            if not source:
+            update = getattr(self, "_formation_update", None)
+            rotation = bond_stops.rotation(update[0]) if update else None
+            if not source and not (rotation is not None and rotation.completed):
                 self._fail("invalid_chaldea_team: 未提供 Chaldea 分享链接/ID/本地文件")
                 return CustomAction.RunResult(success=False)
 
@@ -2732,7 +2738,10 @@ class ValidateFormationFromChaldea(AutoFormationFromChaldea):
             self.equip_database = {}
             self._init_paths()
             self._init_scale()
-            share_data, _quest_id, _team_id = fetch_share_data(source)
+            if rotation is not None and rotation.completed:
+                share_data = rotation.plan
+            else:
+                share_data, _quest_id, _team_id = fetch_share_data(source)
             expected = self._build_expected(share_data)
             if expected is None:
                 return CustomAction.RunResult(success=False)

@@ -39,7 +39,7 @@ from battle.core.plan_parser import (_load_action_param, _parse_battle_policy,
                                     _parse_strategy_profile)
 from battle.core.policy import StrategyProfile
 from battle.data.chaldea_converter import convert_chaldea_actions_to_battle_plan
-from battle.data.chaldea_roster import is_empty_member, laplace_replay_slots
+from battle.data.chaldea_roster import is_empty_member, laplace_replay_slots, rotation_enabled
 from battle.data.servant_identity import canonical_servant_id
 from battle.runtime.runtime import (AutoBattleRuntime, BattleResult, STARTUP_FRONTLINE_PLAN_MISMATCH,
                                     STARTUP_FRONTLINE_UNCONFIRMED)
@@ -48,6 +48,7 @@ from battle.runtime.hellish_trial import (HellishTrialDecider, HellishTrialRunti
                                          trial_config_from_source)
 from battle.runtime.formation_session import (context_session, restriction_settings,
                                                session_override, sessions)
+from battle.runtime.bond_stop_state import bond_stops
 from battle.runtime.skill_confirmation_reminder import skill_confirmation_reminders
 from bond_stop_action import (CONFIG_NODE as BOND_STOP_CONFIG_NODE, inspect_victory_settlement,
                               skip_bond_check_for_restricted_formation)
@@ -168,6 +169,12 @@ class AutoBattleAction(CustomAction):
                 mfaalog.error(f"[auto_battle] 初始编队会话无效: {exc}")
                 return CustomAction.RunResult(success=False)
         param = _load_action_param(argv.custom_action_param)
+        rotation = bond_stops.rotation(root)
+        if rotation is not None:
+            if rotation.pending:
+                mfaalog.error("本场未能在编队页完成羁绊换人，无法确认队伍。请手动接管当前战斗，核对编队后重试。")
+                return CustomAction.RunResult(success=False)
+            param = {**param, "chaldea_share": rotation.plan}
         node_name = getattr(argv, "node_name", "")
         battle_node = (context.get_node_data(node_name) or {}) if node_name else {}
         battle_attach = battle_node.get("attach") or {}
@@ -196,6 +203,8 @@ class AutoBattleAction(CustomAction):
                      else None)
             trial_config = trial_config_from_source(battle_node, share) if trial_requested else None
             if share is not None:
+                if rotation_enabled(share.get("maaBondRotation")) and bond_stops.claim_rotation_notice(root):
+                    mfaalog.warning("当前任务不使用同一关卡的连续出击流程，已忽略方案中的「满羁绊自动换人」。战斗和羁绊停止设置照常执行。")
                 if plan is None:
                     plan, chaldea_roster = _build_plan_and_roster_from_share(share)
                 else:

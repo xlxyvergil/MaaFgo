@@ -12,6 +12,16 @@ BOND_GOAL_REASONS = frozenset({"bond_max", "bond_nine"})
 
 
 @dataclass
+class BondRotation:
+    """仅存于一次同关周回。成功保存并复核后才交接新队伍，绝不回写导入文件。"""
+    plan: dict
+    used: set[int] = field(default_factory=set)
+    pending: str = ""
+    completed: int = 0
+    mash_cost: int | None = None
+
+
+@dataclass
 class BondStop:
     reason: str
     message: str
@@ -53,6 +63,8 @@ class _Run:
     restricted: bool = False
     panel_checked: bool = False
     consecutive_page_misses: int = 0
+    rotation: BondRotation | None = None
+    rotation_notice_sent: bool = False
 
 
 class BondStopStates:
@@ -77,6 +89,43 @@ class BondStopStates:
         with self._lock:
             run = self._runs.get(root)
             return bool(run and run.token == token)
+
+    def start_rotation(self, root: int, plan: dict) -> BondRotation:
+        with self._lock:
+            run = self._runs[root]
+            run.rotation = BondRotation(plan)
+            return run.rotation
+
+    def rotation(self, root: int) -> BondRotation | None:
+        with self._lock:
+            run = self._runs.get(root)
+            return run.rotation if run else None
+
+    def request_rotation(self, root: int, token: str, reason: str) -> bool:
+        """命中后放行本场剩余结算，待换人标志跨场保留，末场不加场。"""
+        with self._lock:
+            if not self.valid(root, token) or not self.can_defer(root):
+                return False
+            rotation = self._runs[root].rotation
+            if rotation is None or rotation.pending or reason not in BOND_GOAL_REASONS:
+                return False
+            rotation.pending = reason
+            self.skip_check(root)
+            return True
+
+    def finish_rotation(self, root: int, rotation: BondRotation) -> None:
+        with self._lock:
+            if self.rotation(root) is rotation:
+                self._runs[root].rotation = None
+
+    def claim_rotation_notice(self, root: int) -> bool:
+        with self._lock:
+            self.ensure(root)
+            run = self._runs[root]
+            if run.rotation is not None or run.rotation_notice_sent:
+                return False
+            run.rotation_notice_sent = True
+            return True
 
     def battle_started(self, root: int, battle: int, *, keep_formation=False,
                        another_battle_planned: bool | None = None) -> None:

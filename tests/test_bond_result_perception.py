@@ -15,7 +15,7 @@ from battle.core.models import FormationSlot
 from battle.perception.bond_result import (
     BOND_ANY_MAX_NODE, BOND_MAX_NODE, BOND_PAGE_NODE, BOND_UPGRADE_NODE,
     read_any_bond_max, read_bond_max, read_bond_page, read_bond_upgrade,
-    result_formation_order, result_slot_for_formation,
+    result_formation_order, result_slot_for_formation, short_result_columns,
 )
 
 
@@ -130,6 +130,26 @@ class BondResultPerceptionTests(unittest.TestCase):
                 read_bond_max(ctx, object(), columns=columns)
         ctx.run_recognition.assert_not_called()
 
+    def test_short_layout_requires_complete_same_frame_evidence_for_each_column(self):
+        frame = object()
+        hits = {BOND_PAGE_NODE, "羁绊结算-第1栏卡底", "羁绊结算-第2栏空位", "羁绊结算-第3栏空位",
+                "羁绊结算-第4栏卡底", "羁绊结算-第5栏空位"}
+        ctx = NS(run_recognition=Mock(side_effect=lambda node, image: NS(hit=node in hits)))
+        for invalid in (None, True, 0, 5, 6, "2"):
+            self.assertIsNone(short_result_columns(ctx, frame, invalid))
+        ctx.run_recognition.assert_not_called()
+        self.assertEqual(short_result_columns(ctx, frame, 2), (1, 4))
+        self.assertTrue(all(call.args[1] is frame for call in ctx.run_recognition.call_args_list))
+        self.assertIsNone(short_result_columns(ctx, frame, 1))
+        hits.add("羁绊结算-第1栏空位")
+        self.assertIsNone(short_result_columns(ctx, frame, 2))
+        hits.remove("羁绊结算-第1栏卡底")
+        self.assertEqual(short_result_columns(ctx, frame, 1), (4,))
+        hits.remove("羁绊结算-第2栏空位")
+        self.assertIsNone(short_result_columns(ctx, frame, 1))
+        ctx.run_recognition.side_effect = [NS(hit=True), None]
+        self.assertIsNone(short_result_columns(ctx, frame, 1))
+
     def test_upgrade_presentation_does_not_prove_max_or_bypass_page_gate(self):
         frame = object()
         ctx = context(page=False, upgrade=True, maxima=(1,))
@@ -155,6 +175,10 @@ class BondResultPerceptionTests(unittest.TestCase):
         for layer in ("base", "cn"):
             for param in leaves:
                 relative = f"assets/resource/{layer}/image/{param['template']}"
+                if (layer == "cn" and param["template"] == "battle/bond/羁绊结算空位.png"
+                        and not (ROOT / relative).exists()):
+                    # The empty placeholder contains no text. Both regions use the base asset.
+                    relative = f"assets/resource/base/image/{param['template']}"
                 asset = ROOT / relative
                 self.assertEqual(hashlib.sha256(asset.read_bytes()).hexdigest(), outputs[relative]["output_sha256"])
                 with Image.open(asset) as image:

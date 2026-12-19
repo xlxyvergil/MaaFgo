@@ -23,7 +23,7 @@ from maa.tasker import TaskerEventSink
 
 import mfaalog
 from battle.perception.bond_result import (read_bond_page, read_bond_max, read_any_bond_max, read_bond_upgrade,
-                                         read_bond_nine,
+                                         read_bond_nine, short_result_columns,
                                          result_formation_order, result_slot_for_formation)
 from battle.runtime.bond_stop_state import BOND_PAGE_MISS_LIMIT, BondStop, bond_stops
 
@@ -66,6 +66,26 @@ def _max_settings(attach) -> tuple[str, int | tuple[int, ...]]:
 
 
 def _settings(context) -> tuple[str, int | tuple[int, ...], bool]:
+    root = _root(context) if hasattr(context, "get_task_job") else None
+    rotation = bond_stops.rotation(root) if root else None
+    if rotation is not None:
+        # 在解析原任务号位之前接管，两种停止条件都不再参与。
+        if not bond_stops.can_defer(root) or rotation.pending:
+            return "off", 0, False
+        rules = rotation.plan["maaBondRotation"]
+        selected = tuple(rules.get("slots", range(1, 7)))
+        if len(selected) < 6:
+            # 只认本场实测的初始编队。空位可能已补入其他从者，战斗中还会换位。
+            try:
+                order = result_formation_order(bond_stops.formation(root))
+            except ValueError:
+                order = ()
+            if order and not set(order).intersection(selected):
+                return "off", 0, False
+            if rules["replaceMax"] and order and not set(order).issubset(selected):
+                return "slots" if len(order) == 5 else "short", selected, rules["replaceNine"]
+        # 缺少可用栏位映射时只登记待核对，回编队后仍只长按被选中的自有号位。
+        return "all" if rules["replaceMax"] else "off", 0, rules["replaceNine"]
     getter = getattr(context, "get_node_data", None)
     attach = ((getter(CONFIG_NODE) or {}).get("attach") or {}) if getter else {}
     mode, target = _max_settings(attach)
@@ -99,9 +119,22 @@ def _latch_error(context, token, image, exc, *, latest_image=None) -> BondStop |
                             image=image, latest_image=latest_image)
 
 
-def _read_maxima(context, image, mode):
+def _read_maxima(context, image, mode, target_column):
     if mode == "off":
         return ()
+    if mode == "slots" and bond_stops.rotation(_root(context)) is not None:
+        return read_bond_max(context, image, columns=5, selected=target_column)
+    if mode == "short":
+        if not read_any_bond_max(context, image):
+            return False
+        # 不足五人时先验证实卡与空卡的占位，不能只按人数假定靠左排列。
+        order = result_formation_order(bond_stops.formation(_root(context)))
+        layout = short_result_columns(context, image, len(order))
+        if layout is None:
+            # 有 MAX 但卡片被遮挡时仍需回编队复核，只检查选中的自有号位。
+            return True
+        columns = tuple(col for col, slot in zip(layout, order) if slot in target_column)
+        return bool(read_bond_max(context, image, columns=5, selected=columns))
     return (bool(read_any_bond_max(context, image)) if mode == "all"
             else read_bond_max(context, image, columns=5))
 
@@ -109,11 +142,14 @@ def _read_maxima(context, image, mode):
 def _positive(context, token, image, mode, maxima, order, target_column):
     columns = (target_column,) if type(target_column) is int else target_column
     selected = tuple(c for c in maxima if c in columns) if mode in {"slot", "slots"} else ()
-    if not ((mode == "all" and maxima) or selected):
+    if not ((mode in {"all", "short"} and maxima) or selected):
         return None
     positions = tuple(order[column - 1] for column in selected)
     labels = "、".join(f"{slot}号位" for slot in positions) + "从者" if positions else "结算羁绊栏从者"
     root = _root(context)
+    if bond_stops.request_rotation(root, token, "bond_max"):
+        mfaalog.progress(f"第{bond_stops.battle_number(root)}场发现{labels}羁绊已满，结算后将重新进入本关核对所选号位。")
+        return None
     return bond_stops.latch(root, token, reason="bond_max",
         message=f"第{bond_stops.battle_number(root)}场结算：{labels}羁绊MAX，已停止战斗",
         image=image, formation_slots=positions, result_columns=selected)
@@ -144,6 +180,9 @@ def _inspect_upgrade(context, token, image, rules, *, evidence_image=None, follo
             return True, None
         bond_stops.set_panel_checked(root, token, True)
         if hit:
+            if bond_stops.request_rotation(root, token, "bond_nine"):
+                mfaalog.progress(f"第{bond_stops.battle_number(root)}场有从者羁绊升至9级，结算后将重新进入本关并核对编队。")
+                return True, None
             return True, bond_stops.latch(root, token, reason="bond_nine",
                 message=f"第{bond_stops.battle_number(root)}场结算：有从者羁绊升至9级，已停止战斗",
                 image=image)
@@ -219,6 +258,13 @@ def inspect_bond_stop(context, image, *, controller=None) -> BondStop | None:
         if mode == "off" and not nine:
             return None
         if bond_stops.upgrade_continuation(root) is not None or bond_stops.observation_complete(root):
+            # 升级展示可能曾遮住 MAX。换人时利用同场重新露出的羁绊页，不能把升级本身当作达上限。
+            if (mode != "off" and bond_stops.rotation(root) is not None and bond_stops.deferred(root)
+                    and read_bond_page(context, image)):
+                order, columns = _slot_mapping(context, target) if mode == "slots" else ((), target)
+                maxima = _read_maxima(context, image, mode, columns)
+                if maxima:
+                    return _positive(context, token, image, mode, maxima, order, columns)
             # 同场可能还有迟到或第二位从者的升级展示，不重开观察窗口或重复读已检查的弹窗。
             if not nine or bond_stops.panel_checked(root):
                 return None
@@ -232,10 +278,10 @@ def inspect_bond_stop(context, image, *, controller=None) -> BondStop | None:
         # 羁绊页可能自动被升级展示覆盖，先保留这一帧，不能等动画后再找证据。
         evidence_image = image.copy()
         original_digest = _digest(image)
-        order, target_column = _slot_mapping(context, target) if mode in {"slot", "slots"} else ((), None)
-        maxima = _read_maxima(context, evidence_image, mode)
+        order, target_column = _slot_mapping(context, target) if mode in {"slot", "slots"} else ((), target)
+        maxima = _read_maxima(context, evidence_image, mode, target_column)
         stopped = _positive(context, token, evidence_image, mode, maxima, order, target_column)
-        if stopped:
+        if stopped or bond_stops.check_skipped(root):
             return stopped
         recognized, stopped = _inspect_upgrade(context, token, image, rules,
                                                evidence_image=evidence_image)
@@ -266,9 +312,9 @@ def inspect_bond_stop(context, image, *, controller=None) -> BondStop | None:
             current_image = captured
             page_visible = read_bond_page(context, current_image)
             if page_visible:
-                maxima = _read_maxima(context, current_image, mode)
+                maxima = _read_maxima(context, current_image, mode, target_column)
                 stopped = _positive(context, token, current_image, mode, maxima, order, target_column)
-                if stopped:
+                if stopped or bond_stops.check_skipped(root):
                     return stopped
             recognized, stopped = _inspect_upgrade(context, token, current_image, rules,
                                                    evidence_image=evidence_image)
@@ -438,6 +484,15 @@ class NativeBondMax(CustomRecognition):
         result = inspect_bond_stop(context, argv.image)
         if result:
             return CustomRecognition.AnalyzeResult(box=(0, 0, 1, 1), detail={"reason": result.reason})
+        return None
+
+
+@AgentServer.custom_recognition("native_bond_rotation_pending")
+class NativeBondRotationPending(CustomRecognition):
+    def analyze(self, context, argv):
+        rotation = bond_stops.rotation(_root(context))
+        if rotation is not None and rotation.pending and not context.tasker.stopping:
+            return CustomRecognition.AnalyzeResult(box=(0, 0, 1, 1), detail=rotation.pending)
         return None
 
 

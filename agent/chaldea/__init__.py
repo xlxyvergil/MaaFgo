@@ -13,6 +13,11 @@ from typing import Optional
 
 import mfaalog
 
+try:
+    from ..battle.data.chaldea_roster import rotation_enabled
+except ImportError:
+    from battle.data.chaldea_roster import rotation_enabled
+
 from .chaldea_client import (
     fetch_teams_by_quest, fetch_team_by_id, select_best_team,
     decode_content, parse_import_source,
@@ -320,6 +325,8 @@ def fetch_and_convert(source: str, output_dir: Optional[str] = None) -> Optional
         logger.error("[Chaldea] 数据结构提取失败。")
         return None
 
+    if rotation_enabled(share_data.get("maaBondRotation")):
+        mfaalog.warning("外置 BBC 战斗不支持「满羁绊自动换人」，已忽略该设置并继续转换方案。需要自动换人时，请选择原生自动战斗连续刷同一关。")
     bbc_config = chaldea_to_bbc(share_data)
 
     if not bbc_config:
