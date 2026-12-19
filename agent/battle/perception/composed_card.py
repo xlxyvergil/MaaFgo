@@ -23,6 +23,7 @@ from ..card_composer import CommandCardComposer
 from ..core.enums import CardColor
 from ..core.models import Confidence
 from ..data.servant_identity import servant_template_ids
+from .card_owner import _read_rgba
 from .config import card_region
 
 
@@ -103,6 +104,59 @@ def _identity(value) -> str | None:
         return None
     text = str(value).strip()
     return str(int(text)) if text.isascii() and text.isdigit() and int(text) > 0 else None
+
+
+@lru_cache(maxsize=8)
+def _command_badge_templates(roots, region):
+    """卡面左侧的增益图标可能盖住加号，只取右侧字样。"""
+    layer = 'cn' if region == 'CN' else 'base'
+    for root in roots:
+        path = root.parents[2] / layer / 'image/battle/command_support.png'
+        if not path.is_file():
+            continue
+        artwork = _read_rgba(path)
+        if artwork is None or artwork.shape[:2] != (26, 44):
+            continue
+        # 复用卡面识别的半尺寸帧。原图偏移一个像素会改变小字的采样位置。
+        return tuple(cv2.resize(patch[:, :, :3], None, fx=_WORK_SCALE, fy=_WORK_SCALE,
+                                interpolation=cv2.INTER_AREA)
+                     for patch in (artwork, artwork[1:-1, 1:-1]))
+    return ()
+
+
+def _card_support_evidence(frame, slot, badges, portrait, left, top):
+    """同一帧内确认助战文字或露出的原卡面。遮挡、弱匹配均不推断为自有。"""
+    # 1280x720 下每张卡的标记右半在 (184,416)-(228,442)，留出轻微偏移。
+    x = (slot - 1) * 128
+    roi = frame[203:226, x + 86:x + 119]
+    score, (bx, by) = max(cv2.minMaxLoc(cv2.matchTemplate(roi, badge, cv2.TM_CCOEFF_NORMED))[1::2]
+                          for badge in badges)
+    if score >= .75:
+        # 归一化相关性不能区分灰色遮罩和正常白底红字。
+        patch = roi[by + 2:by + 11, bx:bx + 21].astype(np.int16)
+        b, g, r = cv2.split(patch)
+        if (np.count_nonzero(patch.min(axis=2) > 185) >= 60
+                and np.count_nonzero((r > 115) & (r - g > 25) & (r - b > 25)) >= 25):
+            return True
+        return None
+    if score > .45:
+        return None
+
+    # 未匹配标记不足以确认自有。独立核对标记本应遮住的头像细节，
+    # 该区域不参与正常合成卡评分，要求有足够纹理且亮度也吻合。
+    # 多个增益图标会遮挡左半，另查仍在标记覆盖范围内的右半。
+    actual = cv2.cvtColor(frame[211:219, x + 82:x + 104], cv2.COLOR_BGR2GRAY)
+    for offset in (0, 9):
+        y0, x0 = 211 - top, x + 82 + offset - left
+        if min(y0, x0) < 0:
+            continue
+        patch = actual[:, offset:]
+        expected = portrait[y0:y0 + patch.shape[0], x0:x0 + patch.shape[1]]
+        if (expected.shape == patch.shape and expected.std() >= 22
+                and cv2.absdiff(patch, expected).mean() < 22
+                and cv2.matchTemplate(patch, expected, cv2.TM_CCOEFF_NORMED)[0, 0] >= .80):
+            return False
+    return None
 
 
 class ComposedCardRecognizer:
@@ -200,6 +254,7 @@ class ComposedCardRecognizer:
             self._cache.clear()
             self._cache_used = 0
             self.composer.clear_cache()
+            _command_badge_templates.cache_clear()
             self._metadata = self._read_metadata()
             self._load_manifests()
 
@@ -345,24 +400,25 @@ class ComposedCardRecognizer:
                              (round(1280 * _WORK_SCALE), round(720 * _WORK_SCALE)), interpolation=cv2.INTER_AREA)
         return reduced
 
-    def detect_all(self, image, frontline_servant_ids, *, candidate_servant_ids=()):
+    def detect_all(self, image, frontline_servant_ids, *, candidate_servant_ids=(), support_slot=None):
         frame = self._image(image)
-        return (self._detect(frame, frontline_servant_ids, 'face'),
+        return (self._detect(frame, frontline_servant_ids, 'face', support_slot=support_slot),
                 self._detect(frame, frontline_servant_ids, 'np', candidate_servant_ids))
 
-    def detect(self, image, frontline_servant_ids):
-        return self._detect(self._image(image), frontline_servant_ids, 'face')
+    def detect(self, image, frontline_servant_ids, *, support_slot=None):
+        return self._detect(self._image(image), frontline_servant_ids, 'face', support_slot=support_slot)
 
     def detect_np(self, image, frontline_servant_ids, *, candidate_servant_ids=()):
         return self._detect(self._image(image), frontline_servant_ids, 'np', candidate_servant_ids)
 
-    def _detect(self, frame, identities, kind, formation_candidates=()):
+    def _detect(self, frame, identities, kind, formation_candidates=(), *, support_slot=None):
         count = 5 if kind == 'face' else 3
         if frame is None:
             return tuple(ComposedCardDetection(i, reason='image_unreadable') for i in range(1, count + 1))
         if identities is None or len(identities) != 3:
             return tuple(ComposedCardDetection(i, reason='frontline_roster_invalid') for i in range(1, count + 1))
         roster = tuple(_identity(v) for v in identities)
+        color_frame = frame
         if kind == 'face':
             frame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
         known_ids = tuple(sid for sid in dict.fromkeys(roster) if sid)
@@ -438,6 +494,17 @@ class ComposedCardRecognizer:
                 owner_slot = slot
             elif owner_slot is None:
                 reason = 'duplicate_frontline_identity'
+                if (authoritative and len(owner_slots) == 2 and type(support_slot) is int
+                        and support_slot in owner_slots):
+                    badge = _command_badge_templates(self.composer.roots, name.split('/', 1)[0])
+                    if badge:
+                        marked = _card_support_evidence(color_frame, slot, badge, template.pixels,
+                                                        x + location[0], round(y * _WORK_SCALE) + location[1])
+                        if marked is not None:
+                            owner_slot = support_slot if marked else next(s for s in owner_slots if s != support_slot)
+                            reason = 'identified'
+                        else:
+                            reason = 'duplicate_owner_badge_unconfirmed'
             outputs.append(ComposedCardDetection(slot, owner_slot, sid, color, score, margin, name,
                                                  reason, present, bool(authoritative), glare_fraction))
         return tuple(outputs)

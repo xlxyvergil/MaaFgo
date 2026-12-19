@@ -8,7 +8,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
@@ -18,11 +18,12 @@ sys.path[:0] = [str(ROOT / 'agent'), str(ROOT / 'agent/custom')]
 from battle.card_composer import CommandCardComposer
 from battle.core.decider import RuleDecider
 from battle.core.enums import CardColor, PrimitiveKind
-from battle.core.models import BattlePlan, CardPick, Confidence, FaceCardFallback, PlannedCard, TurnPlan
-from battle.core.policy import CardPolicy, NativeCardStrategy
+from battle.core.models import (BattlePlan, CardPick, Confidence, FaceCardFallback, FormationSlot,
+                                InitialFormation, PlannedCard, TurnPlan)
+from battle.core.policy import CardPolicy, NativeCardStrategy, StrategyProfile
 from battle.perception import perception
 from battle.perception.composed_card import ComposedCardDetection, ComposedCardRecognizer
-from battle.runtime.runtime import _face_card_diagnostic
+from battle.runtime.runtime import AutoBattleRuntime, _face_card_diagnostic
 
 ROSTER = ('504500', '105900', '505400')
 ASSET_SERVANTS = (*ROSTER, '800100', '202200', '501900', '505300', '504400', '500200', '501500')
@@ -125,6 +126,83 @@ class FaceCardFallbackTests(unittest.TestCase):
         log.assert_called_once()
         self.assertIn('score=0.814197 margin=0.210349', log.call_args.args[0])
         self.assertIn('ocr_error=RuntimeError', log.call_args.args[0])
+
+
+class DuplicateSupportTests(unittest.TestCase):
+    roster = ('2800900', '4000100', '4000100', '500800', '300700', '700500')
+
+    def runtime(self, flags=(False, True, False), battle=1):
+        slots = tuple(FormationSlot(i, 'identified', sid, is_support=flag)
+                      for i, (sid, flag) in enumerate(zip(self.roster, (*flags, False, False, False)), 1))
+        initial = InitialFormation(slots, 1, 'test', 1, 'test', 1, calibration_id='verified')
+        blue = PlannedCard(PrimitiveKind.SELECT_CARD, 2, CardColor.ARTS)
+        np1 = PlannedCard(PrimitiveKind.SELECT_NP, 1)
+        plan = BattlePlan((TurnPlan(card_sequence=(blue, np1, blue)),))
+        ctx = SimpleNamespace(tasker=SimpleNamespace(stopping=False))
+        return AutoBattleRuntime(ctx, Mock(), RuleDecider(plan=plan), StrategyProfile(),
+                                 initial_formation=initial, formation_battle=battle)
+
+    def test_support_follows_verified_member_only(self):
+        rt = self.runtime()
+        self.assertEqual(rt._duplicate_support_slot(), 2)
+        rt._member_order[1:3] = [2, 1]
+        self.assertEqual(rt._duplicate_support_slot(), 3)
+        rt._retired_instances.add(1)
+        self.assertIsNone(rt._duplicate_support_slot())
+        rt = self.runtime()
+        rt._member_order[1], rt._member_order[3] = 3, 1
+        self.assertIsNone(rt._duplicate_support_slot())
+        self.assertIsNone(self.runtime(battle=2)._duplicate_support_slot())
+        for flags in ((False, True, True), (True, False, False), (False, None, True)):
+            self.assertIsNone(self.runtime(flags)._duplicate_support_slot())
+
+    def test_two_olgas_use_the_same_frame_for_badges_and_planned_blue_np_blue(self):
+        for region, colors, slots, marked in (
+            ('CN', 'BABQA', (2, 5), (1, 2, 3, 4, 5)),
+            ('CN', 'ABBAQ', (1, 4), (1, 4)),
+            ('JP', 'ABBAQ', (1, 4), (1, 4)),
+        ):
+            with self.subTest(region=region):
+                rt = self.runtime()
+                rec = ComposedCardRecognizer(region=region)
+                image = canvas()
+                # Independent battle crops with buff icons covering the left end of the badge.
+                fixture = ROOT / f'tests/fixtures/battle_frontline/{region.lower()}_command_support_buff.png'
+                badge = cv2.imdecode(np.fromfile(fixture, np.uint8), cv2.IMREAD_COLOR)
+                for i, color in enumerate(colors, 1):
+                    place(image, rec.composer.compose('4000100', CardColor(color).name.lower(), region=region), i)
+                    if i in marked:
+                        x = (i - 1) * 256 + 141
+                        image[417:443, x:x + 90] = badge
+                place(image, rec.composer.compose('2800900', 'arts', card_type='np', region=region,
+                                                  np_name_file='card_servant_np.png'), 1, 'np')
+                rt.controller.post_screencap.return_value.wait.return_value.get.return_value = image
+
+                def recognize(node, frame, *args):
+                    self.assertIs(frame, image)
+                    return SimpleNamespace(hit=node == '战斗_选卡场景', best_result=SimpleNamespace(score=.99))
+
+                rt.ctx.run_recognition = recognize
+                with patch.object(ComposedCardRecognizer, 'for_context', return_value=rec), \
+                        patch.object(rec, '_image', wraps=rec._image) as normalize:
+                    state = rt._observe()
+                rt.controller.post_screencap.assert_called_once()
+                normalize.assert_called_once()
+                self.assertEqual([c.owner_slot for c in state.cards],
+                                 [2 if i in marked else 3 for i in range(1, 6)])
+                self.assertEqual(rt._decide(state).picks, (
+                    CardPick(PrimitiveKind.SELECT_CARD, slots[0]), CardPick(PrimitiveKind.SELECT_NP, 1),
+                    CardPick(PrimitiveKind.SELECT_CARD, slots[1])))
+
+    def test_obscured_badge_is_not_evidence_for_own_copy(self):
+        rec = ComposedCardRecognizer(region='CN')
+        image = canvas()
+        place(image, rec.composer.compose('4000100', 'arts', region='CN'), 1)
+        image[416:442, 140:230] = 230
+        result = rec.detect(image, self.roster[:3], support_slot=2)[0]
+        self.assertTrue(result.visual_present)
+        self.assertIsNone(result.owner_slot)
+        self.assertEqual(result.reason, 'duplicate_owner_badge_unconfirmed')
 
 
 class ComposedCardTests(unittest.TestCase):

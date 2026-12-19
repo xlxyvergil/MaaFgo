@@ -35,6 +35,7 @@ def build(
     screenshot_id: str = "",
     *,
     frontline_servant_ids: Sequence[str | int | None] | None = None,
+    support_slot: int | None = None,
     owner_recognizer: CommandCardOwnerRecognizer | None = None,
     candidate_servant_ids: Sequence[str | int | None] | None = None,
     servant_recognizer: FrontlineServantRecognizer | None = None,
@@ -61,10 +62,12 @@ def build(
             recognizer = composed_recognizer or ComposedCardRecognizer.for_context(context)
             roster = frontline_servant_ids if frontline_servant_ids is not None else (None, None, None)
             if callable(getattr(recognizer, "detect_all", None)):
+                options = {}
                 if any(candidate_servant_ids or ()) and not all(roster):
-                    faces, nps = recognizer.detect_all(img, roster, candidate_servant_ids=candidate_servant_ids)
-                else:
-                    faces, nps = recognizer.detect_all(img, roster)
+                    options["candidate_servant_ids"] = candidate_servant_ids
+                if support_slot is not None:
+                    options["support_slot"] = support_slot
+                faces, nps = recognizer.detect_all(img, roster, **options)
             else:
                 faces, nps = recognizer.detect(img, roster), recognizer.detect_np(img, roster)
             composed_faces = {item.ui_slot: item for item in faces}
