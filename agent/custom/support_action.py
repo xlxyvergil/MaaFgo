@@ -37,6 +37,7 @@
 import json
 import os
 import re
+import stat
 import sys
 import time
 import unicodedata
@@ -304,14 +305,62 @@ class _NpcSupportScan:
         return self.only_npcs and self.repeated >= NPC_BOTTOM_CONFIRMATIONS
 
 
-def _imread(path, gray=False):
-    """支持中文路径读取图片; gray=True 返回灰度图"""
+@lru_cache(maxsize=256)
+def _imread_cached(path, gray, mtime_ns, size):
     import cv2
     flag = cv2.IMREAD_GRAYSCALE if gray else cv2.IMREAD_COLOR
-    if not os.path.isfile(path):
-        return None
-    img = cv2.imdecode(np.fromfile(path, dtype=np.uint8), flag)
+    try:
+        img = cv2.imdecode(np.fromfile(path, dtype=np.uint8), flag)
+    except cv2.error as exc:
+        raise OSError(path) from exc
+    # lru_cache 不缓存异常，文件暂时不可读时下次仍会重试。
+    if img is None:
+        raise OSError(path)
+    img.setflags(write=False)
     return img
+
+
+def _imread(path, gray=False):
+    """支持中文路径读取图片并按文件元数据缓存; gray=True 返回灰度图"""
+    try:
+        st = os.stat(path)
+        if not stat.S_ISREG(st.st_mode):
+            return None
+        return _imread_cached(path, bool(gray), st.st_mtime_ns, st.st_size).copy()
+    except OSError:
+        return None
+
+
+@lru_cache(maxsize=16)
+def _bond_template_cached(path, mtime_ns, size):
+    import cv2
+    t_bgr = _imread_cached(path, False, mtime_ns, size)
+    # 以绿幕生成掩膜；不能将绿幕涂白后当成有效特征参与匹配。
+    b = t_bgr[:, :, 0].astype(int)
+    g = t_bgr[:, :, 1].astype(int)
+    r = t_bgr[:, :, 2].astype(int)
+    green = (g > 100) & (g > b + 30) & (g > r + 30)
+    t = cv2.cvtColor(t_bgr, cv2.COLOR_BGR2GRAY)
+    mask = (~green).astype(np.uint8) * 255
+    t.setflags(write=False)
+    mask.setflags(write=False)
+    return t, mask
+
+
+@lru_cache(maxsize=16)
+def _np_templates_cached(path, mtime_ns, size):
+    import cv2
+    tpl = _imread_cached(path, True, mtime_ns, size)
+    th, tw = tpl.shape
+    prepared = []
+    for sc in NP_SCALES:
+        sw, sh = round(tw * sc), round(th * sc)
+        if sw <= 0 or sh <= 0:
+            continue
+        resized = cv2.resize(tpl, (sw, sh), interpolation=cv2.INTER_CUBIC)
+        resized.setflags(write=False)
+        prepared.append(resized)
+    return tuple(prepared)
 
 
 @lru_cache(maxsize=1)
@@ -755,16 +804,12 @@ class SupportAction(CustomAction):
         g_roi = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
         scores = {}
         for opt, name in BOND_TEMPLATES.items():
-            t_bgr = _imread(os.path.join(_image_dir("base", "skill"), name))
-            if t_bgr is None:
+            path = os.path.join(_image_dir("base", "skill"), name)
+            try:
+                st = os.stat(path)
+                t, mask = _bond_template_cached(path, st.st_mtime_ns, st.st_size)
+            except OSError:
                 return False
-            # 以绿幕生成掩膜；不能将绿幕涂白后当成有效特征参与匹配。
-            b = t_bgr[:, :, 0].astype(int)
-            g = t_bgr[:, :, 1].astype(int)
-            r = t_bgr[:, :, 2].astype(int)
-            green = (g > 100) & (g > b + 30) & (g > r + 30)
-            t = cv2.cvtColor(t_bgr, cv2.COLOR_BGR2GRAY)
-            mask = (~green).astype(np.uint8) * 255
             if (t.shape[0] > g_roi.shape[0] or t.shape[1] > g_roi.shape[1]
                     or not np.any(mask)):
                 return False
@@ -822,16 +867,15 @@ class SupportAction(CustomAction):
             if not m:
                 continue
             lv = int(m.group(1))
-            tpl = _imread(os.path.join(np_dir, f), gray=True)
-            if tpl is None:
+            path = os.path.join(np_dir, f)
+            try:
+                st = os.stat(path)
+                templates = _np_templates_cached(path, st.st_mtime_ns, st.st_size)
+            except OSError:
                 continue
-            th, tw = tpl.shape
-            # 模板为小图标(约40x40), 在 ROI 内多尺度滑动匹配
-            for sc in NP_SCALES:
-                sw, sh = round(tw * sc), round(th * sc)
-                if sw > roi_gray.shape[1] or sh > roi_gray.shape[0]:
+            for t in templates:
+                if t.shape[1] > roi_gray.shape[1] or t.shape[0] > roi_gray.shape[0]:
                     continue
-                t = cv2.resize(tpl, (sw, sh), interpolation=cv2.INTER_CUBIC)
                 score = float(cv2.matchTemplate(roi_gray, t, cv2.TM_CCOEFF_NORMED).max())
                 if score > best[0]:
                     best = (score, lv, f)

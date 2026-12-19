@@ -1,4 +1,16 @@
 {
+  "战斗失败_不回主界面": {
+    "doc": "国服三按钮左侧、四按钮中下方的撤退文字。相对命中框核对同一按钮的亮白底，排除灵脉石确认窗下的暗色文字。点击位置仍取文字框。",
+    "recognition": {"type": "And", "param": {"all_of": [
+      {"sub_name": "cn/自动战斗_感知/战斗失败_不回主界面/撤退文字", "recognition": {"type": "TemplateMatch", "param": {
+        "roi": [180, 260, 620, 210], "template": "battle/撤退.png", "threshold": 0.8
+      }}},
+      {"recognition": {"type": "ColorMatch", "param": {
+        "roi": "cn/自动战斗_感知/战斗失败_不回主界面/撤退文字", "roi_offset": [-80, -1, 160, 3],
+        "method": 4, "lower": [210, 210, 210], "upper": [255, 255, 255], "count": 7000
+      }}}
+    ], "box_index": 0}}
+  },
   "战斗_失败_常规": {
     "recognition": {"type": "Or", "param": {"any_of": [
       "战斗_失败_国服续关", "战斗_失败_国服不可续关"
@@ -68,5 +80,14 @@
         "roi": [500, 350, 300, 105], "template": "battle/撤退.png", "threshold": 0.9
       }}}
     ], "box_index": 1}}
+  },
+  "失败2_不回主界面": {
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [660, 280, 420, 340], "template": "battle/撤退决定.png", "threshold": 0.8
+    }}
+  },
+  "战斗-出卡后下载重试": {
+    "doc": "国服出卡后只查右侧重试按钮模板，进本和日服沿用原来的日文 OCR 兜底。",
+    "recognition": {"type": "And", "param": {"all_of": ["进本-断网重连按钮模板"]}}
   }
 }
