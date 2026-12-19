@@ -715,7 +715,7 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "dungeon_enter.png",
-                "roi": [580, 450, 420, 200]
+                "roi": [540, 420, 600, 260]
             }
         },
         "action": {
