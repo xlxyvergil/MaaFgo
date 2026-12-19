@@ -508,7 +508,7 @@ def prepare_locked(root: Path, output: Path, *, abi: str) -> dict:
     write_json(output / "interface.json", interface)
     write_json(output.parent / "out/interface-compatibility.json", compatibility_report(interface_source, interface))
 
-    # 即便某入口未带 battle_mode 选项，也不能落回桌面默认的 BBC 调度。
+    # 安卓端仅支持原生战斗，固定调度并禁用 BBC 相关节点。
     daily = output / "resource/base/pipeline/日常战斗.json"
     pipeline = read_json(daily)
     pipeline["通用战斗调度"]["next"] = NATIVE_NEXT

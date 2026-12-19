@@ -43,6 +43,7 @@ class BattleModeDefaultTests(unittest.TestCase):
                 if not {"bbc", "native"} <= cases.keys():
                     continue
                 found.add(key)
+                self.assertEqual(option["cases"][0]["name"], "native", key)
                 self.assertEqual(option.get("default_case"), "native", key)
                 self.assertEqual(option.get("default", "native"), "native", key)
                 self.assertEqual(cases["native"]["label"], "原生自动战斗（推荐）", key)
@@ -53,6 +54,9 @@ class BattleModeDefaultTests(unittest.TestCase):
         common = read("assets/options/战斗方式.json")["option"]["battle_mode"]
         cases = {case["name"]: case for case in common["cases"]}
         self.assertEqual(set(cases), {"bbc", "native"})
+        daily = read("assets/resource/base/pipeline/日常战斗.json")
+        self.assertEqual(daily["通用战斗调度"]["next"],
+                         cases["native"]["pipeline_override"]["通用战斗调度"]["next"])
         self.assertIn("[JumpBack]原生自动战斗_多次入口", cases["native"]["pipeline_override"]["通用战斗调度"]["next"])
         self.assertIn("[JumpBack]执行bbc战斗", cases["bbc"]["pipeline_override"]["通用战斗调度"]["next"])
         self.assertIn("原生自动战斗使用Chaldea队伍", cases["native"]["option"])

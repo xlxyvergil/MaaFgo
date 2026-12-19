@@ -74,8 +74,7 @@
             "[JumpBack]执行回主界面",
             "[JumpBack]执行队伍选择",
             "[JumpBack]执行章节导航",
-            "[JumpBack]执行bbc战斗",
-            "[JumpBack]执行战斗结束",
+            "[JumpBack]原生自动战斗_多次入口",
             "战斗完成信息"
         ]
     }
