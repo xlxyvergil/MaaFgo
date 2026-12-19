@@ -183,6 +183,47 @@ class CeBombPipelineTests(unittest.TestCase):
             self.assertEqual(controller.inputs, 0, "测试不得向任何真实设备发起输入")
         return succeeded, seen, actions, inspected, nested_results
 
+    def test_break_patch_matches_only_the_target_cell_with_small_offset(self):
+        name = PREFIX + "同名突破候选"
+        node = self.ce[name]
+        self.assertFalse(node["enabled"])
+        grid = self.ce[PREFIX + "制作一轮"]["attach"]["grid"]
+        left, top, w, h = node["attach"]["patch"]
+        x, y = grid["x"][1] + left, grid["y"][0] + top
+        rng = np.random.default_rng(42)
+        patch = rng.integers(0, 256, (h, w, 3), dtype=np.uint8)
+        image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        image[y-2:y-2+h, x+3:x+3+w] = patch
+        results = []
+
+        class Probe(CustomAction):
+            def run(self, context, argv):
+                template = "搓丸子/突破候选_测试.png"
+                if not context.override_image(template, patch):
+                    return False
+                for cell in grid["x"][:3]:
+                    params = {"template": [template], "roi": [cell + left, y, w, h]}
+                    detail = context.run_recognition(name, image, pipeline_override={
+                        name: {"enabled": True, "recognition": {"param": params}}})
+                    results.append(bool(detail and detail.hit))
+                return True
+
+        resource = Resource()
+        resource.use_cpu()
+        self.assertTrue(resource.override_pipeline({
+            name: node, "probe": {"action": {"type": "Custom", "param": {"custom_action": "probe"}}}}))
+        resource.register_custom_action("probe", Probe())
+        controller = NoDeviceController()
+        self.assertTrue(controller.post_connection().wait().succeeded)
+        tasker = Tasker()
+        self.assertTrue(tasker.bind(resource, controller))
+        try:
+            self.assertTrue(tasker.post_task("probe").wait().succeeded)
+            self.assertEqual(results, [False, True, False])
+            self.assertEqual(controller.inputs, 0)
+        finally:
+            tasker.post_stop().wait()
+
     def test_preview_never_selects_base_or_submits_materials(self):
         for suffix, end in (("预览底卡", "底卡详情就绪"), ("预览素材", "素材详情就绪")):
             with self.subTest(entry=suffix):
@@ -351,6 +392,8 @@ class CeBombPipelineTests(unittest.TestCase):
         self.assertEqual(grid["x"], [74, 207, 341, 474, 607, 741, 874])
         self.assertEqual(grid["y"], [190, 332, 474])
         self.assertEqual((grid["w"], grid["h"], grid["columns"], grid["rows"]), (117, 128, 7, 3))
+        self.assertEqual(self.ce[PREFIX + "选定底卡"]["action"]["param"]["target_offset"],
+                         [58, 64, -116, -127])
         for suffix in ("预览底卡", "预览素材"):
             param = self.ce[PREFIX + suffix]["action"]["param"]
             self.assertEqual(param["target"], [74, 190, 117, 128])
