@@ -20,7 +20,7 @@ class SupportServantOptionTests(unittest.TestCase):
             with self.subTest(path=path.name):
                 self.assertEqual(json.loads(path.read_text("utf-8")), expected)
         selection = json.loads((ROOT / "assets/options/support/英灵选择.json").read_text("utf-8"))["option"]["英灵选择"]
-        self.assertEqual(selection["default"], "剑士")
+        self.assertEqual(selection["default"], "不要求英灵")
         self.assertEqual(selection["cases"][0]["name"], "不要求英灵")
         for case in selection["cases"][1:]:
             key = generator.CLASS_KEYS[case["name"]]

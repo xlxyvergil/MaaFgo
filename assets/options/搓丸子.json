@@ -57,7 +57,7 @@
     "搓丸子-自动搓丸子": {
       "type": "select",
       "label": "自动搓丸子",
-      "default": "on",
+      "default": "off",
       "cases": [
         {
           "name": "off",
@@ -89,7 +89,8 @@
             "搓丸子-成品入库"
           ]
         }
-      ]
+      ],
+      "default_case": "off"
     },
     "搓丸子-丸子星级": {
       "type": "select",

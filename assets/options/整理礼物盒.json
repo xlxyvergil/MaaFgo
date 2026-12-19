@@ -26,7 +26,8 @@
         "整理礼物盒-整理大类": {
             "type": "switch",
             "label": "整理礼物盒",
-            "default": "Yes",
+            "default": "No",
+            "default_case": "No",
             "cases": [
                 {
                     "name": "No",
@@ -91,7 +92,8 @@
         "整理礼物盒-一键领取三星": {
             "type": "switch",
             "label": "一键领取三星狗粮",
-            "default": "Yes",
+            "default": "No",
+            "default_case": "No",
             "cases": [
                 {
                     "name": "No",
@@ -113,7 +115,8 @@
         "整理礼物盒-一键领取四星": {
             "type": "switch",
             "label": "一键领取四星狗粮",
-            "default": "Yes",
+            "default": "No",
+            "default_case": "No",
             "cases": [
                 {
                     "name": "No",
@@ -135,7 +138,8 @@
         "整理礼物盒-一键领取五星": {
             "type": "switch",
             "label": "一键领取五星狗粮",
-            "default": "Yes",
+            "default": "No",
+            "default_case": "No",
             "cases": [
                 {
                     "name": "No",

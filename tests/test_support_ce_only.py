@@ -57,11 +57,11 @@ class CeOnlySupportTests(unittest.TestCase):
                      "_ensure_skill_view", "_check_active_skills", "_match_passive"):
             getattr(self.action, name).assert_not_called()
 
-    def test_option_is_first_and_keeps_existing_default(self):
+    def test_any_servant_is_first_and_selected_by_default(self):
         self.assertIs(self.selection["cases"][0], self.any_case)
         self.assertTrue(self.any_case["label"].startswith("0-"))
         self.assertFalse(self.any_case.get("option"))
-        self.assertEqual(self.selection["default"], "剑士")
+        self.assertEqual(self.selection["default_case"], self.any_case["name"])
 
     def test_normal_skips_stale_servant_requirements_and_selects_matching_ce(self):
         detector = self.action._get_detector.return_value

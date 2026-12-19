@@ -21,7 +21,8 @@
             "type": "select",
             "label": "自动抽呼符：抽卡完后是否保存截图",
             "description": "选择‘保存’后，每次在抽卡结果页保存一张截图，再返回卡池。截图保存在 debug/screencap/ 目录。",
-            "default": "no",
+            "default": "yes",
+            "default_case": "yes",
             "cases": [
                 {
                     "name": "yes",

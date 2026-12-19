@@ -3,7 +3,8 @@
         "每日1石-抽卡完后是否保存截图": {
             "type": "select",
             "label": "每日1石：抽卡完后是否保存截图",
-            "default": "no",
+            "default": "yes",
+            "default_case": "yes",
             "cases": [
                 {
                     "name": "yes",
@@ -23,7 +24,8 @@
         "常驻每日1抽-抽卡完后是否保存截图": {
             "type": "select",
             "label": "常驻每日1抽：抽卡完后是否保存截图",
-            "default": "no",
+            "default": "yes",
+            "default_case": "yes",
             "cases": [
                 {
                     "name": "yes",
