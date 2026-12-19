@@ -503,10 +503,12 @@ def _detect_enemies(context, img, *, slots: Sequence[int] | None = None) -> Tupl
         if slots is not None and all(slot in OLGA_TARGETS for slot in slots):
             return ()
 
-    # 即使只复核一个目标，也从整个敌方 HUD 确认阵型，避免双排空位误用单排坐标。
-    gauges = _reco(context, config.DOUBLE_ROW_ENEMY_GAUGE_NODE, img)
+    # 同帧查完两排再筛目标，即使目标所在排已空，也不能退回单排坐标。
     double_row_scores = {}
-    if gauges and gauges.hit:
+    for node in config.DOUBLE_ROW_ENEMY_GAUGE_NODES:
+        gauges = _reco(context, node, img)
+        if not gauges or not gauges.hit:
+            continue
         for match in gauges.filtered_results:
             mx, my, _, _ = match.box
             for slot, (x, y) in zip(REGULAR_ENEMY_SLOTS, config.DOUBLE_ROW_ENEMY_GAUGE_POINTS):

@@ -153,16 +153,20 @@
     }
   },
   "主线-助战界面": {
+    "doc": "先查右上标题，再查列表的编入确认或 NPC 旗标。日服列表按钮右缘约在 1180，好友申请页相似按钮延伸到 1211，列表搜索止于 1196。",
     "recognition": {
-      "type": "TemplateMatch",
+      "type": "Or",
       "param": {
-        "template": [
-          "助战选择界面标记.png",
-          "support/助战编入确认.png",
-          "support/助战NPC.png"
-        ],
-        "threshold": 0.8,
-        "green_mask": true
+        "any_of": [
+          {"recognition": {"type": "TemplateMatch", "param": {
+            "roi": [900, 0, 380, 100], "template": "助战选择界面标记.png",
+            "threshold": 0.8, "green_mask": true
+          }}},
+          {"recognition": {"type": "TemplateMatch", "param": {
+            "roi": [1020, 135, 176, 585], "template": ["support/助战编入确认.png", "support/助战NPC.png"],
+            "threshold": 0.8, "green_mask": true
+          }}}
+        ]
       }
     }
   },
@@ -216,6 +220,7 @@
           "战斗_经验结算页",
           {"recognition": {"type": "TemplateMatch", "param": {
             "template": "battle/scene_postbattle.png",
+            "roi": [900, 560, 380, 160],
             "threshold": 0.8
           }}}
         ]

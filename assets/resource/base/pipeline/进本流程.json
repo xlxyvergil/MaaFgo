@@ -378,6 +378,7 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
+                "roi": [1020, 600, 260, 120],
                 "template": [
                     "battle/开始任务.png",
                     "battle/战斗开始.png"
@@ -431,15 +432,17 @@
         "on_error": []
     },
     "进本-开始按钮已消失": {
-        "doc": "开始任务/战斗开始按钮不再出现, 视为已成功进入战斗加载。进入 进本-等待战斗主界面或剧情, 由其确认战斗主界面出现后才结束进本链",
+        "doc": "先查队伍确认按钮所在的右下角，局部未命中时在同帧全屏复核。两处都没有按钮才转入加载等待，仍须确认战斗主界面。",
         "recognition": {
-            "type": "TemplateMatch",
+            "type": "Or",
             "param": {
-                "template": [
-                    "battle/开始任务.png",
-                    "battle/战斗开始.png"
-                ],
-                "threshold": 0.8
+                "any_of": [
+                    "进本-队伍确认",
+                    {"recognition": {"type": "TemplateMatch", "param": {
+                        "template": ["battle/开始任务.png", "battle/战斗开始.png"],
+                        "threshold": 0.8
+                    }}}
+                ]
             }
         },
         "inverse": true,

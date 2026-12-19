@@ -33,7 +33,7 @@ class CardSubmissionTests(unittest.TestCase):
             "template": ["battle/下一步.png"], "threshold": [.8], "roi": [0, 0, 0, 0]}}}
         corner, full = "战斗_战利品下一步", "战斗_胜利"
         local = {"recognition": {"type": "TemplateMatch", "param": {
-            "template": ["battle/下一步.png"], "threshold": [.8], "roi": [900, 570, 380, 150]}}}
+            "template": ["battle/下一步.png"], "threshold": [.8], "roi": [985, 580, 245, 120]}}}
         for hit, expected in ((corner, [corner]), (full, [corner, corner, full]),
                               ("战斗_任务完成", [corner]), ("战斗_失败", [corner])):
             with self.subTest(hit=hit), patch("battle.runtime.runtime.time.sleep"):
