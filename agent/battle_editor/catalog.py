@@ -488,7 +488,7 @@ def _build_catalog(project_root: Path | str, *, initial: bool) -> dict:
     extras = {str(item["id"]): item for item in source.get("servants", []) if isinstance(item, dict) and "id" in item}
     classes = local.get("class_cn", {})
     servants, aliases = [], {}
-    for item in _ALIASES.canonical_servants(local.get("servants", [])):
+    for item in _ALIASES.selectable_servants(local.get("servants", [])):
         sid = _int(item.get("id"))
         if sid is None:
             continue

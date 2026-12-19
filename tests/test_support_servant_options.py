@@ -19,6 +19,7 @@ class SupportServantOptionTests(unittest.TestCase):
         for path, expected in generator.build_documents().items():
             with self.subTest(path=path.name):
                 self.assertEqual(json.loads(path.read_text("utf-8")), expected)
+                self.assertNotIn("助战信息-1700100", expected["option"])
         selection = json.loads((ROOT / "assets/options/support/英灵选择.json").read_text("utf-8"))["option"]["英灵选择"]
         self.assertEqual(selection["default"], "不要求英灵")
         self.assertEqual(selection["cases"][0]["name"], "不要求英灵")
@@ -35,6 +36,7 @@ class SupportServantOptionTests(unittest.TestCase):
             numbers = []
             self.assertIn(selection["default"], {case["name"] for case in selection["cases"]})
             for case in selection["cases"]:
+                self.assertNotEqual(case["name"], "1700100")
                 number = self.servants[case["name"]].get("collection_no")
                 prefix = f"{number}. " if number is not None else f"ID {case['name']}. "
                 self.assertTrue(case["label"].startswith(prefix), (path.name, case))

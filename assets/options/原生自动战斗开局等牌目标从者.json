@@ -127,13 +127,6 @@
           "option": [
             "原生自动战斗开局等牌目标从者-unBeast"
           ]
-        },
-        {
-          "name": "loreGrandCaster",
-          "label": "冠位术",
-          "option": [
-            "原生自动战斗开局等牌目标从者-loreGrandCaster"
-          ]
         }
       ]
     },
@@ -6158,36 +6151,6 @@
             }
           },
           "icon": "resource/base/image/servant_face/f_40001000.png"
-        }
-      ]
-    },
-    "原生自动战斗开局等牌目标从者-loreGrandCaster": {
-      "type": "select",
-      "label": "目标从者",
-      "default": "none",
-      "cases": [
-        {
-          "name": "none",
-          "label": "未指定从者（使用前排位置或微调）",
-          "pipeline_override": {
-            "原生自动战斗-高级策略配置": {
-              "attach": {
-                "native_battle_opening_hand_selected_servant": ""
-              }
-            }
-          }
-        },
-        {
-          "name": "1700100",
-          "label": "ID 1700100. 所罗门",
-          "pipeline_override": {
-            "原生自动战斗-高级策略配置": {
-              "attach": {
-                "native_battle_opening_hand_selected_servant": "1700100"
-              }
-            }
-          },
-          "icon": "resource/base/image/servant_face/f_17001000.png"
         }
       ]
     }

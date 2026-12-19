@@ -836,22 +836,6 @@
                         "助战信息-500100",
                         "宝具等级"
                     ]
-                },
-                {
-                    "name": "1700100",
-                    "label": "ID 1700100. 所罗门",
-                    "pipeline_override": {
-                        "助战action": {
-                            "attach": {
-                                "servant": "1700100"
-                            }
-                        }
-                    },
-                    "icon": "resource/base/image/servant_face/f_17001000.png",
-                    "option": [
-                        "助战信息-1700100",
-                        "宝具等级"
-                    ]
                 }
             ]
         },
@@ -1943,27 +1927,6 @@
                 "助战action": {
                     "attach": {
                         "level": "{support_level_505300}"
-                    }
-                }
-            }
-        },
-        "助战信息-1700100": {
-            "type": "input",
-            "label": "英灵等级",
-            "description": "已选助战：所罗门\n\n<img src=\"resource/base/image/servant_face/f_17001000.png\" width=\"79\" height=\"79\" alt=\"所罗门头像\" />",
-            "icon": "resource/base/image/servant_face/f_17001000.png",
-            "inputs": [
-                {
-                    "name": "support_level_1700100",
-                    "label": "英灵等级",
-                    "default": "90",
-                    "pipeline_type": "int"
-                }
-            ],
-            "pipeline_override": {
-                "助战action": {
-                    "attach": {
-                        "level": "{support_level_1700100}"
                     }
                 }
             }
