@@ -52,7 +52,7 @@ from battle.runtime.bond_stop_state import bond_stops
 from battle.runtime.skill_confirmation_reminder import skill_confirmation_reminders
 from bond_stop_action import (CONFIG_NODE as BOND_STOP_CONFIG_NODE, inspect_victory_settlement,
                               skip_bond_check_for_restricted_formation)
-from chaldea import fetch_share_data
+from chaldea import fetch_share_data, try_read_cached_share
 
 
 @AgentServer.tasker_sink()
@@ -154,6 +154,21 @@ class MarkNativeFormationRestricted(CustomAction):
         return CustomAction.RunResult(success=True)
 
 
+def _warn_ignored_rotation(root, share, *, skipped=False):
+    if (isinstance(share, dict) and rotation_enabled(share.get("maaBondRotation"))
+            and bond_stops.claim_rotation_notice(root)):
+        message = "当前任务不使用同一关卡的连续出击流程，已忽略方案中的「满羁绊自动换人」。"
+        mfaalog.warning(message if skipped else message + "战斗和羁绊停止设置照常执行。")
+
+
+def warn_skipped_rotation(root, raw_param):
+    """仅检查被跳过方案的本地数据，不联网、不转换战斗方案，不影响兜底开战。"""
+    if not bond_stops.needs_rotation_notice(root):
+        return
+    share = _share_data_from_param(_load_action_param(raw_param), cached_only=True)
+    _warn_ignored_rotation(root, share, skipped=True)
+
+
 @AgentServer.custom_action("auto_battle")
 class AutoBattleAction(CustomAction):
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
@@ -187,6 +202,7 @@ class AutoBattleAction(CustomAction):
                                      and getattr(initial_formation, "source", "") == CONTINUOUS_FORMATION_SOURCE)
         if support_fallback or formation_reset:
             # 使用实际采集或确认可继承的编队，舍弃绑定原助战的方案。
+            warn_skipped_rotation(root, param)
             param = {}
             if continued_formation_reset:
                 initial_formation = None
@@ -203,8 +219,7 @@ class AutoBattleAction(CustomAction):
                      else None)
             trial_config = trial_config_from_source(battle_node, share) if trial_requested else None
             if share is not None:
-                if rotation_enabled(share.get("maaBondRotation")) and bond_stops.claim_rotation_notice(root):
-                    mfaalog.warning("当前任务不使用同一关卡的连续出击流程，已忽略方案中的「满羁绊自动换人」。战斗和羁绊停止设置照常执行。")
+                _warn_ignored_rotation(root, share)
                 if plan is None:
                     plan, chaldea_roster = _build_plan_and_roster_from_share(share)
                 else:
@@ -667,7 +682,7 @@ def _share_data_from_param(param: dict, *, cached_only: bool = False) -> dict | 
     source = param.get("chaldea_import_source") or param.get("chaldea_import_source_file")
     if isinstance(source, str) and source.strip():
         if cached_only:
-            return fetch_share_data(source.strip(), allow_network=False)[0]
+            return try_read_cached_share(source.strip())
         mfaalog.info(f"[auto_battle] chaldea_import_source 开始下载/解码: {source[:100]}...")
         share_data, quest_id, team_id = fetch_share_data(source.strip())
         mfaalog.info(f"[auto_battle] fetch_share_data 结果: ok={share_data is not None} quest_id={quest_id} team_id={team_id}")

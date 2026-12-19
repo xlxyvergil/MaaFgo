@@ -118,6 +118,12 @@ class BondStopStates:
             if self.rotation(root) is rotation:
                 self._runs[root].rotation = None
 
+    def needs_rotation_notice(self, root: int) -> bool:
+        """跳过战斗方案时，已提示或正在周回的任务无需再读取原方案。"""
+        with self._lock:
+            run = self._runs.get(root)
+            return run is None or (run.rotation is None and not run.rotation_notice_sent)
+
     def claim_rotation_notice(self, root: int) -> bool:
         with self._lock:
             self.ensure(root)

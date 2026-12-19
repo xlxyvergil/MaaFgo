@@ -300,13 +300,23 @@ def fetch_share_data(source: str, *, allow_network: bool = True):
             else:
                 logger.error("[Chaldea] 该关卡无可用队伍数据。")
                 mfaalog.error(f"[Chaldea] 该关卡无可用队伍数据: quest_id={quest_id}")
-    else:
+    elif allow_network:
         logger.error("[Chaldea] 无法解析输入来源。")
         mfaalog.error(f"[Chaldea] 无法解析输入来源: {source[:100]}")
 
     mfaalog.info(f"[Chaldea] fetch_share_data 完成: share_data={'有' if share_data else '无'} quest_id={quest_id} team_id={team_id}")
 
     return share_data, quest_id, team_id
+
+
+def try_read_cached_share(source: str) -> Optional[dict]:
+    """供编队预检和跳过方案时的提醒使用。缓存缺失或内容损坏时沿用原流程。"""
+    try:
+        data, _, _ = fetch_share_data(source, allow_network=False)
+    except (ValueError, TypeError, KeyError, AttributeError, OSError) as exc:
+        logger.warning("[Chaldea] 无法预读本地方案：%s", exc)
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def fetch_and_convert(source: str, output_dir: Optional[str] = None) -> Optional[str]:

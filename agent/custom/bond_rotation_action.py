@@ -10,6 +10,8 @@ from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
 
 import mfaalog
+from battle.data.chaldea_roster import laplace_team_order
+from battle.data.servant_identity import canonical_servant_id
 from battle.runtime.bond_stop_state import bond_stops
 from battle.runtime.formation_session import context_session, sessions
 from bond_completion_action import CompleteBondFormation
@@ -36,18 +38,31 @@ def _group(plan, slot):
 
 def _check_bound_actions(plan, targets):
     """保留原回合配置。显式绑定原从者的操作不能在换人后转交给别人。"""
-    from auto_battle_action import _build_plan_from_share
+    from auto_battle_action import _build_plan_from_share, _roster_from_share
 
     battle = _build_plan_from_share(plan)
     if not battle:
         return
+    roster = _roster_from_share(plan)
+    order = laplace_team_order(plan, roster)
+    # 对应 laplace_replay_slots：只有候补开场补入时，战斗前排才会重新排紧。
+    # 剩余候补仍用原槽号。助战可能与自有从者同名，不能按 ID 反查号位。
+    promoted = dict(enumerate(order[0])) if order and order[0][-1] >= 3 else {}
     for parent in battle.turns:
         for turn in (parent, *parent.extra_turns):
             for step in (*turn.skill_sequence, *turn.card_sequence):
                 actor = getattr(step, "actor", None)
-                if actor and actor.initial_slot + 1 in targets:
+                if not actor:
+                    continue
+                index = promoted.get(actor.initial_slot, actor.initial_slot)
+                if roster is None or roster[index] != canonical_servant_id(actor.servant_id):
                     raise ValueError(
-                        f"第{actor.initial_slot + 1}号位需要换人，但「回合逻辑」中有操作绑定了原从者，"
+                        f"编队第{index + 1}号位与「回合逻辑」绑定的从者不一致，无法确认换人后能否执行原操作。"
+                        "请在编队编辑器中核对前排和候补位置，重新设置该从者的操作并保存方案。"
+                    )
+                if index + 1 in targets:
+                    raise ValueError(
+                        f"第{index + 1}号位需要换人，但「回合逻辑」中有操作绑定了原从者，"
                         "无法交给新从者执行。请在编队编辑器中调整这些操作，或关闭「满羁绊自动换人」后保存方案。"
                     )
 

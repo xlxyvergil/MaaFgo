@@ -298,6 +298,43 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(guard._settings(self.ctx), ("all", 1, True))
         self.assertIsNone(bond_stops.rotation(self.root))
 
+    def test_support_fallback_warns_once_without_running_or_downloading_the_discarded_plan(self):
+        import chaldea
+        bond_stops.begin(self.root)
+        token = sessions.begin(self.root)
+        self.nodes[SESSION_NODE] = {"attach": {"session_id": token}}
+        sessions.set_support_fallback(self.root, token, True)
+        data = document()
+        data["actions"] = [{"bad": "never execute this plan"}]
+        store = BattleStorage(self.temp.name)
+        store.save_battle("轮换.json", data, create=True)
+        arg = NS(node_name="原生自动战斗入口", custom_action_param={})
+        with patch.object(battle_action, "AutoBattleRuntime") as runtime, \
+             patch.object(battle_action, "inspect_victory_settlement"), \
+             patch.object(battle_action, "_build_plan_and_roster_from_share") as convert, \
+             patch.object(chaldea, "CACHE_DIR", store.battle_dir), \
+             patch.object(chaldea, "fetch_team_by_id") as download, \
+             patch.object(battle_action.mfaalog, "warning") as warning:
+            runtime.return_value.run.return_value = NS(ok=True, reason="victory", turns=1)
+            for param in ({"chaldea_import_source": "123456"},
+                          {"chaldea_share": document(enabled=False)},
+                          {"chaldea_share": no_candidates(missing=False)},
+                          {"chaldea_share": {"team": data["team"]}}):
+                arg.custom_action_param = param
+                self.assertTrue(battle_action.AutoBattleAction().run(self.ctx, arg).success)
+            self.assertNotIn("满羁绊自动换人", str(warning.call_args_list))
+            arg.custom_action_param = {"chaldea_import_source_file": "轮换.json"}
+            with patch.object(battle_action, "try_read_cached_share",
+                              wraps=chaldea.try_read_cached_share) as read:
+                for _ in range(2):
+                    self.assertTrue(battle_action.AutoBattleAction().run(self.ctx, arg).success)
+                read.assert_called_once_with("轮换.json")
+            self.assertEqual(sum("已忽略方案" in str(c) for c in warning.call_args_list), 1)
+            download.assert_not_called()
+            convert.assert_not_called()
+            self.assertIsNone(runtime.call_args.args[2].plan)
+        self.assertIsNone(bond_stops.rotation(self.root))
+
     def test_used_candidates_and_live_recheck_with_real_formation_handoff(self):
         rotation = self.begin()
         original = copy.deepcopy(rotation.plan)

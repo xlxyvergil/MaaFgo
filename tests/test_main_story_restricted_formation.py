@@ -524,6 +524,25 @@ class RestrictedContextIsolationTests(unittest.TestCase):
                          {"native_battle_formation_reset": True})
         self.assert_session_finished(context)
 
+    def test_restricted_battle_warns_before_replacing_the_original_parameters(self):
+        runtime, context = self.make_runtime(restricted=True)
+        original = context.nodes["原生自动战斗入口"]["action"]["param"]
+        param = original["custom_action_param"]
+        param["chaldea_share"]["maaBondRotation"] = {
+            "enabled": True, "replaceMax": True, "replaceNine": False,
+            "servantIds": [100100], "costLimit": 118,
+        }
+        original["custom_action_param"] = json.dumps(param)
+        bond_stops.begin(12345)
+        with patch.object(runtime, "reach_formation"), patch("mfaalog.warning") as warning:
+            runtime.fight()
+        self.assertEqual(sum("已忽略方案中的「满羁绊自动换人」" in str(c) for c in warning.call_args_list), 1)
+        self.assertIsNone(bond_stops.rotation(12345))
+        battle = context.executions[-1][1]["原生自动战斗入口"]
+        self.assertEqual(json.loads(battle["action"]["param"]["custom_action_param"]),
+                         {"native_battle_formation_reset": True})
+        self.assertEqual(json.loads(original["custom_action_param"]), param)
+
     def test_normal_battle_keeps_original_chaldea_settings(self):
         runtime, context = self.make_runtime(restricted=False)
         before = copy.deepcopy(context.nodes)

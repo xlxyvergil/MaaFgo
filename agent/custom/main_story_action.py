@@ -1120,6 +1120,12 @@ class StoryRunner:
             if self.current_restricted:
                 skip_bond_check_for_restricted_formation(self.ctx)
             use_default = self.current_restricted or self._spirit_stones_used > 0
+            if use_default:
+                # battle_override 会整体替换战斗参数，先从本关原节点检查换人提醒。
+                from auto_battle_action import warn_skipped_rotation
+                node = self.ctx.get_node_data("原生自动战斗入口") or {}
+                action = (node.get("action") or {}).get("param") or {}
+                warn_skipped_rotation(root, action.get("custom_action_param"))
             while True:
                 self.task("原生自动战斗入口", self.battle_override(use_default))
                 if not self.use_spirit_stone and not self.retry_without_spirit_stone:
