@@ -86,5 +86,14 @@
         "roi": [500, 350, 300, 105], "template": "battle/撤退.png", "threshold": 0.9
       }}}
     ], "box_index": 1}}
+  },
+  "失败2_不回主界面": {
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [660, 280, 420, 340], "template": "battle/撤退决定.png", "threshold": 0.8
+    }}
+  },
+  "战斗-出卡后下载重试": {
+    "doc": "国服出卡后只查右侧重试按钮模板，进本和日服沿用原来的日文 OCR 兜底。",
+    "recognition": {"type": "And", "param": {"all_of": ["进本-断网重连按钮模板"]}}
   }
 }

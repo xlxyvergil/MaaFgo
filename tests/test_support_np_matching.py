@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import cv2
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,6 +34,16 @@ class SupportNPMatchingTests(unittest.TestCase):
         with patch.object(support.mfaalog, "info"), patch.object(support.mfaalog, "warning"):
             return support.SupportAction()._match_np(
                 frame, str(self.np_dir), *self.origin, expected)
+
+    def test_scales_are_reused_between_support_entries(self):
+        frame = self.make_frame(4)
+        support._np_templates_cached.cache_clear()
+        with patch("cv2.resize", wraps=cv2.resize) as resize:
+            self.assertTrue(self.matches(frame, 4))
+            prepared = resize.call_count
+            self.assertGreater(prepared, 0)
+            self.assertFalse(self.matches(frame, 5))
+            self.assertEqual(resize.call_count, prepared)
 
     def test_bottom_clipping_reproduces_failure_then_new_roi_matches_lv4(self):
         frame = self.make_frame(4)

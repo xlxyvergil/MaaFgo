@@ -481,22 +481,23 @@
         ], "box_index": 1}},
         "action": {"type": "Click"}, "post_delay": 700, "next": [], "on_error": []
     },
+    "进本-断网重连按钮模板": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "断网重连.png",
+                "roi": [650, 450, 430, 200],
+                "threshold": 0.85
+            }
+        }
+    },
     "进本-断网重连": {
         "doc": "复用其他任务的断网重连模板（国服由cn资源覆盖）；下载服务器断线的日文‘やり直す’复用搓丸子网络的按钮OCR规则。仅识别右侧重试按钮并点击，通过JumpBack返回原检查或加载等待，不点击左侧结束，不消耗剧情盲点预算。",
         "recognition": {
             "type": "Or",
             "param": {
                 "any_of": [
-                    {
-                        "recognition": {
-                            "type": "TemplateMatch",
-                            "param": {
-                                "template": "断网重连.png",
-                                "roi": [650, 450, 430, 200],
-                                "threshold": 0.85
-                            }
-                        }
-                    },
+                    "进本-断网重连按钮模板",
                     {
                         "sub_name": "base/进本流程/进本-断网重连/OCR1",
                         "recognition": {
@@ -715,7 +716,8 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
-                "template": "dungeon_enter.png"
+                "template": "dungeon_enter.png",
+                "roi": [540, 420, 600, 260]
             }
         },
         "action": {
@@ -773,6 +775,7 @@
                 "all_of": [
                     "进本-可关闭未分类告知",
                     {"recognition": {"type": "TemplateMatch", "param": {
+                        "roi": [240, 420, 800, 260],
                         "template": "close_botton.png",
                         "threshold": 0.8
                     }}}

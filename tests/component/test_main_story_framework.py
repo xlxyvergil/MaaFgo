@@ -63,6 +63,10 @@ class FrameworkTests(FrameworkResources, unittest.TestCase):
     def test_entry_and_settlement_regions_cover_both_servers_and_shifted_buttons(self):
         # 每组包含实拍和偏移位置、应排除的旧搜索区域。关闭按钮有左中右三种布局。
         cases = (
+            # 结算也用此按钮拦截 ESC，日服模板宽 233，详情页右缘可达 1068。
+            (("进本-点击任务开始",), ((650, 530), (630, 510), (715, 552), (835, 510), (865, 530)),
+             ((430, 536), (850, 360))),
+            (("战斗_技能无法使用弹窗",), ((595, 576), (385, 550), (784, 580)), ((200, 540),)),
             (("进本-编队提示-点击开始",), ((770, 537), (600, 470), (830, 580)), ()),
             (("进本-实际点击队伍确认",), ((1097, 653), (1106, 651), (1085, 637)), ((900, 640),)),
             (("战斗_战利品下一步",), ((1043, 611), (1049, 610), (1031, 599), (1061, 623)),
@@ -88,24 +92,33 @@ class FrameworkTests(FrameworkResources, unittest.TestCase):
 
                 class Probe(CustomAction):
                     def run(self, ctx, argv):
+                        def check(name, template, positions, excluded):
+                            path = ROOT / "assets/resource" / server / "image" / template
+                            if not path.is_file():
+                                path = ROOT / "assets/resource/base/image" / template
+                            button = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+                            h, w = button.shape[:2]
+                            for x, y in (*positions, *excluded):
+                                frame = blank.copy()
+                                frame[y:y+h, x:x+w] = button
+                                result = ctx.run_recognition(name, frame)
+                                checks.append((name, template, x, y, result.hit, (x, y) in positions))
+                                if name == "进本-实际点击队伍确认":
+                                    # run_recognition 返回取反前的匹配。异位按钮仍须阻止加载放行。
+                                    guard = "进本-开始按钮已消失"
+                                    checks.append((guard, template, x, y, ctx.run_recognition(guard, frame).hit, True))
+
                         for names, positions, excluded in (*cases, (("战斗_战后RESULT",), header, ((455, 0),))):
                             for name in names:
                                 params = ctx.get_node_data(name)["recognition"]["param"]
                                 for template in params["template"]:
-                                    path = ROOT / "assets/resource" / server / "image" / template
-                                    if not path.is_file():
-                                        path = ROOT / "assets/resource/base/image" / template
-                                    button = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
-                                    h, w = button.shape[:2]
-                                    for x, y in (*positions, *excluded, (50, 50), (250, 420)):
-                                        frame = blank.copy()
-                                        frame[y:y+h, x:x+w] = button
-                                        result = ctx.run_recognition(name, frame)
-                                        checks.append((name, template, x, y, result.hit, (x, y) in positions))
-                                        if name == "进本-实际点击队伍确认":
-                                            # run_recognition 返回取反前的匹配。异位按钮仍须阻止加载放行。
-                                            guard = "进本-开始按钮已消失"
-                                            checks.append((guard, template, x, y, ctx.run_recognition(guard, frame).hit, True))
+                                    check(name, template, positions, (*excluded, (50, 50), (250, 420)))
+
+                        ap = "全局-战前吃体力"
+                        for template in ("apple_stone.png", "apple_gold.png", "apple_silver.png"):
+                            check(ap, template, ((318, 119), (320, 104), (305, 450)), ((510, 126),))
+                        for template in ("AP_replenishment\u200c_UI.png", "AP_replenishment\u200c_UI2.png"):
+                            check(ap, template, ((449, 35), (425, 46)), ((446, 230),))
                         return True
 
                 self.assertTrue(resource.register_custom_action("probe_regions", Probe()))
@@ -132,7 +145,9 @@ class FrameworkTests(FrameworkResources, unittest.TestCase):
                 start = (945, 601) if server == "cn" else (1026, 611)
                 cases = [
                     (support, "助战选择界面标记.png", (1035, 4) if server == "cn" else (936, 3), True),
+                    (support, "助战选择界面标记.png", (810, 50), False),
                     (support, "support/助战NPC.png", (1116, 622), True),
+                    (support, "support/助战NPC.png", (980, 205), False),
                     (support, "support/助战编入确认.png", (1099, 167), True),
                     (support, "support/助战编入确认.png", (1087, 610), True),
                     (support, "support/助战编入确认.png", (1087, 55), False),
