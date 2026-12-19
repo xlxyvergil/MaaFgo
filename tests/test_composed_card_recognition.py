@@ -194,6 +194,44 @@ class DuplicateSupportTests(unittest.TestCase):
                     CardPick(PrimitiveKind.SELECT_CARD, slots[0]), CardPick(PrimitiveKind.SELECT_NP, 1),
                     CardPick(PrimitiveKind.SELECT_CARD, slots[1])))
 
+    def test_offset_support_badges_need_white_background_and_red_text(self):
+        for region in ('CN', 'JP'):
+            rec = ComposedCardRecognizer(region=region)
+            fixture = ROOT / f'tests/fixtures/battle_frontline/{region.lower()}_command_support_buff.png'
+            badge = cv2.imdecode(np.fromfile(fixture, np.uint8), cv2.IMREAD_COLOR)
+            gray = cv2.cvtColor(cv2.cvtColor(badge, cv2.COLOR_BGR2GRAY), cv2.COLOR_GRAY2BGR)
+            base = canvas()
+            place(base, rec.composer.compose('4000100', 'arts', region=region), 1)
+            for x, y in ((141, 417), (142, 417), (141, 418), (142, 418)):
+                for case, sample, owner in (('normal', badge, 2), ('dark', badge // 2, None), ('gray', gray, None)):
+                    with self.subTest(region=region, x=x, y=y, case=case):
+                        image = base.copy()
+                        image[y:y + 26, x:x + 90] = sample
+                        card = rec.detect(image, self.roster[:3], support_slot=2)[0]
+                        self.assertEqual(card.owner_slot, owner)
+                        if owner is None:
+                            self.assertEqual(card.reason, 'duplicate_owner_badge_unconfirmed')
+
+    def test_own_artoria_buster_with_weak_badge_match_needs_clear_portrait(self):
+        rec = ComposedCardRecognizer(region='CN')
+        image = canvas()
+        fixture = ROOT / 'tests/fixtures/battle_frontline/cn_artoria_own_buster.png'
+        image[374:656, 768:1024] = cv2.imdecode(np.fromfile(fixture, np.uint8), cv2.IMREAD_COLOR)
+
+        def fourth():
+            return rec.detect(image, ('100100', '100100', '500800'), support_slot=1)[3]
+
+        card = fourth()
+        self.assertEqual((card.owner_slot, card.color), (2, CardColor.BUSTER))
+        # 白底残片仍在搜索区，即使原头像可见也不能用弱匹配认定为自有。
+        original = image[406:410, 940:944].copy()
+        image[406:410, 940:944] = 255
+        self.assertIsNone(fourth().owner_slot)
+        # 右半仍可见，但左半被遮挡，不能按完整头像确认自有。
+        image[406:410, 940:944] = original
+        image[422:438, 932:950] = 0
+        self.assertIsNone(fourth().owner_slot)
+
     def test_obscured_badge_is_not_evidence_for_own_copy(self):
         rec = ComposedCardRecognizer(region='CN')
         image = canvas()

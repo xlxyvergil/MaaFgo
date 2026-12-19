@@ -117,36 +117,45 @@ def _command_badge_templates(roots, region):
         artwork = _read_rgba(path)
         if artwork is None or artwork.shape[:2] != (26, 44):
             continue
+        # 缓存前裁掉上下各 3px 的边框和背景，只匹配 44×20 的白底红字。
+        label = artwork[3:-3, :, :3]
         # 复用卡面识别的半尺寸帧。原图偏移一个像素会改变小字的采样位置。
-        return tuple(cv2.resize(patch[:, :, :3], None, fx=_WORK_SCALE, fy=_WORK_SCALE,
+        return tuple(cv2.resize(patch, None, fx=_WORK_SCALE, fy=_WORK_SCALE,
                                 interpolation=cv2.INTER_AREA)
-                     for patch in (artwork, artwork[1:-1, 1:-1]))
+                     for patch in (label, label[1:-1, 1:-1]))
     return ()
 
 
 def _card_support_evidence(frame, slot, badges, portrait, left, top):
-    """同一帧内确认助战文字或露出的原卡面。遮挡、弱匹配均不推断为自有。"""
-    # 1280x720 下每张卡的标记右半在 (184,416)-(228,442)，留出轻微偏移。
+    """同一帧内确认助战文字或露出的原卡面，不能仅凭标记未命中推断自有。"""
+    # 1280x720 下每张卡的标记右半裁剪后在 (184,419)-(228,439)，留出轻微偏移。
     x = (slot - 1) * 128
     roi = frame[203:226, x + 86:x + 119]
     score, (bx, by) = max(cv2.minMaxLoc(cv2.matchTemplate(roi, badge, cv2.TM_CCOEFF_NORMED))[1::2]
                           for badge in badges)
     if score >= .75:
         # 归一化相关性不能区分灰色遮罩和正常白底红字。
-        patch = roi[by + 2:by + 11, bx:bx + 21].astype(np.int16)
+        # 两种采样模板共有的 21×9 区域，避免混入标签下方的卡面。
+        patch = roi[by:by + 9, bx:bx + 21].astype(np.int16)
         b, g, r = cv2.split(patch)
         if (np.count_nonzero(patch.min(axis=2) > 185) >= 60
                 and np.count_nonzero((r > 115) & (r - g > 25) & (r - b > 25)) >= 25):
             return True
         return None
-    if score > .45:
-        return None
+    # 自有红卡边缘也可能与红字弱匹配。仅在搜索区没有白底残片且
+    # 标记下方完整头像细节高度吻合时确认自有，不能只凭局部相似。
+    weak_match = score > .45
+    if weak_match:
+        # 奥尔加头像有零散亮点，白底残片需至少覆盖连续 2×2 个像素。
+        white = roi.min(axis=2) > 185
+        if np.any(white[:-1, :-1] & white[:-1, 1:] & white[1:, :-1] & white[1:, 1:]):
+            return None
 
     # 未匹配标记不足以确认自有。独立核对标记本应遮住的头像细节，
     # 该区域不参与正常合成卡评分，要求有足够纹理且亮度也吻合。
     # 多个增益图标会遮挡左半，另查仍在标记覆盖范围内的右半。
     actual = cv2.cvtColor(frame[211:219, x + 82:x + 104], cv2.COLOR_BGR2GRAY)
-    for offset in (0, 9):
+    for offset in ((0,) if weak_match else (0, 9)):
         y0, x0 = 211 - top, x + 82 + offset - left
         if min(y0, x0) < 0:
             continue
@@ -154,7 +163,7 @@ def _card_support_evidence(frame, slot, badges, portrait, left, top):
         expected = portrait[y0:y0 + patch.shape[0], x0:x0 + patch.shape[1]]
         if (expected.shape == patch.shape and expected.std() >= 22
                 and cv2.absdiff(patch, expected).mean() < 22
-                and cv2.matchTemplate(patch, expected, cv2.TM_CCOEFF_NORMED)[0, 0] >= .80):
+                and cv2.matchTemplate(patch, expected, cv2.TM_CCOEFF_NORMED)[0, 0] >= (.90 if weak_match else .80)):
             return False
     return None
 
