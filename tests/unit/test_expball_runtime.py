@@ -20,6 +20,10 @@ CATALOG = {"equips": [{"id": "20", "name": "保留礼装", "name_jp": "保留礼
                          "images": ["servant_face/f_1000.png"]}]}
 FRIEND_NODES = json.loads((Path(__file__).resolve().parents[2] /
                           "assets/resource/base/pipeline/友情召唤.json").read_text("utf-8"))
+CE_NODES = json.loads((Path(__file__).resolve().parents[2] /
+                      "assets/resource/base/pipeline/搓丸子.json").read_text("utf-8"))
+RECOMMEND_NODES = json.loads((Path(__file__).resolve().parents[2] /
+                             "assets/resource/base/pipeline/搓丸子推荐素材.json").read_text("utf-8"))
 NETWORK_NODES = json.loads((Path(__file__).resolve().parents[2] /
                            "assets/resource/base/pipeline/搓丸子网络.json").read_text("utf-8"))
 SERVANT_NODES = json.loads((Path(__file__).resolve().parents[2] /
@@ -167,10 +171,10 @@ class CeGameModel:
             return self.bottom_known and self.page >= len(self.pages[self.phase]) - 1
         return None
 
-    def has_card(self, box):
+    def has_card(self, box, *, image=None):
         return tuple(box) in self.observations
 
-    def preview(self, box, kind="底卡"):
+    def preview(self, box, kind="底卡", *, image=None):
         key = tuple(box)
         if self.phase == "finished" and self.unknown_finished_level:
             raise runtime.ExpballFailure("无法确认底卡等级")
@@ -273,15 +277,24 @@ class CeGameModel:
 
 class RecommendedCeGameModel(CeGameModel):
     def __init__(self, runner, *, filters="safe", recommended_cost=100, close_fails=False,
-                 no_match=False, **kwargs):
+                 no_match=False, auto_fill=False, **kwargs):
         super().__init__(runner, **kwargs)
         self.filters = filters
         self.recommended_cost = recommended_cost
         self.close_fails = close_fails
         self.no_match = no_match
+        self.auto_fill = auto_fill
+        if auto_fill:
+            runner.ctx.nodes.update(RECOMMEND_NODES)
+            self.screen = runtime.np.full((720, 1280, 3), 90, dtype=runtime.np.uint8)
+            runner.frame = lambda: self.screen.copy()
         self.popup_open = self.recommendation_applied = False
 
     def recognition(self, name, **kwargs):
+        if name == "搓丸子-推荐累计经验为零":
+            return self.auto_fill and self.recommendation_applied
+        if name == "搓丸子-底卡实际等级":
+            return texts(f"{self.base.current}/{self.base.maximum}")
         if name == "搓丸子-推荐入口":
             return self.filters != "unavailable"
         if name == "搓丸子-推荐弹窗":
@@ -321,7 +334,7 @@ class RecommendedCeGameModel(CeGameModel):
         if entry == "搓丸子-提交强化" and self.recommendation_applied:
             self.events.append((entry, copy.deepcopy(override), self.runner.completed))
             self.base = replace(self.base, current=self.base.current + 1)
-            self.recommendation_applied = False
+            self.recommendation_applied = self.auto_fill
             return self.submit_result
         return super().pipeline(entry, terminals, override)
 
@@ -767,6 +780,56 @@ class ExpballRuntimeTests(unittest.TestCase):
         self.assertEqual(runner.batches, 2)
         self.assertEqual(c.nodes, before)
 
+    def test_event_confirmation_needs_matching_button_and_exact_balance_change(self):
+        for batch, button in ((10, "十连按钮抽数"), (100, "百连按钮抽数")):
+            for visible in (False, True):
+                runner, _ = self.runner({"draw_fp": True, "draw_batch": batch})
+                runner.frame = Mock(return_value=object())
+                runner.task = Mock(side_effect=["友情召唤-已到友情池", "友情召唤-结果就绪", "友情召唤-离开结果完成"])
+                runner.reco = Mock(side_effect=lambda name, **kw: {
+                    "友情召唤-友情点余额": texts("2,886,090"),
+                    "友情召唤-" + button: texts("召唤") if visible else None,
+                }.get(name))
+                self.assertEqual(runner.summon_once(), "drawn")
+                runner.frame.assert_called_once_with()
+                self.assertTrue(all(call.kwargs["image"] is runner.frame.return_value
+                                    for call in runner.reco.call_args_list))
+                patch = runner.task.call_args_list[1].args[2]
+                for key, line in (
+                    ("活动消耗", f"使用友情点{batch * 200:,}点进行召唤。"),
+                    ("活动原余额", "持有友情点：2,886,090点"),
+                    ("活动新余额", f"召唤后持有友情点：{2886090 - batch * 200:,}点"),
+                ):
+                    name = "友情召唤-" + key
+                    pattern, = patch.get(name, FRIEND_NODES[name])["recognition"]["param"]["expected"]
+                    self.assertEqual(bool(re.search(pattern, line)), visible)
+                    self.assertEqual(bool(re.search(pattern, line.replace("唤", "喚"))), visible)
+                    self.assertIsNone(re.search(pattern, line.replace("唤", "喚").replace("0点", "1点")))
+                    self.assertIsNone(re.search(pattern, line.replace("友情点", "圣晶石")))
+                    self.assertIsNone(re.search(pattern, line.replace("0点", "1点")))
+
+    def test_result_face_crop_keeps_original_and_falls_back_if_registration_fails(self):
+        runner, ctx = self.runner(target())
+        entry = {"images": ["servant_face/f_1038000.png"]}
+        ctx.override_image = Mock(side_effect=[True, False])
+        with patch.object(runtime, "resolve_resource_package", return_value="cn"):
+            templates = runner.servant_templates("103800", entry["images"])
+            self.assertEqual(templates[1:], entry["images"])
+            name, crop = ctx.override_image.call_args.args
+            self.assertEqual(templates[0], name)
+            self.assertEqual(crop.shape, (70, 80, 3))
+            self.assertEqual(runner.servant_templates("103800", entry["images"]), entry["images"])
+
+    def test_overlapping_result_portrait_and_face_do_not_double_lock(self):
+        runner, _ = self.runner(target(count=2))
+        runner.reco = Mock(return_value=boxes([467, 384, 158, 158], [507, 414, 80, 70]))
+        runner.task = Mock(return_value="友情召唤-锁定完成")
+        runner.lock_targets()
+        self.assertEqual(runner.locked, 1)
+        self.assertEqual(runner.task.call_count, 1)
+        action = runner.task.call_args.args[2]["友情召唤-打开候选"]["action"]["param"]
+        self.assertEqual(action["target"], [546, 463, 1, 1])
+
     def test_quota_rechecked_per_candidate_and_name_is_exact(self):
         runner, _ = self.runner(target(count=1))
         runner.reco = Mock(return_value=boxes([100, 100, 80, 100], [300, 100, 80, 100]))
@@ -998,6 +1061,154 @@ class ExpballRuntimeTests(unittest.TestCase):
         self.assertFalse(world.called("搓丸子-提交强化"))
         self.assertEqual(runner.ce_committed_qp, 0)
 
+    def test_consecutive_batches_share_only_the_verified_return_observation(self):
+        runner, _ = self.runner({"recommended_materials": True, "max_material_batches": 3})
+        base = CardObservation("10", 1, 1, 50, False, False)
+        world = RecommendedCeGameModel(runner, bases=[base])
+        runner.current_base = Mock(side_effect=lambda: world.base)
+        self.assertEqual(runner.make_one(), "ce_batch_limit")
+        self.assertEqual(runner.current_base.call_count, 4)
+        self.assertEqual(len(world.called("搓丸子-提交强化")), 3)
+        self.assertEqual(len(world.called("搓丸子-清除礼装预选素材")), 4)
+
+    def test_returned_card_must_still_match_before_reusing_it(self):
+        base = CardObservation("10", 1, 1, 50, False, False)
+        for change in ({"identity": "20"}, {"marked": True}, {"locked": True}, {"rarity": 2}):
+            with self.subTest(change=change):
+                runner, _ = self.runner({"recommended_materials": True, "max_material_batches": 2})
+                world = RecommendedCeGameModel(runner, bases=[base])
+                runner.current_base = Mock(side_effect=[base, replace(base, current=2, **change)])
+                with self.assertRaisesRegex(runtime.ExpballFailure, "本批底卡"):
+                    runner.make_one()
+                self.assertEqual(len(world.called("搓丸子-提交强化")), 1)
+
+    def test_identical_auto_fill_still_checks_fresh_cost_and_clears_before_stopping(self):
+        for budget, reason, submitted in ((199, "ce_qp_limit", 1), (220, "ce_batch_limit", 2)):
+            with self.subTest(budget=budget):
+                runner, _ = self.runner({"recommended_materials": True, "max_material_batches": 2,
+                                         "max_ce_qp": budget})
+                base = CardObservation("10", 1, 1, 50, False, False)
+                world = RecommendedCeGameModel(runner, bases=[base], auto_fill=True, parent_prefill=20)
+
+                def observe():
+                    if world.base.current == 2:
+                        world.recommended_cost = 120
+                    return world.base
+
+                runner.current_base = observe
+                self.assertEqual(runner.make_one(), reason)
+                self.assertEqual(len(world.called("搓丸子-执行推荐素材")), 1)
+                self.assertEqual(len(world.called("搓丸子-提交强化")), submitted)
+                self.assertEqual(runner.ce_committed_qp, 100 if submitted == 1 else 220)
+                self.assertEqual(world.cleared_prefills, [20, 0])
+                self.assertFalse(world.recommendation_applied)
+                if submitted == 2:
+                    override = world.called("搓丸子-提交强化")[1][1]
+                    patterns = override["搓丸子-二次确认费用符合本批"]["recognition"]["param"]["expected"]
+                    self.assertTrue(any(re.fullmatch(p, "120") for p in patterns))
+                    self.assertNotIn("搓丸子-高星材料确认", override)
+
+    def test_auto_fill_never_refreshes_the_reference_from_accepted_rounding_noise(self):
+        runner, _ = self.runner({"recommended_materials": True, "max_material_batches": 3})
+        world = RecommendedCeGameModel(runner, bases=[CardObservation("10", 1, 1, 50, False, False)],
+                                       auto_fill=True)
+
+        def observe():
+            world.screen[200, 450] = 89 + world.base.current
+            return world.base
+
+        runner.current_base = observe
+        self.assertEqual(runner.make_one(), "ce_batch_limit")
+        self.assertEqual(len(world.called("搓丸子-执行推荐素材")), 2)
+        self.assertEqual(len(world.called("搓丸子-提交强化")), 3)
+
+    def test_auto_fill_rejects_each_changed_slot_bad_level_nonzero_exp_and_missing_cost(self):
+        runner, _ = self.runner({"recommended_materials": True})
+        world = RecommendedCeGameModel(runner, auto_fill=True)
+        world.base = CardObservation("10", 1, 12, 50, False, False)
+        world.recommendation_applied = True
+        reference = runner.recommended_slots(world.screen)
+        self.assertIsNotNone(runner.recommended_prefill(world.base, reference))
+        grid = RECOMMEND_NODES["搓丸子-推荐累计经验为零"]["attach"]["grid"]
+        for y in grid["y"]:
+            for x in grid["x"]:
+                world.screen[y, x] = 255
+                self.assertIsNone(runner.recommended_prefill(world.base, reference))
+                world.screen[y, x] = 90
+        self.assertIsNone(runner.recommended_prefill(replace(world.base, current=11), reference))
+        self.assertIsNone(runner.recommended_slots(world.screen[:360]))
+        world.recommended_cost = None
+        self.assertIsNone(runner.recommended_prefill(world.base, reference))
+        world.recommendation_applied = False
+        self.assertIsNone(runner.recommended_prefill(world.base, reference))
+
+    def test_break_prefilter_shares_a_page_only_and_requires_fresh_unmarked_level(self):
+        runner, ctx = self.runner()
+        base = CardObservation("10", 1, 1, 10, False, False)
+        node = "搓丸子-同名突破候选"
+        ctx.nodes[node] = CE_NODES[node]
+        ctx.override_image = Mock(return_value=True)
+        image = runtime.np.arange(720 * 1280 * 3, dtype=runtime.np.uint8).reshape(720, 1280, 3)
+        grid = list(CeGameModel.BOXES)
+        runner._prepare_break_reference(base, grid[0], image)
+        template, patch_image = ctx.override_image.call_args.args
+        self.assertTrue(runtime.np.array_equal(patch_image, image[210:235, 68:168]))
+        self.assertFalse(runtime.np.shares_memory(image, patch_image))
+        runner.frame = Mock(side_effect=["page1", "page2"])
+        runner.reco = Mock(side_effect=[False, True, True, True, True, True, False])
+        runner._card_header = Mock(side_effect=[texts("等级5/25"), None, texts("等级1/20"),
+                                                texts("等级1/10"), texts("Lv.1/10")])
+        runner._list_marked = Mock(side_effect=[True, False])
+        self.assertEqual(runner._break_candidates(base, grid, 1), [(grid[-1], base)])
+        runner.frame.assert_called_once()
+        for call in runner.reco.call_args_list:
+            self.assertEqual(call.kwargs["image"], "page1")
+            self.assertEqual(call.kwargs["override"][node]["recognition"]["param"]["template"], [template])
+        self.assertEqual(runner._break_candidates(replace(base, maximum=50), grid, 1), [])
+        self.assertEqual(runner._break_candidates(replace(base, identity="20"), grid, 1), [])
+        self.assertEqual(runner._break_candidates(base, grid[:1], 1), [])
+        self.assertEqual(runner.reco.call_args.kwargs["image"], "page2")
+
+    def test_break_shortlist_rechecks_every_detail_and_falls_back_for_missing_copies(self):
+        base = CardObservation("10", 1, 1, 10, False, False)
+        for n in (1, 4):
+            with self.subTest(shortlisted=n):
+                runner, _ = self.runner({"recommended_materials": True, "max_material_batches": 1})
+                world = CeGameModel(runner, bases=[base], materials=[base] * 4,
+                                    after=replace(base, current=6, maximum=50))
+                runner._break_candidates = Mock(return_value=[(box, base) for box in world.BOXES[:n]])
+                self.assertEqual(runner.make_one(), "ce_batch_limit")
+                self.assertEqual(len(world.selected_materials), 4)
+                self.assertEqual(list(world.material_previews.values()).count(1), n)
+                self.assertEqual(list(world.material_previews.values()).count(2), 4 - n)
+                self.assertEqual(len(world.called("搓丸子-提交强化")), 1)
+
+    def test_break_graphic_alone_never_authorizes_selection(self):
+        base = CardObservation("10", 1, 1, 10, False, False)
+        for changed in (replace(base, identity="20"), replace(base, marked=True), replace(base, locked=True),
+                        replace(base, current=2), replace(base, maximum=20), replace(base, rarity=3)):
+            with self.subTest(card=changed):
+                runner, _ = self.runner({"recommended_materials": True, "max_material_batches": 1})
+                world = CeGameModel(runner, bases=[base], materials=[changed])
+                runner._break_candidates = Mock(return_value=[(world.BOXES[0], base)])
+                with self.assertRaisesRegex(runtime.ExpballFailure, "未提交"):
+                    runner.make_one()
+                self.assertFalse(world.called("搓丸子-选择素材"))
+                self.assertFalse(world.called("搓丸子-提交强化"))
+
+    def test_material_count_frame_reused_only_until_the_next_action(self):
+        runner, _ = self.runner()
+        base = CardObservation("10", 2, 1, 15, False, False)
+        world = CeGameModel(runner, materials=[base, base])
+        runner.frame = Mock(side_effect=["zero", "one", "two"])
+        runner._break_candidates = Mock(return_value=[(box, base) for box in world.BOXES[:2]])
+        runner._preview = Mock(wraps=world.preview)
+        runner.reco = Mock(wraps=world.recognition)
+        self.assertFalse(runner.select_verified_ce_materials(base, limit=2))
+        self.assertEqual(runner._break_candidates.call_args.kwargs["image"], "zero")
+        self.assertEqual([call.kwargs["image"] for call in runner._preview.call_args_list], [None, "one"])
+        self.assertEqual([call.kwargs["image"] for call in runner.reco.call_args_list], ["zero", "one", "two"])
+
     def test_recommendation_break_batch_selects_only_the_four_required_copies(self):
         for rarity, goal in ((1, 50), (2, 55)):
             with self.subTest(rarity=rarity):
@@ -1174,6 +1385,56 @@ class ExpballRuntimeTests(unittest.TestCase):
                 self.assertTrue(any(re.fullmatch(pattern, "60") for pattern in patterns))
                 self.assertFalse(any(re.fullmatch(pattern, "61") for pattern in patterns))
 
+    def test_last_page_confirmed_before_swipe_is_not_enumerated_twice(self):
+        runner, ctx = self.runner()
+        runner.grid = lambda: iter([[74, 190, 117, 128]])
+        runner.reco = Mock(return_value=False)
+
+        def next_page(entry, terminals):
+            self.assertEqual(entry, "搓丸子-下一页")
+            ctx.hits["搓丸子-翻页前已到底"] = 1
+            return "搓丸子-翻页完成"
+
+        runner.task = Mock(side_effect=next_page)
+        self.assertEqual(list(runner.visible_pages()), [(0, [[74, 190, 117, 128]])])
+        runner.task.assert_called_once()
+
+    def test_two_equip_full_cycles_share_budget_and_return_to_summoning(self):
+        runner, _ = self.runner({"draw_fp": True, "max_draw_batches": 2, "max_material_batches": 3,
+                                 "max_ce_qp": 180, "max_cycles": 5})
+        inventories = []
+        events = iter(("equip_full", "drawn", "equip_full", "drawn"))
+
+        def summon():
+            state = next(events)
+            if state == "equip_full":
+                fresh = CardObservation(str(len(inventories) + 1), 1, 1, 10, False, False)
+                inventories.append(CeGameModel(runner, bases=[fresh], materials=[fresh],
+                                               after=replace(fresh, current=3, maximum=20)))
+            else:
+                self.assertTrue(inventories[-1].base.locked)
+                runner.batches += 1
+            return state
+
+        runner.summon_once = summon
+        self.assertTrue(runner.run())
+        self.assertEqual((runner.reason, runner.batches), ("batch_limit", 2))
+        self.assertEqual((runner.ce_submitted_batches, runner.ce_committed_qp), (2, 120))
+        for inventory in inventories:
+            self.assertEqual(len(inventory.called("搓丸子-提交强化")), 1)
+            self.assertEqual(len(inventory.called("搓丸子-保护半成品")), 1)
+
+    def test_full_inventory_without_recoverable_space_stops_after_one_attempt(self):
+        for state in ("equip_full", "servant_full", "code_full"):
+            with self.subTest(state=state):
+                runner, _ = self.runner({"draw_fp": True})
+                runner.summon_once = Mock(return_value=state)
+                world = CeGameModel(runner, no_base_terminal=True)
+                with self.assertRaisesRegex(runtime.ExpballFailure, "空间"):
+                    runner.run()
+                runner.summon_once.assert_called_once()
+                self.assertFalse(world.called("搓丸子-提交强化"))
+
     def test_warehouse_recovery_stops_the_draw_loop_when_ce_budget_is_reached(self):
         runner, _ = self.runner({"draw_fp": True, "max_material_batches": 0})
         runner.summon_once = Mock(return_value="equip_full")
@@ -1282,7 +1543,7 @@ class ExpballRuntimeTests(unittest.TestCase):
                 runner, _ = self.runner()
                 runner.reco = Mock(return_value=texts(*readings))
                 self.assertEqual(runner.selected_count(), expected)
-                runner.reco.assert_called_once_with("搓丸子整理-已选数量")
+                runner.reco.assert_called_once_with("搓丸子整理-已选数量", image=None)
 
     def test_selected_count_unknown_invalid_or_conflicting_readings_fail(self):
         for readings in ((), ("選択済み不明",), ("103/102",), ("0/102", "1/102")):
@@ -2193,6 +2454,14 @@ class ExpballRuntimeTests(unittest.TestCase):
                     "template": [original, *extra], "threshold": 0.90, "roi": [60, 160, 960, 560]})
                 self.assertEqual(c.nodes, before)
                 self.assertEqual(c.tasks, [])
+
+    def test_servant_list_face_and_portrait_hits_belong_to_same_card(self):
+        runner, ctx = self.runner()
+        runner.frame = Mock(return_value="list")
+        hits = [NS(score=0.91, box=[266, 200, 158, 158]), NS(score=0.98, box=[306, 230, 80, 70])]
+        ctx.run_recognition = Mock(return_value=NS(hit=True, all_results=hits, filtered_results=hits))
+        candidate = runner.find_servant_candidate({"id": "100", "name": "BB"}, ["face.png"])
+        self.assertEqual(candidate[:3], (0.98, 346, 265))
 
     def test_servant_candidate_ambiguous_positions_stop_before_click_or_scroll(self):
         import servant_up_action as servant_runtime

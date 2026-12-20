@@ -18,12 +18,20 @@ class ImaginaryVoyageRunner(StoryRunner):
         super().__init__(context)
         self.finished = False
         self.scan_goal = None
+        self.exploring_abyss = False
         self.search_shadows = False
+        self.recentered = False
 
     def reset_restriction_state(self):
         super().reset_restriction_state()
         self.scripted_sortie = False
         self.torpedo_final = False
+
+    def frame(self):
+        image = super().frame()
+        if self.reco("虚数大海战-服务器维护", image):
+            raise StoryStopped("游戏显示“服务器维护中”，无法继续推进。请在维护结束后登录国服，进入“虚数大海战 幻想急航”并重新启动【自动主线物语】。")
+        return image
 
     def panel(self, image):
         return bool(self.reco("虚数大海战-副本列表", image)) or (
@@ -35,46 +43,115 @@ class ImaginaryVoyageRunner(StoryRunner):
     def on_map(self, image):
         return bool(self.reco("虚数大海战-地图", image))
 
+    def reco(self, name, image):
+        result = super().reco(name, image)
+        if name != "主线-地图NEXT" or not result:
+            return result
+        best = (getattr(result, "raw_detail", None) or {}).get("best") or {}
+        scale = (best.get("detail") or {}).get("scale")
+        if scale not in (0.75, 1.0):
+            return result
+        # 缩放后的通用点击点可能还在蓝色标志上。每次重试都用同帧的船体复核。
+        x, y, _, _ = result.box
+        if not (55 <= x <= 1230 and y <= 545):
+            return result
+        node = "虚数大海战-鹦鹉螺号船身"
+        ship = self.ctx.run_recognition(node, image, pipeline_override={
+            node: {"recognition": {"param": {"roi": [x - 55, y, 100, min(90, 605 - y)]}}},
+        })
+        if ship and ship.hit:
+            return ship
+        if scale == 1.0 and y >= 65:
+            node = "虚数大海战-主线敌影"
+            enemy = self.ctx.run_recognition(node, image, pipeline_override={
+                node: {"recognition": {"param": {"roi": [x - 36, y - 26, 72, 94]}}},
+            })
+            if enemy and enemy.hit:
+                return enemy
+        return result
+
     def map_target(self, image):
         next_node = "主线-地图NEXT"
+        if self.exploring_abyss:
+            if not self.reco("虚数大海战-当前深渊", image):
+                raise StoryStopped("未能确认当前海域是“深渊”。请在地图右侧选择“深渊”，再重新启动【自动主线物语】。")
+            # 锁定的船也有 NEXT。只有发现幕外关卡时才重查标记，并复核副本列表。
+            if key := self.reco("虚数大海战-幕外入口", image):
+                if marker := self.reco(next_node, image):
+                    x, y, w, h = key.box
+                    mx, my, _, _ = marker.box
+                    if x <= mx < x + w and y - 18 <= my < y + h:
+                        return next_node, key
+            node = "虚数大海战-深渊扫描"
+            if result := self.reco(node, image):
+                return node, result
+            return None
         if self.scan_goal is None:
             if result := self.reco(next_node, image):
                 return next_node, result
+            if not self.recentered and self.reco("虚数大海战-当前深渊", image):
+                if back := self.reco("虚数大海战-返回管理室", image):
+                    return "虚数大海战-返回管理室", back
             goal = self.points("虚数大海战-下个局面点数", image)
             if goal is None:
                 return None
             points = self.points("虚数大海战-当前探查点数", image)
-            if points is None or points >= goal:
+            if points is None:
+                return None
+            if points >= goal:
+                # 第四幕结束后地图缩小，NEXT 可能整个藏在右侧海域按钮后面。
+                if not self.recentered and (back := self.reco("虚数大海战-返回管理室", image)):
+                    return "虚数大海战-返回管理室", back
                 return None
             self.scan_goal = goal
-        if self.scan_goal is not None:
+        else:
             points = self.points("虚数大海战-当前探查点数", image)
-            if points is None or points < self.scan_goal:
-                for node in ("虚数大海战-漂流物图标", "虚数大海战-可扫描地格"):
-                    if result := self.reco(node, image):
-                        return node, result
-                node = "虚数大海战-普通敌影图标"
-                if self.search_shadows and (result := self.reco(node, image)):
-                    return node, result
-                return None
-            self.scan_goal = None
-        result = self.reco(next_node, image)
-        return (next_node, result) if result else None
+            if points is not None and points >= self.scan_goal:
+                self.scan_goal = None
+                result = self.reco(next_node, image)
+                return (next_node, result) if result else None
+        for node in ("虚数大海战-漂流物图标", "虚数大海战-可扫描地格"):
+            if result := self.reco(node, image):
+                return node, result
+        node = "虚数大海战-普通敌影图标"
+        if self.search_shadows and (result := self.reco(node, image)):
+            return node, result
+        return None
 
     def map_target_opened(self, image):
-        return any(self.reco(node, image) for node in (
-            "虚数大海战-扫描方式", "虚数大海战-漂流物列表",
-        )) or self.panel(image)
+        # 新海域的支援通知和扫描器解锁公告可能在点击地图点之后才依次出现。
+        # 交回外层先关公告，不能把公告下方透出的地图当成点击失败。
+        if any(self.reco(node, image) for node in (
+            "主线-右上公告关闭", "虚数大海战-关闭海域通知",
+            "虚数大海战-新扫描器说明", "虚数大海战-选择刑部结界扫描", "虚数大海战-漂流物列表",
+        )) or self.panel(image):
+            return True
+        if self.reco("虚数大海战-扫描方式", image):
+            raise StoryStopped("已打开“海域扫描”，但未能识别“刑部结界扫描”。请检查第一项扫描方式是否可用，处理后重新启动【自动主线物语】。")
+        return False
+
+    def open_panel(self, result, node="主线-地图NEXT"):
+        if node == "虚数大海战-返回管理室":
+            self.reopen_map()
+            return
+        super().open_panel(result, node)
 
     def map_swipe_nodes(self):
+        # 第五幕结算时地图先出现，NEXT 稍后才浮现。首次漏检先原地等一轮，
+        # 让 locate 重新检查弹窗和标记，避免把刚出现的关卡滑出屏幕。
+        if self.scan_goal is None and not self.exploring_abyss:
+            yield "全局空节点"
         yield from ("虚数大海战-向右下查找",) * 3
         yield from super().map_swipe_nodes()
 
     def locate(self):
         self.search_shadows = False
+        self.recentered = False
         try:
             return super().locate()
         except StoryMapTargetNotFound:
+            if self.exploring_abyss:
+                raise StoryStopped("深渊中未找到幕外关卡或可扫描的绿色地格。请检查右侧是否选中“深渊”，将地图移到可扫描区域后重试。")
             if self.scan_goal is None:
                 raise
         self.search_shadows = True
@@ -104,13 +181,10 @@ class ImaginaryVoyageRunner(StoryRunner):
         if result := self.reco(node, image):
             self.action(node, result)
             return True
-        if self.dismiss_command_code(image):
+        if self.dismiss_card_reward(image):
             return True
-        if self.reco("虚数大海战-扫描方式", image):
-            node = "虚数大海战-选择刑部结界扫描"
-            result = self.reco(node, image)
-            if not result:
-                raise StoryStopped("已打开“海域扫描”，但未能识别“刑部结界扫描”。请检查第一项扫描方式是否可用，处理后重新启动【自动主线物语】。")
+        node = "虚数大海战-选择刑部结界扫描"
+        if result := self.reco(node, image):
             self.action(node, result)
             deadline = self.clock() + 6
             while self.clock() < deadline:
@@ -120,26 +194,37 @@ class ImaginaryVoyageRunner(StoryRunner):
                 self.pause(0.3)
             else:
                 raise StoryStopped("选择“刑部结界扫描”后未出现确认界面。请检查当前扫描提示，处理后重新启动【自动主线物语】。")
-        if self.reco("虚数大海战-扫描确认文字", image):
-            node = "虚数大海战-执行扫描"
-            result = self.reco(node, image)
-            if not result:
-                raise StoryStopped("扫描确认已出现，但没有识别到“执行”按钮。请检查当前扫描提示，处理后重新启动【自动主线物语】。")
+        node = "虚数大海战-执行扫描"
+        if result := self.reco(node, image):
             self.collect_points(node, result, image, "海域扫描")
             return True
+        if self.reco("虚数大海战-扫描确认文字", image):
+            raise StoryStopped("扫描确认已出现，但没有识别到“执行”按钮。请检查当前扫描提示，处理后重新启动【自动主线物语】。")
         if self.reco("虚数大海战-地图标题", image):
-            if self.reco("虚数大海战-漂流物确认标题", image):
-                node = "虚数大海战-开始回收漂流物"
-                result = self.reco(node, image)
-                if not result:
-                    raise StoryStopped("已打开“回收漂流物”确认框，但未识别到“任务开始”按钮。请检查当前弹窗，处理后重新启动【自动主线物语】。")
-                self.collect_points(node, result, image, "回收漂流物")
-                return True
-            node = "虚数大海战-漂流物列表"
+            node = "虚数大海战-关闭海域通知"
             if result := self.reco(node, image):
                 self.action(node, result)
                 return True
+            node = "虚数大海战-开始回收漂流物"
+            if result := self.reco(node, image):
+                self.collect_points(node, result, image, "回收漂流物")
+                return True
             if back := self.reco("主线-列表后退", image):
+                if self.reco("虚数大海战-漂流物确认标题", image):
+                    raise StoryStopped("已打开“回收漂流物”确认框，但未识别到“任务开始”按钮。请检查当前弹窗，处理后重新启动【自动主线物语】。")
+                node = "虚数大海战-漂流物列表"
+                if result := self.reco(node, image):
+                    self.action(node, result)
+                    return True
+                if self.reco("虚数大海战-深渊解锁提示", image):
+                    self.exploring_abyss = True
+                    self.scan_goal = None
+                    mfaalog.info(f"[{self.task_name}] 鹦鹉螺号的下一关需要推进深渊探查，返回海图寻找幕外关卡")
+                    self.action("主线-列表后退", back)
+                    self.pause(1)
+                    if kwargs.get("entering"):
+                        raise StoryQuestRetry("当前关卡尚未解锁，已返回深渊探查。")
+                    return True
                 goal = self.points("虚数大海战-探查点数解锁提示", image)
                 shadow_locked = self.reco("虚数大海战-第四海域敌影解锁提示", image)
                 if goal is not None or shadow_locked:
@@ -161,6 +246,12 @@ class ImaginaryVoyageRunner(StoryRunner):
                     if kwargs.get("entering"):
                         raise StoryQuestRetry("当前关卡尚未解锁，已返回地图探查。")
                     return True
+            elif ((self.scan_goal is not None or self.exploring_abyss)
+                  and kwargs.get("forming") and not kwargs.get("entering")
+                  and self.reco("虚数大海战-返回管理室", image)
+                  and not self.reco("主线-编队弹窗关闭保底", image)):
+                # 海图控件会透过延迟弹出的通知，必须保留关闭按钮兜底。
+                return False
         return super().interrupt(image, **kwargs)
 
     def request_reinforcement(self, image):
@@ -182,8 +273,8 @@ class ImaginaryVoyageRunner(StoryRunner):
             raise StoryStopped("已打开援护请求，但未识别到推荐援护或“千代纸突击队”。请将援护列表滑到顶部，关闭弹窗后重新启动【自动主线物语】。")
         return False
 
-    def dismiss_command_code(self, image):
-        for node in ("虚数大海战-收取指令纹章", "虚数大海战-关闭指令纹章详情"):
+    def dismiss_card_reward(self, image):
+        for node in ("虚数大海战-收取卡片奖励", "虚数大海战-关闭奖励详情"):
             if result := self.reco(node, image):
                 self.action(node, result)
                 return True
@@ -199,7 +290,7 @@ class ImaginaryVoyageRunner(StoryRunner):
         while self.clock() < deadline:
             self.pause(0.6)
             image = self.frame()
-            if self.dismiss_command_code(image):
+            if self.dismiss_card_reward(image):
                 continue
             if reward := self.reco("主线-任务完成报酬", image):
                 self.action("主线-任务完成报酬", reward)
@@ -208,7 +299,7 @@ class ImaginaryVoyageRunner(StoryRunner):
                 continue
             after = self.points("虚数大海战-当前探查点数", image)
             if after is not None and after == previous and after > before:
-                if self.scan_goal is None:
+                if self.scan_goal is None and not self.exploring_abyss:
                     goal = self.points("虚数大海战-下个局面点数", image)
                     if goal is not None and after < goal:
                         self.scan_goal = goal
@@ -222,6 +313,7 @@ class ImaginaryVoyageRunner(StoryRunner):
         raise StoryStopped(f"{operation}后未确认虚数探查点数增加。请检查当前地图或提示，再重新启动【自动主线物语】。")
 
     def reopen_map(self):
+        self.recentered = True
         failure = None
         for entry in ("虚数大海战-重新进入剧情地图", "地图导航-虚数大海战"):
             for name in ("地图导航-主线查找入口", "地图导航-主线物语归位", "地图导航-查找虚数大海战"):
@@ -260,6 +352,7 @@ class ImaginaryVoyageRunner(StoryRunner):
             final_title: {"recognition": {"param": {"roi": title_roi}}},
         })
         kind = super().enter(current)
+        self.exploring_abyss = False
         self.finished = bool(final and final.hit and kind == "story")
         return kind
 

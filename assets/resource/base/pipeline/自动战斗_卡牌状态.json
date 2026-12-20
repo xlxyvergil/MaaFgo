@@ -106,6 +106,7 @@
         }
     },
     "战斗_宝具卡1_封印": {
+        "doc": "国服虚数大海战第四幕实测，指令卡封印会同时覆盖上排宝具卡，卡面和满充能仍可识别。三个宝具槽均在本槽内先匹配封印字样，未命中时沿用局部 OCR 复核。",
         "recognition": {
             "type": "Or",
             "param": {
@@ -479,6 +480,7 @@
                 ],
                 "template": [
                     "battle/card_state/np_sealed_cn.png",
+                    "battle/card_state/command_sealed_cn.png",
                     "battle/card_state/unable_to_act_cn.png"
                 ],
                 "threshold": 0.8,
@@ -503,6 +505,7 @@
                     "Cannot (Act|Move)",
                     "Immobilized",
                     "宝具封印",
+                    "指令卡封印",
                     "寶具封印",
                     "NP (Seal|Sealed)",
                     "宝具使用不可"
@@ -523,6 +526,7 @@
                 ],
                 "template": [
                     "battle/card_state/np_sealed_cn.png",
+                    "battle/card_state/command_sealed_cn.png",
                     "battle/card_state/unable_to_act_cn.png"
                 ],
                 "threshold": 0.8,
@@ -547,6 +551,7 @@
                     "Cannot (Act|Move)",
                     "Immobilized",
                     "宝具封印",
+                    "指令卡封印",
                     "寶具封印",
                     "NP (Seal|Sealed)",
                     "宝具使用不可"
@@ -567,6 +572,7 @@
                 ],
                 "template": [
                     "battle/card_state/np_sealed_cn.png",
+                    "battle/card_state/command_sealed_cn.png",
                     "battle/card_state/unable_to_act_cn.png"
                 ],
                 "threshold": 0.8,
@@ -591,6 +597,7 @@
                     "Cannot (Act|Move)",
                     "Immobilized",
                     "宝具封印",
+                    "指令卡封印",
                     "寶具封印",
                     "NP (Seal|Sealed)",
                     "宝具使用不可"

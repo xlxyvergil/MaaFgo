@@ -183,6 +183,63 @@ class CeBombPipelineTests(unittest.TestCase):
             self.assertEqual(controller.inputs, 0, "测试不得向任何真实设备发起输入")
         return succeeded, seen, actions, inspected, nested_results
 
+    def test_full_ce_dialog_must_be_identified_before_closing_once(self):
+        entry = self.ce[PREFIX + "进入礼装强化"]["next"]
+        name = PREFIX + "关闭友情礼装仓满"
+        self.assertLess(entry.index("[JumpBack]" + name), entry.index("强化从者-导航到强化界面"))
+        node = self.ce[name]
+        self.assertEqual(node["max_hit"], 1)
+        self.assertEqual(node["recognition"]["type"], "And")
+        params = node["recognition"]["param"]
+        button, capacity = params["all_of"]
+        self.assertEqual(capacity, "友情召唤-礼装仓满检测")
+        self.assertEqual(params["box_index"], 0)
+        template = button["recognition"]["param"]
+        self.assertEqual(template["template"], ["友情召唤/仓满关闭.png", "友情召唤/仓满关闭日服.png"])
+        self.assertGreater(template["roi"][1], 510)
+        self.assertEqual(node["action"]["type"], "Click")
+
+    def test_break_patch_matches_only_the_target_cell_with_small_offset(self):
+        name = PREFIX + "同名突破候选"
+        node = self.ce[name]
+        self.assertFalse(node["enabled"])
+        grid = self.ce[PREFIX + "制作一轮"]["attach"]["grid"]
+        left, top, w, h = node["attach"]["patch"]
+        x, y = grid["x"][1] + left, grid["y"][0] + top
+        rng = np.random.default_rng(42)
+        patch = rng.integers(0, 256, (h, w, 3), dtype=np.uint8)
+        image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        image[y-2:y-2+h, x+3:x+3+w] = patch
+        results = []
+
+        class Probe(CustomAction):
+            def run(self, context, argv):
+                template = "搓丸子/突破候选_测试.png"
+                if not context.override_image(template, patch):
+                    return False
+                for cell in grid["x"][:3]:
+                    params = {"template": [template], "roi": [cell + left, y, w, h]}
+                    detail = context.run_recognition(name, image, pipeline_override={
+                        name: {"enabled": True, "recognition": {"param": params}}})
+                    results.append(bool(detail and detail.hit))
+                return True
+
+        resource = Resource()
+        resource.use_cpu()
+        self.assertTrue(resource.override_pipeline({
+            name: node, "probe": {"action": {"type": "Custom", "param": {"custom_action": "probe"}}}}))
+        resource.register_custom_action("probe", Probe())
+        controller = NoDeviceController()
+        self.assertTrue(controller.post_connection().wait().succeeded)
+        tasker = Tasker()
+        self.assertTrue(tasker.bind(resource, controller))
+        try:
+            self.assertTrue(tasker.post_task("probe").wait().succeeded)
+            self.assertEqual(results, [False, True, False])
+            self.assertEqual(controller.inputs, 0)
+        finally:
+            tasker.post_stop().wait()
+
     def test_preview_never_selects_base_or_submits_materials(self):
         for suffix, end in (("预览底卡", "底卡详情就绪"), ("预览素材", "素材详情就绪")):
             with self.subTest(entry=suffix):
@@ -285,7 +342,7 @@ class CeBombPipelineTests(unittest.TestCase):
         for suffix in ("底卡等级", "材料等级"):
             with self.subTest(node=suffix):
                 param = self.ce[PREFIX + suffix]["recognition"]["param"]
-                self.assertEqual(param["roi"], [790, 240, 160, 70])
+                self.assertEqual(param["roi"], [770, 240, 135, 60])
                 self.assertTrue(param["only_rec"])
                 self.assertEqual(param["threshold"], .8)
 
@@ -351,6 +408,8 @@ class CeBombPipelineTests(unittest.TestCase):
         self.assertEqual(grid["x"], [74, 207, 341, 474, 607, 741, 874])
         self.assertEqual(grid["y"], [190, 332, 474])
         self.assertEqual((grid["w"], grid["h"], grid["columns"], grid["rows"]), (117, 128, 7, 3))
+        self.assertEqual(self.ce[PREFIX + "选定底卡"]["action"]["param"]["target_offset"],
+                         [58, 64, -116, -127])
         for suffix in ("预览底卡", "预览素材"):
             param = self.ce[PREFIX + suffix]["action"]["param"]
             self.assertEqual(param["target"], [74, 190, 117, 128])
@@ -514,6 +573,22 @@ class CeBombPipelineTests(unittest.TestCase):
                 self.assertTrue(ok)
                 self.assertIn(PREFIX + "识别失败", seen)
                 self.assertEqual(actions, [])
+
+    def test_network_checks_button_before_body_and_clicks_only_the_button(self):
+        for name in ("重试", "重试耗尽"):
+            branches = self.shared[NETWORK_PREFIX + name]["recognition"]["param"]["any_of"]
+            self.assertEqual(len(branches), 2)
+            for branch in branches:
+                param = branch["recognition"]["param"]
+                button, body = [child["recognition"] for child in param["all_of"]]
+                self.assertEqual(param["box_index"], 0)
+                self.assertGreaterEqual(button["param"]["roi"][0], 640)
+                if button["type"] == "OCR":
+                    self.assertIn("やり直す", button["param"]["expected"][0])
+                else:
+                    self.assertEqual(button["param"]["template"], "断网重连.png")
+                self.assertEqual(body["type"], "OCR")
+                self.assertIn("通信", body["param"]["expected"][0])
 
     def test_network_retries_resume_material_submit_and_storage_waits_once(self):
         cases = (
@@ -686,6 +761,7 @@ class CeBombPipelineTests(unittest.TestCase):
         # Keep real And/Or evaluation, including nested identity guards. A full
         # recognition double would conceal Maa's default box_index=0 behaviour.
         targets = {
+            "关闭友情礼装仓满": "友情召唤/仓满关闭.png",
             "关闭详情执行": "友情召唤/详情关闭按钮.png",
             "提交强化执行": "从者技能强化/强化按钮.png",
             "保护半成品退出素材列表": "强化从者/返回强化菜单按钮.png",
@@ -710,9 +786,11 @@ class CeBombPipelineTests(unittest.TestCase):
                 received.append((argv.node_name, list(argv.box)))
                 return True
 
+        summon = json.loads((ROOT / "assets/resource/base/pipeline/友情召唤.json").read_text("utf-8"))
+
         def preserve_composites(recognition, wanted_template, referenced_node=None):
             if isinstance(recognition, str):
-                source = (self.ce.get(recognition) or self.shared[recognition])["recognition"]
+                source = (self.ce.get(recognition) or summon.get(recognition) or self.shared[recognition])["recognition"]
                 return preserve_composites(source, wanted_template, referenced_node=recognition)
             source = deepcopy(recognition)
             kind = source["type"]
@@ -914,15 +992,53 @@ class CeBombPipelineTests(unittest.TestCase):
         single_page = PREFIX + "国服单页素材列表到底"
         list_marker, end_paths = self.ce[PREFIX + "列表到底"]["recognition"]["param"]["all_of"]
         self.assertEqual(list_marker, PREFIX + "列表标志")
-        self.assertEqual(end_paths["recognition"]["param"]["any_of"], [scroll_end, single_page])
+        jp = PREFIX + "日服单页素材列表到底"
+        self.assertEqual(end_paths["recognition"]["param"]["any_of"], [scroll_end, single_page, jp])
+        jp_guards = self.ce[jp]["recognition"]["param"]["all_of"]
+        bar, last_cell, row_four, layout, level, title = jp_guards
+        self.assertEqual(level, PREFIX + "候选等级标志")
+        self.assertEqual(layout["recognition"]["param"]["template"], "整理礼物盒/图标缩放按钮小.png")
+        self.assertGreaterEqual(row_four["recognition"]["param"]["threshold"], .94)
+        for item in (bar, last_cell):
+            self.assertEqual(item["recognition"]["type"], "ColorMatch")
+            color = item["recognition"]["param"]
+            x, y, w, h = color["roi"]
+            self.assertGreater(color["count"], w * h * .9)
+        pattern, = title["recognition"]["param"]["expected"]
+        self.assertRegex("強化の素材にする概念礼装を選択してください。", pattern)
+        self.assertNotRegex("強化する概念礼装を選択してください。", pattern)
 
         guards = self.ce[single_page]["recognition"]["param"]["all_of"]
         self.assertIn(PREFIX + "候选等级标志", guards)
-        templates = {guard["recognition"]["param"].get("template")
-                     for guard in guards if isinstance(guard, dict)}
-        self.assertTrue({"整理礼物盒/图标缩放按钮小.png", "搓丸子/国服素材列表第三行空位.png",
-                         "搓丸子/国服素材列表第四行空位.png", "搓丸子/国服素材列表无滚动栏.png"} <= templates)
+        self.assertTrue(any(guard["recognition"]["param"].get("template") == "整理礼物盒/图标缩放按钮小.png"
+                            for guard in guards if isinstance(guard, dict)))
+        backgrounds = guards[-1]["recognition"]
+        self.assertEqual(backgrounds["type"], "Or")
+        variants = backgrounds["param"]["any_of"]
+        self.assertEqual(variants, [PREFIX + "单页素材原背景", PREFIX + "单页素材终章背景"])
+        for variant, suffix in zip(variants, ("", "-终章")):
+            group = self.ce[variant]["recognition"]
+            self.assertEqual(group["type"], "And")
+            params = [part["recognition"]["param"] for part in group["param"]["all_of"]]
+            self.assertEqual([p["template"] for p in params],
+                             [f"搓丸子/国服素材列表{label}{suffix}.png"
+                              for label in ("第三行空位", "第四行空位", "无滚动栏")])
+            self.assertTrue(all(p["threshold"] >= .94 and len(p["roi"]) == 4 for p in params))
         self.assertTrue(any(guard["recognition"]["type"] == "OCR" for guard in guards if isinstance(guard, dict)))
+
+    def test_animation_skip_needs_two_distinct_backs_or_success_text(self):
+        skip = self.ce[PREFIX + "跳过强化动画"]
+        self.assertEqual(skip["recognition"]["type"], "Or")
+        cards, text = skip["recognition"]["param"]["any_of"]
+        self.assertEqual(cards["recognition"]["type"], "And")
+        left, right = [item["recognition"]["param"] for item in cards["recognition"]["param"]["all_of"]]
+        self.assertLessEqual(left["roi"][0] + left["roi"][2], right["roi"][0])
+        for part in (left, right):
+            self.assertGreaterEqual(part["threshold"], .93)
+            self.assertEqual(part["template"], "搓丸子/强化素材卡背.png")
+        self.assertEqual(text["recognition"]["type"], "OCR")
+        self.assertEqual(skip["next"], [PREFIX + "强化结果等待"])
+        self.assertEqual(skip["action"]["param"]["target"], [1180, 70, 35, 20])
 
     def test_ce_clear_verifies_empty_slots_and_does_not_repeat_the_clear(self):
         entry = PREFIX + "清除礼装预选素材"
