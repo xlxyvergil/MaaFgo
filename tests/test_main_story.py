@@ -879,6 +879,15 @@ class NextImageTests(unittest.TestCase):
                     self.assertAlmostEqual(result[1]["scale"], scale)
                     self.assertEqual(result[0][1], round(box[1]+box[3]/2+100*scale))
 
+    def test_native_scale_fast_path_keeps_scaled_fallback(self):
+        for scale in (1.0, 0.6):
+            with self.subTest(scale=scale):
+                image, templ, mask, box = self.scene("cn", scale)
+                with patch.object(cv2, "matchTemplate", wraps=cv2.matchTemplate) as match:
+                    result = match_next(image, templ, mask, prefer_native_scale=True)
+                self.assertEqual(result[1]["marker_box"], list(box))
+                self.assertEqual(match.call_count, 1 if scale == 1.0 else 39)
+
     def test_panel_uses_own_roi_and_click_offset(self):
         image, templ, mask, box = self.scene("cn", panel=True)
         result = match_next(image, templ, mask, panel=True)

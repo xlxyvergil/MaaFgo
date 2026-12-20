@@ -76,7 +76,7 @@ def _mictlan_next(crop, template, mask, unit, y0, stopped):
 
 
 def match_next(image, template, mask, *, panel=False, threshold=0.2, stopped=lambda: False,
-               mictlan=False):
+               mictlan=False, prefer_native_scale=False):
     """返回点击点与证据；坐标随截图尺寸变化，越界候选不点击。"""
     height, width = image.shape[:2]
     unit = width / 1920
@@ -111,6 +111,10 @@ def match_next(image, template, mask, *, panel=False, threshold=0.2, stopped=lam
         best = ([x, y, 1, 1], {"difference": score, "scale": scale,
                               "marker_box": [x0 + loc[0], y0 + loc[1], *size],
                               "panel": panel})
+        # 幻想海沟重进后常用原比例，国服实拍差异 0.019～0.045。
+        # 只有完整彩色遮罩强命中且落点有效才提前返回，弱匹配仍比较所有缩放比例。
+        if prefer_native_scale and not panel and scale == 1.0 and score <= 0.05:
+            break
     return best
 
 
@@ -124,6 +128,7 @@ class MainStoryNext(CustomRecognition):
         tasker = context.tasker
         panel = params.get("panel", False)
         result = match_next(argv.image, template, mask, panel=panel,
+                            prefer_native_scale=params.get("prefer_native_scale", False),
                             mictlan=server == "cn" and config.get("attach", {}).get("mictlan", False),
                             stopped=lambda: tasker.stopping)
         if result:

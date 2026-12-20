@@ -159,6 +159,14 @@ class FrameworkTests(FrameworkResources, unittest.TestCase):
                     # 好友申请页也有编入确认标记，但比真正的助战列表更靠右。
                     cases.extend((support, "support/助战编入确认.png", (x, 344), False)
                                  for x in (1118, 1106))
+                else:
+                    # 国服第四幕实拍宝具1的封印字样在 (365,196)，相邻宝具和下排面卡不能串槽。
+                    seal = "battle/card_state/command_sealed_cn.png"
+                    for slot in range(1, 4):
+                        node = f"战斗_宝具卡{slot}_封印_识别1"
+                        cases.extend((node, seal, (365 + 230 * i, 196 + 2 * i), slot == i + 1)
+                                     for i in range(3))
+                        cases.append((node, seal, (365 + 230 * (slot - 1), 493), False))
 
                 class Probe(CustomAction):
                     def run(self, ctx, argv):
