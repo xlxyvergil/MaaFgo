@@ -78,8 +78,8 @@ class InspectionReplayTests(unittest.TestCase):
                 observed.append(context.run_recognition("茶壶-识别编队页", team).hit)
                 # 置灰图的同形模板仍命中，颜色门必须排除。喂后右侧改为其他强化按钮。
                 observed.append(context.run_recognition("羁绊换人-详情上限开放", grey).hit)
-                observed.append(_flame_entry(context, grey, (757, 474), cn=False))
-                observed.append(_flame_entry(context, after, (757, 474), cn=False))
+                observed.append(_flame_entry(context, grey, (757, 474)))
+                observed.append(_flame_entry(context, after, (757, 474)))
                 observed.append(open_flame_detail(context, controller, 6, 11))
                 controller.image = after
                 verify_flame_detail(context, controller, 6, 11, raised=True)

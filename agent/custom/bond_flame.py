@@ -8,7 +8,6 @@ from maa.pipeline import JOCR
 
 import mfaalog
 from bond_rotation_inspect import _step, open_flame_detail, read_flame_pair, verify_flame_detail
-from resource_package import resolve_resource_package
 
 
 def _hit(context, image, name):
@@ -42,12 +41,12 @@ def _wait(context, controller, probe, error, *, animation=False):
     raise RuntimeError(error)
 
 
-def _button_state(context, image, locale):
-    if not (_hit(context, image, "道具") and _hit(context, image, locale + "返回详情")
-            and _hit(context, image, locale + "开放按钮")):
+def _button_state(context, image):
+    if not (_hit(context, image, "道具") and _hit(context, image, "返回详情")
+            and _hit(context, image, "开放按钮")):
         return None
-    # 开放前后的按钮文字形状接近，不能只比较归一化模板。日服 720p 实拍亮底
-    # 中高分位约 221，暗底约 114。保留过渡区，不把加载中或半透明遮罩当成置灰。
+    # 开放前后的按钮文字形状接近，不能只比较归一化模板。国日服 720p 实拍亮底
+    # 65 分位约 221～226，暗底约 114～115。保留过渡区，不把加载中或半透明遮罩当成置灰。
     strength = np.percentile(image[641:696, 1055:1225, :3].mean(axis=2), 65)
     if strength >= 195:
         return "enabled"
@@ -56,8 +55,8 @@ def _button_state(context, image, locale):
     return None
 
 
-def _offer(context, image, locale, level):
-    state = _button_state(context, image, locale)
+def _offer(context, image, level):
+    state = _button_state(context, image)
     if state is None:
         return None
     if read_flame_pair(context, image, (442, 236, 120, 56)) != (level, level):
@@ -78,11 +77,10 @@ def _offer(context, image, locale, level):
 def use_flame(context, controller, slot, level) -> bool:
     """False 仅表示消费前两次确认不可用，并已安全返回编队。"""
     box = open_flame_detail(context, controller, slot, level)
-    locale = "国服" if resolve_resource_package(context, caller="喂梦火") == "cn" else ""
     error = (f"未能核实{slot}号位的羁绊上限开放页面、提升等级或消耗数量，未使用梦火。"
              "请确认该从者可开放一级、需要 1 个梦火且 QP 足够后重试。")
     _step(context, "梦火-进入开放", error, {"action": {"type": "Click", "param": {"target": list(box)}}})
-    state, qp = _wait(context, controller, lambda im: _offer(context, im, locale, level), error)
+    state, qp = _wait(context, controller, lambda im: _offer(context, im, level), error)
     ready = state == "enabled"
     if ready:
         error = (f"未能核实{slot}号位的羁绊上限开放确认框或 QP 消耗，已暂停且未确认消费。"
@@ -90,7 +88,7 @@ def use_flame(context, controller, slot, level) -> bool:
         _step(context, "梦火-打开确认", error)
 
         def confirmation(image):
-            if (_hit(context, image, locale + "确认标题") and _hit(context, image, locale + "决定")
+            if (_hit(context, image, "确认标题") and _hit(context, image, "决定")
                     and _number(context, image, (650, 300, 224, 42)) == qp):
                 return True
 
@@ -107,7 +105,7 @@ def use_flame(context, controller, slot, level) -> bool:
             ) else None, error, animation=True)
             _step(context, "梦火-关闭成功提示", error)
             _wait(context, controller, lambda im: True if (
-                _button_state(context, im, locale) == "disabled"
+                _button_state(context, im) == "disabled"
             ) else None, error)
         except Exception as exc:
             raise RuntimeError(error) from exc

@@ -1,4 +1,4 @@
-"""日服梦火实拍局部回放。仅用内存控制器，完整运行识别、升一级和两次返回。"""
+"""国日服梦火实拍局部回放。仅用内存控制器，完整运行识别、升一级和两次返回。"""
 import os
 from pathlib import Path
 from threading import Event
@@ -22,26 +22,30 @@ def load(relative):
     return cv2.imdecode(np.fromfile(ROOT / relative, np.uint8), cv2.IMREAD_COLOR)
 
 
-def screens():
+def screens(region="jp"):
+    layer = "cn" if region == "cn" else "base"
+
     def put(frame, relative, x, y):
         image = load(relative)
         h, w = image.shape[:2]
         frame[y:y+h, x:x+w] = image
 
     team = np.zeros((720, 1280, 3), np.uint8)
-    put(team, "assets/resource/base/image/battle/配置变更.png", 185, 648)
+    put(team, f"assets/resource/{layer}/image/battle/配置变更.png", 185, 648)
     put(team, "assets/resource/base/image/battle/teapot/formation_clear.png", 802, 104)
-    put(team, "assets/resource/base/image/battle/开始任务.png", 1097, 653)
+    put(team, f"assets/resource/{layer}/image/battle/开始任务.png", 1097, 653)
     frames = {"team": team}
     for name, progress in (("before", "11_11"), ("after", "11_12")):
         frame = frames[name] = np.zeros_like(team)
-        put(frame, f"tests/fixtures/bond_rotation/jp_flame_{progress}.png", 740, 440)
-        put(frame, "assets/resource/base/image/友情召唤/详情关闭按钮.png", 6, 11)
+        path = (f"tests/fixtures/bond_flame/cn_{name}.png" if region == "cn"
+                else f"tests/fixtures/bond_rotation/jp_flame_{progress}.png")
+        put(frame, path, 740, 440)
+        put(frame, f"assets/resource/{layer}/image/友情召唤/详情关闭按钮.png", 6, 11)
 
     # 实拍只留原位置的按钮、等级、道具、标题、所需 QP 等证据。
-    # 不保留持有 QP；用「需要 1」的数字代替玩家持有量。置灰按钮来自提升后的同一页面。
+    # 不保留持有 QP，用「需要 1」的数字代替玩家持有量。置灰按钮来自提升后的同一页面。
     for name in ("open", "confirm", "raised", "disabled"):
-        frames[name] = load(f"tests/fixtures/bond_flame/jp_{name}.png")
+        frames[name] = load(f"tests/fixtures/bond_flame/{region}_{name}.png")
     return frames
 
 
@@ -88,7 +92,7 @@ class FlameReplayTests(unittest.TestCase):
         Tasker.set_log_dir("")
         Tasker.set_stdout_level(LoggingLevelEnum.Off)
 
-    def replay(self, frames, route, expected, *, stop_before_submit=False):
+    def replay(self, frames, route, expected, *, region="jp", level=11, stop_before_submit=False):
         controller = Pages(frames, route)
         observed = []
         finished = Event()
@@ -96,7 +100,7 @@ class FlameReplayTests(unittest.TestCase):
         class Probe(CustomAction):
             def run(self, context, argv):
                 try:
-                    observed.append(use_flame(context, controller, 6, 11))
+                    observed.append(use_flame(context, controller, 6, level))
                 except RuntimeError as exc:
                     observed.append(str(exc))
                 finally:
@@ -105,7 +109,7 @@ class FlameReplayTests(unittest.TestCase):
 
         resource = Resource()
         resource.use_cpu()
-        for layer in ("base", "jp"):
+        for layer in ("base", region):
             self.assertTrue(resource.post_bundle(ROOT / "assets/resource" / layer).wait().succeeded)
         resource.register_custom_action("flame_probe", Probe())
         self.assertTrue(controller.post_connection().wait().succeeded)
@@ -142,6 +146,22 @@ class FlameReplayTests(unittest.TestCase):
 
     def test_consume_once_then_verify_limit_and_return_to_team(self):
         self.replay(screens(), [DETAIL, OPEN, ASK, SUBMIT, DISMISS, BACK, CLOSE], True)
+
+    def test_cn_highlighted_open_button_then_raise_once_and_return(self):
+        self.replay(screens("cn"), [DETAIL, OPEN, ASK, SUBMIT, DISMISS, BACK, CLOSE], True,
+                    region="cn", level=10)
+
+    def test_cn_neighbor_button_cannot_open_flame_page(self):
+        frames = screens("cn")
+        # 入口仍呈亮蓝色，但文字被相邻的「圣杯转临」替代。
+        before = frames["before"]
+        before[589:615, 1090:1190] = before[589:615, 940:1040]
+        self.replay(frames, [DETAIL], "上限开放", region="cn", level=10)
+
+    def test_cn_wrong_confirmation_title_does_not_spend(self):
+        frames = screens("cn")
+        frames["confirm"][143:199, 501:778] = 0
+        self.replay(frames, [DETAIL, OPEN, ASK], "未确认消费", region="cn", level=10)
 
     def test_disabled_before_submission_returns_without_consumption(self):
         frames = screens()

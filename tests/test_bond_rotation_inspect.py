@@ -106,24 +106,32 @@ class InspectionTests(unittest.TestCase):
         verify_flame_detail(self.context, self.controller, 1, 11, raised=False)
         self.assertEqual(self.steps()[-2:], ["羁绊换人-详情返回确认页", "羁绊换人-等待队伍确认"])
 
-    def test_cn_requires_full_caption_and_bright_blue_button_on_both_frames(self):
-        self.context.get_node_data.return_value = {"attach": {"loaded_resource_package": "cn", "resource_package": "cn"}}
-        self.context.run_recognition.return_value = NS(hit=True, best_result=NS(box=[757, 505, 60, 22]))
+    def test_flame_requires_aligned_template_and_bright_blue_button_on_both_frames(self):
         image = np.zeros((720, 1280, 3), np.uint8)
         image[620:646, 1090:1190] = (200, 120, 40)
         image[628:634, 1090:1190] = 240
         self.controller.post_screencap.return_value.wait.return_value.get.return_value = image
+        self.context.run_recognition_direct.return_value = NS(hit=True, best_result=NS(text="11/11"))
 
-        def read(texts):
-            self.context.run_recognition_direct.side_effect = [
-                NS(hit=True, best_result=NS(text=text)) for text in texts
-            ]
+        def read(*positions):
+            positions = iter(positions)
+
+            def recognize(name, frame):
+                if name == "羁绊换人-详情等级标签":
+                    return NS(hit=True, best_result=NS(box=[757, 505, 60, 22]))
+                self.assertEqual(name, "羁绊换人-详情上限开放")
+                x = next(positions)
+                return NS(hit=x is not None, best_result=NS(box=[x, 620, 100, 24]))
+
+            self.context.run_recognition.side_effect = recognize
             return open_flame_detail(self.context, self.controller, 6, 11)
 
         with self.assertRaisesRegex(RuntimeError, "上限开放"):
-            read(["11/11", "牵绊上限开放", "11/11", "圣杯转临", "11/11", "从者强化"])
-        self.assertEqual(read(["11/11", "牵绊上限开放"] * 2), (1123, 628, 32, 10))
+            read(1090, None, None)
+        with self.assertRaisesRegex(RuntimeError, "上限开放"):
+            read(1097, 1097)
+        self.assertEqual(read(1090, 1090), (1123, 628, 32, 10))
         image[:] //= 2
         with self.assertRaisesRegex(RuntimeError, "上限开放"):
-            read(["11/11", "11/11"])
+            read()
         self.assertNotIn("羁绊换人-详情返回确认页", self.steps())

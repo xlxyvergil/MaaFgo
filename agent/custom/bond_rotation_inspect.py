@@ -7,7 +7,6 @@ import numpy as np
 from maa.pipeline import JOCR
 
 import mfaalog
-from resource_package import resolve_resource_package
 
 
 _EDIT = "羁绊换人-等待编队编辑"
@@ -70,7 +69,7 @@ def read_flame_pair(context, image, roi) -> tuple[int, int] | None:
     return None
 
 
-def _flame_entry(context, image, anchor, *, cn):
+def _flame_entry(context, image, anchor):
     """只返回按钮内的安全落点。仅靠文字模板无法区分可用、禁用两种同形按钮。"""
     x, y = anchor
     left, top = x + 333, y + 115
@@ -82,22 +81,12 @@ def _flame_entry(context, image, anchor, *, cn):
     if (np.mean((b > 170) & (g > 90) & (b.astype(int) - r > 60)) < 0.06
             or np.mean((r > 175) & (g > 175) & (b > 175)) < 0.06):
         return None
-    if cn:
-        # 国服尚无可用入口模板，限定在按钮内部，仅允许完整的上限开放文字。
-        found = context.run_recognition_direct(
-            "OCR", JOCR(roi=(left - 6, top, 112, 26), only_rec=True, threshold=0.90), image
-        )
-        if not found or not found.hit or re.sub(r"\s+", "", found.best_result.text) not in (
-            "牵绊上限开放", "羁绊上限开放", "牵绊上限解放", "羁绊上限解放"
-        ):
-            return None
-    else:
-        found = context.run_recognition(_FLAME, image)
-        if not found or not found.hit:
-            return None
-        bx, by, _, _ = found.best_result.box
-        if abs(bx - left) > 6 or abs(by - top) > 6:
-            return None
+    found = context.run_recognition(_FLAME, image)
+    if not found or not found.hit:
+        return None
+    bx, by, _, _ = found.best_result.box
+    if abs(bx - left) > 6 or abs(by - top) > 6:
+        return None
     return left + 33, top + 8, 32, 10
 
 
@@ -120,7 +109,6 @@ def _close(context, slot, *, confirm):
 
 def _observe(context, controller, slot, *, confirm, opening_level=None):
     read_error = f"未能确认{slot}号位的羁绊等级和上限。请检查从者详情中的羁绊数字是否完整显示后重试。"
-    cn = opening_level is not None and resolve_resource_package(context, caller="喂梦火") == "cn"
     previous = None
     for attempt in range(20 if confirm else 8):
         if attempt:
@@ -133,7 +121,7 @@ def _observe(context, controller, slot, *, confirm, opening_level=None):
             anchor, progress = _detail_progress(context, image)
             box = None
             if opening_level is not None and progress == (opening_level, opening_level):
-                box = _flame_entry(context, image, anchor, cn=cn)
+                box = _flame_entry(context, image, anchor)
         except Exception as exc:
             raise RuntimeError(read_error) from exc
         if context.tasker.stopping:
