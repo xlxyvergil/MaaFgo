@@ -17,6 +17,7 @@ class ImaginaryVoyageRunner(StoryRunner):
     def __init__(self, context):
         super().__init__(context)
         self.finished = False
+        self.final_story = False
         self.scan_goal = None
         self.exploring_abyss = False
         self.search_shadows = False
@@ -72,16 +73,24 @@ class ImaginaryVoyageRunner(StoryRunner):
 
     def map_target(self, image):
         next_node = "主线-地图NEXT"
-        if self.exploring_abyss:
-            if not self.reco("虚数大海战-当前深渊", image):
-                raise StoryStopped("未能确认当前海域是“深渊”。请在地图右侧选择“深渊”，再重新启动【自动主线物语】。")
-            # 锁定的船也有 NEXT。只有发现幕外关卡时才重查标记，并复核副本列表。
+        abyss = self.scan_goal is None and self.reco("虚数大海战-当前深渊", image)
+        if abyss:
             if key := self.reco("虚数大海战-幕外入口", image):
-                if marker := self.reco(next_node, image):
-                    x, y, w, h = key.box
+                # 未开放的漩涡也会显示 NEXT。只在本图标右上角复核数量，
+                # 不借用相邻敌影和漂流物的角标。箭头浮动，落点取图标中心。
+                self.exploring_abyss = True
+                x, y, w, h = key.box
+                badge = "虚数大海战-幕外开放角标"
+                count = self.ctx.run_recognition(badge, image, pipeline_override={
+                    badge: {"recognition": {"param": {"roi": [x + 32, y - 40, 56, 60]}}},
+                })
+                if count and count.hit and (marker := self.reco(next_node, image)):
                     mx, my, _, _ = marker.box
-                    if x <= mx < x + w and y - 18 <= my < y + h:
+                    if x <= mx < x + w and y - 58 <= my < y + h:
                         return next_node, key
+        if self.exploring_abyss:
+            if not abyss:
+                raise StoryStopped("未能确认当前海域是“深渊”。请在地图右侧选择“深渊”，再重新启动【自动主线物语】。")
             node = "虚数大海战-深渊扫描"
             if result := self.reco(node, image):
                 return node, result
@@ -89,7 +98,7 @@ class ImaginaryVoyageRunner(StoryRunner):
         if self.scan_goal is None:
             if result := self.reco(next_node, image):
                 return next_node, result
-            if not self.recentered and self.reco("虚数大海战-当前深渊", image):
+            if not self.recentered and abyss:
                 if back := self.reco("虚数大海战-返回管理室", image):
                     return "虚数大海战-返回管理室", back
             goal = self.points("虚数大海战-下个局面点数", image)
@@ -141,7 +150,11 @@ class ImaginaryVoyageRunner(StoryRunner):
         # 让 locate 重新检查弹窗和标记，避免把刚出现的关卡滑出屏幕。
         if self.scan_goal is None and not self.exploring_abyss:
             yield "全局空节点"
-        yield from ("虚数大海战-向右下查找",) * 3
+        if self.exploring_abyss:
+            # 船在右下，先向深渊中部和上方探查，再保留完整轮巡。
+            yield from ("巡-初始化上滑",) * 2
+        else:
+            yield from ("虚数大海战-向右下查找",) * 3
         yield from super().map_swipe_nodes()
 
     def locate(self):
@@ -175,8 +188,11 @@ class ImaginaryVoyageRunner(StoryRunner):
         return None
 
     def interrupt(self, image, **kwargs):
-        if kwargs.get("entering") and kwargs.get("forming") and self.request_reinforcement(image):
-            return True
+        if kwargs.get("entering") and kwargs.get("forming"):
+            if self.reco("全局-支援不存在", image):
+                raise StoryStopped("游戏提示“该支援角色不存在”，本次无法进入战斗。请点击“退出”重新登录，再从“虚数大海战 幻想急航”的海图重新启动【自动主线物语】。")
+            if self.request_reinforcement(image):
+                return True
         node = "虚数大海战-关闭新扫描器说明"
         if result := self.reco(node, image):
             self.action(node, result)
@@ -351,10 +367,18 @@ class ImaginaryVoyageRunner(StoryRunner):
         final = self.ctx.run_recognition(final_title, image, pipeline_override={
             final_title: {"recognition": {"param": {"roi": title_roi}}},
         })
-        kind = super().enter(current)
+        self.final_story = bool(final and final.hit)
+        try:
+            kind = super().enter(current)
+            self.finished = self.final_story and kind == "story"
+        finally:
+            self.final_story = False
         self.exploring_abyss = False
-        self.finished = bool(final and final.hit and kind == "story")
         return kind
+
+    def story_end_screen(self, image):
+        # 国服「暗幕 混沌兼善」领取报酬后直接回终端，沿用剧情返回的持续确认。
+        return self.final_story and bool(self.reco("地图导航-主界面", image))
 
     def finished_during_battle_entry(self, image):
         if not self.scripted_sortie:

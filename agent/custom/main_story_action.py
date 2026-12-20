@@ -845,10 +845,15 @@ class StoryRunner:
         self.action("主线-列表NEXT", result)
         return self.wait_after_quest_click()
 
+    def story_end_screen(self, image):
+        """子任务可在本关已跳过剧情并领取报酬后，额外确认专属的返回界面。"""
+        return False
+
     def wait_after_quest_click(self, quest_node="主线-列表NEXT"):
         """关卡点击后处理弹窗/剧情；独立入口便于从已打开的现场继续验证。"""
         deadline = self.clock() + self.timeout
         departed, story_seen = False, False
+        reward_seen = False
         return_since = None
         clicks, last_click = 1, self.clock()
         recovered = False
@@ -875,12 +880,13 @@ class StoryRunner:
                 continue
             if story_seen and (reward := self.reco("主线-任务完成报酬", image)):
                 self.action("主线-任务完成报酬", reward)
+                reward_seen = True
                 return_since = None
                 self.pause(1)
                 continue
             panel = self.panel(image)
-            on_map = not panel and self.on_map(image)
-            if (panel or on_map) and departed and story_seen:
+            returned = panel or self.on_map(image) or (reward_seen and self.story_end_screen(image))
+            if returned and departed and story_seen:
                 if return_since is None:
                     return_since = self.clock()
                 # 剧情间可能短暂露出列表/地图；等待页面稳定和跳过后的切换窗口。
@@ -915,7 +921,7 @@ class StoryRunner:
                     self.action(quest_node, result)
                     clicks += 1
                     last_click = self.clock()
-            elif not panel and not on_map:
+            elif not returned:
                 departed = True
                 return_since = None
 

@@ -36,6 +36,41 @@ class MainInterludeTests(unittest.TestCase):
             ImaginaryVoyageRunner(context).locate()
         self.assertFalse(context.actions)
 
+    def test_missing_support_during_loading_stops_without_exiting_game(self):
+        runner = ImaginaryVoyageRunner(Context())
+        with self.assertRaisesRegex(StoryStopped, "该支援角色不存在"):
+            runner.interrupt({"全局-支援不存在"}, entering=True, forming=True)
+        self.assertFalse(runner.ctx.actions)
+        self.assertFalse(runner.finished)
+
+    def test_terminal_return_requires_final_title_story_and_reward(self):
+        for final, story, reward in ((True, True, True), (False, True, True),
+                                     (True, False, True), (True, True, False)):
+            with self.subTest(final=final, story=story, reward=reward):
+                panel = {"虚数大海战-副本列表", "主线-列表NEXT"}
+                if final:
+                    panel.add("虚数大海战-暗幕标题")
+                frames = [panel]
+                if story:
+                    frames.extend([{"跳过剧情-点击跳过"}, {"跳过剧情-确认跳过"}])
+                if reward:
+                    frames.append({"主线-任务完成报酬"})
+                frames.append({"地图导航-主界面"})
+                ctx = Context(frames, {"transition_timeout": 15})
+                runner = ImaginaryVoyageRunner(ctx)
+                now = [0.0]
+                runner.clock = lambda: now[0]
+                runner.sleep = lambda dt: now.__setitem__(0, now[0] + dt)
+                if final and story and reward:
+                    self.assertEqual(runner.enter(None), "story")
+                    self.assertTrue(runner.finished)
+                    self.assertGreater(ctx.recognitions.count("地图导航-主界面"), 1)
+                else:
+                    with self.assertRaisesRegex(StoryStopped, "进本超时"):
+                        runner.enter(None)
+                    self.assertFalse(runner.finished)
+                self.assertFalse(runner.final_story)
+
     def test_lost_next_never_clicks_old_position(self):
         runner = ImaginaryVoyageRunner(Context())
         runner.frame = Mock()
@@ -227,11 +262,20 @@ class MainInterludeTests(unittest.TestCase):
         marker = "主线-地图NEXT"
         hits = {"虚数大海战-当前深渊": True, "虚数大海战-幕外入口": key, scan: object()}
         runner.reco = Mock(side_effect=lambda name, image: hits.get(name))
+        runner.ctx.run_recognition = Mock(return_value=SimpleNamespace(hit=True))
         self.assertEqual(runner.map_target(None)[0], scan)
         hits[marker] = SimpleNamespace(box=[1050, 320, 1, 1])
         self.assertEqual(runner.map_target(None)[0], scan)
         hits[marker] = SimpleNamespace(box=[330, 332, 1, 1])
         self.assertEqual(runner.map_target(None), (marker, key))
+        badge = "虚数大海战-幕外开放角标"
+        runner.ctx.run_recognition.assert_called_with(badge, None, pipeline_override={
+            badge: {"recognition": {"param": {"roi": [335, 291, 56, 60]}}},
+        })
+        hits[marker] = SimpleNamespace(box=[330, 279, 1, 1])
+        self.assertEqual(runner.map_target(None), (marker, key))
+        runner.ctx.run_recognition.return_value = SimpleNamespace(hit=False)
+        self.assertEqual(runner.map_target(None)[0], scan)
 
     def test_map_search_rechecks_late_next_once_without_delaying_exploration(self):
         runner = ImaginaryVoyageRunner(Context())
