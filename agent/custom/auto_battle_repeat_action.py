@@ -43,7 +43,7 @@ import mfaalog
 from battle.runtime.formation_session import session_override, sessions
 from battle.runtime.bond_stop_state import BOND_GOAL_REASONS, bond_stops
 from bond_stop_action import save_bond_stop
-from battle.data.chaldea_roster import rotation_enabled, validate_rotation
+from battle.data.chaldea_roster import rotation_enabled
 
 # pipeline 节点名
 _NODE_REPEAT = "原生自动战斗_多次入口"
@@ -112,14 +112,16 @@ class AutoBattleRepeatAction(CustomAction):
             sessions.finish(root, token)
 
     def _run_session(self, context, argv, root, token):
-        param = _load_param(argv.custom_action_param)
+        param = _load_param(argv.custom_action_param).copy()
         entry_node = getattr(argv, "node_name", None)
+        same_quest = entry_node == _NODE_REPEAT and param.get("battle_entry_node") is None
 
         # 次数 option 通过当前入口的 attach 注入 battle_count（attach 与 action
         # 是不同字段, 不会被 "Chaldea导入" 等 option 对 action 的 override 覆盖）。
         # 优先级: custom_action_param > 节点 attach。
         attach = {}
-        if "battle_count" not in param or entry_node == _NODE_TRIAL:
+        # 即使调用方已给出次数，也需要读取本任务的换人设置。
+        if "battle_count" not in param or entry_node == _NODE_TRIAL or same_quest:
             try:
                 node_data = context.get_node_data(entry_node or _NODE_REPEAT) or {}
                 attach = node_data.get("attach") or {}
@@ -129,6 +131,8 @@ class AutoBattleRepeatAction(CustomAction):
             except Exception as e:
                 if entry_node == _NODE_TRIAL:
                     raise ValueError("未能读取试炼方案和挑战次数，无法开始挑战。请重新选择「关卡」和方案后重试。") from e
+                if same_quest:
+                    raise ValueError("无法读取本次周回的配置。请重新确认挑战次数和「满羁绊自动换人」设置后重试。") from e
                 mfaalog.warning(f"[auto_battle_repeat] 读取节点 attach 失败: {e}")
 
         battle_count = _parse_battle_count(param)
@@ -153,8 +157,14 @@ class AutoBattleRepeatAction(CustomAction):
         if inner_param:
             mfaalog.info(f"[auto_battle_repeat] inner_param: {json.dumps(inner_param, ensure_ascii=False)[:200]}")
 
-        if entry_node == _NODE_REPEAT and battle_entry is None:
-            _configure_rotation(root, inner_param, battle_count)
+        if same_quest:
+            if _configure_rotation(root, inner_param, battle_count, attach):
+                battle_override["羁绊换人-调整编队"] = {"attach": {"use_current_formation": True}}
+            if attach.get("bond_rotation_mode") in ("custom", "off"):
+                # 单场仍需加载原方案中的动作和策略，不能把任务显式覆盖误报为入口不支持。
+                battle_override.setdefault("原生自动战斗入口", {})["attach"] = {
+                    "native_bond_rotation_overridden": True,
+                }
             # 仅在普通刷本的单场子任务禁用这两个顶层候选，避免每轮结算预取其 OCR。
             # 礼装详情、奖励展示和羁绊仍沿用原顺序，主线、幕间等共享流程不受影响。
             battle_override.update({
@@ -248,7 +258,7 @@ class AutoBattleRepeatAction(CustomAction):
 
             if detail.status.failed:
                 if rotation is not None and rotation.pending:
-                    mfaalog.error("未完成满羁绊自动换人，已停止周回。请检查是否返回原关卡、已选好助战，并按上方提示核对编队后重试。")
+                    mfaalog.error("未能完成羁绊处理，已停止周回。请按上方提示检查原关卡、助战、编队与羁绊上限后重试。")
                 last_error = f"pipeline 状态 failed (entry={detail.entry})"
                 mfaalog.error(f"[auto_battle_repeat] Battle {current} 失败: {last_error}")
                 break
@@ -306,20 +316,33 @@ class AutoBattleRepeatAction(CustomAction):
         return CustomAction.RunResult(success=ok)
 
 
-def _configure_rotation(root, param, battle_count):
-    """仅同关原生次数入口调用。试炼虽复用循环，但每次从活动页独立挑战。"""
+def _configure_rotation(root, param, battle_count, attach) -> bool:
+    """仅同关原生次数入口调用。返回本任务换人时是否需要从游戏识别整队。"""
     from auto_battle_action import _share_data_from_param
+    from mxu_bond_rotation import flame_slots, resolve_rotation_plan, with_party
 
-    share = _share_data_from_param(param)
+    flames = flame_slots(attach)
+    original = _share_data_from_param(param)
+    share = resolve_rotation_plan(attach, original)
     settings = share.get("maaBondRotation") if share else None
-    validate_rotation(settings)
-    if not rotation_enabled(settings):
-        return
-    bond_stops.start_rotation(root, share)
-    message = "已启用满羁绊自动换人，本次周回不执行任务中的「羁绊满时停止」和「任意羁绊9时停止」。"
+    rotate = rotation_enabled(settings)
+    if not rotate:
+        if attach.get("bond_rotation_mode") == "custom":
+            reason = "编队方案中没有候选从者" if attach.get("bond_rotation_source") == "plan" else "本任务未选择候选从者"
+            mfaalog.progress(f"{reason}，本次周回不换人。")
+        if not flames:
+            return False
+    bond_stops.start_rotation(root, with_party(share), flame_slots=flames)
+    actions = []
+    if flames:
+        actions.append("满羁绊自动喂梦火（" + "、".join(map(str, flames)) + "号位）")
+    if rotate:
+        actions.append("满羁绊自动换人")
+    message = "已启用" + "、".join(actions) + "。按号位优先喂梦火、其次换人。若仍有人符合停止条件，整队先停，不喂梦火、不换人。"
     if battle_count == 1:
         message += "本次只打 1 场，结算后不会重新进本。"
     mfaalog.progress(message)
+    return not original or not original.get("team")
 
 
 def _rotation_settlement_override():

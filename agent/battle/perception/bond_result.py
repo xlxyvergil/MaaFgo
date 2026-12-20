@@ -54,7 +54,9 @@ def read_bond_upgrade(context, image) -> bool:
 def read_bond_nine(context, image) -> bool:
     """Read the new level once on a confirmed upgrade panel, never the old level."""
     result = context.run_recognition(BOND_NINE_NODE, image)
-    return bool(result and result.hit and getattr(result.best_result, "text", None) == "9")
+    if not isinstance(getattr(result, "hit", None), bool):
+        raise ValueError("未能读取羁绊升级后的等级，无法判断是否升到9级。请保留结算截图并使用客户端“导出日志”反馈。")
+    return result.hit and getattr(result.best_result, "text", None) == "9"
 
 
 def read_any_bond_max(context, image) -> bool:

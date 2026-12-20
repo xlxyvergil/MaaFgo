@@ -187,12 +187,15 @@ class AutoBattleAction(CustomAction):
         rotation = bond_stops.rotation(root)
         if rotation is not None:
             if rotation.pending:
-                mfaalog.error("本场未能在编队页完成羁绊换人，无法确认队伍。请手动接管当前战斗，核对编队后重试。")
+                mfaalog.error("本场未能在编队页完成羁绊处理，无法确认队伍。请手动接管当前战斗，核对编队后重试。")
                 return CustomAction.RunResult(success=False)
-            param = {**param, "chaldea_share": rotation.plan}
+            # 仅喂梦火时保留原战斗参数，不能用为识别当前队伍构造的空编队替代它。
+            if rotation.completed or rotation_enabled(rotation.plan.get("maaBondRotation")):
+                param = {**param, "chaldea_share": rotation.plan}
         node_name = getattr(argv, "node_name", "")
         battle_node = (context.get_node_data(node_name) or {}) if node_name else {}
         battle_attach = battle_node.get("attach") or {}
+        rotation_overridden = battle_attach.get("native_bond_rotation_overridden") is True
         support_fallback = bool(token and sessions.support_fallback(root, token))
         restricted = restricted or battle_attach.get("native_battle_formation_restricted") is True
         if restricted:
@@ -202,7 +205,8 @@ class AutoBattleAction(CustomAction):
                                      and getattr(initial_formation, "source", "") == CONTINUOUS_FORMATION_SOURCE)
         if support_fallback or formation_reset:
             # 使用实际采集或确认可继承的编队，舍弃绑定原助战的方案。
-            warn_skipped_rotation(root, param)
+            if not rotation_overridden:
+                warn_skipped_rotation(root, param)
             param = {}
             if continued_formation_reset:
                 initial_formation = None
@@ -219,7 +223,8 @@ class AutoBattleAction(CustomAction):
                      else None)
             trial_config = trial_config_from_source(battle_node, share) if trial_requested else None
             if share is not None:
-                _warn_ignored_rotation(root, share)
+                if not rotation_overridden:
+                    _warn_ignored_rotation(root, share)
                 if plan is None:
                     plan, chaldea_roster = _build_plan_and_roster_from_share(share)
                 else:
@@ -703,6 +708,10 @@ def can_defer_unconfigured_reserves(context, snapshot) -> bool:
     if (not unknown or any(slot.status != "identified" for slot in snapshot.slots[:3])
             or any(slot.reason != UNCONFIGURED_RESERVE_REASON or slot.is_support is not False for slot in unknown)
             or restriction_settings(context).get("auto_handle_restrictions") is not False):
+        return False
+    # 结算后重进时必须能比对喂梦火目标的身份，不能把这些候补留到战斗中再辨认。
+    rotation = bond_stops.rotation(snapshot.task_id)
+    if rotation and any(slot.slot in rotation.flame_slots for slot in unknown):
         return False
     completion = (context.get_node_data("执行羁绊补齐自动编队") or {}).get("attach") or {}
     bond_stop = (context.get_node_data(BOND_STOP_CONFIG_NODE) or {}).get("attach") or {}

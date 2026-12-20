@@ -185,6 +185,180 @@ class StateTests(unittest.TestCase):
         bond_stops.finish(root)
 
 
+class BondActionSettlementTests(unittest.TestCase):
+    """按实际出击号位合并梦火、换人及停止证据。3 号位为助战。"""
+
+    def setUp(self):
+        self.ctx = Context(mode="off", root=8015)
+        self.config = self.ctx.nodes[action.CONFIG_NODE]["attach"]
+        self.addCleanup(bond_stops.finish, self.ctx.root)
+        self.hits = set()
+        self.ctx.run_recognition.side_effect = lambda name, image: NS(
+            hit=name in self.hits, best_result=NS(text="9"))
+
+    def start(self, *, flame=(), swap=(), maximum=True, nine=False, more=True, mapped=True):
+        plan = {}
+        if swap:
+            plan["maaBondRotation"] = dict(enabled=True, servantIds=[100100], slots=list(swap),
+                                           replaceMax=maximum, replaceNine=nine)
+        self.token = bond_stops.begin(self.ctx.root)
+        bond_stops.battle_started(self.ctx.root, 1, another_battle_planned=more)
+        if mapped:
+            bond_stops.set_formation(self.ctx.root, slots())
+        return bond_stops.start_rotation(self.ctx.root, plan, flame_slots=flame)
+
+    def inspect(self, *columns, nine=False):
+        self.hits.clear()
+        if columns:
+            self.hits.update(("羁绊结算-页面", "羁绊结算-任意MAX"))
+            self.hits.update(f"羁绊结算-第{n}栏MAX" for n in columns)
+        if nine:
+            self.hits.update(("羁绊结算-升级展示", "羁绊结算-升级到9"))
+        return action.inspect_bond_stop(self.ctx, frame())
+
+    def test_confirmed_stop_only_slot_precedes_every_action_without_reentry(self):
+        self.config.update(native_bond_stop_mode="all")
+        session = self.start(flame=(1, 2), swap=(2, 5))
+        stopped = self.inspect(1, 2, 4, 5)
+        self.assertEqual((stopped.reason, stopped.formation_slots, stopped.result_columns),
+                         ("bond_max", (6,), (5,)))
+        self.assertIn("整队不使用梦火、不换人", stopped.message)
+        self.assertFalse(session.pending)
+        self.assertIsNone(action.NativeBondRotationPending().analyze(self.ctx, NS()))
+        self.ctx.run_task.assert_not_called()
+
+    def test_same_capped_servant_does_not_force_reentry_or_hide_stop(self):
+        session = self.start(flame=(1,))
+        bond_stops.set_formation(self.ctx.root, [
+            FormationSlot(1, "identified", "100100", is_support=False), *slots()[1:]
+        ])
+        session.capped_ids[1] = 100100
+        self.assertIsNone(self.inspect(1))
+        self.assertFalse(session.pending)
+        self.ctx.run_recognition.assert_not_called()
+        self.config.update(native_bond_stop_mode="all")
+        self.assertEqual(self.inspect(1).formation_slots, (1,))
+        self.assertFalse(session.pending)
+
+    def test_maximum_and_nine_accumulate_in_either_order_and_survive_reentry(self):
+        self.config.update(native_bond_stop_mode="all", native_bond_nine_enabled=True)
+        for first in ("maximum", "nine", "together"):
+            with self.subTest(first=first):
+                session = self.start(flame=(1, 2), swap=(2, 5), nine=True)
+                self.ctx.run_recognition.reset_mock()
+                if first == "maximum":
+                    self.assertIsNone(self.inspect(1))
+                if first == "nine":
+                    self.assertIsNone(self.inspect(nine=True))
+                self.assertIsNone(self.inspect(1, 2, 4, nine=True))
+                self.assertIsNone(self.inspect(1, 2, 4, nine=True))
+                self.assertEqual(sum(c.args[0] == "羁绊结算-升级到9"
+                                     for c in self.ctx.run_recognition.call_args_list), 1)
+                self.assertIsNotNone(action.NativeBondUpgradeContinue().analyze(self.ctx, NS()))
+                self.assertIsNone(action.NativeBondUpgradeContinue().analyze(self.ctx, NS()))
+                self.assertIsNotNone(action.NativeBondRotationPending().analyze(self.ctx, NS()))
+                bond_stops.battle_started(self.ctx.root, 2, another_battle_planned=False)
+                self.assertTrue(session.nine_seen and session.max_seen)
+                self.assertEqual(session.max_slots, (1, 2, 5))
+                self.assertTrue(session.stop_nine)
+                self.assertEqual(session.stop_slots, (1, 2, 3, 4, 5, 6))
+                session.used.add(200)
+                session.clear_pending()
+                self.assertEqual((session.pending, session.nine_seen, session.max_seen, session.max_slots),
+                                 ("", False, False, ()))
+                self.assertEqual((session.used, session.flame_slots), ({200}, (1, 2)))
+        self.ctx.run_task.assert_not_called()
+
+    def test_late_stop_cancels_previous_action_on_another_slot(self):
+        self.config.update(native_bond_stop_mode="slot", native_bond_stop_slot=5,
+                           native_bond_nine_enabled=True)
+        session = self.start(flame=(1,))
+        self.assertIsNone(self.inspect(1))
+        self.assertTrue(session.pending)
+        self.assertEqual(self.inspect(nine=True).reason, "bond_nine")
+        self.assertFalse(session.pending)
+        session = self.start(flame=(1,), swap=(2,), nine=True)
+        self.assertIsNone(self.inspect(nine=True))
+        self.assertTrue(session.pending)
+        self.assertEqual(self.inspect(4).formation_slots, (5,))
+        self.assertFalse(session.pending)
+
+    def test_flame_only_never_guesses_slot_when_unmapped(self):
+        self.config.update(native_bond_stop_mode="slots", native_bond_stop_slot_5=True)
+        session = self.start(flame=(1,), mapped=False)
+        self.assertIsNone(self.inspect(1, 4))
+        self.assertTrue(session.max_seen)
+        self.assertEqual(session.stop_slots, (5,))
+        self.assertIsNone(session.max_slots)
+        bond_stops.set_formation(self.ctx.root, slots())
+        self.assertIsNone(self.inspect(1))
+        self.assertIsNone(session.max_slots)  # 不用一帧清晰的局部结果缩小此前不明的范围。
+        self.assertFalse(session.nine_seen)
+
+    def test_unconfirmed_late_evidence_cancels_every_pending_action(self):
+        self.config.update(native_bond_nine_enabled=True)
+        session = self.start(flame=(1,), swap=(2,))
+        self.assertIsNone(self.inspect(1, 2))
+        self.assertTrue(session.pending)
+        recognize = self.ctx.run_recognition.side_effect
+        self.ctx.run_recognition.side_effect = lambda name, img: (
+            None if name == "羁绊结算-升级到9" else recognize(name, img))
+        self.assertEqual(self.inspect(nine=True).reason, "bond_check_unconfirmed")
+        self.assertFalse(session.pending)
+        self.assertFalse(session.max_seen)
+        self.assertIsNone(action.NativeBondRotationPending().analyze(self.ctx, NS()))
+
+    def test_previous_ids_are_confirmed_own_slots_frozen_on_first_hit_only(self):
+        session = self.start(flame=(1, 2, 5))
+        roster = [
+            FormationSlot(1, "identified", "100100", is_support=False),
+            FormationSlot(2, "unknown", is_support=False, best_candidate_id="100200"),
+            FormationSlot(3, "identified", "100300", is_support=True),
+            FormationSlot(4, "empty", is_support=False),
+            dict(slot=5, status="identified", servant_id=100500, is_support=False),
+            dict(slot=6, status="identified", servant_id="100600", is_support=None),
+        ]
+        bond_stops.set_formation(self.ctx.root, roster)
+        self.assertNotIn("servant_id", bond_stops.formation(self.ctx.root)[0])
+        self.assertIsNone(self.inspect(1))
+        self.assertEqual(session.previous_ids, {1: 100100, 5: 100500})
+        bond_stops.clear_formation(self.ctx.root)
+        self.assertTrue(bond_stops.request_rotation(self.ctx.root, self.token, "bond_nine"))
+        bond_stops.battle_started(self.ctx.root, 2, another_battle_planned=True)
+        self.assertEqual(session.previous_ids, {1: 100100, 5: 100500})
+        session.clear_pending()
+        self.assertEqual(session.previous_ids, {})
+        self.assertTrue(bond_stops.request_rotation(self.ctx.root, self.token, "bond_max"))
+        self.assertEqual(session.previous_ids, {})
+
+    def test_short_party_maps_noncontiguous_columns_and_preserves_ambiguous_max(self):
+        for ambiguous in (False, True):
+            with self.subTest(ambiguous=ambiguous):
+                session = self.start(flame=(2, 3, 5))
+                bond_stops.set_formation(self.ctx.root, [
+                    dict(slot=i, status="identified" if i in (2, 3, 5) else "empty", is_support=i == 3)
+                    for i in range(1, 7)])
+                layout = None if ambiguous else (1, 4)
+                with patch.object(action, "short_result_columns", return_value=layout):
+                    self.assertIsNone(self.inspect(4))
+                self.assertTrue(session.max_seen)
+                self.assertEqual(session.max_slots, None if ambiguous else (5,))
+
+    def test_no_extra_recognition_for_support_only_or_final_round_unless_stopping(self):
+        for more, flame in ((True, (3,)), (False, (1,))):
+            session = self.start(flame=flame, more=more)
+            self.assertIsNone(self.inspect(1))
+            self.assertFalse(session.pending)
+            self.ctx.run_recognition.assert_not_called()
+        self.config.update(native_bond_stop_mode="all")
+        for more in (True, False):
+            session = self.start(flame=(1,), more=more)
+            if more:
+                action.skip_bond_check_for_restricted_formation(self.ctx)
+            self.assertEqual(self.inspect(1).reason, "bond_max")
+            self.assertFalse(session.pending)
+
+
 class GuardTests(unittest.TestCase):
     def setUp(self):
         bond_stops.finish(8001)

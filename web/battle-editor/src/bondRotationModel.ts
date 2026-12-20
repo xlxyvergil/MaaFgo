@@ -1,6 +1,5 @@
 import {servantFor} from './model';
 import type {Catalog,Json} from './model';
-import {validPartyCostLimit} from './partyCost';
 
 const isObject=(value:unknown):value is Json=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 
@@ -10,7 +9,6 @@ export type BondRotationSettings={
  replaceNine:boolean;
  slots:number[];
  servantIds:number[];
- costLimit:number;
 };
 
 const validId=(id:unknown):id is number=>typeof id==='number'&&Number.isSafeInteger(id)&&id>0;
@@ -34,18 +32,8 @@ export function isBondRotationActive(value:unknown):boolean {
  return isObject(value)&&value.enabled===true&&Array.isArray(value.servantIds)&&value.servantIds.length>0;
 }
 
-// Loading or undoing a plan must not change the browser default for other plans.
-export function rotationCostLimit(data:Json,fallback:number):number {
- const saved=data.maaBondRotation;
- return isBondRotationActive(saved)&&validPartyCostLimit(saved.costLimit)?saved.costLimit:fallback;
-}
-
-export function updateRotationCostLimit(data:Json,limit:number) {
- if(isBondRotationActive(data.maaBondRotation)&&validPartyCostLimit(limit))data.maaBondRotation.costLimit=limit;
-}
-
 /** Normalize only the dialog draft. Keep unlisted IDs visible for removal. */
-export function readBondRotation(data:Json,catalog:Catalog,fallback:number):BondRotationSettings {
+export function readBondRotation(data:Json,catalog:Catalog):BondRotationSettings {
  const value=data.maaBondRotation;
  const ids:unknown[]=Array.isArray(value?.servantIds)?value.servantIds:[];
  const slots=isObject(value)&&Object.hasOwn(value,'slots')?value.slots:allSlots;
@@ -54,7 +42,6 @@ export function readBondRotation(data:Json,catalog:Catalog,fallback:number):Bond
   enabled:true,replaceMax:value?.replaceMax===true,replaceNine:value?.replaceNine===true,
   slots:slotsError(slots)?[]:[...slots],
   servantIds:[...new Set(ids.filter(validId).map(id=>servantFor(catalog,id)?.id??id))],
-  costLimit:validPartyCostLimit(value?.costLimit)?value.costLimit:fallback,
  };
 }
 
@@ -70,7 +57,6 @@ export function bondRotationError(value:unknown):string {
  if(!value.replaceMax&&!value.replaceNine)return '已开启自动换人，但没有触发条件。请至少勾选“满羁绊换人”或“羁绊9换人”中的一项。';
  const slotError=Object.hasOwn(value,'slots')?slotsError(value.slots):'';
  if(slotError)return slotError;
- if(!validPartyCostLimit(value.costLimit))return '无法确定换人后的 COST 是否超限。请在“队伍COST上限”中填写 1 到 300 的整数。';
  return '';
 }
 
@@ -79,5 +65,6 @@ export function applyBondRotation(data:Json,settings:BondRotationSettings) {
  if(error)throw new Error(error);
  const existing=data.maaBondRotation;
  if(existing===undefined&&!settings.enabled&&!settings.replaceMax&&!settings.replaceNine&&!settings.servantIds.length&&settings.slots.length===allSlots.length)return;
+ // Keep legacy fields (including costLimit) on the original plan. The game supplies the current limit.
  data.maaBondRotation={...(isObject(existing)?existing:{}),...settings,slots:[...settings.slots],servantIds:[...settings.servantIds]};
 }

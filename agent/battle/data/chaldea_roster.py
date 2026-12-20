@@ -12,7 +12,7 @@ def rotation_enabled(settings) -> bool:
 
 
 def validate_rotation(settings) -> None:
-    """供离线编辑器与原生任务共用。未启用时不要求填写触发条件、号位、候选和 COST。"""
+    """供离线编辑器与原生任务共用。旧方案的 costLimit 保留原值，换人只使用游戏实测上限。"""
     if settings is None:
         return
     if not isinstance(settings, dict) or type(settings.get("enabled")) is not bool:
@@ -37,9 +37,6 @@ def validate_rotation(settings) -> None:
             raise ValueError("无法确定参与换人的号位。请在“满羁绊自动换人”中重新选择 1 至 6 号位并保存方案。")
         if len(slots) != len(set(slots)):
             raise ValueError("参与换人的号位有重复。请在“满羁绊自动换人”中重新选择号位并保存方案。")
-    limit = settings.get("costLimit")
-    if type(limit) is not int or not 1 <= limit <= 300:
-        raise ValueError("无法确定换人后的 COST 是否超限。请在“队伍COST上限”中填写 1 到 300 的整数。")
 
 
 def support_class_filter(member: dict) -> str:

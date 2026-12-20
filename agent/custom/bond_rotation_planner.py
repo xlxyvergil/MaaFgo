@@ -31,8 +31,8 @@ _GRAND_CLASSES.update({
 def _catalog():
     try:
         data = json.loads((_CUSTOM / "servant_list.json").read_text("utf-8-sig"))["servants"]
-        costs = json.loads((_CUSTOM / "bond_completion_costs.json").read_text("utf-8-sig"))
-        if not all(isinstance(costs[key], dict) for key in ("servants", "equips")):
+        costs = json.loads((_CUSTOM / "bond_completion_costs.json").read_text("utf-8-sig"))["servants"]
+        if not isinstance(costs, dict):
             raise ValueError
         rows = {int(row["id"]): row for row in data}
         # 显式形态别名优先于可能残留的独立记录，与编队识别的 build_servant_lookup 一致。
@@ -138,14 +138,10 @@ def _inventory(settings, region):
     return owned, matched - below
 
 
-def _cost(kind, identity):
-    value = _catalog()[1][kind].get(str(identity))
-    return value if type(value) is int and 0 <= value <= 100 else None
-
-
 def _servant_cost(sid, member=None):
     if sid != 800100:
-        return _cost("servants", sid)
+        value = _catalog()[1].get(str(sid))
+        return value if type(value) is int and 0 <= value <= 100 else None
     if member is None:
         # 候选只标记了身份，实际玛修形态未知。预留最高消耗，不能把五星当作 0 COST。
         return 16
@@ -167,36 +163,15 @@ def _member_cost(member, slot, mash_cost=None):
     return cost
 
 
-def _equip_cost(member, slot):
-    # 只计自有主礼装。显式 id=0 清除旧版要求，冠位的另外两格不计费。
-    equip = member.get("equip1")
-    if equip is not None and (not isinstance(equip, dict) or equip.get("candidates")):
-        raise ValueError(f"无法确定第{slot}号位主礼装的 COST。请在编队编辑器中为自有从者只选一张主礼装。")
-    eid = (equip or {}).get("id")
-    if eid is None:
-        eid = member.get("ceId")
-    if eid is None or type(eid) is int and eid == 0:
-        return 0
-    cost = _cost("equips", eid) if type(eid) is int else None
-    if cost is None:
-        raise ValueError(f"缺少第{slot}号位主礼装的 COST 资料。请更新 MaaFGO 资源并核对该槽礼装。")
-    return cost
-
-
-def _budget(own, targets, current_cost, limit, mash_cost):
-    if current_cost is not None:
-        # 实测总量含实际穿戴的礼装，也含方案未指定的其他占位，只释放要离队的从者费用。
-        if not isinstance(current_cost, tuple) or len(current_cost) != 2:
-            raise ValueError("未能确认编队当前的 COST 和上限。请检查游戏内编队页的 COST 显示后重试。")
-        spent, maximum = current_cost
-        released = sum(_member_cost(own[slot], slot, mash_cost) for slot in targets)
-        if type(spent) is not int or type(maximum) is not int or not released <= spent <= maximum or maximum <= 0:
-            raise ValueError("游戏显示的 COST 与换人前的队伍不符。请核对游戏内编队、玛修形态和 COST 上限后重试。")
-        fixed, limit = spent - released, min(limit, maximum)
-    else:
-        fixed = sum(_equip_cost(row, slot) for slot, row in own.items())
-        fixed += sum(_member_cost(row, slot, mash_cost) for slot, row in own.items() if slot not in targets)
-    return limit - fixed, limit
+def _budget(own, targets, current_cost, mash_cost):
+    # 游戏总量已计入主礼装和未指定槽位。只释放本次离队的从者费用。
+    if not isinstance(current_cost, tuple) or len(current_cost) != 2:
+        raise ValueError("未能确认编队当前的 COST 和上限。请检查游戏内编队页的 COST 显示后重试。")
+    spent, maximum = current_cost
+    released = sum(_member_cost(own[slot], slot, mash_cost) for slot in targets)
+    if type(spent) is not int or type(maximum) is not int or not released <= spent <= maximum or maximum <= 0:
+        raise ValueError("游戏显示的 COST 与换人前的队伍不符。请核对游戏内编队、玛修形态和 COST 上限后重试。")
+    return maximum - spent + released, maximum
 
 
 def _candidates(settings, blocked, grand_class, region, count):
@@ -240,7 +215,7 @@ def _select(candidates, count, budget, limit):
     if budget < minimum:
         raise ValueError(
             f"换上 {count} 名候选后，队伍 COST 最低为 {limit - budget + minimum}，超过上限 {limit}。"
-            "请在“满羁绊自动换人”中补选低 COST 从者，或核对“队伍COST上限”后保存方案。"
+            "请在「满羁绊自动换人」中补选低 COST 从者，或在游戏内降低队伍礼装的 COST 后重试。"
         )
     selected = []
     for sid, cost in candidates:
@@ -280,7 +255,7 @@ def plan_rotation(plan: dict, readings: dict[int, tuple[int, bool]], used: set[i
     own = _members(result)
     blocked = {_canonical(row["svtId"]) for row in own.values()} | {_canonical(sid) for sid in used}
     candidates = _candidates(settings, blocked, grand_class, region, len(targets))
-    budget, limit = _budget(own, targets, current_cost, settings["costLimit"], mash_cost)
+    budget, limit = _budget(own, targets, current_cost, mash_cost)
     for slot, sid in zip(targets, _select(candidates, len(targets), budget, limit)):
         # 主礼装随槽位保留。冠位、专属附加礼装、技能和灵基等只属于离队者。
         previous = own[slot]

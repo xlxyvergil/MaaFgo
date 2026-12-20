@@ -1,0 +1,123 @@
+{
+  "option": {
+    "满羁绊自动喂梦火": {
+      "type": "switch",
+      "label": "满羁绊自动喂梦火",
+      "default_case": "No",
+      "description": "还有下一场时，为所选号位中羁绊已满且可提升上限的从者自动消耗梦火和 QP。若有人需要停止，整队先停，不喂梦火、不换人。",
+      "cases": [
+        {
+          "name": "No",
+          "label": "关闭",
+          "pipeline_override": {
+            "原生自动战斗_多次入口": {
+              "attach": {
+                "bond_flame_enabled": false,
+                "bond_flame_slot_1": false,
+                "bond_flame_slot_2": false,
+                "bond_flame_slot_3": false,
+                "bond_flame_slot_4": false,
+                "bond_flame_slot_5": false,
+                "bond_flame_slot_6": false
+              }
+            }
+          }
+        },
+        {
+          "name": "Yes",
+          "label": "开启",
+          "option": [
+            "喂梦火号位"
+          ],
+          "pipeline_override": {
+            "原生自动战斗_多次入口": {
+              "attach": {
+                "bond_flame_enabled": true,
+                "bond_flame_slot_1": false,
+                "bond_flame_slot_2": false,
+                "bond_flame_slot_3": false,
+                "bond_flame_slot_4": false,
+                "bond_flame_slot_5": false,
+                "bond_flame_slot_6": false
+              }
+            }
+          }
+        }
+      ]
+    },
+    "喂梦火号位": {
+      "type": "checkbox",
+      "label": "喂梦火号位",
+      "description": "至少勾选一个号位。助战和空位自动跳过。换上来的从者也会按所在号位使用梦火，请谨慎选择。",
+      "default_case": [],
+      "cases": [
+        {
+          "name": "slot1",
+          "label": "1 号位",
+          "pipeline_override": {
+            "原生自动战斗_多次入口": {
+              "attach": {
+                "bond_flame_slot_1": true
+              }
+            }
+          }
+        },
+        {
+          "name": "slot2",
+          "label": "2 号位",
+          "pipeline_override": {
+            "原生自动战斗_多次入口": {
+              "attach": {
+                "bond_flame_slot_2": true
+              }
+            }
+          }
+        },
+        {
+          "name": "slot3",
+          "label": "3 号位",
+          "pipeline_override": {
+            "原生自动战斗_多次入口": {
+              "attach": {
+                "bond_flame_slot_3": true
+              }
+            }
+          }
+        },
+        {
+          "name": "slot4",
+          "label": "4 号位",
+          "pipeline_override": {
+            "原生自动战斗_多次入口": {
+              "attach": {
+                "bond_flame_slot_4": true
+              }
+            }
+          }
+        },
+        {
+          "name": "slot5",
+          "label": "5 号位",
+          "pipeline_override": {
+            "原生自动战斗_多次入口": {
+              "attach": {
+                "bond_flame_slot_5": true
+              }
+            }
+          }
+        },
+        {
+          "name": "slot6",
+          "label": "6 号位",
+          "pipeline_override": {
+            "原生自动战斗_多次入口": {
+              "attach": {
+                "bond_flame_slot_6": true
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
