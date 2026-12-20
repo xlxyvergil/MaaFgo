@@ -24,7 +24,7 @@ def document(**options):
                  "backupSvts": [None, {"svtId": 100200}, None]},
         "actions": [],
         "maaBondRotation": {"enabled": True, "replaceMax": True, "replaceNine": True,
-                            "costLimit": 118, "servantIds": [103800, 201300, 100300], **options},
+                            "servantIds": [103800, 201300, 100300], **options},
     }
 
 
@@ -82,7 +82,8 @@ class RotationTests(unittest.TestCase):
                 self.assertTrue(bond_stops.check_skipped(self.root))
             elif len(rounds) == 2:
                 self.assertEqual(rotation.pending, "bond_max")
-                rotation.plan = planner.plan_rotation(rotation.plan, {1: (10, True), 5: (5, False)}, set())
+                rotation.plan = planner.plan_rotation(rotation.plan, {1: (10, True), 5: (5, False)}, set(),
+                                                      current_cost=(85, 118))
                 rotation.completed = 1
                 rotation.pending = ""
             else:
@@ -336,7 +337,8 @@ class RotationTests(unittest.TestCase):
         self.assertIsNone(bond_stops.rotation(self.root))
 
     def test_used_candidates_and_live_recheck_with_real_formation_handoff(self):
-        rotation = self.begin()
+        # 旧文件的手填上限低于两次换人后的实际费用，均应以游戏显示的 118 为准。
+        rotation = self.begin(costLimit=70)
         original = copy.deepcopy(rotation.plan)
         self.nodes[SESSION_NODE] = {"attach": {"session_id": sessions.begin(self.root, repeat=True)}}
         session = self.nodes[SESSION_NODE]["attach"]["session_id"]
@@ -366,6 +368,7 @@ class RotationTests(unittest.TestCase):
             edit.execute(self.ctx, rotation)
             self.assertEqual([call.args[1] for call in read.call_args_list], [[1, 5], [5], [5], [1, 5], [1]])
         self.assertEqual(rotation.completed, 2)
+        self.assertEqual(rotation.plan["maaBondRotation"], original["maaBondRotation"])
         self.assertEqual(rotation.pending, "")
         self.assertEqual(planner.rotation_slots(rotation.plan), {1: 100300, 5: 201300})
         self.assertTrue({100100, 100200, 103800, 201300, 100300} <= rotation.used)
@@ -388,7 +391,7 @@ class RotationTests(unittest.TestCase):
 
     def test_unexplained_change_in_gear_cost_blocks_saving(self):
         before = document()
-        after = planner.plan_rotation(before, {1: (10, True), 5: (1, False)}, set())
+        after = planner.plan_rotation(before, {1: (10, True), 5: (1, False)}, set(), current_cost=(85, 118))
         planner.check_cost_change(before, after, 1, (85, 118), (72, 118))
         with self.assertRaisesRegex(ValueError, "主礼装"):
             planner.check_cost_change(before, after, 1, (85, 118), (60, 118))

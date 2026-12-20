@@ -193,6 +193,7 @@ class AutoBattleAction(CustomAction):
         node_name = getattr(argv, "node_name", "")
         battle_node = (context.get_node_data(node_name) or {}) if node_name else {}
         battle_attach = battle_node.get("attach") or {}
+        rotation_overridden = battle_attach.get("native_bond_rotation_overridden") is True
         support_fallback = bool(token and sessions.support_fallback(root, token))
         restricted = restricted or battle_attach.get("native_battle_formation_restricted") is True
         if restricted:
@@ -202,7 +203,8 @@ class AutoBattleAction(CustomAction):
                                      and getattr(initial_formation, "source", "") == CONTINUOUS_FORMATION_SOURCE)
         if support_fallback or formation_reset:
             # 使用实际采集或确认可继承的编队，舍弃绑定原助战的方案。
-            warn_skipped_rotation(root, param)
+            if not rotation_overridden:
+                warn_skipped_rotation(root, param)
             param = {}
             if continued_formation_reset:
                 initial_formation = None
@@ -219,7 +221,8 @@ class AutoBattleAction(CustomAction):
                      else None)
             trial_config = trial_config_from_source(battle_node, share) if trial_requested else None
             if share is not None:
-                _warn_ignored_rotation(root, share)
+                if not rotation_overridden:
+                    _warn_ignored_rotation(root, share)
                 if plan is None:
                     plan, chaldea_roster = _build_plan_and_roster_from_share(share)
                 else:

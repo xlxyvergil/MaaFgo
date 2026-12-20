@@ -18,13 +18,14 @@ def plan(candidates, *, front=None, back=None, **settings):
         },
         "maaBondRotation": {
             "enabled": True, "replaceMax": True, "replaceNine": False,
-            "servantIds": candidates, "costLimit": 117, **settings,
+            "servantIds": candidates, **settings,
         },
         "actions": [{"type": "attack", "attacks": [{"isAuto": True}]}],
     }
 
 
 FULL = {1: (10, True)}
+CURRENT = (85, 118)
 
 
 class BondRotationPlannerTests(unittest.TestCase):
@@ -76,8 +77,6 @@ class BondRotationPlannerTests(unittest.TestCase):
             ({"servantIds": [0]}, "重新选择候选"),
             ({"servantIds": [True]}, "重新选择候选"),
             ({"servantIds": [100100] * 1001}, "1000"),
-            ({"costLimit": True}, "队伍COST上限"),
-            ({"costLimit": 301}, "队伍COST上限"),
         ]:
             with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, text):
                 planner.validate_rotation(plan([103800])["maaBondRotation"] | invalid)
@@ -124,21 +123,20 @@ class BondRotationPlannerTests(unittest.TestCase):
                 planner.plan_rotation(data, bad, set())
         # 1 号位自有从者和礼装固定占用 16 + 9，5 号位释放 3，助战免费。
         for limit, expected in [(41, 100600), (28, 103800)]:
-            data["maaBondRotation"]["costLimit"] = limit
-            for cost in [None, (28, 50)]:
-                result = planner.plan_rotation(data, readings, set(), current_cost=cost)
-                self.assertEqual(result["team"]["onFieldSvts"], data["team"]["onFieldSvts"])
-                self.assertEqual(planner.rotation_slots(result), {1: 100100, 5: expected})
-                self.assertEqual(planner.rotation_order(data, result), [5])
-        data["maaBondRotation"]["costLimit"] = 27
-        with self.assertRaisesRegex(ValueError, "最低为 28.*上限 27"):
-            planner.plan_rotation(data, readings, set())
+            result = planner.plan_rotation(data, readings, set(), current_cost=(28, limit))
+            self.assertEqual(result["team"]["onFieldSvts"], data["team"]["onFieldSvts"])
+            self.assertEqual(planner.rotation_slots(result), {1: 100100, 5: expected})
+            self.assertEqual(planner.rotation_order(data, result), [5])
+        data["maaBondRotation"]["servantIds"] = [100600]
+        with self.assertRaisesRegex(ValueError, "最低为 41.*上限 40"):
+            planner.plan_rotation(data, readings, set(), current_cost=(28, 40))
 
     def test_independent_triggers_and_both_do_not_replace_above_nine_unless_full(self):
         for full, nine, targets in [(True, False, [1]), (False, True, [5]), (True, True, [1, 5])]:
             data = plan([103800, 201300], front=[{"svtId": 100100}, {"svtId": 100200}],
                         back=[None, {"svtId": 100300}], replaceMax=full, replaceNine=nine)
-            result = planner.plan_rotation(data, {1: (11, True), 2: (10, False), 5: (9, False)}, set())
+            result = planner.plan_rotation(data, {1: (11, True), 2: (10, False), 5: (9, False)}, set(),
+                                           current_cost=CURRENT)
             self.assertEqual(sorted(planner.rotation_order(data, result)), targets)
 
     def test_keeps_main_equips_not_outgoing_identity_and_never_mutates_plan_or_used(self):
@@ -149,10 +147,10 @@ class BondRotationPlannerTests(unittest.TestCase):
                     "equip3": {"id": 9999999}, "lv": 120, "tdId": 100101, "skillIds": [1, 2, 3]},
                    {"supportType": "friend", "svtId": 201300, "equip1": {"id": 9999999}}],
             back=[{"svtId": 100600, "ceId": 9400970, "ceLv": 20, "ceLimitBreak": True}],
-            costLimit=20,  # 9 + 5 for CEs, plus two three-cost servants. Support is free.
+            costLimit=19,  # 旧方案上限甚至低于换人后的 20，实际以编队页 46/118 为准。
         )
         before, used = copy.deepcopy(data), {400600}
-        result = planner.plan_rotation(data, {1: (10, True), 4: (15, True)}, used)
+        result = planner.plan_rotation(data, {1: (10, True), 4: (15, True)}, used, current_cost=(46, 118))
         self.assertEqual(result["team"]["onFieldSvts"][0], {
             "svtId": 103800, "supportType": "none", "equip1": {"id": 9400280, "limitBreak": True}})
         self.assertEqual(result["team"]["backupSvts"][0], {
@@ -162,19 +160,21 @@ class BondRotationPlannerTests(unittest.TestCase):
         result["team"]["onFieldSvts"][0]["equip1"]["id"] = 0
         self.assertEqual(data, before)
         self.assertEqual(used, {400600})
-        data["maaBondRotation"]["costLimit"] -= 1
-        with self.assertRaisesRegex(ValueError, "最低为 20.*上限 19"):
-            planner.plan_rotation(data, {1: (10, True), 4: (15, True)}, used)
 
-    def test_cost_reserves_actual_gear_and_uses_lower_limit(self):
-        data = plan([100600, 100200, 103800], front=[{"svtId": 201300}])
+    def test_actual_gear_and_game_limit_alone_determine_available_cost(self):
         # 102 - 3 = 99 points are occupied by other members and actual gear.
-        for configured, actual, expected in [(119, 118, 100600), (114, 118, 100200), (118, 110, 103800)]:
-            data["maaBondRotation"]["costLimit"] = configured
-            result = planner.plan_rotation(data, FULL, set(), current_cost=(102, actual))
-            self.assertEqual(planner.rotation_slots(result), {1: expected})
-        for current in [(1, 117), (100, 90), (True, 117)]:
-            with self.assertRaisesRegex(ValueError, "COST"):
+        for legacy in [{}, {"costLimit": 114}, {"costLimit": 300}, {"costLimit": True}, {"costLimit": None}]:
+            data = plan([100600, 100200, 103800], front=[{"svtId": 201300}], **legacy)
+            for actual, expected in [(118, 100600), (114, 100200), (110, 103800)]:
+                with self.subTest(legacy=legacy, actual=actual):
+                    result = planner.plan_rotation(data, FULL, set(), current_cost=(102, actual))
+                    self.assertEqual(planner.rotation_slots(result), {1: expected})
+                    self.assertEqual(result["maaBondRotation"], data["maaBondRotation"])
+
+    def test_missing_or_invalid_game_cost_never_falls_back_to_the_legacy_limit(self):
+        data = plan([103800], costLimit=118)
+        for current in [None, (), (117,), (1, 117), (100, 90), (True, 117), (100, True)]:
+            with self.subTest(cost=current), self.assertRaisesRegex(ValueError, "COST"):
                 planner.plan_rotation(data, FULL, set(), current_cost=current)
 
     def test_releases_cost_before_more_expensive_replacement(self):
@@ -197,38 +197,39 @@ class BondRotationPlannerTests(unittest.TestCase):
 
     def test_aliases_already_used_or_present_never_return_and_duplicates_cannot_fill_two_slots(self):
         data = plan([1002000, 505600, 103800, 103800], front=[{"svtId": 1002100}])
-        result = planner.plan_rotation(data, FULL, {505700})
+        result = planner.plan_rotation(data, FULL, {505700}, current_cost=CURRENT)
         self.assertEqual(planner.rotation_slots(result), {1: 103800})
         with self.assertRaisesRegex(ValueError, "在队或本任务已用"):
-            planner.plan_rotation(result, FULL, {1002100, 505700})
+            planner.plan_rotation(result, FULL, {1002100, 505700}, current_cost=CURRENT)
         data["team"]["backupSvts"] = [{"svtId": 100100}]
         with self.assertRaisesRegex(ValueError, "需要换下 2 名.*只有 1 名"):
-            planner.plan_rotation(data, {1: (11, True), 4: (10, True)}, {505700})
+            planner.plan_rotation(data, {1: (11, True), 4: (10, True)}, {505700}, current_cost=CURRENT)
 
     def test_inventory_missing_owned_full_and_nine_are_filtered_per_region(self):
         self.write_inventory(("1002100", 11, 11), (100600, 9, None), (103800, 10, 11), (100200, 0, None))
         data = plan([600100, 1002000, 100600, 103800, 100200], replaceNine=True)
-        self.assertEqual(planner.rotation_slots(planner.plan_rotation(data, FULL, set(), region="CN")), {1: 103800})
-        self.assertEqual(planner.rotation_slots(planner.plan_rotation(data, FULL, set(), region="JP")), {1: 600100})
+        for region, expected in [("CN", 103800), ("JP", 600100)]:
+            result = planner.plan_rotation(data, FULL, set(), current_cost=CURRENT, region=region)
+            self.assertEqual(planner.rotation_slots(result), {1: expected})
         data["maaBondRotation"]["replaceNine"] = False
-        self.assertEqual(planner.rotation_slots(planner.plan_rotation(data, FULL, set())), {1: 100600})
+        self.assertEqual(planner.rotation_slots(planner.plan_rotation(data, FULL, set(), current_cost=CURRENT)), {1: 100600})
 
     def test_partial_inventory_cannot_prove_absence_or_conflicting_alias_progress(self):
         data = plan([1002000, 103800])
         self.write_inventory((1002100, 10, 10), catalog_complete=False)
-        self.assertEqual(planner.rotation_slots(planner.plan_rotation(data, FULL, set())), {1: 103800})
+        self.assertEqual(planner.rotation_slots(planner.plan_rotation(data, FULL, set(), current_cost=CURRENT)), {1: 103800})
         self.write_inventory((1002100, 10, 10), (1002000, 10, 11))
-        self.assertEqual(planner.rotation_slots(planner.plan_rotation(data, FULL, set())), {1: 1002000})
+        self.assertEqual(planner.rotation_slots(planner.plan_rotation(data, FULL, set(), current_cost=CURRENT)), {1: 1002000})
         self.write_inventory((103800, 10, 10), scan_complete=False)
-        self.assertEqual(planner.rotation_slots(planner.plan_rotation(data, FULL, set())), {1: 1002000})
+        self.assertEqual(planner.rotation_slots(planner.plan_rotation(data, FULL, set(), current_cost=CURRENT)), {1: 1002000})
 
     def test_grand_filters_are_quest_specific(self):
         data = plan([201300, 4000100, 1002000, 2300100, 103800])
         for group, expected in [("", 201300), ("ex1", 2300100), ("ex2", 1002000), ("saber", 103800)]:
-            result = planner.plan_rotation(data, FULL, set(), grand_class=group)
+            result = planner.plan_rotation(data, FULL, set(), current_cost=CURRENT, grand_class=group)
             self.assertEqual(planner.rotation_slots(result), {1: expected})
         with self.assertRaisesRegex(ValueError, "不符合戴冠战职阶"):
-            planner.plan_rotation(data, FULL, set(), grand_class="caster")
+            planner.plan_rotation(data, FULL, set(), current_cost=CURRENT, grand_class="caster")
 
     def test_new_mash_uses_observed_cost_when_rotated_out_again(self):
         data = plan([800100, 100600], costLimit=90)
@@ -252,8 +253,9 @@ class BondRotationPlannerTests(unittest.TestCase):
                 self.assertEqual(planner._servant_cost(800100, {"limitCount": stage}), form["cost"])
         with self.assertRaisesRegex(ValueError, "玛修"):
             planner._servant_cost(800100, {"limitCount": 999})
-        data = plan([800100, 103800], costLimit=15)
-        self.assertEqual(planner.rotation_slots(planner.plan_rotation(data, FULL, set())), {1: 103800})
+        data = plan([800100, 103800], front=[{"svtId": 201300}])
+        result = planner.plan_rotation(data, FULL, set(), current_cost=(106, 118))
+        self.assertEqual(planner.rotation_slots(result), {1: 103800})
 
 
 if __name__ == "__main__":

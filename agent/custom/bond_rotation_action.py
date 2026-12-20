@@ -74,6 +74,7 @@ class _CandidateMissing(Exception):
 class _RotationEdit(CompleteBondFormation):
     """每次操作使用独立实例，只复用编队识别、仓库筛选、替换和 COST 读数。"""
     _fixed_kinds = None
+    _use_current_formation = False
 
     # 补齐流程的版本只验证类型。换人前后都要逐槽连续确认身份。
     _detect_slots_stable = AutoFormationFromChaldea._detect_slots_stable
@@ -92,8 +93,19 @@ class _RotationEdit(CompleteBondFormation):
                 raise ValueError(f"缺少编队识别资源（{name}），无法确认换人结果。请更新 MaaFGO 资源后重试。") from exc
             raise
 
+    def _check_current_support(self, layout):
+        # 未提供编队时，只有实测助战标记能把借用的从者与其他未指定成员区分开。
+        if not self._use_current_formation or not layout:
+            return
+        count = sum(row["kind"] == "SUPPORT" for row in layout)
+        if count == 0:
+            raise ValueError("未在当前编队中识别到助战标记，无法排除借用的从者。请在游戏中确认已选择助战且助战标记清晰可见后重试。")
+        if count > 1:
+            raise ValueError(f"当前编队识别到 {count} 个助战标记，无法确定要排除的从者。请确认队伍只使用一位助战后重试。")
+
     def _layout(self):
         layout = self._detect_slots_stable()
+        self._check_current_support(layout)
         if (not layout or len(layout) != 6 or self._first_mismatch(layout) is not None
                 or any(row.get("hidden_servant") for row in layout)
                 or self._fixed_kinds and tuple(row["kind"] for row in layout) != self._fixed_kinds):
@@ -110,6 +122,7 @@ class _RotationEdit(CompleteBondFormation):
         initial = self._detect_slots_stable()
         if not initial or any(item.get("hidden_servant") for item in initial):
             raise ValueError("未能确认全部出战成员，无法排除助战。请在游戏中核对编队限制和从者显示后重试。")
+        self._check_current_support(initial)
         supports = sum(item["kind"] == "SUPPORT" for item in self.expected)
         if not self._configure_support_target(initial, supports):
             raise ValueError("无法确认本场助战，请按上方提示核对助战后重试。")
@@ -125,6 +138,8 @@ class _RotationEdit(CompleteBondFormation):
             identified = self._identify_unspecified_servants_stable(others)
             self._servant_template_cache.clear()
             if not identified:
+                if self._use_current_formation:
+                    raise ValueError("未能认全当前编队的自有从者，无法安全换人。请检查游戏内从者头像是否被遮挡，或开启「使用编辑器/chaldea配置」并指定编队后重试。")
                 raise ValueError("无法确认原方案空位上实际出战的从者。请在编队编辑器中补全这些成员后重试。")
             for i, row in identified.items():
                 _group(plan, i + 1)[i % 3] = {"svtId": int(row["id"]), "supportType": "none"}
@@ -219,8 +234,8 @@ class _RotationEdit(CompleteBondFormation):
             left.remove(slot)
             completed.append(f"{slot}号位 {self._formation_servant_name(own[slot])} → {name}")
             if not left:
-                if cost[0] > min(cost[1], settings["costLimit"]):
-                    raise ValueError(f"换人后游戏显示 COST 为 {cost[0]}/{cost[1]}，超出了可用上限。请补选低 COST 候选后重试。")
+                if cost[0] > cost[1]:
+                    raise ValueError(f"换人后游戏显示 COST 为 {cost[0]}/{cost[1]}，已超过游戏内上限。请在「满羁绊自动换人」中补选低 COST 候选后重试。")
                 return plan, used, completed, cost, mash_cost
         raise ValueError("没有符合条件的换人候选。请在「满羁绊自动换人」中补选可用的从者并保存方案。")
 
@@ -237,7 +252,9 @@ class _RotationEdit(CompleteBondFormation):
                 raise ValueError("无法确认戴冠战允许的职阶。请在任务中重新选择冠位职介后重试。")
             self.grand_class = attach.get("grand_class") if attach.get("quest_type") == "grand" else ""
             auto = (context.get_node_data("执行自动编队") or {}).get("attach") or {}
-            self.use_support_substitution = auto.get("use_support_substitution") is True
+            rotation_attach = (context.get_node_data("羁绊换人-调整编队") or {}).get("attach") or {}
+            self._use_current_formation = rotation_attach.get("use_current_formation") is True
+            self.use_support_substitution = not self._use_current_formation and auto.get("use_support_substitution") is True
             self.region = "CN" if resolve_resource_package(context, caller="羁绊换人") == "cn" else "JP"
             self.auto_equip = self.direct_formation_mode = self.list_view_prepared = False
             self._init_paths()
