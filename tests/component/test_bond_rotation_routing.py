@@ -50,12 +50,17 @@ def load(path):
     return cv2.imdecode(np.fromfile(ROOT / path, np.uint8), cv2.IMREAD_COLOR)
 
 
+def place_template(frame, x, y, template):
+    data = load(f"assets/resource/base/image/{template}.png")
+    height, width = data.shape[:2]
+    frame[y:y+height, x:x+width] = data
+    return range(x, x + width), range(y, y + height)
+
+
 def screen(*elements):
     frame = np.zeros((720, 1280, 3), np.uint8)
-    for x, y, template in elements:
-        data = load(f"assets/resource/base/image/{template}.png")
-        height, width = data.shape[:2]
-        frame[y:y+height, x:x+width] = data
+    for element in elements:
+        place_template(frame, *element)
     return frame
 
 
@@ -72,7 +77,10 @@ class RotationRoutingTests(unittest.TestCase):
     def replay(self, *, support=SUPPORTS[-1], route=PREVIOUS, reason="bond_max", left=True, succeeds=True,
                allow_adjust=True, close_template="close_botton"):
         # 真实结算模板、左右按钮和关卡定位。两个信息图标同时出现时，应只按“上次执行”定位。
-        next_button = (750, 560, "battle/连续出击_继续")
+        right = screen()
+        continue_x, continue_y = place_template(right, 750, 560, "battle/连续出击_继续")
+        prompt = right.copy()
+        close_x, close_y = place_template(prompt, 400, 540, close_template)
         markers = [(30, 30, "后退按钮"), (1200, 210, "副本打开标记-感叹号")]
         if route == PREVIOUS:
             markers.append((720, 340, "battle/上次执行"))
@@ -81,8 +89,8 @@ class RotationRoutingTests(unittest.TestCase):
         images = {
             "bond": load("tests/fixtures/bond_stop/jp_bond_upgrade_panel.png" if reason == "bond_nine"
                          else "tests/fixtures/bond_stop/jp_bond_slot5_max.png"),
-            "right": screen(next_button),
-            "prompt": screen(next_button, (400, 540, close_template)),
+            "right": right,
+            "prompt": prompt,
             "detail": screen(*markers),
             "start": screen((835, 510, "dungeon_enter")),
             "apple": screen((320, 271, "apple_gold")),
@@ -102,10 +110,10 @@ class RotationRoutingTests(unittest.TestCase):
             def click(self, x, y):
                 clicks.append((x, y))
                 if self.stage in ("right", "prompt"):
-                    if 400 <= x < 500 and 540 <= y < 580:
+                    if self.stage == "prompt" and x in close_x and y in close_y:
                         seen.append(CLOSE)
                         self.stage = "detail"
-                    elif 750 <= x < 930 and 560 <= y < 610:
+                    elif x in continue_x and y in continue_y:
                         seen.append(CONTINUE)
                         self.stage = "support"
                     else:
