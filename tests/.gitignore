@@ -39,6 +39,15 @@
 !fixtures/bond_rotation/
 !fixtures/bond_rotation/cn_0_10.png
 !fixtures/bond_rotation/jp_grand_12_13.png
+!fixtures/bond_rotation/jp_flame_11_11.png
+!fixtures/bond_rotation/jp_flame_11_12.png
+!fixtures/bond_rotation/jp_flame_grey.png
+# Anonymized bond-limit opening, confirmation, result and inactive button.
+!fixtures/bond_flame/
+!fixtures/bond_flame/jp_open.png
+!fixtures/bond_flame/jp_confirm.png
+!fixtures/bond_flame/jp_raised.png
+!fixtures/bond_flame/jp_disabled.png
 # Retained CN partial-card cancellation and preset-recovery regressions.
 !fixtures/battle_preset_fallback_cn/
 !fixtures/battle_preset_fallback_cn/partial_cards.png

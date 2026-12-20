@@ -15,6 +15,8 @@ from battle.data.servant_identity import canonical_servant_id
 from battle.runtime.bond_stop_state import bond_stops
 from battle.runtime.formation_session import context_session, sessions
 from bond_completion_action import CompleteBondFormation
+from bond_flame import use_flame
+from bond_priority import decide_batch, inspection_slots
 from bond_rotation_inspect import inspect_bonds
 from bond_rotation_planner import check_cost_change, matches_rotation, plan_rotation, rotation_order, rotation_slots, rotation_targets
 from formation_action import AutoFormationFromChaldea
@@ -71,6 +73,10 @@ class _CandidateMissing(Exception):
     pass
 
 
+class _GoalReached(Exception):
+    """停止原因已由本次周回记录，不再驱动后续的出击节点。"""
+
+
 class _RotationEdit(CompleteBondFormation):
     """每次操作使用独立实例，只复用编队识别、仓库筛选、替换和 COST 读数。"""
     _fixed_kinds = None
@@ -112,7 +118,7 @@ class _RotationEdit(CompleteBondFormation):
             raise ValueError("未能确认编队中的从者和助战位置。请核对游戏内队伍与方案是否一致后重试。")
         return layout
 
-    def _current_plan(self, original):
+    def _current_plan(self, original, *, read_only=False):
         """以实际助战标记为准，识别首场自动补齐或手动保留的成员。"""
         self._fixed_kinds = None
         plan = copy.deepcopy(original)
@@ -127,7 +133,11 @@ class _RotationEdit(CompleteBondFormation):
         if not self._configure_support_target(initial, supports):
             raise ValueError("无法确认本场助战，请按上方提示核对助战后重试。")
         supports = sum(item["kind"] == "SUPPORT" for item in self.expected)
-        if not self._relocate_unexpected_support(initial, supports) or not self._reorder_existing():
+        if read_only:
+            # 队伍确认页不允许拖动。全队的停止判断必须在任何换位、消费之前完成。
+            if self._first_mismatch(initial) is not None:
+                raise ValueError("重进后队伍与原编队不一致，未使用梦火、未换人。请核对助战与从者位置后重试。")
+        elif not self._relocate_unexpected_support(initial, supports) or not self._reorder_existing():
             raise ValueError("未能恢复上场编队的站位。请在游戏中核对助战位置和自有从者后重试。")
         layout = self._layout()
         others = [i for i, actual in enumerate(layout) if actual["kind"] == "OTHER"]
@@ -185,13 +195,16 @@ class _RotationEdit(CompleteBondFormation):
             raise ValueError("未能确认游戏内的队伍 COST 和上限。请检查编队页右下角的 COST 是否完整显示后重试。")
         return cost
 
-    def _replace(self, plan, rotation):
+    def _replace(self, plan, rotation, *, checked=None):
         settings = plan["maaBondRotation"]
         own = rotation_slots(plan)
         used = rotation.used.union(own.values())
         targets = rotation_targets(plan)
-        readings = inspect_bonds(self.context, list(targets), controller=self.controller) if targets else {}
-        if readings.keys() != targets.keys():
+        if checked is None:
+            readings = inspect_bonds(self.context, list(targets), controller=self.controller) if targets else {}
+        else:
+            readings = dict(checked)
+        if not readings.keys() <= targets.keys() or (checked is None and readings.keys() != targets.keys()):
             raise ValueError("所选号位的羁绊未能全部确认。请在游戏内核对这些位置的从者和助战标记后重试。")
         left = {slot for slot, info in readings.items() if matches_rotation(settings, *info)}
         if not left:
@@ -204,7 +217,9 @@ class _RotationEdit(CompleteBondFormation):
         # 每轮至少排除一名候选。按组合规划确定优先级，先释放 COST，再放入高费成员。
         # 每次只落地一格，仓库缺人、羁绊已达标或实际 COST 变化时沿用已经复核的进度。
         for _ in range(len(settings["servantIds"]) + 1):
-            proposal = plan_rotation(plan, readings, used, current_cost=cost,
+            # 只把本轮仍需换下的实测号位交给规划器，不能把刚开放过上限的位置又换掉。
+            scoped = {**plan, "maaBondRotation": {**settings, "slots": list(readings)}}
+            proposal = plan_rotation(scoped, readings, used, current_cost=cost,
                                      grand_class=self.grand_class, region=self.region, mash_cost=mash_cost)
             slot = rotation_order(plan, proposal, mash_cost=mash_cost)[0]
             index = slot - 1
@@ -239,6 +254,54 @@ class _RotationEdit(CompleteBondFormation):
                 return plan, used, completed, cost, mash_cost
         raise ValueError("没有符合条件的换人候选。请在「满羁绊自动换人」中补选可用的从者并保存方案。")
 
+    def _review_party(self, plan, rotation):
+        slots = inspection_slots(plan, rotation)
+        readings = inspect_bonds(self.context, slots, controller=self.controller, confirm=True)
+        batch = decide_batch(plan, rotation, readings)
+        if batch.stop_reason:
+            root = self.context.get_task_job().job_id
+            message = batch.message()
+            if batch.stop_nine and sum(level == 9 for level, _ in readings.values()) > 1:
+                message = "队中有多名羁绊 9 级的从者，升级提示无法区分本场新升的是哪一位。" + message
+            bond_stops.latch(root, bond_stops.ensure(root), reason=batch.stop_reason, message=message,
+                             formation_slots=batch.stop_max + batch.stop_nine, image=self._shot())
+            mfaalog.progress(message)
+            raise _GoalReached
+
+        own = rotation_slots(plan)
+        targets = rotation_targets(plan)
+        # inspection_slots 已比对有记录的身份。中途接管、助战移位或上场未能确认
+        # 自有身份时，不允许仅凭重进后的站位和等级消费。先查齐整批再开放第一个。
+        missing = [f"{slot}号位" for slot in batch.feed if slot not in rotation.previous_ids]
+        if missing:
+            raise ValueError(f"上场未能确认{'、'.join(missing)}的自有从者身份，无法核对重进后是否为同一位。"
+                             "本轮未喂梦火、未换人。请核对队伍，确保头像和助战标记清晰，从队伍确认页重新启动任务。")
+        if batch.replace:
+            _check_bound_actions(plan, set(batch.replace))
+        for slot, (level, full) in readings.items():
+            if slot in rotation.flame_slots and full and not 10 <= level < 15:
+                if slot in rotation.previous_ids:
+                    rotation.capped_ids[slot] = rotation.previous_ids[slot]
+                next_action = "按设置换人" if slot in batch.replace else "保留在队中"
+                mfaalog.progress(f"{slot}号位{self._formation_servant_name(own[slot])}当前羁绊 {level}/{level}，"
+                                 f"无法用梦火继续提升上限，本轮{next_action}。")
+        for slot in batch.feed:
+            self._layout()
+            level = readings[slot][0]
+            name = self._formation_servant_name(own[slot])
+            mfaalog.info(f"[喂梦火] 核对{slot}号位{name}，当前羁绊 {level}/{level}。")
+            raised = use_flame(self.context, self.controller, slot, level)
+            self._layout()
+            if raised:
+                mfaalog.progress(f"{slot}号位{name}已使用 1 个梦火，羁绊上限从 {level} 提升到 {level + 1}，继续留队。")
+            elif slot in targets and plan["maaBondRotation"]["replaceMax"]:
+                mfaalog.progress(f"{slot}号位{name}开放按钮已置灰，未消耗梦火，按该位置的满羁绊换人设置处理。")
+                batch.replace.append(slot)
+            else:
+                raise ValueError(f"{slot}号位{name}的羁绊上限开放按钮已置灰，未消耗梦火，该位置没有可用的满羁绊换人设置。"
+                                 "请检查梦火和 QP 是否足够，或在「满羁绊自动换人」中设置满羁绊换人、号位和候选。")
+        return {slot: readings[slot] for slot in sorted(batch.replace)}
+
     def execute(self, context, rotation):
         entered_at = time.monotonic()
         self.context = context
@@ -261,26 +324,38 @@ class _RotationEdit(CompleteBondFormation):
             self._set_targets(rotation.plan)
             if not self._wait_initial_load(entered_at) or self._init_scale() is None:
                 raise ValueError("未能读取编队画面。请检查游戏连接并返回队伍确认页后重试。")
-            if self._wait_for_formation_page() != "confirm" or self._open_initial_configuration() != "edit":
-                raise ValueError("无法进入编队编辑页。请在游戏内确认该队伍可变更配置后重试。")
-            plan = self._current_plan(rotation.plan)
-            plan, used, changes, cost, mash_cost = self._replace(plan, rotation)
-            self._layout()
-            if not self._confirmed_now(self._in_formation_edit) or not self._run_pipeline("自动编队-编队决定"):
-                raise ValueError("换人后无法确认编队决定按钮。请在游戏内核对队伍后重试。")
-            self._confirm_formation_change_if_present()
             if self._wait_for_formation_page() != "confirm":
-                raise ValueError("换人后未能确认回到队伍确认页。请检查游戏中的编队提示后重试。")
+                raise ValueError("未能确认已回到队伍确认页。请检查游戏中的编队提示后重试。")
+            checked = None
+            if rotation.flame_slots or rotation.stop_slots or rotation.stop_nine:
+                plan = self._current_plan(rotation.plan, read_only=True)
+                checked = self._review_party(plan, rotation)
+            if checked is None or checked:
+                if self._open_initial_configuration() != "edit":
+                    raise ValueError("无法进入编队编辑页。请在游戏内确认该队伍可变更配置后重试。")
+                if checked is None:
+                    plan = self._current_plan(rotation.plan)
+                else:
+                    self._layout()
+                plan, used, changes, cost, mash_cost = self._replace(plan, rotation, checked=checked)
+                self._layout()
+                if not self._confirmed_now(self._in_formation_edit) or not self._run_pipeline("自动编队-编队决定"):
+                    raise ValueError("换人后无法确认编队决定按钮。请在游戏内核对队伍后重试。")
+                self._confirm_formation_change_if_present()
+                if self._wait_for_formation_page() != "confirm":
+                    raise ValueError("换人后未能确认回到队伍确认页。请检查游戏中的编队提示后重试。")
+            else:
+                used, changes, mash_cost = rotation.used, [], rotation.mash_cost
             self._publish_verified_layout(self._layout())
             if self._formation_update is not None or context.tasker.stopping:
                 raise ValueError("未能保存本场换人后的编队记录。请核对游戏内编队后重新运行任务。")
             rotation.plan, rotation.used, rotation.mash_cost = plan, used, mash_cost
-            rotation.pending = ""
+            rotation.clear_pending()
             if changes:
                 rotation.completed += 1
                 mfaalog.progress(f"羁绊换人完成，{'，'.join(changes)}，COST {cost[0]}/{cost[1]}。")
             else:
-                mfaalog.progress("所选号位没有达到换人条件的自有从者，保持原编队继续出击。")
+                mfaalog.progress("本轮羁绊处理完成，保持当前编队继续出击。")
         finally:
             self._discard_unpublished_formation()
             self._release_run_images()
@@ -294,14 +369,16 @@ class RotateBondFormation(CustomAction):
         if context.tasker.stopping or not rotation or not rotation.pending or not sessions.valid(root, token, repeat=True):
             return CustomAction.RunResult(success=False)
         if sessions.restricted(root, token) or sessions.support_fallback(root, token):
-            mfaalog.error("本场有编队限制或未能选到指定助战，无法按原方案换人。请核对游戏内的编队条件和助战设置后重试。")
+            mfaalog.error("本场有编队限制或未能选到指定助战，无法安全处理羁绊。请核对游戏内的编队条件和助战设置后重试。")
             return CustomAction.RunResult(success=False)
         try:
             _RotationEdit().execute(context, rotation)
             return CustomAction.RunResult(success=True)
+        except _GoalReached:
+            return CustomAction.RunResult(success=False)
         except (RuntimeError, ValueError) as exc:
-            mfaalog.error(f"满羁绊自动换人已停止。{exc}")
+            mfaalog.error(f"羁绊处理已停止。{exc}")
         except Exception:
             mfaalog.diagnostic(traceback.format_exc())
-            mfaalog.error("换人时发生异常，未继续出击。请在游戏中核对编队，使用客户端的「导出日志」反馈。")
+            mfaalog.error("处理羁绊时发生异常，未继续出击。请在游戏中核对编队和梦火余量，使用客户端的「导出日志」反馈。")
         return CustomAction.RunResult(success=False)

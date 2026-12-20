@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "assets"
 ENTRY = "原生自动战斗_多次入口"
 MODE = "满羁绊自动换人"
+FLAME = "满羁绊自动喂梦火"
 PICKERS = [f"换人候选{i}" for i in range(1, 4)]
 
 
@@ -29,16 +30,17 @@ class MxuBondRotationOptions(unittest.TestCase):
     def test_only_native_repeating_tasks_offer_settings(self):
         interface = read("interface.json")
         self.assertIn("options/满羁绊自动换人.json", interface["import"])
+        self.assertIn("options/满羁绊自动喂梦火.json", interface["import"])
         tasks, definitions = [], {}
         for doc in [interface, *(read(name) for name in interface["import"])]:
             tasks.extend(doc.get("task", []))
             definitions.update(doc.get("option", {}))
 
-        def reaches_rotation(keys):
+        def reaches(keys, target):
             pending, visited = list(keys), set()
             while pending:
                 key = pending.pop()
-                if key == MODE:
+                if key == target:
                     return True
                 if key not in visited:
                     visited.add(key)
@@ -46,13 +48,15 @@ class MxuBondRotationOptions(unittest.TestCase):
                         pending.extend(item.get("option", []))
             return False
 
-        entries = {task["name"] for task in tasks if reaches_rotation(task.get("option", []))}
-        self.assertEqual(entries, {"芥雏子学姐连续代打", "直接bbc战斗", "日常战斗", "迦勒底之门",
-                                   "冠位戴冠战", "大活动", "小活动"})
+        entries = {"芥雏子学姐连续代打", "直接bbc战斗", "日常战斗", "迦勒底之门",
+                   "冠位戴冠战", "大活动", "小活动"}
         modes = {item["name"]: item["option"] for item in definitions["battle_mode"]["cases"]}
-        self.assertFalse(reaches_rotation(modes["bbc"]))
+        for target in (MODE, FLAME, "喂梦火号位"):
+            with self.subTest(option=target):
+                self.assertEqual({task["name"] for task in tasks if reaches(task.get("option", []), target)}, entries)
+                self.assertFalse(reaches(modes["bbc"], target))
         ordered = ["吃苹果", "原生自动战斗跳过剧情", "原生自动战斗是否使用茶壶",
-                   "原生自动战斗羁绊满停止", "原生自动战斗羁绊9停止", MODE]
+                   "原生自动战斗羁绊满停止", "原生自动战斗羁绊9停止", FLAME, MODE]
         for task in tasks:
             if task["name"] not in entries:
                 continue
@@ -74,6 +78,30 @@ class MxuBondRotationOptions(unittest.TestCase):
         self.assertEqual(modes["bbc"].count("吃苹果"), 1)
         self.assertEqual(modes["bbc"].count("apple_type"), 1)
         self.assertTrue(set(ordered[1:]).isdisjoint(modes["bbc"]))
+
+    def test_flame_switch_requires_explicit_slots_and_resets_stale_values(self):
+        options = read("options/满羁绊自动喂梦火.json")["option"]
+        switch = options[FLAME]
+        self.assertEqual(switch["type"], "switch")
+        self.assertEqual(switch["default_case"], "No")
+        off, on = switch["cases"]
+        self.assertEqual((off["name"], on["name"]), ("No", "Yes"))
+        self.assertNotIn("option", off)
+        self.assertEqual(on["option"], ["喂梦火号位"])
+        for enabled, case in ((False, off), (True, on)):
+            flags = {f"bond_flame_slot_{i}": False for i in range(1, 7)}
+            flags["bond_flame_enabled"] = enabled
+            self.assertEqual(case["pipeline_override"], {ENTRY: {"attach": flags}})
+            self.assertTrue(all(type(v) is bool for v in attach(case).values()))
+        slots = options["喂梦火号位"]
+        self.assertEqual(slots["type"], "checkbox")
+        self.assertEqual(slots["default_case"], [])
+        self.assertEqual(len(slots["cases"]), 6)
+        for i, case in enumerate(slots["cases"], 1):
+            self.assertEqual(case["name"], f"slot{i}")
+            key = f"bond_flame_slot_{i}"
+            self.assertEqual(case["pipeline_override"], {ENTRY: {"attach": {key: True}}})
+            self.assertIs(attach(case)[key], True)
 
     def test_preserve_or_disable_hides_all_customizations(self):
         option = self.options[MODE]

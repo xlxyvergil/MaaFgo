@@ -258,7 +258,7 @@ class AutoBattleRepeatAction(CustomAction):
 
             if detail.status.failed:
                 if rotation is not None and rotation.pending:
-                    mfaalog.error("未完成满羁绊自动换人，已停止周回。请检查是否返回原关卡、已选好助战，并按上方提示核对编队后重试。")
+                    mfaalog.error("未能完成羁绊处理，已停止周回。请按上方提示检查原关卡、助战、编队与羁绊上限后重试。")
                 last_error = f"pipeline 状态 failed (entry={detail.entry})"
                 mfaalog.error(f"[auto_battle_repeat] Battle {current} 失败: {last_error}")
                 break
@@ -319,18 +319,26 @@ class AutoBattleRepeatAction(CustomAction):
 def _configure_rotation(root, param, battle_count, attach) -> bool:
     """仅同关原生次数入口调用。返回本任务换人时是否需要从游戏识别整队。"""
     from auto_battle_action import _share_data_from_param
-    from mxu_bond_rotation import resolve_rotation_plan
+    from mxu_bond_rotation import flame_slots, resolve_rotation_plan, with_party
 
+    flames = flame_slots(attach)
     original = _share_data_from_param(param)
     share = resolve_rotation_plan(attach, original)
     settings = share.get("maaBondRotation") if share else None
-    if not rotation_enabled(settings):
+    rotate = rotation_enabled(settings)
+    if not rotate:
         if attach.get("bond_rotation_mode") == "custom":
             reason = "编队方案中没有候选从者" if attach.get("bond_rotation_source") == "plan" else "本任务未选择候选从者"
-            mfaalog.progress(f"{reason}，本次周回不换人，仍使用任务中的羁绊停止设置。")
-        return False
-    bond_stops.start_rotation(root, share)
-    message = "已启用满羁绊自动换人，本次周回不执行任务中的「羁绊满时停止」和「任意羁绊9时停止」。"
+            mfaalog.progress(f"{reason}，本次周回不换人。")
+        if not flames:
+            return False
+    bond_stops.start_rotation(root, with_party(share), flame_slots=flames)
+    actions = []
+    if flames:
+        actions.append("满羁绊自动喂梦火（" + "、".join(map(str, flames)) + "号位）")
+    if rotate:
+        actions.append("满羁绊自动换人")
+    message = "已启用" + "、".join(actions) + "。按号位优先喂梦火、其次换人。若仍有人符合停止条件，整队先停，不喂梦火、不换人。"
     if battle_count == 1:
         message += "本次只打 1 场，结算后不会重新进本。"
     mfaalog.progress(message)

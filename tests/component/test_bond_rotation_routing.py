@@ -17,9 +17,10 @@ from maa.resource import Resource
 from maa.tasker import Tasker
 
 from test_formation_framework import MemoryController, ROOT
+import test_bond_flame_framework as flame
 from auto_battle_repeat_action import AutoBattleRepeatAction
 from battle.runtime.bond_stop_state import bond_stops
-from bond_rotation_action import OnlyQuest
+from bond_rotation_action import OnlyQuest, RotateBondFormation, _RotationEdit
 from bond_stop_action import NativeBondMax, NativeBondRotationPending, NativeBondUpgradeContinue
 
 
@@ -75,7 +76,7 @@ class RotationRoutingTests(unittest.TestCase):
             cls.source.update(json.loads((ROOT / f"assets/resource/base/pipeline/{name}.json").read_text("utf8")))
 
     def replay(self, *, support=SUPPORTS[-1], route=PREVIOUS, reason="bond_max", left=True, succeeds=True,
-               allow_adjust=True, close_template="close_botton"):
+               allow_adjust=True, close_template="close_botton", stop_max=True, flame_pages=None):
         # 真实结算模板、左右按钮和关卡定位。两个信息图标同时出现时，应只按“上次执行”定位。
         right = screen()
         continue_x, continue_y = place_template(right, 750, 560, "battle/连续出击_继续")
@@ -98,6 +99,7 @@ class RotationRoutingTests(unittest.TestCase):
             "formation": screen((1100, 640, "battle/开始任务")),
         }
         seen, clicks, pending = [], [], []
+        roster = [100100, 100300, 100600, 100500, 100800, 100200]
         stages = {FIRST: "initial", APPLE[3]: "support", **dict.fromkeys(SUPPORTS, "support"),
                   "进本-战斗主界面已出现": "battle"}
 
@@ -105,9 +107,23 @@ class RotationRoutingTests(unittest.TestCase):
             stage = "initial"
 
             def screencap(self):
+                if self.stage == "formation" and flame_pages:
+                    return flame_pages.image.copy()
                 return images.get(self.stage, self.image).copy()
 
+            def touch_down(self, contact, x, y, pressure):
+                if self.stage == "formation" and flame_pages:
+                    return flame_pages.touch_down(contact, x, y, pressure)
+                return super().touch_down(contact, x, y, pressure)
+
+            def touch_up(self, contact):
+                if self.stage == "formation" and flame_pages:
+                    return flame_pages.touch_up(contact)
+                return super().touch_up(contact)
+
             def click(self, x, y):
+                if self.stage == "formation" and flame_pages:
+                    return self.touch_down(0, x, y, 1) and self.touch_up(0)
                 clicks.append((x, y))
                 if self.stage in ("right", "prompt"):
                     if self.stage == "prompt" and x in close_x and y in close_y:
@@ -142,6 +158,11 @@ class RotationRoutingTests(unittest.TestCase):
                 seen.append(name)
                 if name == BATTLE:
                     if seen.count(name) == 1:
+                        if flame_pages:
+                            bond_stops.set_formation(context.get_task_job().job_id, [
+                                dict(slot=i, status="identified", servant_id=sid, is_support=i == 3)
+                                for i, sid in enumerate(roster, 1)
+                            ])
                         controller.stage = "bond"
                 elif name in (ADVANCE, UPGRADE):
                     controller.stage = "right"
@@ -160,7 +181,9 @@ class RotationRoutingTests(unittest.TestCase):
                     pending.append(rotation.pending)
                     if not allow_adjust:
                         return False
-                    rotation.pending = ""
+                    if flame_pages:
+                        return RotateBondFormation().run(context, argv).success
+                    rotation.clear_pending()
                     rotation.completed += 1
                 return True
 
@@ -171,10 +194,20 @@ class RotationRoutingTests(unittest.TestCase):
         override.update(next(case["pipeline_override"] for case in option("吃苹果", "吃苹果") if case["name"] == "gold"))
         plan = {"maaBondRotation": {"enabled": True, "replaceMax": reason == "bond_max", "replaceNine": True,
                                     "costLimit": 118, "servantIds": [100100]}}
-        override["原生自动战斗-羁绊停止配置"] = {"attach": {"native_bond_stop_mode": "all",
+        override["原生自动战斗-羁绊停止配置"] = {"attach": {"native_bond_stop_mode": "all" if stop_max else "off",
                                                        "native_bond_nine_enabled": True}}
         override["结算-羁绊满停止"] = {"attach": {"observation_timeout_ms": 1}}
         override[REPEAT] = {"action": {"param": {"custom_action_param": {"battle_count": 2, "chaldea_share": plan}}}}
+        if flame_pages:
+            # 结果栏第 5 列对应编队第 6 位。此位同时勾选满停、满换及梦火，必须只喂一次。
+            plan["maaBondRotation"].update(slots=[6], replaceNine=False, servantIds=[103800])
+            members = [dict(svtId=sid, supportType="friend" if i == 3 else "none")
+                       for i, sid in enumerate(roster, 1)]
+            plan["team"] = dict(onFieldSvts=members[:3], backupSvts=members[3:])
+            attach = override[REPEAT]["attach"] = {}
+            for key, value in (("满羁绊自动喂梦火", "Yes"), ("喂梦火号位", "slot6")):
+                case = next(c for c in option("满羁绊自动喂梦火", key) if c["name"] == value)
+                attach.update(case["pipeline_override"][REPEAT]["attach"])
         parents = {
             "原生自动战斗_多次_第一场", FIRST, "原生自动战斗_多次_最后一场", "执行原生自动战斗",
             "执行战斗结束_连续出击继续", "结束战斗_连续出击继续", ADVANCE, UPGRADE, EXIT, CLOSE,
@@ -217,7 +250,7 @@ class RotationRoutingTests(unittest.TestCase):
         self.assertTrue(tasker.bind(resource, controller))
         job = tasker.post_task(REPEAT, override)
         try:
-            deadline = time.monotonic() + 20
+            deadline = time.monotonic() + (45 if flame_pages else 20)
             while not job.status.done and time.monotonic() < deadline:
                 time.sleep(.01)
             self.assertTrue(job.status.done, seen)
@@ -228,6 +261,35 @@ class RotationRoutingTests(unittest.TestCase):
             bond_stops.finish(job.job_id)
         self.assertEqual(pending, [reason] if reason and ADJUST in seen else [])
         return seen, clicks
+
+    def replay_flame(self, *, raised):
+        route = [flame.DETAIL, flame.CLOSE, flame.DETAIL, flame.OPEN, flame.ASK,
+                 flame.SUBMIT, flame.DISMISS]
+        route += [flame.BACK, flame.CLOSE] if raised else [(flame.BACK[0], "before")]
+        pages = flame.Pages(flame.screens(), route)
+
+        # 回放页没有肖像。只替代肖像识别，保留正式的站位核对、羁绊读数和开放流程。
+        def layout(edit):
+            return [dict(row, score=.99) for row in edit.expected]
+
+        with patch.object(_RotationEdit, "_detect_slots_stable", layout):
+            seen, clicks = self.replay(flame_pages=pages, succeeds=raised)
+        self.assertEqual(len(clicks), 2)
+        self.assertEqual(len(pages.presses), len(route), pages.presses)
+        self.assertIs(pages.image, pages.frames_by_name[route[-1][1]])
+        self.assertNotIn(CONTINUE, seen)
+        return seen
+
+    def test_max_reentry_flame_returns_to_confirm_before_second_battle(self):
+        seen = self.replay_flame(raised=True)
+        self.assertEqual(seen.count(BATTLE), 2)
+        self.assertEqual(seen[seen.index(ADJUST):], [*CONFIRM[1:], "执行原生自动战斗", BATTLE, LAST])
+
+    def test_unverified_flame_blocks_second_battle_even_when_swap_enabled(self):
+        seen = self.replay_flame(raised=False)
+        self.assertEqual(seen.count(BATTLE), 1)
+        self.assertEqual(seen[-1], ADJUST)
+        self.assertNotIn("进本-实际点击队伍确认", seen)
 
     def test_max_declines_repeat_then_reenters_with_configured_support(self):
         for support, route in zip(SUPPORTS, [PREVIOUS, ONLY, PREVIOUS]):
@@ -261,8 +323,8 @@ class RotationRoutingTests(unittest.TestCase):
         self.assertLess(seen.index(UPGRADE), seen.index(CLOSE))
         self.assertEqual(seen.count(ADJUST), 1)
 
-    def test_only_nine_selected_ignores_max_and_the_tasks_stop_setting(self):
-        seen, clicks = self.replay(reason=None)
+    def test_only_nine_selected_ignores_max_when_task_stop_is_off(self):
+        seen, clicks = self.replay(reason=None, stop_max=False)
         self.assertEqual(len(clicks), 1)
         self.assertIn(CONTINUE, seen)
         self.assertIn("连续出击-记录初始编队", seen)
@@ -270,6 +332,16 @@ class RotationRoutingTests(unittest.TestCase):
         self.assertNotIn(REENTER, seen)
         self.assertNotIn(ADJUST, seen)
         self.assertEqual(seen.count(BATTLE), 2)
+
+    def test_only_nine_selected_still_stops_on_max_if_enabled(self):
+        with patch("bond_stop_action._save_evidence", side_effect=lambda _ctx, result: result):
+            seen, clicks = self.replay(reason=None)
+        self.assertEqual(clicks, [])
+        self.assertIn("结算-羁绊满停止", seen)
+        self.assertNotIn(CONTINUE, seen)
+        self.assertNotIn(REENTER, seen)
+        self.assertNotIn(ADJUST, seen)
+        self.assertEqual(seen.count(BATTLE), 1)
 
     def test_failed_adjustment_stays_in_formation_without_pressing_start(self):
         seen, _ = self.replay(allow_adjust=False, succeeds=False)

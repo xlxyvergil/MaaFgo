@@ -3,14 +3,17 @@ from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import Mock
 
+import numpy as np
+
 import formation_test_support  # noqa: F401 - 加载离线 Agent 注册适配
-from bond_rotation_inspect import inspect_bonds
+from bond_rotation_inspect import inspect_bonds, open_flame_detail, verify_flame_detail
 
 
 class InspectionTests(unittest.TestCase):
     def setUp(self):
         self.controller = Mock()
         self.context = Mock(tasker=NS(stopping=False))
+        self.context.get_node_data.return_value = {}
         self.context.run_task.return_value = NS(status=NS(succeeded=True))
         self.context.run_recognition.return_value = NS(hit=True, best_result=NS(box=[757, 474, 60, 22]))
 
@@ -70,3 +73,57 @@ class InspectionTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "任务已停止"):
             inspect_bonds(self.context, [1, 2], controller=self.controller)
         self.assertEqual(self.steps(), ["羁绊换人-等待编队编辑", "羁绊补齐-打开从者详情"])
+
+    def test_confirmation_page_checks_only_real_slots_and_never_enters_edit(self):
+        self.context.run_recognition_direct.return_value = NS(hit=True, best_result=NS(text="11/11"))
+        result = inspect_bonds(self.context, [1, 6, 1], controller=self.controller, confirm=True)
+        self.assertEqual(result, {1: (11, True), 6: (11, True)})
+        self.assertEqual(self.steps().count("羁绊换人-等待队伍确认"), 3)
+        self.assertEqual(self.steps().count("羁绊换人-详情返回确认页"), 2)
+        self.assertNotIn("羁绊补齐-打开从者详情", self.steps())
+        self.assertNotIn("自动编队-打开配置", self.steps())
+        self.assertEqual(self.controller.post_screencap.call_count, 4)
+
+    def test_flame_refuses_invalid_slot_or_level_before_long_press(self):
+        for slot, level in [(0, 11), (7, 11), (True, 10), (4, 9), (1, 15), (1, 10.0)]:
+            with self.assertRaises(ValueError):
+                open_flame_detail(self.context, self.controller, slot, level)
+        self.context.run_task.assert_not_called()
+
+    def test_flame_must_start_on_quest_confirmation(self):
+        self.context.run_task.return_value = None
+        with self.assertRaisesRegex(RuntimeError, "队伍确认页"):
+            open_flame_detail(self.context, self.controller, 5, 10)
+        self.assertEqual(self.steps(), ["羁绊换人-等待队伍确认"])
+
+    def test_flame_refuses_changed_level_and_mismatched_return(self):
+        self.context.run_recognition_direct.return_value = NS(hit=True, best_result=NS(text="11/11"))
+        with self.assertRaisesRegex(RuntimeError, "11/11.*10/10"):
+            open_flame_detail(self.context, self.controller, 1, 10)
+        with self.assertRaisesRegex(RuntimeError, "预期为 11/12"):
+            verify_flame_detail(self.context, self.controller, 1, 11, raised=True)
+        self.assertNotIn("羁绊换人-详情返回确认页", self.steps())
+        verify_flame_detail(self.context, self.controller, 1, 11, raised=False)
+        self.assertEqual(self.steps()[-2:], ["羁绊换人-详情返回确认页", "羁绊换人-等待队伍确认"])
+
+    def test_cn_requires_full_caption_and_bright_blue_button_on_both_frames(self):
+        self.context.get_node_data.return_value = {"attach": {"loaded_resource_package": "cn", "resource_package": "cn"}}
+        self.context.run_recognition.return_value = NS(hit=True, best_result=NS(box=[757, 505, 60, 22]))
+        image = np.zeros((720, 1280, 3), np.uint8)
+        image[620:646, 1090:1190] = (200, 120, 40)
+        image[628:634, 1090:1190] = 240
+        self.controller.post_screencap.return_value.wait.return_value.get.return_value = image
+
+        def read(texts):
+            self.context.run_recognition_direct.side_effect = [
+                NS(hit=True, best_result=NS(text=text)) for text in texts
+            ]
+            return open_flame_detail(self.context, self.controller, 6, 11)
+
+        with self.assertRaisesRegex(RuntimeError, "上限开放"):
+            read(["11/11", "牵绊上限开放", "11/11", "圣杯转临", "11/11", "从者强化"])
+        self.assertEqual(read(["11/11", "牵绊上限开放"] * 2), (1123, 628, 32, 10))
+        image[:] //= 2
+        with self.assertRaisesRegex(RuntimeError, "上限开放"):
+            read(["11/11", "11/11"])
+        self.assertNotIn("羁绊换人-详情返回确认页", self.steps())

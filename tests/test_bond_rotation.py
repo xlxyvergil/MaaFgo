@@ -48,7 +48,7 @@ class RotationTests(unittest.TestCase):
         self.addCleanup(sessions.finish, self.root)
         self.nodes = {
             "进本流程": {"next": ["[JumpBack]进本-关闭告知弹窗", {"name": "Chaldea助战action"}]},
-            guard.CONFIG_NODE: {"attach": {"native_bond_stop_mode": "slots", "native_bond_nine_enabled": True}},
+            guard.CONFIG_NODE: {"attach": {"native_bond_stop_mode": "off", "native_bond_stop_slot": 0}},
         }
         self.ctx = Mock(tasker=NS(stopping=False, controller=Mock()))
         self.ctx.get_task_job.return_value = NS(job_id=self.root)
@@ -75,17 +75,19 @@ class RotationTests(unittest.TestCase):
             rotation = bond_stops.rotation(self.root)
             if len(rounds) == 1:
                 with patch.object(guard, "read_bond_page", return_value=True), \
-                     patch.object(guard, "read_any_bond_max", return_value=True):
+                     patch.object(guard, "read_any_bond_max", return_value=True), \
+                     patch.object(guard, "read_bond_upgrade", return_value=False):
                     self.assertIsNone(guard.inspect_bond_stop(self.ctx, self.frame))
                 self.assertEqual(rotation.pending, "bond_max")
                 self.assertIsNone(bond_stops.get(self.root))
-                self.assertTrue(bond_stops.check_skipped(self.root))
+                self.assertFalse(bond_stops.check_skipped(self.root))
+                self.assertTrue(bond_stops.observation_complete(self.root))
             elif len(rounds) == 2:
                 self.assertEqual(rotation.pending, "bond_max")
                 rotation.plan = planner.plan_rotation(rotation.plan, {1: (10, True), 5: (5, False)}, set(),
                                                       current_cost=(85, 118))
                 rotation.completed = 1
-                rotation.pending = ""
+                rotation.clear_pending()
             else:
                 self.assertEqual(planner.rotation_slots(rotation.plan)[1], 103800)
                 self.assertEqual(guard._settings(self.ctx), ("off", 0, False))
@@ -110,7 +112,7 @@ class RotationTests(unittest.TestCase):
 
     def test_empty_or_missing_candidates_save_and_preserve_both_repeat_stop_rules(self):
         store = BattleStorage(self.temp.name)
-        self.nodes[guard.CONFIG_NODE]["attach"]["native_bond_stop_mode"] = "all"
+        self.nodes[guard.CONFIG_NODE]["attach"].update(native_bond_stop_mode="all", native_bond_nine_enabled=True)
         for missing, reason in [(False, "bond_max"), (True, "bond_nine")]:
             with self.subTest(missing=missing, reason=reason):
                 data = no_candidates(missing=missing, replaceMax=False, replaceNine=False, slots=[])
@@ -240,8 +242,9 @@ class RotationTests(unittest.TestCase):
         edit._cost.assert_not_called()
         edit._replace_local_servants.assert_not_called()
 
-    def test_nine_only_and_last_round_ignores_both_stop_switches(self):
+    def test_nine_only_rotation_on_first_battle_and_stop_on_last(self):
         rotation = self.begin(replaceMax=False)
+        self.nodes[guard.CONFIG_NODE]["attach"].update(native_bond_stop_mode="all", native_bond_nine_enabled=True)
         with patch.object(guard, "read_bond_page", return_value=False), \
              patch.object(guard, "read_bond_upgrade", return_value=True), \
              patch.object(guard, "read_bond_nine", return_value=True), \
@@ -251,8 +254,8 @@ class RotationTests(unittest.TestCase):
             self.assertIsNotNone(guard.NativeBondUpgradeContinue().analyze(self.ctx, NS()))
             self.assertIsNone(bond_stops.get(self.root))
             bond_stops.battle_started(self.root, 2, another_battle_planned=False)
-            rotation.pending = ""
-            self.assertIsNone(guard.inspect_bond_stop(self.ctx, self.frame))
+            rotation.clear_pending()
+            self.assertEqual(guard.inspect_bond_stop(self.ctx, self.frame).reason, "bond_nine")
             self.assertEqual(rotation.pending, "")
             read_max.assert_not_called()
 
@@ -283,7 +286,7 @@ class RotationTests(unittest.TestCase):
 
     def test_other_tasks_keep_stop_options_and_warn_once(self):
         bond_stops.begin(self.root)
-        self.nodes[guard.CONFIG_NODE]["attach"]["native_bond_stop_mode"] = "all"
+        self.nodes[guard.CONFIG_NODE]["attach"] = {"native_bond_stop_mode": "all", "native_bond_nine_enabled": True}
         arg = NS(node_name="原生自动战斗入口", custom_action_param={"chaldea_share": document()})
         with patch.object(battle_action, "AutoBattleRuntime") as runtime, \
              patch.object(battle_action, "inspect_victory_settlement"), \

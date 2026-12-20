@@ -77,7 +77,7 @@ def build_options(rows):
     return {
         "满羁绊自动换人": {
             "label": "满羁绊自动换人", "type": "select", "default_case": "inherit",
-            "description": "默认沿用编队方案，未配置或候选为空时不换人。选「本任务设置」可直接使用当前队伍。换人生效后忽略上方两项羁绊停止设置。",
+            "description": "默认沿用编队方案，未配置或候选为空时不换人。选「本任务设置」可直接使用当前队伍。各号位按喂梦火、换人、停止的顺序判断。若有人需要停止，整队先停。",
             "cases": [
                 case("inherit", "沿用编队方案", mode="inherit"),
                 case("custom", "本任务设置", mode="custom", max=False, nine=False,
@@ -93,7 +93,7 @@ def build_options(rows):
         },
         "参与换人号位": {
             "type": "checkbox", "label": "参与号位",
-            "description": "自动排除助战和空位。取消勾选的从者将继续上场。",
+            "description": "自动排除助战和空位。未勾选的号位不换人，仍按任务设置喂梦火或停止。",
             "default_case": [f"slot{i}" for i in slots],
             "cases": [case(f"slot{i}", f"{i} 号位", **{f"slot_{i}": True}) for i in slots],
         },

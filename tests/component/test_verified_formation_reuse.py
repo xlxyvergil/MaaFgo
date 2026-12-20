@@ -174,6 +174,15 @@ class VerifiedActionTests(unittest.TestCase):
         param["chaldea_share"]["team"]["backupSvts"][1] = {"svtId": 400100}
         self.assertFalse(a.can_defer_unconfigured_reserves(self.ctx, snapshot))
 
+    def test_flame_target_requires_identifying_unconfigured_reserve(self):
+        snapshot, _ = self.publish_planned_formation()
+        self.addCleanup(a.bond_stops.finish, snapshot.task_id)
+        a.bond_stops.begin(snapshot.task_id)
+        run = a.bond_stops.start_rotation(snapshot.task_id, {}, flame_slots=(4,))
+        self.assertTrue(a.can_defer_unconfigured_reserves(self.ctx, snapshot))
+        run.flame_slots = (4, 6)
+        self.assertFalse(a.can_defer_unconfigured_reserves(self.ctx, snapshot))
+
     def test_retirement_restrictions_bond_and_special_stage_keep_normal_capture(self):
         for case in ("retirement", "restriction", "bond_completion", "bond_stop", "trial", "reset",
                      "missing_frontline_identity", "opening_hand"):

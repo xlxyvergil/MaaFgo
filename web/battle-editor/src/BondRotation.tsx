@@ -37,7 +37,7 @@ export function BondRotation({data,catalog,defaultSupportSlot,onApply,onClose}:P
     aria-describedby="rotation-scope" onClick={()=>patch({enabled:!draft.enabled})}>
     <span aria-hidden="true"/>启用自动换人
    </button>
-   <p id="rotation-scope">仅适用于原生自动战斗连续刷同一关。生效时，任务中的“羁绊满时停止”和“任意羁绊9时停止”均不生效。</p>
+   <p id="rotation-scope">仅适用于原生自动战斗连续刷同一关。各号位按喂梦火、换人、停止的顺序判断。若有人需要停止，整队先停，不喂梦火、不换人。</p>
   </div>
   <div className="rotation-conditions" role="group" aria-label="触发条件">
    <strong>触发条件</strong>
@@ -58,13 +58,14 @@ export function BondRotation({data,catalog,defaultSupportSlot,onApply,onClose}:P
      </button>;
     })}
    </div>
-   <span id="rotation-slots-help">助战始终跳过。未选中的号位即使满羁绊也会继续上场。</span>
+   <span id="rotation-slots-help">助战始终跳过。未选中的号位不换人，仍按任务设置喂梦火或停止。</span>
   </div>
   <details>
    <summary>适用任务与换人规则</summary>
    <p>支持芥学姐连续代打、直接战斗、日常战斗、迦勒底之门、冠位戴冠战、大活动和小活动。其他任务会提示并忽略本设置。</p>
    <p>首场沿用原队伍。结算触发后，下一场只替换符合条件的自有从者，保留主礼装。手动编队也会自动换人，请核对回合中依赖原从者的操作。</p>
-   <p>未选择候选从者时不换人，任务原有的羁绊停止设置仍然有效。已选候选时会跳过已达标和重复的人选，若无人可换，任务会停在编队页并提示原因。</p>
+   <p>在 MXU 任务里单独设置“满羁绊自动喂梦火”“羁绊满时停止”和“任意羁绊9时停止”。某个号位可以喂梦火或换人时，其他号位仍可触发停止。</p>
+   <p>未选择候选从者时不换人。已选候选时会跳过已达标和重复的人选，若无人可换，任务会停在编队页并提示原因。</p>
   </details>
   <div className="rotation-candidates">
    <strong><Users size={16} aria-hidden="true"/>候选从者</strong>
@@ -85,7 +86,7 @@ export function BondRotation({data,catalog,defaultSupportSlot,onApply,onClose}:P
    <span>已选 <b>{draft.servantIds.length}</b> 名</span>
    <p id="rotation-hint" role="status" className="bond-disabled-reason">{error||
     (!draft.enabled?'自动换人已关闭，应用后仅保留配置。':
-     !draft.servantIds.length?'未选择候选从者，任务不会自动换人，原有的羁绊停止设置仍然有效。':
+     !draft.servantIds.length?'未选择候选从者，本方案不换人。喂梦火和羁绊停止设置仍然有效。':
      '换人以游戏内的 COST 上限为准。应用后请点击“保存方案”。')}</p>
    <div className="bond-footer-actions">
     <button className="button" type="button" onClick={onClose}>取消</button>

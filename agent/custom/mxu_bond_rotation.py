@@ -56,6 +56,29 @@ def _disabled(share):
     return {**share, "maaBondRotation": {"enabled": False}} if share else None
 
 
+def flame_slots(attach: dict) -> tuple[int, ...]:
+    """高价值道具只接受当前任务明确打开并勾选的号位，不能用旧选项或默认全选。"""
+    enabled = attach.get("bond_flame_enabled", False)
+    if enabled is False:
+        return ()
+    flags = [attach.get(f"bond_flame_slot_{i}", False) for i in range(1, 7)]
+    if enabled is not True or any(type(value) is not bool for value in flags):
+        raise ValueError("无法读取「满羁绊自动喂梦火」的开关或号位。请重新设置开关和「喂梦火号位」后重试。")
+    selected = tuple(i for i, value in enumerate(flags, 1) if value)
+    if not selected:
+        raise ValueError("已开启「满羁绊自动喂梦火」，但未选择从者位置。请在「喂梦火号位」中至少选一个自有从者的位置，或关闭此功能。")
+    return selected
+
+
+def with_party(share: dict | None) -> dict:
+    result = dict(share or {})
+    if result.get("team") is None:
+        result["team"] = {"onFieldSvts": [None] * 3, "backupSvts": [None] * 3}
+    if not isinstance(result["team"], dict) or result["team"].get("svts"):
+        raise ValueError("导入的编队没有可用的前排和候补信息，无法确定从者位置。请在编队编辑器中核对队伍并重新保存。")
+    return result
+
+
 def resolve_rotation_plan(attach: dict, share: dict | None) -> dict | None:
     """默认完全沿用方案。自定义只读取指定来源的候选，空名单不接管任务的停止选项。"""
     mode = attach.get("bond_rotation_mode", "inherit")
@@ -96,10 +119,4 @@ def resolve_rotation_plan(attach: dict, share: dict | None) -> dict | None:
         "servantIds": ids,
     }
     validate_rotation(settings)
-    result = {**(share or {}), "maaBondRotation": settings}
-    if result.get("team") is None:
-        result["team"] = {"onFieldSvts": [None] * 3, "backupSvts": [None] * 3}
-    if not isinstance(result["team"], dict) or result["team"].get("svts"):
-        raise ValueError("导入的编队没有可用的前排和候补信息，无法确定换人位置。"
-                         "请用编队编辑器核对队伍并重新保存，或将「满羁绊自动换人」设为「本任务关闭」。")
-    return result
+    return {**with_party(share), "maaBondRotation": settings}
