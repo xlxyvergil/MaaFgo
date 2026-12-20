@@ -17,24 +17,6 @@
                       "type": "OCR",
                       "param": {
                         "roi": [
-                          220,
-                          210,
-                          850,
-                          240
-                        ],
-                        "expected": [
-                          "ダウンロードサーバー.*通信.*切れました"
-                        ],
-                        "threshold": 0.8
-                      }
-                    }
-                  },
-                  {
-                    "sub_name": "base/搓丸子网络/搓丸子网络-重试/OCR2",
-                    "recognition": {
-                      "type": "OCR",
-                      "param": {
-                        "roi": [
                           700,
                           510,
                           300,
@@ -46,9 +28,27 @@
                         "threshold": 0.8
                       }
                     }
+                  },
+                  {
+                    "sub_name": "base/搓丸子网络/搓丸子网络-重试/OCR2",
+                    "recognition": {
+                      "type": "OCR",
+                      "param": {
+                        "roi": [
+                          220,
+                          210,
+                          850,
+                          240
+                        ],
+                        "expected": [
+                          "ダウンロードサーバー.*通信.*切れました"
+                        ],
+                        "threshold": 0.8
+                      }
+                    }
                   }
                 ],
-                "box_index": 1
+                "box_index": 0
               }
             }
           },
@@ -57,6 +57,21 @@
               "type": "And",
               "param": {
                 "all_of": [
+                  {
+                    "recognition": {
+                      "type": "TemplateMatch",
+                      "param": {
+                        "template": "断网重连.png",
+                        "roi": [
+                          650,
+                          450,
+                          430,
+                          200
+                        ],
+                        "threshold": 0.85
+                      }
+                    }
+                  },
                   {
                     "sub_name": "base/搓丸子网络/搓丸子网络-重试/OCR3",
                     "recognition": {
@@ -74,24 +89,9 @@
                         "threshold": 0.8
                       }
                     }
-                  },
-                  {
-                    "recognition": {
-                      "type": "TemplateMatch",
-                      "param": {
-                        "template": "断网重连.png",
-                        "roi": [
-                          650,
-                          450,
-                          430,
-                          200
-                        ],
-                        "threshold": 0.85
-                      }
-                    }
                   }
                 ],
-                "box_index": 1
+                "box_index": 0
               }
             }
           }
@@ -124,24 +124,6 @@
                       "type": "OCR",
                       "param": {
                         "roi": [
-                          220,
-                          210,
-                          850,
-                          240
-                        ],
-                        "expected": [
-                          "ダウンロードサーバー.*通信.*切れました"
-                        ],
-                        "threshold": 0.8
-                      }
-                    }
-                  },
-                  {
-                    "sub_name": "base/搓丸子网络/搓丸子网络-重试耗尽/OCR2",
-                    "recognition": {
-                      "type": "OCR",
-                      "param": {
-                        "roi": [
                           700,
                           510,
                           300,
@@ -153,9 +135,27 @@
                         "threshold": 0.8
                       }
                     }
+                  },
+                  {
+                    "sub_name": "base/搓丸子网络/搓丸子网络-重试耗尽/OCR2",
+                    "recognition": {
+                      "type": "OCR",
+                      "param": {
+                        "roi": [
+                          220,
+                          210,
+                          850,
+                          240
+                        ],
+                        "expected": [
+                          "ダウンロードサーバー.*通信.*切れました"
+                        ],
+                        "threshold": 0.8
+                      }
+                    }
                   }
                 ],
-                "box_index": 1
+                "box_index": 0
               }
             }
           },
@@ -164,6 +164,21 @@
               "type": "And",
               "param": {
                 "all_of": [
+                  {
+                    "recognition": {
+                      "type": "TemplateMatch",
+                      "param": {
+                        "template": "断网重连.png",
+                        "roi": [
+                          650,
+                          450,
+                          430,
+                          200
+                        ],
+                        "threshold": 0.85
+                      }
+                    }
+                  },
                   {
                     "sub_name": "base/搓丸子网络/搓丸子网络-重试耗尽/OCR3",
                     "recognition": {
@@ -181,24 +196,9 @@
                         "threshold": 0.8
                       }
                     }
-                  },
-                  {
-                    "recognition": {
-                      "type": "TemplateMatch",
-                      "param": {
-                        "template": "断网重连.png",
-                        "roi": [
-                          650,
-                          450,
-                          430,
-                          200
-                        ],
-                        "threshold": 0.85
-                      }
-                    }
                   }
                 ],
-                "box_index": 1
+                "box_index": 0
               }
             }
           }

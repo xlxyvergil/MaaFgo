@@ -199,7 +199,8 @@ class ExpballRunner:
     def summon_once(self):
         overrides = self._friend_overrides()
         self.task("友情召唤-导航到友情池", ["友情召唤-已到友情池", "友情召唤-识别失败"], overrides)
-        free = bool(self.reco("友情召唤-免费十连可用"))
+        pool = self.frame()
+        free = bool(self.reco("友情召唤-免费十连可用", image=pool))
         if free:
             # 只有友情池身份与免费十连按钮已联合确认，才局部启用免费路径。
             # 清掉100抽的按钮/付费确认补丁，免费轮不复用消耗友情点的规则。
@@ -207,7 +208,6 @@ class ExpballRunner:
                 overrides.pop(name, None)
             overrides = merge(overrides, self._free_friend_overrides())
         else:
-            pool = self.frame()
             texts = result_texts(self.reco("友情召唤-友情点余额", image=pool))
             balances = [n for text in texts if (n := read_number(text)) is not None]
             if len(set(balances)) != 1:
@@ -220,9 +220,9 @@ class ExpballRunner:
             button = "友情召唤-百连按钮抽数" if self.config.draw_batch == 100 else "友情召唤-十连按钮抽数"
             if self.reco(button, image=pool):
                 for name, pattern in (
-                    ("活动消耗", rf"^使用友情点{cost:,}点进行召唤。$"),
+                    ("活动消耗", rf"^使用友情点{cost:,}点进行召[唤喚]。$"),
                     ("活动原余额", rf"^持有友情点[：:]{balances[0]:,}点$"),
-                    ("活动新余额", rf"^召唤后持有友情点[：:]{remaining:,}点$"),
+                    ("活动新余额", rf"^召[唤喚]后持有友情点[：:]{remaining:,}点$"),
                 ):
                     overrides["友情召唤-" + name] = {"recognition": {"param": {"expected": [pattern]}}}
         terminals = ["友情召唤-" + suffix for suffix in
@@ -334,6 +334,10 @@ class ExpballRunner:
             if self.reco(f"{prefix}-列表到底"):
                 return
             self.task(f"{prefix}-下一页", [f"{prefix}-翻页完成", f"{prefix}-识别失败"])
+            # 下一页会在滑动前换帧复查。若刚才被光点遮挡，复查已确认到底，
+            # 实际没有翻页，不能重复扫描或把同一个成品计作两个候选。
+            if prefix == "搓丸子" and self.ctx.get_hit_count("搓丸子-翻页前已到底"):
+                return
         raise ExpballFailure("列表扫描达到12页上限，不能确认已无更多对象")
 
     def card_detail(self, kind):
@@ -598,8 +602,9 @@ class ExpballRunner:
             })
         return overrides
 
-    def ce_page_number(self, node):
-        image = self.frame()
+    def ce_page_number(self, node, *, image=None):
+        if image is None:
+            image = self.frame()
         if not self.reco("搓丸子-底卡选定复查", image=image):
             return None
         values = {read_number(line) for line in result_texts(self.reco(node, image=image))}
@@ -657,14 +662,45 @@ class ExpballRunner:
                                  "请在礼装强化页点「清除」，确认素材槽清空后重试。")
         return image
 
-    def select_recommended_ce_materials(self):
-        """仅在推荐已填入素材且费用可读时返回费用，否则恢复到空强化页。"""
-        if not self.reco("搓丸子-推荐入口"):
+    def recommended_slots(self, image):
+        """取推荐素材槽内部，不包含槽间动态背景。缺少布局或图像不完整时禁用复用。"""
+        node = "搓丸子-推荐累计经验为零"
+        grid = (self.ctx.get_node_data(node) or {}).get("attach", {}).get("grid")
+        if not grid or not isinstance(image, np.ndarray) or image.shape != (720, 1280, 3):
             return None
+        w, h = grid["w"], grid["h"]
+        slots = [image[y:y+h, x:x+w] for y in grid["y"] for x in grid["x"]]
+        if len(slots) != 20 or any(s.shape != (h, w, 3) for s in slots):
+            return None
+        if not self.reco(node, image=image):
+            return None
+        return np.stack(slots)
+
+    def recommended_prefill(self, base, reference):
+        """本轮执行过完整筛选后，才接受同卡、同排列的游戏自动填充。"""
+        image = self.frame()
+        slots = self.recommended_slots(image)
+        # 每个通道只容许截图量化的一级舍入差，始终对照原图，不能逐批漂移。
+        if slots is None or slots.shape != reference.shape or cv2.norm(slots, reference, cv2.NORM_INF) > 1:
+            return None
+        levels = result_texts(self.reco("搓丸子-底卡实际等级", image=image))
+        if len(levels) != 1 or read_level(levels[0]) != (base.current, base.maximum):
+            return None
+        cost = self.ce_page_number("搓丸子-强化页所需量子", image=image)
+        if cost is None or cost <= 0:
+            return None
+        mfaalog.info(f"[搓丸子] 自动填充的20个槽位与本轮推荐一致，本批需要{cost:,} QP。")
+        return cost, image
+
+    def select_recommended_ce_materials(self):
+        """返回费用和本次筛选的槽位图，推荐失败则恢复到空强化页。"""
+        if not self.reco("搓丸子-推荐入口"):
+            return None, None
         try:
             self.task("搓丸子-打开推荐素材", ["搓丸子-推荐弹窗"])
-            filters_verified = bool(self.reco("搓丸子-推荐筛选安全"))
-            if not filters_verified and self.reco("搓丸子-推荐仅缺通常"):
+            popup = self.frame()
+            filters_verified = bool(self.reco("搓丸子-推荐筛选安全", image=popup))
+            if not filters_verified and self.reco("搓丸子-推荐仅缺通常", image=popup):
                 self.task("搓丸子-启用通常推荐素材", ["搓丸子-推荐筛选安全"])
                 filters_verified = True
             if filters_verified:
@@ -672,9 +708,10 @@ class ExpballRunner:
                 if state == "搓丸子-推荐无匹配素材":
                     self.task("搓丸子-关闭推荐无素材提示", ["搓丸子-推荐弹窗", "搓丸子-推荐已返回强化页"])
                 else:
-                    cost = self.ce_page_number("搓丸子-强化页所需量子")
+                    page = self.frame()
+                    cost = self.ce_page_number("搓丸子-强化页所需量子", image=page)
                     if cost is not None and cost > 0:
-                        return cost
+                        return cost, self.recommended_slots(page)
         except ExpballFailure:
             self.check_stop()
         # 推荐操作只填素材。退回强化页并确认空槽及费用归零后，才允许逐张选取。
@@ -688,7 +725,7 @@ class ExpballRunner:
             self.check_stop()
             raise ExpballFailure("未能从「推荐素材选择」返回强化页并确认素材已清空，本批未提交强化。"
                                  "请关闭弹窗，在概念礼装强化页点「清除」后重试。") from exc
-        return None
+        return None, None
 
     def _prepare_break_reference(self, base, box, image):
         """只用本轮新底卡的列表图案预排同名突破素材，不用详情大图或历史截图。"""
@@ -790,23 +827,31 @@ class ExpballRunner:
             raise ExpballFailure("当前底卡与本轮选择或保护状态不一致，未提交强化")
         final_level = {1: 50, 2: 55}[self.config.ball_star]
         try_recommended = self.config.recommended_materials and not self.protected
+        reference = None
         while True:
             self.check_stop()
             if base.complete:
                 return self.finish_ball(base)
             if base.rarity != self.config.ball_star:
                 raise ExpballFailure("底卡星级与选择不一致")
-            self.clear_ce_materials()
             if reason := self.ce_budget_stop():
+                self.clear_ce_materials()
                 return reason
+            prefill = self.recommended_prefill(base, reference) if reference is not None else None
+            if prefill is None:
+                self.clear_ce_materials()
+                reference = None
+            cost, page = prefill or (None, None)
             exp_node = "搓丸子-强化页底卡剩余经验"
-            remaining_exp = self.ce_page_number(exp_node)
+            remaining_exp = self.ce_page_number(exp_node, image=page)
             if base.current < base.maximum and (remaining_exp is None or remaining_exp <= 0):
+                if prefill is not None:
+                    self.clear_ce_materials()
                 raise ExpballFailure("未能读出左侧底卡的「升级剩余」或「NEXT」，无法核对本批强化结果。"
                                      "请确认底卡等级及剩余经验完整显示后重试。")
-            cost, high_star = None, False
-            if try_recommended and base.maximum == final_level:
-                cost = self.select_recommended_ce_materials()
+            high_star = False
+            if cost is None and try_recommended and base.maximum == final_level:
+                cost, reference = self.select_recommended_ce_materials()
                 if cost is None:
                     try_recommended = False
                     mfaalog.info("[搓丸子] 推荐选择未填入可确认的素材，本张底卡改为逐张选取。")

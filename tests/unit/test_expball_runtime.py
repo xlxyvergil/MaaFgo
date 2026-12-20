@@ -22,6 +22,8 @@ FRIEND_NODES = json.loads((Path(__file__).resolve().parents[2] /
                           "assets/resource/base/pipeline/友情召唤.json").read_text("utf-8"))
 CE_NODES = json.loads((Path(__file__).resolve().parents[2] /
                       "assets/resource/base/pipeline/搓丸子.json").read_text("utf-8"))
+RECOMMEND_NODES = json.loads((Path(__file__).resolve().parents[2] /
+                             "assets/resource/base/pipeline/搓丸子推荐素材.json").read_text("utf-8"))
 NETWORK_NODES = json.loads((Path(__file__).resolve().parents[2] /
                            "assets/resource/base/pipeline/搓丸子网络.json").read_text("utf-8"))
 SERVANT_NODES = json.loads((Path(__file__).resolve().parents[2] /
@@ -275,15 +277,24 @@ class CeGameModel:
 
 class RecommendedCeGameModel(CeGameModel):
     def __init__(self, runner, *, filters="safe", recommended_cost=100, close_fails=False,
-                 no_match=False, **kwargs):
+                 no_match=False, auto_fill=False, **kwargs):
         super().__init__(runner, **kwargs)
         self.filters = filters
         self.recommended_cost = recommended_cost
         self.close_fails = close_fails
         self.no_match = no_match
+        self.auto_fill = auto_fill
+        if auto_fill:
+            runner.ctx.nodes.update(RECOMMEND_NODES)
+            self.screen = runtime.np.full((720, 1280, 3), 90, dtype=runtime.np.uint8)
+            runner.frame = lambda: self.screen.copy()
         self.popup_open = self.recommendation_applied = False
 
     def recognition(self, name, **kwargs):
+        if name == "搓丸子-推荐累计经验为零":
+            return self.auto_fill and self.recommendation_applied
+        if name == "搓丸子-底卡实际等级":
+            return texts(f"{self.base.current}/{self.base.maximum}")
         if name == "搓丸子-推荐入口":
             return self.filters != "unavailable"
         if name == "搓丸子-推荐弹窗":
@@ -323,7 +334,7 @@ class RecommendedCeGameModel(CeGameModel):
         if entry == "搓丸子-提交强化" and self.recommendation_applied:
             self.events.append((entry, copy.deepcopy(override), self.runner.completed))
             self.base = replace(self.base, current=self.base.current + 1)
-            self.recommendation_applied = False
+            self.recommendation_applied = self.auto_fill
             return self.submit_result
         return super().pipeline(entry, terminals, override)
 
@@ -773,12 +784,16 @@ class ExpballRuntimeTests(unittest.TestCase):
         for batch, button in ((10, "十连按钮抽数"), (100, "百连按钮抽数")):
             for visible in (False, True):
                 runner, _ = self.runner({"draw_fp": True, "draw_batch": batch})
+                runner.frame = Mock(return_value=object())
                 runner.task = Mock(side_effect=["友情召唤-已到友情池", "友情召唤-结果就绪", "友情召唤-离开结果完成"])
                 runner.reco = Mock(side_effect=lambda name, **kw: {
                     "友情召唤-友情点余额": texts("2,886,090"),
                     "友情召唤-" + button: texts("召唤") if visible else None,
                 }.get(name))
                 self.assertEqual(runner.summon_once(), "drawn")
+                runner.frame.assert_called_once_with()
+                self.assertTrue(all(call.kwargs["image"] is runner.frame.return_value
+                                    for call in runner.reco.call_args_list))
                 patch = runner.task.call_args_list[1].args[2]
                 for key, line in (
                     ("活动消耗", f"使用友情点{batch * 200:,}点进行召唤。"),
@@ -788,6 +803,8 @@ class ExpballRuntimeTests(unittest.TestCase):
                     name = "友情召唤-" + key
                     pattern, = patch.get(name, FRIEND_NODES[name])["recognition"]["param"]["expected"]
                     self.assertEqual(bool(re.search(pattern, line)), visible)
+                    self.assertEqual(bool(re.search(pattern, line.replace("唤", "喚"))), visible)
+                    self.assertIsNone(re.search(pattern, line.replace("唤", "喚").replace("0点", "1点")))
                     self.assertIsNone(re.search(pattern, line.replace("友情点", "圣晶石")))
                     self.assertIsNone(re.search(pattern, line.replace("0点", "1点")))
 
@@ -1065,6 +1082,66 @@ class ExpballRuntimeTests(unittest.TestCase):
                     runner.make_one()
                 self.assertEqual(len(world.called("搓丸子-提交强化")), 1)
 
+    def test_identical_auto_fill_still_checks_fresh_cost_and_clears_before_stopping(self):
+        for budget, reason, submitted in ((199, "ce_qp_limit", 1), (220, "ce_batch_limit", 2)):
+            with self.subTest(budget=budget):
+                runner, _ = self.runner({"recommended_materials": True, "max_material_batches": 2,
+                                         "max_ce_qp": budget})
+                base = CardObservation("10", 1, 1, 50, False, False)
+                world = RecommendedCeGameModel(runner, bases=[base], auto_fill=True, parent_prefill=20)
+
+                def observe():
+                    if world.base.current == 2:
+                        world.recommended_cost = 120
+                    return world.base
+
+                runner.current_base = observe
+                self.assertEqual(runner.make_one(), reason)
+                self.assertEqual(len(world.called("搓丸子-执行推荐素材")), 1)
+                self.assertEqual(len(world.called("搓丸子-提交强化")), submitted)
+                self.assertEqual(runner.ce_committed_qp, 100 if submitted == 1 else 220)
+                self.assertEqual(world.cleared_prefills, [20, 0])
+                self.assertFalse(world.recommendation_applied)
+                if submitted == 2:
+                    override = world.called("搓丸子-提交强化")[1][1]
+                    patterns = override["搓丸子-二次确认费用符合本批"]["recognition"]["param"]["expected"]
+                    self.assertTrue(any(re.fullmatch(p, "120") for p in patterns))
+                    self.assertNotIn("搓丸子-高星材料确认", override)
+
+    def test_auto_fill_never_refreshes_the_reference_from_accepted_rounding_noise(self):
+        runner, _ = self.runner({"recommended_materials": True, "max_material_batches": 3})
+        world = RecommendedCeGameModel(runner, bases=[CardObservation("10", 1, 1, 50, False, False)],
+                                       auto_fill=True)
+
+        def observe():
+            world.screen[200, 450] = 89 + world.base.current
+            return world.base
+
+        runner.current_base = observe
+        self.assertEqual(runner.make_one(), "ce_batch_limit")
+        self.assertEqual(len(world.called("搓丸子-执行推荐素材")), 2)
+        self.assertEqual(len(world.called("搓丸子-提交强化")), 3)
+
+    def test_auto_fill_rejects_each_changed_slot_bad_level_nonzero_exp_and_missing_cost(self):
+        runner, _ = self.runner({"recommended_materials": True})
+        world = RecommendedCeGameModel(runner, auto_fill=True)
+        world.base = CardObservation("10", 1, 12, 50, False, False)
+        world.recommendation_applied = True
+        reference = runner.recommended_slots(world.screen)
+        self.assertIsNotNone(runner.recommended_prefill(world.base, reference))
+        grid = RECOMMEND_NODES["搓丸子-推荐累计经验为零"]["attach"]["grid"]
+        for y in grid["y"]:
+            for x in grid["x"]:
+                world.screen[y, x] = 255
+                self.assertIsNone(runner.recommended_prefill(world.base, reference))
+                world.screen[y, x] = 90
+        self.assertIsNone(runner.recommended_prefill(replace(world.base, current=11), reference))
+        self.assertIsNone(runner.recommended_slots(world.screen[:360]))
+        world.recommended_cost = None
+        self.assertIsNone(runner.recommended_prefill(world.base, reference))
+        world.recommendation_applied = False
+        self.assertIsNone(runner.recommended_prefill(world.base, reference))
+
     def test_break_prefilter_shares_a_page_only_and_requires_fresh_unmarked_level(self):
         runner, ctx = self.runner()
         base = CardObservation("10", 1, 1, 10, False, False)
@@ -1307,6 +1384,20 @@ class ExpballRuntimeTests(unittest.TestCase):
                 patterns = submit["搓丸子-二次确认费用符合本批"]["recognition"]["param"]["expected"]
                 self.assertTrue(any(re.fullmatch(pattern, "60") for pattern in patterns))
                 self.assertFalse(any(re.fullmatch(pattern, "61") for pattern in patterns))
+
+    def test_last_page_confirmed_before_swipe_is_not_enumerated_twice(self):
+        runner, ctx = self.runner()
+        runner.grid = lambda: iter([[74, 190, 117, 128]])
+        runner.reco = Mock(return_value=False)
+
+        def next_page(entry, terminals):
+            self.assertEqual(entry, "搓丸子-下一页")
+            ctx.hits["搓丸子-翻页前已到底"] = 1
+            return "搓丸子-翻页完成"
+
+        runner.task = Mock(side_effect=next_page)
+        self.assertEqual(list(runner.visible_pages()), [(0, [[74, 190, 117, 128]])])
+        runner.task.assert_called_once()
 
     def test_two_equip_full_cycles_share_budget_and_return_to_summoning(self):
         runner, _ = self.runner({"draw_fp": True, "max_draw_batches": 2, "max_material_batches": 3,
