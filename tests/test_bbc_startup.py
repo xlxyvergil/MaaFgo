@@ -242,6 +242,32 @@ class AgentStartTests(unittest.TestCase):
         self.assertFalse(self.action._handle_popups(messages, False, False, self.state, self.manager))
         self.assertFalse(self.state["finished"])
 
+    def test_script_end_distinguishes_missing_battle_screen_from_completion(self):
+        self.action._ensure_bbc_connected = Mock(return_value=True)
+        self.action._verify_emulator_connection = Mock(return_value=True)
+        self.action._restart_bbc = Mock(return_value=False)
+        self.ns["time"].time = Mock(return_value=0)
+        for reason, success in (("\n当前界面未检测到刷本阶段（需处于助战选择、队伍编辑、战斗加载 或者 战斗中 其中任一阶段）", False),
+                                ("", True)):
+            with self.subTest(reason=reason):
+                def start(*args):
+                    state = args[-2]
+                    state["battle_confirmed"] = True
+                    callback = self.manager.set_popup_callback.call_args.args[0]
+                    callback({"event": "popup_show", "popup_title": "脚本停止！",
+                              "popup_message": "页面0任务结束！" + reason})
+                    return state
+
+                self.action._setup_and_start_battle = Mock(side_effect=start)
+                self.context.override_pipeline.reset_mock()
+                self.log.info.reset_mock()
+                self.assertEqual(self.action.run(self.context, None).success, success)
+                self.action._restart_bbc.assert_not_called()
+                self.assertEqual("战斗正常结束" in str(self.log.info.call_args_list), success)
+                if not success:
+                    failure = self.context.override_pipeline.call_args.args[0]["BBC战斗失败"]
+                    self.assertIn("助战选择", failure["focus"]["Node.Recognition.Starting"])
+
     def test_same_popup_from_callback_and_queue_is_answered_once(self):
         msg = {"event": "popup_show", "popup_title": "助战排序不符合", "popup_message": "test", "popup_id": "123"}
         self.action._handle_popups([msg], True, False, self.state, self.manager)

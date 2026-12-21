@@ -82,7 +82,7 @@ class ExecuteBbcTask(CustomAction):
                     # 失败时通过 pipeline_override 输出错误信息到GUI
                     if last_error:
                         context.override_pipeline({
-                            "bbc弹窗信息输出": {
+                            "BBC战斗失败": {
                                 "focus": {
                                     "Node.Recognition.Starting": f"<span style=\"color: #FF0000;\">{last_error}</span>"
                                 }
@@ -98,7 +98,7 @@ class ExecuteBbcTask(CustomAction):
             error_msg += f": {last_error}"
         mfaalog.error(f"[ExecuteBbcTask] {error_msg}")
         context.override_pipeline({
-            "bbc弹窗信息输出": {
+            "BBC战斗失败": {
                 "focus": {
                     "Node.Recognition.Starting": f"<span style=\"color: #FF0000;\">{error_msg}</span>"
                 }
@@ -231,6 +231,8 @@ class ExecuteBbcTask(CustomAction):
             
             # 步骤4: 等待战斗结束（心跳检查+弹窗处理分离）
             popup_title, popup_message = self._wait_for_battle_end(context, state)
+            if state.get('battle_failure'):
+                return {'success': False, 'error': state['battle_failure']}
             
             # 步骤5: 输出结果到GUI
             if popup_title or popup_message:
@@ -675,6 +677,15 @@ class ExecuteBbcTask(CustomAction):
             elif '脚本停止' in popup_title:
                 mfaalog.warning(f"[Callback] 检测到脚本停止: {popup_message}")
                 
+                # BBC 即使没进入副本也会以“页面0任务结束”开头。原地重启无法恢复入口。
+                if '未检测到刷本阶段' in popup_message:
+                    state['battle_failure'] = (
+                        'BBC 未识别到助战选择、队伍编辑、战斗加载或战斗界面，无法开始战斗。'
+                        '请确认游戏已进入目标副本，在助战选择页运行【直接战斗】。'
+                    )
+                    state['finished'] = True
+                    return True
+
                 # 检查是否是游戏异常导致的脚本停止
                 if any(keyword in popup_message for keyword in [
                     '疑似游戏已闪退',

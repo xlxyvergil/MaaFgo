@@ -5,6 +5,16 @@
             "description": "进入日常副本后，可选择 BBC 战斗或原生自动战斗。",
             "label": "⚔️ 日常战斗",
             "entry": "日常战斗",
+            "pipeline_override": {
+                "其他异常": {
+                    "focus": {
+                        "Node.Recognition.Starting": "【日常战斗】未能确认当前游戏界面，任务已中断。请检查游戏内提示和所选章节，回到主界面后重试。"
+                    },
+                    "next": ["地图导航-失败"],
+                    "timeout": 1,
+                    "on_error": []
+                }
+            },
             "option": [
                 "chapter",
                 "team_index",
