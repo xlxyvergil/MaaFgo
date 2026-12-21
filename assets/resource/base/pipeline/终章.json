@@ -1,0 +1,202 @@
+{
+  "终章": {
+    "next": ["通用战斗调度"]
+  },
+  "终章-查找地点": {
+    "doc": "优先直接打开当前视野内的唯一目标。未命中时，已知地点先缩小并对齐地图，未知地名沿用地图轮巡。",
+    "post_delay": 650,
+    "next": ["终章-地名不完整", "终章-打开地点", "终章-按图定位", "巡-初始化左滑"],
+    "on_error": ["终章-地点未打开"]
+  },
+  "终章-地名不完整": {
+    "recognition": {"type": "Custom", "param": {
+      "custom_recognition": "finale_map_point", "custom_recognition_param": {"invalid_target": true}
+    }},
+    "focus": {"Node.Action.Starting": "未指定完整的终章地点，无法区分各个地图点。请在【已知点位】中选择目标，或在【地图点名称】中填写带末尾编号的完整地名。"},
+    "action": {"type": "StopTask"}
+  },
+  "终章-地图地名": {
+    "recognition": {"type": "OCR", "param": {
+      "roi": [8, 88, 1264, 485], "threshold": 0.8
+    }}
+  },
+  "终章-按图定位": {
+    "recognition": {"type": "And", "param": {"all_of": [
+      "地图导航-终章确认地图",
+      {"recognition": {"type": "Custom", "param": {
+        "custom_recognition": "finale_map_point", "custom_recognition_param": {"atlas": "known"}
+      }}}
+    ]}},
+    "next": ["巡-缩小地图后重试"],
+    "on_error": ["终章-地点未打开"]
+  },
+  "终章-对齐上沿": {
+    "doc": "国服 40705 实测缩至屏宽后向下拖至顶端，地名中心约 (645,229)。40707 缩至屏宽时纵向剩余 560 像素，连续拖两次覆盖全程。",
+    "recognition": {"type": "And", "param": {"all_of": [
+      "地图导航-终章确认地图",
+      {"recognition": {"type": "Custom", "param": {
+        "custom_recognition": "finale_map_point", "custom_recognition_param": {"atlas": "top"}
+      }}}
+    ]}},
+    "action": {"type": "Swipe", "param": {"begin": [594, 175, 1, 1], "end": [594, 578, 1, 1], "duration": 720}},
+    "repeat": 2, "repeat_delay": 350, "post_delay": 850,
+    "next": ["终章-坐标选点", "巡-找到目标-设为中心", "巡-初始化左滑"],
+    "on_error": ["终章-地点未打开"]
+  },
+  "终章-对齐下沿": {
+    "recognition": {"type": "And", "param": {"all_of": [
+      "地图导航-终章确认地图",
+      {"recognition": {"type": "Custom", "param": {
+        "custom_recognition": "finale_map_point", "custom_recognition_param": {"atlas": "bottom"}
+      }}}
+    ]}},
+    "action": {"type": "Swipe", "param": {"begin": [660, 578, 1, 1], "end": [660, 175, 1, 1], "duration": 720}},
+    "repeat": 2, "repeat_delay": 350, "post_delay": 850,
+    "next": ["终章-坐标选点", "巡-找到目标-设为中心", "巡-初始化左滑"],
+    "on_error": ["终章-地点未打开"]
+  },
+  "终章-坐标选点": {
+    "doc": "坐标只用于限定地名搜索框。仅点击框中唯一匹配的文字中心，未识别到目标时回到轮巡。",
+    "recognition": {"type": "And", "param": {"all_of": [
+      "地图导航-终章确认地图",
+      {"recognition": {"type": "Custom", "param": {
+        "custom_recognition": "finale_map_point", "custom_recognition_param": {"atlas": "read"}
+      }}}
+    ], "box_index": 1}},
+    "action": {"type": "Click"},
+    "post_delay": 1100,
+    "next": ["终章-核对地点"],
+    "timeout": 5500,
+    "on_error": ["终章-地点未打开"]
+  },
+  "终章-地名中心": {
+    "doc": "国服实测 OCR 框 [587,345,232,34] 内随机点到 (816,358) 未打开地点。参考「巡-找到目标-设为中心」，拖动前和点击前各自确认唯一地名，取文字中心。Atlas 40707 的第 3、4 点同高，合成图中 OCR 会合并相邻地名。用其他点推算位置后仅在附近重读，仍须确认末尾编号。",
+    "attach": {"target": ""},
+    "recognition": {"type": "Custom", "param": {"custom_recognition": "finale_map_point"}}
+  },
+  "终章-打开地点": {
+    "recognition": {"type": "And", "param": {
+      "all_of": ["地图导航-终章确认地图", "终章-地名中心"], "box_index": 1
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 1100,
+    "next": ["终章-核对地点"],
+    "timeout": 5500,
+    "on_error": ["终章-地点未打开"]
+  },
+  "终章-列表地名": {
+    "doc": "国服实测「迦勒底亚斯内部外围」在地图上的文字框为 [526,370,227,27]，打开后左侧为 [260,474,182,22]。只核对左侧前景标签，避免命中暗化的地图底图。实测 OCR 将「内」读为「內」，与「终章-地图地名」统一字形后再匹配完整名称。",
+    "recognition": {"type": "OCR", "param": {
+      "roi": [118, 448, 470, 72], "threshold": 0.8
+    }}
+  },
+  "终章-列表地名确认": {
+    "doc": "复用「终章-地名中心」的完整末尾编号规则。列表只核对左侧标签，不使用地图坐标推断。",
+    "recognition": {"type": "Custom", "param": {
+      "custom_recognition": "finale_map_point", "custom_recognition_param": {"panel": true}
+    }}
+  },
+  "终章-核对地点": {
+    "doc": "国服实测「巡-找到目标-设为中心」从 (639,384) 拖至 (638,368) 已直接打开列表，必须先检查本节点，再考虑点击。复核左上关闭按钮和左侧地名后，参考「迦门-前往顶部」将滚动条拖到顶端。",
+    "recognition": {"type": "And", "param": {"all_of": ["主线-列表后退", "终章-列表地名确认"]}},
+    "action": {"type": "Swipe", "param": {"begin": [1257, 126, 1, 1], "end": [1257, 94, 1, 1], "duration": 340}},
+    "post_delay": 650,
+    "next": ["终章-列表顶部"],
+    "timeout": 3000,
+    "on_error": ["终章-列表未归位"]
+  },
+  "终章-列表顶部": {
+    "doc": "终章列表的滑块比「迦门-先上滑到最上面」低约6像素，实测模板左上角在 (1240,99)，需要完整覆盖27像素高的尖端。",
+    "recognition": {"type": "And", "param": {"all_of": [
+      "主线-列表后退",
+      {"recognition": {"type": "TemplateMatch", "param": {
+        "template": "chaldea_gate/每日任务-顶部滑块.png", "roi": [1237, 90, 43, 40], "threshold": 0.88
+      }}}
+    ]}},
+    "next": ["[JumpBack]终章-换行", "终章-主线关卡", "终章-进入副本"],
+    "timeout": 1800,
+    "on_error": ["终章-未找到副本"]
+  },
+  "终章-换行": {
+    "doc": "第1、2个直接在各自区域查找。第3至6个从第2行开始，每次将下一张卡移至第2行。用独立的必命中节点计数，避免漏识别时跳过翻行而点入前一关。",
+    "enabled": false,
+    "max_hit": 1,
+    "next": ["终章-上滑半行"],
+    "timeout": 1800,
+    "on_error": ["终章-未找到副本"]
+  },
+  "终章-第二行信息": {
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [1170, 354, 70, 116], "template": "副本打开标记-感叹号.png", "green_mask": true, "threshold": 0.82
+    }}
+  },
+  "终章-上滑半行": {
+    "doc": "国服每日任务列表实测相邻 i 图标间隔约187像素，直接拖94像素实际只移动约80。沿用「进本-点击关卡」的 i 模板，用识别框定位起点，拖至中间位置后由「终章-继续上滑」复核，防止卡片原地不动时重复计数。",
+    "recognition": {"type": "And", "param": {"all_of": ["主线-列表后退", "终章-第二行信息"], "box_index": 1}},
+    "action": {"type": "Swipe", "param": {
+      "begin": true, "begin_offset": [-245, 19, -36, -38], "end": [943, 299, 1, 1], "duration": 450, "end_hold": 280
+    }},
+    "post_delay": 500,
+    "next": ["终章-继续上滑"],
+    "timeout": 1800,
+    "on_error": ["终章-未确认翻行"]
+  },
+  "终章-继续上滑": {
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [1170, 263, 70, 110], "template": "副本打开标记-感叹号.png", "green_mask": true, "threshold": 0.82
+    }},
+    "action": {"type": "Swipe", "param": {
+      "begin": true, "begin_offset": [-245, 19, -36, -38], "end": [943, 205, 1, 1], "duration": 450, "end_hold": 280
+    }},
+    "post_delay": 500,
+    "next": ["终章-第二行信息"],
+    "timeout": 1800,
+    "on_error": ["终章-未找到副本"]
+  },
+  "终章-主线关卡": {
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [755, 305, 240, 106], "template": "CitLostbelt/终章-主线关卡.png", "threshold": 0.87
+    }},
+    "focus": {"Node.Action.Starting": "所选位置是主线剧情关，无法连续周回。请在【终章】中核对所选地点和【副本顺序】，选择已开放的周回或讨伐关卡。"},
+    "action": {"type": "StopTask"}
+  },
+  "终章-目标行": {
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [1170, 354, 70, 116], "template": "副本打开标记-感叹号.png", "green_mask": true, "threshold": 0.82
+    }}
+  },
+  "终章-进入副本": {
+    "recognition": {"type": "And", "param": {
+      "all_of": ["主线-列表后退", "终章-目标行"], "box_index": 1
+    }},
+    "action": {"type": "Click", "param": {"target_offset": [-300, -28, 0, 0]}},
+    "post_delay": 1200,
+    "next": ["终章-助战确认", "[JumpBack]全局-战前吃体力"],
+    "timeout": 15000,
+    "on_error": ["终章-未进入助战"]
+  },
+  "终章-助战确认": {
+    "recognition": {"type": "And", "param": {"all_of": ["助战选择-界面标题锚点"]}},
+    "focus": {"Node.Action.Succeeded": "已进入助战选择，开始连续战斗。"}
+  },
+  "终章-地点未打开": {
+    "focus": {"Node.Action.Starting": "未能打开指定地点并核对左侧地名，已停止选关。请核对【已知点位】的末尾编号或手动填写的【地图点名称】，关闭遮挡地图的弹窗后重试。"},
+    "action": {"type": "StopTask"}
+  },
+  "终章-列表未归位": {
+    "focus": {"Node.Action.Starting": "无法确认副本列表已回到顶部，无法按顺序选关。请将右侧列表滑到最上方，确认首个副本完整显示后重试。"},
+    "action": {"type": "StopTask"}
+  },
+  "终章-未找到副本": {
+    "focus": {"Node.Action.Starting": "未能在指定位置确认可挑战的副本，已停止选关。请核对【副本顺序】，确认该关卡已开放且右侧有圆形 i 图标。"},
+    "action": {"type": "StopTask"}
+  },
+  "终章-未确认翻行": {
+    "focus": {"Node.Action.Starting": "滑动后未能确认副本卡片的位置，无法按顺序选关。请检查列表能否继续向下翻，确认【副本顺序】没有超出列表范围后重试。"},
+    "action": {"type": "StopTask"}
+  },
+  "终章-未进入助战": {
+    "focus": {"Node.Action.Starting": "已点击副本，但未能确认进入助战选择。请检查游戏提示和关卡开放状态，确认能手动进入助战选择后重试。"},
+    "action": {"type": "StopTask"}
+  }
+}

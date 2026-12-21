@@ -49,7 +49,7 @@ class MxuBondRotationOptions(unittest.TestCase):
             return False
 
         entries = {"芥雏子学姐连续代打", "直接bbc战斗", "日常战斗", "迦勒底之门",
-                   "冠位戴冠战", "大活动", "小活动"}
+                   "冠位戴冠战", "大活动", "小活动", "终章"}
         modes = {item["name"]: item["option"] for item in definitions["battle_mode"]["cases"]}
         for target in (MODE, FLAME, "喂梦火号位"):
             with self.subTest(option=target):

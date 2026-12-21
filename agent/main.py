@@ -43,6 +43,7 @@ import auto_battle_action
 import auto_battle_repeat_action
 import apple_refill_action
 import event_entry_action
+import finale_recognition
 import bond_stop_action
 import main_story_recognition
 import main_story_action
