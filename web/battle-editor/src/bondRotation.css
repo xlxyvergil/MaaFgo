@@ -30,7 +30,8 @@
 .rotation-candidates strong {display:flex;gap:7px;align-items:center}
 .rotation-candidates svg,.rotation-footer b {color:var(--purple)}
 .bond-browser .bond-rank {font-size:11px;font-weight:600;width:auto;min-width:19px;height:19px;padding:0 3px}
-.bond-browser:has(>.rotation-settings) .catalog-card.selected>div:nth-child(2)>strong {padding-right:34px}
+/* Reserve the same space for the checkbox and the sequence number. */
+.rotation-workspace .bond-browser .catalog-servant-name {margin-inline-end:32px}
 .rotation-footer>span {font-size:13px;white-space:nowrap}
 .rotation-footer .bond-disabled-reason {margin:0}
 .rotation-footer:has(.primary:disabled) .bond-disabled-reason {color:var(--error)}

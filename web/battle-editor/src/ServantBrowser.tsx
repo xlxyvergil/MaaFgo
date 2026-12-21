@@ -36,6 +36,44 @@ type BrowserProps={catalog:Catalog}&({
 const pageSize=60;
 const bondOptions=Array.from({length:16},(_,level)=><option value={level} key={level}>{level}</option>);
 
+// Observe the fixed name slot so fitting its text cannot resize the observed box.
+function createNameFitter(){
+ if(typeof ResizeObserver==='undefined')return;
+ const minFontSize=11;
+ const observer=new ResizeObserver(entries=>{
+  const names=entries.filter(entry=>entry.contentRect.width>0).map(({target,contentRect})=>({
+   text:target.querySelector('span')!,width:contentRect.width,
+  }));
+  // Restore the original size on widening. Batch layout reads across all visible cards.
+  for(const {text} of names){
+   text.style.fontSize='';
+   text.style.transform='';
+   text.classList.remove('condensed');
+  }
+  const sizes=names.map(({text,width})=>{
+   const natural=text.getBoundingClientRect().width;
+   if(natural<=width)return;
+   const size=parseFloat(getComputedStyle(text).fontSize)*(width-1)/natural;
+   return {font:Math.max(minFontSize,Math.floor(size*10)/10),scale:size/minFontSize};
+  });
+  names.forEach(({text},i)=>{
+   const size=sizes[i];
+   if(!size)return;
+   text.style.fontSize=size.font+'px';
+   // Keep variant suffixes visible on narrow cards. Beyond 25% compression use the ellipsis.
+   if(size.scale<1&&size.scale>=0.75){
+    text.classList.add('condensed');
+    text.style.transform=`scaleX(${size.scale})`;
+   }
+  });
+ });
+ return (label:HTMLElement|null)=>{
+  if(!label)return;
+  observer.observe(label);
+  return ()=>observer.unobserve(label);
+ };
+}
+
 function BondRangeControl({value,onChange}:{value:BondRange;onChange:(next:BondRange)=>void}){
  const {min,max}=value;
  const setBound=(key:'min'|'max',raw:string)=>{
@@ -75,6 +113,7 @@ function candidateCost(servant:Servant):string {
 const noSelections:number[]=[];
 export function ServantBrowser(props:BrowserProps){
  const {catalog}=props;
+ const fitName=useMemo(createNameFitter,[]);
  const multi=props.mode!=='pick',rotation=props.mode==='rotation';
  const checkedLabel=rotation?'已选':'已排除';
  const [formServant,setFormServant]=useState(()=>!multi?props.initialFormServant:undefined);
@@ -175,7 +214,7 @@ export function ServantBrowser(props:BrowserProps){
       {item.id===800100&&item.forms?.length?<span className="catalog-form-rarity" role="img" aria-label="多形态：3至5星">★3–5</span>:<CatalogRarity rarity={item.rarity}/>}
      </div>
      <div>
-      <strong title={item.name}>{item.name}</strong>
+      <strong className="catalog-servant-name" key={item.name} ref={fitName} title={item.name}><span>{item.name}</span></strong>
       <small className="catalog-servant-class"><CatalogClassIcon servant={item} catalog={catalog}/><span>{item.className??'职阶未知'}</span></small>
       {(npSummary||level!==undefined)&&<span className="servant-card-meta">
        {npSummary&&<small className="np-filter-summary" title={npSummary}>{npSummary}</small>}

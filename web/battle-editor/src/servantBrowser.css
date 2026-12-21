@@ -145,7 +145,9 @@
 .bond-browser .catalog-card{position:relative;transition:background-color .14s,border-color .14s}
 .bond-browser .servant-catalog>.catalog-card>.catalog-visual{width:60px}
 .bond-browser .servant-catalog>.catalog-card>.catalog-visual>.avatar.catalog{height:71px}
-.bond-browser .catalog-card>div:nth-child(2)>strong{padding-right:23px;font-size:14px}
+.servant-catalog .catalog-servant-name{font-size:var(--catalog-name-size);line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.catalog-servant-name>.condensed{display:inline-block;transform-origin:left center}
+.bond-browser .catalog-servant-name{margin-inline-end:23px;font-size:14px}
 .bond-browser .catalog-card>div:nth-child(2)>small.catalog-servant-class{margin-top:2px;font-size:12px}
 .bond-browser .catalog-card>div:nth-child(2)>code{margin-top:2px;font-size:11px}
 .bond-browser .catalog-card.selected{border-color:var(--purple);background:var(--purple-bg);box-shadow:inset 3px 0 var(--purple)}

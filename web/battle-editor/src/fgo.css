@@ -70,7 +70,7 @@ body{background-image:linear-gradient(135deg,#53a3cc08 25%,transparent 25%),line
 
 /* Readable labels in servant / craft essence selectors, independent of other catalog types. */
 :is(.servant-catalog,.equip-catalog){--catalog-name-size:16px;--catalog-meta-size:13px;--catalog-detail-size:12px}
-:is(.servant-catalog,.equip-catalog)>.catalog-card>div:nth-child(2)>strong{font-size:var(--catalog-name-size);line-height:1.4;white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.equip-catalog>.catalog-card>div:nth-child(2)>strong{font-size:var(--catalog-name-size);line-height:1.4;white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 :is(.servant-catalog,.equip-catalog)>.catalog-card>div:nth-child(2)>small{font-size:var(--catalog-meta-size);line-height:1.55;margin-top:5px}
 :is(.servant-catalog,.equip-catalog)>.catalog-card>div:nth-child(2)>small.np-filter-summary{font-size:var(--catalog-detail-size);line-height:1.55}
 :is(.servant-catalog,.equip-catalog)>.catalog-card>div:nth-child(2)>.conditional-form-match{font-size:var(--catalog-detail-size)}
