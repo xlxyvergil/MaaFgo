@@ -4,5 +4,18 @@
     "recognition": {"type": "TemplateMatch", "param": {
       "template": "chaldea_gate/幕间物语.png", "roi": [650, 95, 585, 605], "threshold": 0.85
     }}
+  },
+  "剧情奖励-展示继续": {
+    "doc": "优先在普通结算提示行定位文字，未命中再读靠底的单行提示。指令纹章和英灵结晶的提示可延伸至 y=711，参见虚数大海战-收取卡片奖励。保留各自命中框供主线超时补查点击，默认动作沿用原生自动战斗调度。",
+    "recognition": {"type": "Or", "param": {
+      "any_of": [
+        {"sub_name": "cn/自动幕间副本资源/剧情奖励-展示继续/OCR1", "recognition": {"type": "OCR", "param": {
+          "roi": [475, 612, 330, 72], "expected": ["请点击游戏界面|请点击画面"], "threshold": 0.8
+        }}},
+        {"sub_name": "cn/自动幕间副本资源/剧情奖励-展示继续/OCR2", "recognition": {"type": "OCR", "param": {
+          "roi": [480, 652, 320, 68], "only_rec": true, "expected": ["请点击游戏界面|请点击画面"], "threshold": 0.8
+        }}}
+      ]
+    }}
   }
 }

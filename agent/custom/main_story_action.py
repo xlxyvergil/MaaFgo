@@ -108,7 +108,7 @@ def _recover_touch_prompt(runner):
     """仅自动推主线在战斗外超时后补查一次，其他复用结算或剧情流程的任务保持原行为。"""
     if type(runner) is not StoryRunner:
         return False
-    # 真名解锁提示比任务报酬更靠下，原报酬 ROI 会截断文字。复用奖励展示的完整底栏 OCR。
+    # 真名解锁提示比任务报酬更靠下，复用奖励展示识别并点击实际命中的提示行。
     node = "剧情奖励-展示继续"
     result = runner.reco(node, runner.frame())
     if not result:

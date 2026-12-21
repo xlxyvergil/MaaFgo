@@ -91,6 +91,8 @@ class FrameworkTests(FrameworkResources, unittest.TestCase):
                     (480, 26), (468, 14), (492, 38))
                 swap_x = 581 if server == "cn" else 553
                 swap_positions = ((swap_x, 603), (swap_x - 12, 591), (swap_x + 12, 615))
+                bond_y = 166 if server == "cn" else 164
+                bond_positions = ((78, bond_y), (66, bond_y - 12), (90, bond_y + 12))
 
                 class Probe(CustomAction):
                     def run(self, ctx, argv):
@@ -113,6 +115,7 @@ class FrameworkTests(FrameworkResources, unittest.TestCase):
                         for names, positions, excluded in (
                             *cases,
                             (("战斗_战后RESULT",), header, ((455, 0),)),
+                            (("羁绊结算-页面",), bond_positions, ((78, 185), (661, 321))),
                             (("战斗_换人界面",), swap_positions, ((swap_x, 145), (swap_x, 500))),
                         ):
                             for name in names:

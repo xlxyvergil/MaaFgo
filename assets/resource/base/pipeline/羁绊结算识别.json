@@ -5,7 +5,7 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "battle/bond/img_txt_servantbonds01.png",
-                "roi": [60, 150, 400, 90],
+                "roi": [63, 151, 342, 70],
                 "method": 5,
                 "green_mask": true,
                 "threshold": 0.8

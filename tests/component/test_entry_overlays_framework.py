@@ -85,8 +85,9 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
                 finally:
                     tasker.post_stop().wait()
                     Tasker.set_log_dir("")
-                # 普通刷本仅剩展示继续，单项 OCR 不生成批量计划。仅外层恢复完整批次。
-                full = {"剧情奖励-展示继续"} | {
+                # 国服低位提示只做单行识别，不参加检测批次。普通刷本仍只有一项需要检测。
+                prompt = "cn/自动幕间副本资源/剧情奖励-展示继续/OCR1" if server == "cn" else "剧情奖励-展示继续"
+                full = {prompt} | {
                     f"base/原生自动战斗调度/剧情奖励-从者加入详情关闭/OCR{i}" for i in range(1, 4)
                 }
                 full.add("base/原生自动战斗调度/结算-已返回幕间列表/OCR2" if server == "cn"
@@ -162,6 +163,50 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
                         check(frame, "全局空节点")
             finally:
                 tasker.post_stop().wait()
+
+    def test_cn_reward_prompt_returns_the_matching_row_and_keeps_default_click(self):
+        node, entry = "剧情奖励-展示继续", "测试-奖励提示行"
+        reward = cv2.imdecode(np.fromfile(
+            ROOT / "tests/fixtures/main_story/cn_quest_complete_reward.png", np.uint8), 1)
+        # 国服指令纹章提示在普通报酬下方约 44 像素，保留实拍中的底边余量。
+        low = cv2.imdecode(np.fromfile(
+            ROOT / "assets/resource/cn/image/main_interlude/command_code_tap.png", np.uint8), 1)
+        h, w = low.shape[:2]
+        blank = np.zeros_like(reward)
+        controller = ScreenController(blank)
+        self.assertTrue(controller.post_connection().wait().succeeded)
+        resource = self.resource("cn")
+        tasker = Tasker()
+        self.assertTrue(tasker.bind(resource, controller))
+        overrides = {
+            entry: {"next": [node, "全局空节点"], "post_delay": 0},
+            node: {"pre_delay": 0, "post_delay": 0},
+        }
+        try:
+            for y in (None, 669, 675, 681, 510):
+                with self.subTest(y=y):
+                    frame = blank.copy()
+                    if y is None:
+                        frame = reward
+                    else:
+                        frame[y:y+h, 501:501+w] = low
+                    controller.image = frame
+                    controller.clicks.clear()
+                    job = tasker.post_task(entry, overrides).wait()
+                    self.assertTrue(job.succeeded)
+                    result = job.get().nodes[-1]
+                    if y == 510:
+                        self.assertEqual(result.name, "全局空节点")
+                        self.assertEqual(controller.clicks, [])
+                        continue
+                    self.assertEqual(result.name, node)
+                    self.assertEqual(controller.clicks, [(1203, 72)])
+                    # 主线超时补查改点命中框，中心应位于对应的提示文字上。
+                    x, top, width, height = result.recognition.box
+                    self.assertAlmostEqual(x + width / 2, 640, delta=12)
+                    self.assertAlmostEqual(top + height / 2, 647 if y is None else y + h / 2, delta=15)
+        finally:
+            tasker.post_stop().wait()
 
     def test_ce_detail_requires_both_templates_and_clicks_only_close(self):
         node = "剧情奖励-礼装详情关闭"
