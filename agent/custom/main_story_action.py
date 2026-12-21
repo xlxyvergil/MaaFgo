@@ -1,9 +1,11 @@
 """独立主线调度：支持编队页继续，每关重判地图/列表，战斗复用单场入口。"""
 import html
 import time
+from contextlib import contextmanager
 
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
+from maa.pipeline import JOCR
 
 import mfaalog
 from battle.runtime import BATTLE_ENTRY_TIMEOUT_S
@@ -32,6 +34,22 @@ _FORMATION_POPUP_FEATURES = {
     "进本-编成条件提示": "进本-编成条件提示特征",
     "进本-自动编队确认": "进本-自动编队确认特征",
 }
+# 这些判断仅把队伍确认作为前置条件，不使用其命中框作为操作位置。
+_FORMATION_GATED_CHECKS = frozenset((
+    "进本-队伍确认页可开始", "主线限制-空槽", "主线限制-单骑出击", "进本-灰色变更配置", "主线限制-固定成员",
+))
+
+
+@contextmanager
+def _formation_frame(runner, image):
+    """限本轮交接、当前截图；中断、换帧或异常时均丢弃结果。"""
+    runner._formation_probe = (image, {})
+    try:
+        yield
+    finally:
+        del runner._formation_probe
+
+
 _GENERIC_FORMATION_POPUPS = ("主线-编队弹窗关闭保底", "进本-普通告知弹窗关闭")
 # 补点前的二次确认超过此时间即丢弃，不能把慢识别期间的旧坐标点到助战页。
 _QUEST_RETRY_FRAME_MAX_AGE = 2.0
@@ -39,8 +57,15 @@ _POST_FORMATION_DECIDE_TIMEOUT = 60
 _FORMATION_POPUP_RETRY_TIMEOUT = 30
 _FORMATION_CLOSE_FALLBACK = "主线限制-关闭弹窗保底"
 _FORMATION_REJECTION = "主线限制-编成条件未满足"
+_FORMATION_NOTICE = "主线限制-关闭提示"
 # “进本-实际点击队伍确认”已在点击后等待 1 秒，交回主线后只再检查 2 秒。
 _START_REJECTION_WINDOW = 2.0
+_DIALOGUE_CHOICES = (
+    ("主线-剧情选择-不赞同魁札尔", "不赞同魁札尔·科亚特尔"),
+    ("主线-剧情选择-埃列什基伽勒", "埃列什基伽勒"),
+    ("主线-剧情选择-埃列什基伽勒没有错", "埃列什基伽勒没有错"),
+)
+_DIALOGUE_BORDER = "主线-剧情选择-公共边框"
 
 
 class StoryStopped(RuntimeError):
@@ -83,7 +108,7 @@ def _recover_touch_prompt(runner):
     """仅自动推主线在战斗外超时后补查一次，其他复用结算或剧情流程的任务保持原行为。"""
     if type(runner) is not StoryRunner:
         return False
-    # 真名解锁提示比任务报酬更靠下，原报酬 ROI 会截断文字。复用奖励展示的完整底栏 OCR。
+    # 真名解锁提示比任务报酬更靠下，复用奖励展示识别并点击实际命中的提示行。
     node = "剧情奖励-展示继续"
     result = runner.reco(node, runner.frame())
     if not result:
@@ -168,7 +193,9 @@ class StoryRunner:
 
     def _restriction_action(self, name, result):
         counts = self._restriction_action_counts
-        if counts.get(name, 0) >= 3 or sum(counts.values()) >= 20:
+        # 多位指定从者可能依次弹出同名的编制限制提示。
+        limit = 8 if name == _FORMATION_NOTICE else 3
+        if counts.get(name, 0) >= limit or sum(counts.values()) >= 20:
             raise StoryStopped(f"限制编队处理重复无效：{name}，已停止，请手动检查")
         counts[name] = counts.get(name, 0) + 1
         self.action(name, result)
@@ -193,13 +220,61 @@ class StoryRunner:
         self.pause()
         return True
 
-    def _handle_restricted_formation(self, image, *, formation_confirmed=False, allow_auto_open=True):
+    def _missing_formation_titles(self, image, *extra):
+        """仅排除本帧明确未命中的标题。疑似弹窗仍由原 And 节点复核标题和按钮。"""
+        direct = getattr(self.ctx, "run_recognition_direct", None)
+        if image is None or not self.auto_handle_restrictions or direct is None:
+            return ()
+        names = (*extra, _FORMATION_NOTICE)
+        if self._start_rejection_until is None or self.clock() < self._start_rejection_until:
+            names += (_FORMATION_REJECTION,)
+        if len(names) < 2:
+            return ()
+
+        # 使用本任务实际生效的识别配置。区域、模型、预处理或阈值有差异就逐项检查。
+        common, expected, grouped = None, [], []
+        for name in names:
+            node = self.ctx.get_node_data(name) or {}
+            reco = node.get("recognition", {})
+            parts = reco.get("param", {}).get("all_of", [])
+            if (not node.get("enabled", True) or reco.get("type") != "And"
+                    or not parts or not isinstance(parts[0], dict)):
+                return ()
+            title = parts[0].get("recognition", {})
+            # 日服幕间缺员弹窗独立匹配模板，不能被其他标题的 OCR 未命中排除。
+            if title.get("type") == "TemplateMatch":
+                continue
+            params = title.get("param", {}).copy()
+            patterns = params.pop("expected", None)
+            if (title.get("type") != "OCR" or not patterns or params.get("index", 0) != 0
+                    or not isinstance(params.get("roi"), list)
+                    or common is not None and params != common):
+                return ()
+            common = params
+            expected.extend(patterns)
+            grouped.append(name)
+        if len(grouped) < 2:
+            return ()
+        try:
+            query = JOCR(expected=expected, **common)
+        except TypeError:
+            # 新版框架可能返回当前 Python 绑定尚未支持的 OCR 参数。
+            return ()
+        result = direct("OCR", query, image)
+        return tuple(grouped) if result is not None and not result.hit else ()
+
+    def _handle_restricted_formation(self, image, *, formation_confirmed=False, allow_auto_open=True,
+                                     missing_titles=None):
         """每帧最多操作一次；叶子节点只点击，不执行其后续开战链。"""
         if not self.auto_handle_restrictions:
             return False
+        if missing_titles is None:
+            missing_titles = self._missing_formation_titles(image)
         # 编队阶段仍接受已有的拒绝弹窗。开战后只在短窗口内补查，优先处理其他明确弹窗。
-        for name in ("主线限制-关闭提示", "主线限制-取消编队来源",
+        for name in (_FORMATION_NOTICE, "主线限制-取消编队来源",
                      "主线限制-自动编成确认", "进本-自动编队确认", _FORMATION_REJECTION):
+            if name in missing_titles:
+                continue
             if (name == _FORMATION_REJECTION and self._start_rejection_until is not None
                     and self.clock() >= self._start_rejection_until):
                 continue
@@ -312,6 +387,10 @@ class StoryRunner:
         return image
 
     def reco(self, name, image):
+        probe = getattr(self, "_formation_probe", None)
+        cached = probe[1] if probe is not None and probe[0] is image else None
+        if cached is not None and name in cached:
+            return cached[name]
         data = self.ctx.get_node_data(name)
         if data and not data.get("enabled", True):
             return None
@@ -320,8 +399,20 @@ class StoryRunner:
             result = self.ctx.run_recognition(name, image, {
                 "主线-配置": {"attach": {"mictlan": True}},
             })
+        elif name == "进本-灰色变更配置" and cached and cached.get("进本-队伍确认页可开始"):
+            # 交接时已核对配置标记和开始按钮亮度，仍需单独检查配置按钮是否灰显。
+            result = self.ctx.run_recognition(name, image, {
+                "进本-队伍确认页可开始": {"recognition": {"type": "DirectHit"}},
+            })
+        elif name in _FORMATION_GATED_CHECKS and cached and cached.get("进本-队伍确认"):
+            # 仅本次识别覆盖已命中的前置模板。空槽、固定成员、按钮亮度等仍逐项判断。
+            result = self.ctx.run_recognition(name, image, {
+                "进本-队伍确认": {"recognition": {"type": "DirectHit"}},
+            })
         else:
             result = self.ctx.run_recognition(name, image)
+        if cached is not None and name in ("进本-队伍确认", "进本-队伍确认页可开始") and result is not None:
+            cached[name] = result if result.hit else None
         return result if result and result.hit else None
 
     def action(self, name, result=None, override=None):
@@ -394,26 +485,32 @@ class StoryRunner:
 
     def failure(self, image):
         if self.is_defeat(image):
+            # 战败页可能在结算轮询中才出现。Free 本也复用此方法，没有主线重进选项。
+            if (getattr(self, "retry_without_spirit_stone", False)
+                    and self.mode == "native" and not self.use_spirit_stone):
+                self.retreat_and_retry(image)
             raise StoryStopped("战斗失败，需要人工处理")
 
     def is_defeat(self, image):
         return any(self.reco(n, image) for n in ("战斗失败_不回主界面", "失败2_不回主界面"))
 
     def continue_with_spirit_stone(self, image):
-        """仅处理明确的灵脉石按钮；每次续关最多一次选道具、一次确认。"""
+        """未启用灵脉石时按重进选项处理，否则优先核实灵脉石续关。"""
+        if self.mode != "native":
+            raise StoryStopped("战斗失败，BBC 模式不支持自动续关或重进。请手动处理战败后重试。")
+        if not self.use_spirit_stone:
+            if self.retry_without_spirit_stone:
+                self.retreat_and_retry(image)
+            raise StoryStopped("战斗失败，未开启自动续关或重进。请手动处理本次战败。如需自动重进，请开启“战败后自动退出重进”。")
         confirm = self.reco("主线-灵脉石确认", image)
         offer = None if confirm else self.reco("主线-使用灵脉石", image)
-        if (not confirm and not offer and self.mode == "native"
-                and self.retry_without_spirit_stone
-                and self.reco("主线-灵脉石不足", image)):
+        if not confirm and not offer and self.retry_without_spirit_stone:
             self.retreat_and_retry(image)
-        if not self.use_spirit_stone or self.mode != "native":
-            raise StoryStopped("战斗失败，未开启“是否自动使用灵脉石”。请开启该选项或手动处理；未使用令咒或圣晶石。")
         if self._spirit_stones_used >= 3:
             raise StoryStopped("本关已使用3次灵脉石，仍未通关，停止任务")
         if not confirm:
             if not offer:
-                raise StoryStopped("战斗失败：没有可确认的灵脉石按钮或正数库存，已保留续关画面。请检查道具库存；确认灵脉石不足时，可开启“灵脉石不足时退出重进”后重试。未使用令咒或圣晶石。")
+                raise StoryStopped("战斗失败，未能确认灵脉石按钮或正数库存，已保留续关画面。请检查道具库存，若希望缺石时重新挑战，可开启“战败后自动退出重进”后重试。")
             self.action("主线-使用灵脉石", offer)
             deadline = self.clock() + min(self.timeout, 15)
             while self.clock() < deadline:
@@ -438,19 +535,25 @@ class StoryRunner:
         raise StoryStopped("灵脉石确认后未返回战斗，停止任务；未重复消费")
 
     def retreat_and_retry(self, image):
-        """仅明确缺石的续关页允许撤退；两个正向按钮各点一次，再确认地图。"""
-        if (self.mode != "native" or not self.retry_without_spirit_stone
-                or not self.reco("主线-灵脉石不足", image)):
-            raise StoryStopped("尚未确认战败且灵脉石不足，无法自动退出重进。请检查续关画面后重试。")
+        """仅启用灵脉石续关时要求明确缺石，撤退后须确认返回选关界面。"""
+        if self.mode != "native" or not self.retry_without_spirit_stone:
+            raise StoryStopped("当前未启用战败重进。请手动处理，或在原生自动战斗中开启“战败后自动退出重进”后重试。")
+        if self.use_spirit_stone:
+            if not self.reco("主线-灵脉石不足", image):
+                raise StoryStopped("未能确认灵脉石按钮或正数库存，也无法确认灵脉石不足，已保留续关画面。请检查库存并手动处理本次战败。")
+        elif self.reco("主线-灵脉石确认", image):
+            # 消费确认框可能透出下层的撤退按钮。
+            raise StoryStopped("当前显示灵脉石使用确认框，无法自动撤退。请取消弹窗并手动处理本次战败。")
         if self._defeat_retries >= self.defeat_retry_limit:
             raise StoryStopped(f"本关已战败重进{self._defeat_retries}次，仍未通关，已保留现场停止。请调整队伍或战斗方案后重试；可在“战败重进次数上限”修改限制。")
         retreat = self.reco("战斗失败_不回主界面", image)
         if not retreat:
-            raise StoryStopped("已确认灵脉石不足，但未找到“撤退”按钮，已保留现场。请手动退出战斗后重试。")
+            raise StoryStopped("未找到续关页的“撤退”按钮，无法自动重进。请检查当前弹窗，手动处理战败后重试。")
         if not self._withdraw_to_selection(retreat, "主线-撤退确认"):
             raise StoryStopped("确认撤退后未返回主线地图或副本列表，已停止。请回到当前章节后重试；未再次开战。")
         self._defeat_retries += 1
-        raise StoryQuestRetry(f"灵脉石不足，已退出战斗；本关第{self._defeat_retries}/{self.defeat_retry_limit}次重新进本，不计为通关")
+        reason = "灵脉石不足" if self.use_spirit_stone else "未开启自动使用灵脉石"
+        raise StoryQuestRetry(f"战败后已撤退（{reason}），本关第{self._defeat_retries}/{self.defeat_retry_limit}次重新挑战，不计为通关")
 
     def _withdraw_to_selection(self, retreat, confirm_node):
         """只点击已确认的撤退和对应确认框，连续两次识别到选关界面后才交回调度。"""
@@ -479,6 +582,34 @@ class StoryRunner:
             self.pause()
         return False
 
+    def _special_dialogue_choice(self, image):
+        """同帧共用边框。独立调用或配置被覆盖时保留原节点的完整判断。"""
+        if image is None:
+            return None
+        border = None
+        for name, label in _DIALOGUE_CHOICES:
+            node = self.ctx.get_node_data(name) or {}
+            if not node.get("enabled", True):
+                continue
+            text = name + "-文字"
+            recognition = node.get("recognition", {})
+            params = recognition.get("param", {})
+            target = name
+            if (recognition.get("type") == "And" and params.get("box_index") == 1
+                    and params.get("all_of") == [_DIALOGUE_BORDER, text]):
+                if border is None:
+                    border = self.ctx.run_recognition(_DIALOGUE_BORDER, image)
+                if border is not None:
+                    if not border.hit:
+                        continue
+                    target = text
+            choice = self.ctx.run_recognition(target, image)
+            if choice is None and target != name:
+                choice = self.ctx.run_recognition(name, image)
+            if choice and choice.hit:
+                return name, label, choice
+        return None
+
     def interrupt(self, image, *, entering=False, forming=False, confirmed_page=None):
         """已识别事件才操作；剧情跳过分帧确认，避免切换中重复点击。"""
         formation_stage = entering or forming
@@ -492,14 +623,8 @@ class StoryRunner:
         skip_enabled = confirmed_page is None and (
             self.ctx.get_node_data("跳过剧情-点击跳过") or {}).get("enabled", True)
         # 强制剧情选项会使 SKIP 灰显，必须在跳过确认的等待窗口之前处理。
-        for choice_node, label in (
-            ("主线-剧情选择-不赞同魁札尔", "不赞同魁札尔·科亚特尔"),
-            ("主线-剧情选择-埃列什基伽勒", "埃列什基伽勒"),
-            ("主线-剧情选择-埃列什基伽勒没有错", "埃列什基伽勒没有错"),
-        ):
-            choice = self.reco(choice_node, image) if skip_enabled else None
-            if not choice:
-                continue
+        if skip_enabled and (specific := self._special_dialogue_choice(image)):
+            choice_node, label, choice = specific
             count = self._dialogue_choices.get(choice_node, 0)
             if count >= 3:
                 raise StoryStopped("剧情选项点击3次后仍未离开，已保留现场。请手动选择当前对话选项后重试。")
@@ -720,10 +845,19 @@ class StoryRunner:
         self.action("主线-列表NEXT", result)
         return self.wait_after_quest_click()
 
+    def story_end_screen(self, image):
+        """子任务可在本关已跳过剧情并领取报酬后，额外确认专属的返回界面。"""
+        return False
+
+    def map_story_seen(self, image):
+        """物语的地图对话或已确认的跨层事件也可作为剧情进度。"""
+        return False
+
     def wait_after_quest_click(self, quest_node="主线-列表NEXT"):
         """关卡点击后处理弹窗/剧情；独立入口便于从已打开的现场继续验证。"""
         deadline = self.clock() + self.timeout
         departed, story_seen = False, False
+        reward_seen = False
         return_since = None
         clicks, last_click = 1, self.clock()
         recovered = False
@@ -739,6 +873,8 @@ class StoryRunner:
             self.failure(image)
             if self.battle_ready(image):
                 return "battle"
+            if not story_seen and self.map_story_seen(image):
+                story_seen = departed = True
             # AP/剧情/开始提示的优先级高于下方仍可见的列表。
             is_story = bool(self.reco("跳过剧情-点击跳过", image)
                             or self.reco("跳过剧情-强制选项", image)
@@ -750,12 +886,13 @@ class StoryRunner:
                 continue
             if story_seen and (reward := self.reco("主线-任务完成报酬", image)):
                 self.action("主线-任务完成报酬", reward)
+                reward_seen = True
                 return_since = None
                 self.pause(1)
                 continue
             panel = self.panel(image)
-            on_map = not panel and self.on_map(image)
-            if (panel or on_map) and departed and story_seen:
+            returned = panel or self.on_map(image) or (reward_seen and self.story_end_screen(image))
+            if returned and departed and story_seen:
                 if return_since is None:
                     return_since = self.clock()
                 # 剧情间可能短暂露出列表/地图；等待页面稳定和跳过后的切换窗口。
@@ -790,12 +927,21 @@ class StoryRunner:
                     self.action(quest_node, result)
                     clicks += 1
                     last_click = self.clock()
-            elif not panel and not on_map:
+            elif not returned:
                 departed = True
                 return_since = None
 
     def _check_formation_handoff(self, image):
-        return self.interrupt(image, forming=True), None
+        # 弹窗后仍可能露出开始按钮。仅同帧确认左下配置标记和开始按钮亮度后，
+        # 才省去剧情和奖励检查。编队限制、攻略提示和关闭弹窗仍由 interrupt 处理。
+        page = None
+        if self.reco("进本-队伍确认", image) and self.reco("进本-队伍确认页可开始", image):
+            page = "进本-队伍确认"
+        interrupted = self.interrupt(image, forming=True, confirmed_page=page)
+        # 保留原交接顺序。若两种特征同时出现，优先接管已经开始的战斗。
+        if not interrupted and page and self.reco("进本-战斗主界面已出现", image):
+            return False, "进本-战斗主界面已出现"
+        return interrupted, page
 
     def reach_formation(self):
         """从助战交接到编队；特殊编制限制保留现场，避免通用进本反复关弹窗。"""
@@ -820,26 +966,29 @@ class StoryRunner:
                 support_seen = False
             can_retry = self.clock() >= retry_after
             image = self.frame()
-            confirmed_page = None
-            # 已保存限制编队且看到开始按钮时，只检查限制编队自身的弹窗和卡位。
-            after_decide = getattr(self, "_post_formation_decide_deadline", 0)
-            formation_confirmed = bool(after_decide and self.reco("进本-队伍确认", image))
-            if formation_confirmed:
-                interrupted = self._handle_restricted_formation(image, formation_confirmed=True)
-            else:
-                interrupted, confirmed_page = self._check_formation_handoff(image)
+            with _formation_frame(self, image):
+                confirmed_page = None
+                # 已保存限制编队且看到开始按钮时，只检查限制编队自身的弹窗和卡位。
+                after_decide = getattr(self, "_post_formation_decide_deadline", 0)
+                formation_confirmed = bool(after_decide and self.reco("进本-队伍确认", image))
+                if formation_confirmed:
+                    interrupted = self._handle_restricted_formation(image, formation_confirmed=True)
+                else:
+                    interrupted, confirmed_page = self._check_formation_handoff(image)
+                if not interrupted:
+                    if confirmed_page == "进本-战斗主界面已出现" or (
+                        confirmed_page is None and self.reco("进本-战斗主界面已出现", image)
+                    ):
+                        return
+                    formation_confirmed = formation_confirmed or confirmed_page == "进本-队伍确认" or (
+                        confirmed_page is None and self.reco("进本-队伍确认", image)
+                    )
             if interrupted:
                 formation_since = None
                 support_seen = False
                 self.pause()
                 continue
-            if confirmed_page == "进本-战斗主界面已出现" or (
-                confirmed_page is None and self.reco("进本-战斗主界面已出现", image)
-            ):
-                return
-            if formation_confirmed or confirmed_page == "进本-队伍确认" or (
-                confirmed_page is None and self.reco("进本-队伍确认", image)
-            ):
+            if formation_confirmed:
                 support_seen = False
                 if formation_since is None:
                     formation_since = self.clock()
@@ -886,9 +1035,17 @@ class StoryRunner:
     def _start_formation_battle(self):
         """保留队伍确认的助战兜底门控，点击开始后交回 Python 轮询限制。"""
         for _ in range(3):
+            # reach_formation 已检查过渡弹窗，仅在本次交接省去空动作等待。
+            # 仍用新截图确认页面，实际点击沿用原来的前后延时。
             override = {
-                "进本流程": {"next": ["进本-战斗主界面已出现", "进本-队伍确认"], "on_error": []},
-                "进本-队伍确认": {"next": ["进本-助战兜底跳过编队", "进本-编队处理"]},
+                "进本流程": {
+                    "pre_delay": 0, "post_delay": 0,
+                    "next": ["进本-战斗主界面已出现", "进本-队伍确认"], "on_error": [],
+                },
+                "进本-队伍确认": {
+                    "pre_delay": 0, "post_delay": 0,
+                    "next": ["进本-助战兜底跳过编队", "进本-编队处理"],
+                },
                 "进本-实际点击队伍确认": {"next": [], "on_error": []},
             }
             if self._restriction_direct_start:
@@ -959,6 +1116,9 @@ class StoryRunner:
         try:
             override = session_override(token)
             override.update(restriction_entry_override(self.ctx, enabled=self.auto_handle_restrictions))
+            # 幕间、强化等共用战斗入口，但返回界面不同。只在本关的主线副本中启用补查。
+            if type(self) is StoryRunner:
+                override["主线-出卡超时返回检查"] = {"enabled": True}
             override["进本-编队限制配置"] = {
                 "attach": {"auto_handle_restrictions": self.auto_handle_restrictions},
             }
@@ -972,6 +1132,12 @@ class StoryRunner:
             if self.current_restricted:
                 skip_bond_check_for_restricted_formation(self.ctx)
             use_default = self.current_restricted or self._spirit_stones_used > 0
+            if use_default:
+                # battle_override 会整体替换战斗参数，先从本关原节点检查换人提醒。
+                from auto_battle_action import warn_skipped_rotation
+                node = self.ctx.get_node_data("原生自动战斗入口") or {}
+                action = (node.get("action") or {}).get("param") or {}
+                warn_skipped_rotation(root, action.get("custom_action_param"))
             while True:
                 self.task("原生自动战斗入口", self.battle_override(use_default))
                 if not self.use_spirit_stone and not self.retry_without_spirit_stone:

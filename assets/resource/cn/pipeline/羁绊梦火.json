@@ -1,0 +1,21 @@
+{
+  "梦火-开放按钮": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {
+        "template": [
+          "battle/bond/梦火开放按钮.png",
+          "battle/bond/梦火开放按钮高光.png"
+        ],
+        "roi": [
+          1062,
+          640,
+          156,
+          59
+        ],
+        "threshold": 0.87
+      }
+    },
+    "doc": "国服「开放」按钮有扫光，使用两种光照下的局部文字模板。可用和置灰的字形相近，仍须由脚本核对按钮亮度。"
+  }
+}

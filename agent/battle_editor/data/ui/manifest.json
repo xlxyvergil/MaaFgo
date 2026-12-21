@@ -4,7 +4,7 @@
   "sourceLabel": "用户本地 FGO 整包及 Atlas Academy 原始图片缓存；仅供 MaaFGO 本地界面使用，版权归原权利方",
   "sources": {
     "catalog.json": {
-      "sha256": "8de80c6e6b47b00d5036d7772cc1d35304e6329abc75a7788bb3f74958786aa8"
+      "sha256": "5d36f1a5a402d397b67f547f2190c32b69c6691ce2c49db98f5c52d46b5b6621"
     },
     "JP_nice_servant.json": {
       "sha256": "f0c3cf65d9f54e512b45bedaf6ca349884b826f9ebed7425a2cfad877d9d3697"
@@ -45,6 +45,18 @@
     "incremental/JP_servant_2501700": {
       "url": "https://api.atlasacademy.io/nice/JP/servant/2501700",
       "sha256": "9b0e64f6dd9a619ded65fdd156f60f682bebff8e2b11fb6831902b068a77c3d7"
+    },
+    "incremental/JP_servant_306500": {
+      "url": "https://api.atlasacademy.io/nice/JP/servant/306500",
+      "sha256": "4f1195b5dcaf39322ae63ac53404eb32208eb32de51d40d8a0e47ea338358a07"
+    },
+    "incremental/JP_servant_506100": {
+      "url": "https://api.atlasacademy.io/nice/JP/servant/506100",
+      "sha256": "a2b9eefb8e744215e56efb24e0b1bc399f1626ccf55a2e9f67428ca95a7d3a39"
+    },
+    "incremental/JP_servant_600700": {
+      "url": "https://api.atlasacademy.io/nice/JP/servant/600700",
+      "sha256": "fa7bb0e42614125823775b81e92593a5350395ea444889a757b9d3f4fb2c3478"
     }
   },
   "files": {
@@ -19966,6 +19978,80 @@
         },
         "atlasURL": "https://static.atlasacademy.io/JP/CharaGraph/4000100/4000100a@2.png",
         "ascension": 2
+      },
+      "mode": "RGB",
+      "encoding": {
+        "format": "WEBP",
+        "lossless": false,
+        "quality": 90,
+        "method": 6,
+        "libwebp_version": "1.6.0",
+        "input_mode": "RGB",
+        "alpha": "discardBeforeResizePreserveRGB"
+      }
+    },
+    "formation_306500_33ba1f97cf9cd5ca.webp": {
+      "width": 358,
+      "height": 507,
+      "sha256": "1036780a20a2c89ab7e35b4de378c2dab70f27e778a2c9e1c5f78457a6d629d4",
+      "source": {
+        "kind": "atlas-cache",
+        "path": "从者立绘/CharaGraph/306500/306500b@1.png",
+        "sha256": "bcd78e6749cf8e95482bb462335fc628bf5c4fb0bdb9dd7a603d7fbdbf10b745",
+        "width": 512,
+        "height": 724,
+        "crop": [
+          0,
+          0,
+          512,
+          724
+        ],
+        "resize": {
+          "width": 358,
+          "height": 507,
+          "scale": 0.7,
+          "resample": "LANCZOS",
+          "mode": "RGB"
+        },
+        "atlasURL": "https://static.atlasacademy.io/JP/CharaGraph/306500/306500b@1.png",
+        "ascension": 3
+      },
+      "mode": "RGB",
+      "encoding": {
+        "format": "WEBP",
+        "lossless": false,
+        "quality": 90,
+        "method": 6,
+        "libwebp_version": "1.6.0",
+        "input_mode": "RGB",
+        "alpha": "discardBeforeResizePreserveRGB"
+      }
+    },
+    "formation_506100_6708dc3b0b4d3f71.webp": {
+      "width": 358,
+      "height": 507,
+      "sha256": "446e881aa8c41a00b3845df24448fc5cb63ba341ba248a480d6d7b307a76e748",
+      "source": {
+        "kind": "atlas-cache",
+        "path": "从者立绘/CharaGraph/506100/506100b@1.png",
+        "sha256": "b07cd41f7f2c9d00e787f907f4ac41b27683ef07606c019fdd362b46744f48ba",
+        "width": 512,
+        "height": 724,
+        "crop": [
+          0,
+          0,
+          512,
+          724
+        ],
+        "resize": {
+          "width": 358,
+          "height": 507,
+          "scale": 0.7,
+          "resample": "LANCZOS",
+          "mode": "RGB"
+        },
+        "atlasURL": "https://static.atlasacademy.io/JP/CharaGraph/506100/506100b@1.png",
+        "ascension": 3
       },
       "mode": "RGB",
       "encoding": {
@@ -51690,6 +51776,130 @@
       "portraitAscension": 3,
       "formationPortrait": "formation_2501700_0d34ac73f6668e21.webp",
       "formationPortraitAscension": 3
+    },
+    "306500": {
+      "activeSkills": [
+        {
+          "id": 2736650,
+          "num": 1,
+          "name": "うたかたの夢を抱いて EX",
+          "icon": "skill_00314.png"
+        },
+        {
+          "id": 2737550,
+          "num": 2,
+          "name": "清厳にしてあたたかな夜 A",
+          "icon": "skill_00603.png"
+        },
+        {
+          "id": 2738650,
+          "num": 3,
+          "name": "祈りの果ての果て EX",
+          "icon": "skill_00609.png"
+        }
+      ],
+      "appendSkills": [
+        {
+          "id": 3001000,
+          "num": 1,
+          "name": "追击技巧提升",
+          "nameJp": "追撃技巧向上",
+          "icon": "skill_00301.png"
+        },
+        {
+          "id": 3002000,
+          "num": 2,
+          "name": "魔力装填",
+          "nameJp": "魔力装填",
+          "icon": "skill_00601.png"
+        },
+        {
+          "id": 3011000,
+          "num": 3,
+          "name": "对复仇者攻击适性",
+          "nameJp": "対アヴェンジャー攻撃適性",
+          "icon": "skill_00300.png"
+        },
+        {
+          "id": 3033000,
+          "num": 4,
+          "name": "特击技巧提升",
+          "nameJp": "特撃技巧向上",
+          "icon": "skill_00303.png"
+        },
+        {
+          "id": 3034000,
+          "num": 5,
+          "name": "技能再装填",
+          "nameJp": "スキル再装填",
+          "icon": "skill_00613.png"
+        }
+      ],
+      "portraitAscension": 3,
+      "formationPortrait": "formation_306500_33ba1f97cf9cd5ca.webp",
+      "formationPortraitAscension": 3
+    },
+    "506100": {
+      "activeSkills": [
+        {
+          "id": 2741550,
+          "num": 1,
+          "name": "クラップ・ユア・ハンズ A",
+          "icon": "skill_00315.png"
+        },
+        {
+          "id": 2742450,
+          "num": 2,
+          "name": "クネヒト・ループレヒト B",
+          "icon": "skill_00311.png"
+        },
+        {
+          "id": 2743650,
+          "num": 3,
+          "name": "アンチクリスマス EX",
+          "icon": "skill_00512.png"
+        }
+      ],
+      "appendSkills": [
+        {
+          "id": 3001000,
+          "num": 1,
+          "name": "追击技巧提升",
+          "nameJp": "追撃技巧向上",
+          "icon": "skill_00301.png"
+        },
+        {
+          "id": 3002000,
+          "num": 2,
+          "name": "魔力装填",
+          "nameJp": "魔力装填",
+          "icon": "skill_00601.png"
+        },
+        {
+          "id": 3007000,
+          "num": 3,
+          "name": "对魔术师攻击适性",
+          "nameJp": "対キャスター攻撃適性",
+          "icon": "skill_00300.png"
+        },
+        {
+          "id": 3033000,
+          "num": 4,
+          "name": "特击技巧提升",
+          "nameJp": "特撃技巧向上",
+          "icon": "skill_00303.png"
+        },
+        {
+          "id": 3034000,
+          "num": 5,
+          "name": "技能再装填",
+          "nameJp": "スキル再装填",
+          "icon": "skill_00613.png"
+        }
+      ],
+      "portraitAscension": 3,
+      "formationPortrait": "formation_506100_6708dc3b0b4d3f71.webp",
+      "formationPortraitAscension": 3
     }
   },
   "equips": {},
@@ -51932,15 +52142,15 @@
   },
   "stats": {
     "portraits": 1,
-    "formationPortraits": 477,
-    "servants": 478,
+    "formationPortraits": 479,
+    "servants": 480,
     "addedEquipImages": 0,
-    "activeSkillMappings": 1798,
-    "appendSkillMappings": 2375,
+    "activeSkillMappings": 1804,
+    "appendSkillMappings": 2385,
     "classes": 17,
     "classVariantMappings": 102,
-    "mediaFiles": 651,
-    "mediaBytes": 31307360,
+    "mediaFiles": 653,
+    "mediaBytes": 31429600,
     "formPortraitMappings": 8,
     "formPortraitImages": 4
   }

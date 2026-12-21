@@ -873,11 +873,15 @@ class HTTPTests(unittest.TestCase):
         shutil.copytree(ROOT / "agent" / "chaldea", self.root / "agent" / "chaldea", ignore=shutil.ignore_patterns("__pycache__"))
         (self.root / "agent" / "custom").mkdir()
         shutil.copy2(ROOT / "agent" / "custom" / "mfaalog.py", self.root / "agent" / "custom" / "mfaalog.py")
-        # bbc_formatter imports servant_aliases, which is inside chaldea itself.
+        # The isolated importer must preserve editor settings without importing battle.
         data = battle()
         data["unknown"] = {"deep": [0, None, "中文"]}
+        data["maaBondRotation"] = {"enabled": True, "replaceMax": True, "replaceNine": False,
+                                   "servantIds": [100500], "slots": [4], "costLimit": 118}
         encoded = "G" + base64.urlsafe_b64encode(gzip.compress(json.dumps(data, ensure_ascii=False).encode())).decode()
-        result = self.server.import_source("https://link.chaldea.center/laplace/share?data=" + encoded)
+        # A developer's PYTHONPATH may otherwise expose agent/battle to the child.
+        with patch.dict(os.environ, PYTHONPATH=""):
+            result = self.server.import_source("https://link.chaldea.center/laplace/share?data=" + encoded)
         self.assertEqual(result["data"], data)
         self.assertEqual(list(self.server.storage.battle_dir.iterdir()), [])
         self.assertEqual(Path.cwd(), ROOT)

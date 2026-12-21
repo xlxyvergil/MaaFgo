@@ -113,10 +113,12 @@ class InterludeRunner(StoryRunner):
         self._reentered_at = None
 
     def _handle_restricted_formation(self, image, *, formation_confirmed=False, allow_auto_open=True):
-        shortage = self.reco(_FRONTLINE_SHORTAGE, image)
+        missing = self._missing_formation_titles(image, _FRONTLINE_SHORTAGE)
+        shortage = None if _FRONTLINE_SHORTAGE in missing else self.reco(_FRONTLINE_SHORTAGE, image)
         if not shortage:
             return super()._handle_restricted_formation(
                 image, formation_confirmed=formation_confirmed, allow_auto_open=allow_auto_open,
+                missing_titles=missing,
             )
         if not self.auto_handle_restrictions:
             raise StoryStopped(f"游戏提示“先发成员不足”，当前已关闭“自动处理编队限制情况”。{_FILL_THIRD_FRONTLINE}")
@@ -134,12 +136,16 @@ class InterludeRunner(StoryRunner):
         auto_opened = False
         while self.clock() < deadline:
             image = self.frame()
-            if self.reco(_FRONTLINE_SHORTAGE, image):
+            missing = self._missing_formation_titles(image, _FRONTLINE_SHORTAGE)
+            if _FRONTLINE_SHORTAGE not in missing and self.reco(_FRONTLINE_SHORTAGE, image):
                 if self._restriction_auto_done:
                     raise StoryStopped(f"游戏自动编队后仍提示“先发成员不足”。{_FILL_THIRD_FRONTLINE}")
-            elif auto_opened and self.reco("主线限制-编成条件未满足", image):
+            elif (auto_opened and "主线限制-编成条件未满足" not in missing
+                  and self.reco("主线限制-编成条件未满足", image)):
                 raise StoryStopped(f"游戏未能按关卡条件完成自动编队。{_FILL_THIRD_FRONTLINE}")
-            elif auto_opened and super()._handle_restricted_formation(image, allow_auto_open=False):
+            elif auto_opened and super()._handle_restricted_formation(
+                image, allow_auto_open=False, missing_titles=missing,
+            ):
                 # 自动编成弹窗后方的“开始任务”仍可命中，先处理确认和编队决定。
                 # 只消费本次编队的弹窗，旧画面上的空槽不能再次打开自动编队。
                 continue
@@ -152,7 +158,7 @@ class InterludeRunner(StoryRunner):
                     self._restriction_action("主线限制-打开自动编队", button)
                     auto_opened = True
                     continue
-            elif not auto_opened and super()._handle_restricted_formation(image):
+            elif not auto_opened and super()._handle_restricted_formation(image, missing_titles=missing):
                 auto_opened = bool(self._restriction_action_counts.get("主线限制-打开自动编队"))
                 continue
             self.pause()
@@ -263,7 +269,7 @@ class InterludeRunner(StoryRunner):
         ):
             if self.reco(page, image):
                 return super().interrupt(image, forming=True, confirmed_page=page), page
-        return super()._check_formation_handoff(image)
+        return self.interrupt(image, forming=True), None
 
     def interrupt(self, image, *, entering=False, forming=False):
         # 奖励可能透出原列表，必须先处理，再允许地图/列表作为结算出口。

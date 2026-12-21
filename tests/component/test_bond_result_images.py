@@ -19,7 +19,7 @@ from maa.tasker import Tasker
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "agent"), str(Path(__file__).resolve().parent)]
 from battle.perception.bond_result import (
-    BOND_MAX_NODE, read_any_bond_max, read_bond_max, read_bond_page, read_bond_upgrade,
+    BOND_MAX_NODE, read_any_bond_max, read_bond_max, read_bond_page, read_bond_upgrade, short_result_columns,
 )
 from test_formation_framework import MemoryController
 
@@ -55,6 +55,9 @@ class BondResultImageTests(unittest.TestCase):
 
         class Probe(CustomAction):
             def run(self, context, argv):
+                test.check_short_layouts(context)
+                test.assertIsNone(short_result_columns(context, positive, 4))
+                test.assertIsNone(short_result_columns(context, overlay, 3))
                 test.assertTrue(read_bond_page(context, positive))
                 test.assertFalse(read_bond_upgrade(context, positive))
                 test.assertTrue(read_any_bond_max(context, positive))
@@ -103,6 +106,25 @@ class BondResultImageTests(unittest.TestCase):
                 self.assertEqual(controller.inputs, 0)
             finally:
                 tasker.post_stop().wait()
+
+    def check_short_layouts(self, context):
+        for count in (2, 3, 4):
+            frame = load_image(f"jp_bond_short_{count}.png")
+            expected = tuple(range(1, count + 1))
+            self.assertEqual(short_result_columns(context, frame, count), expected)
+            self.assertEqual(short_result_columns(context, np.roll(frame, (2, -3), (0, 1)), count), expected)
+            self.assertIsNone(short_result_columns(context, frame, count - 1))
+        # Reuse the four-member frame. A grey emblem hidden behind an overlay
+        # and a contradictory bright bar under the emblem both invalidate it.
+        covered = frame.copy()
+        covered[260:390, 1030:1140] = 0
+        self.assertIsNone(short_result_columns(context, covered, 4))
+        conflict = frame.copy()
+        conflict[401:410, 1027:1143] = 255
+        self.assertIsNone(short_result_columns(context, conflict, 4))
+        hidden_card = frame.copy()
+        hidden_card[395:415, 580:700] = 0
+        self.assertIsNone(short_result_columns(context, hidden_card, 4))
 
 
 if __name__ == "__main__":

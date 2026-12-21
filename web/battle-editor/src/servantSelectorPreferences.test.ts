@@ -14,8 +14,8 @@ const storage=(value:string|null=null)=>{
 };
 const servant=(id:number,extra:Partial<Servant>={}):Servant=>({id,name:`从者 ${id}`,...extra});
 
-test('fresh preferences use ascending internal IDs and independent unrestricted filters',()=>{
- assert.deepEqual(defaultServantSelectorPreferences(),{version:1,classKey:'',rarity:'',owned:false,sortKey:'id',direction:'asc'});
+test('fresh preferences use ascending internal IDs and let inventory determine ownership filtering',()=>{
+ assert.deepEqual(defaultServantSelectorPreferences(),{version:1,classKey:'',rarity:'',sortKey:'id',direction:'asc'});
  const a=defaultServantSelectorPreferences(),b=defaultServantSelectorPreferences();a.rarity='5';assert.equal(b.rarity,'');
  assert.deepEqual(SERVANT_SORT_OPTIONS.map(option=>option.key),['id','collectionNo','rarity']);
 });
@@ -30,13 +30,13 @@ test('class rarity and sort choices survive storage round-trip without plan/quer
 
 test('owned-only remembers checking and unchecking without dropping older selector choices',()=>{
  const legacy={version:1,classKey:'caster',rarity:'4',sortKey:'rarity',direction:'desc'};
- const store=storage(JSON.stringify(legacy));
- assert.deepEqual(loadServantSelectorPreferences(undefined,store),{...legacy,owned:false});
- for(const owned of [true,false]){
-  saveServantSelectorPreferences({...loadServantSelectorPreferences(undefined,store),owned},store);
-  assert.deepEqual(loadServantSelectorPreferences(['caster'],store),{...legacy,owned});
+ const store=storage(JSON.stringify({...legacy,owned:false}));
+ assert.deepEqual(loadServantSelectorPreferences(undefined,store),legacy);
+ for(const ownedOverride of [true,false]){
+  saveServantSelectorPreferences({...loadServantSelectorPreferences(undefined,store),ownedOverride},store);
+  assert.deepEqual(loadServantSelectorPreferences(['caster'],store),{...legacy,ownedOverride});
  }
- for(const owned of ['true','false',1,null])assert.equal(normalizeServantSelectorPreferences({...legacy,owned}).owned,false);
+ for(const ownedOverride of ['true','false',1,null])assert.equal(normalizeServantSelectorPreferences({...legacy,ownedOverride}).ownedOverride,undefined);
 });
 
 test('saved choices tolerate an unloaded catalog but drop absent classes once loaded',()=>{

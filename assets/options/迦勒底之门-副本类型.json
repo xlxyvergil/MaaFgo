@@ -12,7 +12,6 @@
             "chaldea_gate_quest_subtype_ember",
             "chaldea_gate_quest_ember_level",
             "team_index",
-            "吃苹果",
             "battle_mode"
           ]
         },
@@ -23,7 +22,6 @@
             "chaldea_gate_quest_subtype_training",
             "chaldea_gate_quest_training_level",
             "team_index",
-            "吃苹果",
             "battle_mode"
           ],
           "pipeline_override": {
@@ -42,7 +40,6 @@
           "option": [
             "chaldea_gate_quest_subtype_qp",
             "team_index",
-            "吃苹果",
             "battle_mode"
           ]
         }
@@ -52,6 +49,7 @@
       "type": "select",
       "label": "种火职阶",
       "default": "剑骑60",
+      "default_case": "剑骑60",
       "cases": [
         {
           "name": "弓术60",
@@ -150,6 +148,7 @@
       "type": "select",
       "label": "种火难度",
       "default": "60",
+      "default_case": "60",
       "cases": [
         {
           "name": "5",
@@ -320,6 +319,7 @@
       "type": "select",
       "label": "修炼场难度",
       "default": "80",
+      "default_case": "80",
       "cases": [
         {
           "name": "10",

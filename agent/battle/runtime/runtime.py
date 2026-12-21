@@ -260,6 +260,26 @@ class AutoBattleRuntime:
         return (self._tracks_planned_frontline()
                 and self.roster_servant_ids[:3] == self._semantic_roster()[:3])
 
+    def _duplicate_support_slot(self) -> int | None:
+        """只把本场已核验的一借一自有映射到当前前排，不从方案猜助战位置。"""
+        initial = getattr(self, "initial_formation", None)
+        front = self.roster_servant_ids[:3]
+        if (initial is None or not getattr(self, "_verified_frontline", False) or not all(front)
+                or len(set(front)) != 2 or front != self._semantic_roster()[:3]):
+            return None
+        # 换入的候补可能只有方案身份，没有现场核验记录。
+        supports = []
+        for pos, sid in enumerate(front, 1):
+            if front.count(sid) != 2:
+                continue
+            member = initial.slots[self._member_order[pos - 1]]
+            if (member.status != "identified" or type(member.is_support) is not bool
+                    or canonical_servant_id(member.servant_id) != sid):
+                return None
+            if member.is_support:
+                supports.append(pos)
+        return supports[0] if len(supports) == 1 else None
+
     def _count_wait(self, key: str) -> None:
         if self._wait_counts is not None:
             self._wait_counts[key] += 1
@@ -298,6 +318,7 @@ class AutoBattleRuntime:
         )
         mfaalog.info(f"[AutoBattle] run() start, max_turns={self.profile.max_turns}")
         turns = 0
+        reselecting = False
         battle_entered = False
         self._entry_tutorial_pending = restriction_settings(self.ctx).get("auto_handle_restrictions") is True
         plan_turn = 0
@@ -321,6 +342,13 @@ class AutoBattleRuntime:
             state = self._observe(settle_main=True)
             if self._startup_frontline_failure:
                 return BattleResult.fail(self._startup_frontline_failure, turns)
+            # 重开后只接受新识别的选卡页，不能落入主界面分支重复执行本回合技能。
+            if reselecting:
+                if self.ctx.tasker.stopping:
+                    return BattleResult.fail("stopped", turns)
+                if state.scene is not Scene.COMMAND_SELECTION:
+                    mfaalog.error(f"[AutoBattle] 重选前场景已变为 {state.scene.name}，停止出卡")
+                    return BattleResult.fail("card_selection_not_submitted", turns)
             plan_turn = self._plan_turn_after_observation(plan_turn, state)
             self._turn_index = plan_turn
             scene = state.scene
@@ -557,7 +585,7 @@ class AutoBattleRuntime:
                         f"原因：{verdict.reason}"
                     )
 
-                if glare_slots and self.ctx.tasker.stopping:
+                if (glare_slots or reselecting) and self.ctx.tasker.stopping:
                     return BattleResult.fail("stopped", turns)
                 mfaalog.info("[AutoBattle] Executing picks...")
                 self._selection_in_flight = True
@@ -568,13 +596,20 @@ class AutoBattleRuntime:
                 # 选完第 3 张自动发动 -> 等动画结束
                 if not self._wait_turn_settled():
                     reason = getattr(self, "_post_attack_failure_reason", "stuck_after_attack")
+                    # 实机漏点时已有两张被选中。只重置一次整手选择，避免反复取消或重放攻击。
+                    if reason == "card_selection_not_submitted" and not reselecting:
+                        if self._reopen_unsubmitted_cards():
+                            reselecting = True
+                            continue
+                        if self.ctx.tasker.stopping:
+                            return BattleResult.fail("stopped", turns)
                     mfaalog.error(f"[AutoBattle] 出卡后等待失败: {reason}；保留当前画面停止。 turns={turns}")
                     return BattleResult.fail(reason, turns)
                 if self._post_attack_returned_to_map:
-                    # 剧情后直接返回地图的关卡没有普通结算；交回调用方复核，
-                    # 不将剧情按钮本身视为胜利，也不进入下一回合。
+                    # 剧情后或主线超时补查发现地图/列表，交回调度复核，不直接判胜。
                     return BattleResult(True, "story_returned_to_map", turns + 1)
                 turns += 1
+                reselecting = False
                 self._selection_in_flight = False
                 # 恰好在上限完成最后一次补刀时，优先采纳等待期间已经确认的胜负。
                 if turns == self.profile.max_turns:
@@ -784,6 +819,23 @@ class AutoBattleRuntime:
                 mfaalog.info("[AutoBattle] 已点击战斗教程的“前进”，继续确认战斗画面")
         return True
 
+    def _reopen_unsubmitted_cards(self) -> bool:
+        if self.ctx.tasker.stopping:
+            return False
+        mfaalog.warning("[AutoBattle] 出卡未提交，尝试返回并重新选卡（本回合仅一次）")
+        # 与开局等牌共用区服选卡识别、返回动作和主界面确认。
+        detail = self.ctx.run_task("战斗_选卡返回主界面")
+        if not (detail and detail.status.succeeded) or self.ctx.tasker.stopping:
+            mfaalog.warning("[AutoBattle] 选卡返回未成功，取消重选")
+            return False
+        main = self.controller.post_screencap().wait().get()
+        if main is None or perception.detect_scene(self.ctx, main) is not Scene.MAIN_BATTLE:
+            mfaalog.warning("[AutoBattle] 返回后未确认战斗主界面，取消重选")
+            return False
+        if self.ctx.tasker.stopping or not self._open_command_cards(main):
+            return False
+        return self._wait_until((Scene.COMMAND_SELECTION,), _OPEN_CARDS_TIMEOUT_S)
+
     def _open_command_cards(self, main_image):
         # _wait_until 会清空前排观察，点击前仅保存本次攻击的三个缩略区域。
         self._card_reference = card_ready.np_patches(main_image)
@@ -819,6 +871,8 @@ class AutoBattleRuntime:
             perception_args = dict(frontline_servant_ids=frontline,
                                    candidate_servant_ids=candidates,
                                    servant_recognizer=self.servant_recognizer)
+        if not verify_frontline and (support_slot := self._duplicate_support_slot()) is not None:
+            perception_args["support_slot"] = support_slot
         # 普通观察无需读敌人。点名目标时，初次识别用当前帧，复核用新截图。
         perception_args["enemy_slots"] = () if enemy_slots is None else enemy_slots
         read_skill_cooldowns = self._should_read_skill_cooldowns()
@@ -2266,12 +2320,9 @@ class AutoBattleRuntime:
                 if (command_selection_observations >= 2
                         and now - command_selection_since >= command_selection_timeout_s):
                     self._post_attack_failure_reason = "card_selection_not_submitted"
-                    mfaalog.error(
-                        "[AutoBattle] 三次出卡操作后仍持续停留在选卡界面，"
-                        "出卡选择未完成；保留画面停止，不自动补卡。"
-                    )
+                    mfaalog.warning("[AutoBattle] 三次出卡操作后仍持续停留在选卡界面，出卡未提交")
                     return False
-                # 卡牌未提交时不点击关闭或重试，避免更改用户当前选择。
+                # 短暂残留的选卡画面可能是动画过渡，先等待稳定判定。
                 time.sleep(0.5)
                 continue
             command_selection_since = None
@@ -2304,4 +2355,24 @@ class AutoBattleRuntime:
                 self.executor.tap_top_right_close()
             time.sleep(0.5)
         mfaalog.info(f"[AutoBattle] _wait_until() timed out")
+        # 只在出卡等待自然超时时补查。停止、截图失败、剧情处理失败等提前返回不走这里。
+        if handle_story and self._check_story_return_on_timeout():
+            self._post_attack_returned_to_map = True
+            mfaalog.info("[自动推主线] 出卡后等待超时，已识别到地图或副本列表，交回主线流程复核。")
+            return True
         return False
+
+    def _check_story_return_on_timeout(self) -> bool:
+        node = "主线-出卡超时返回检查"
+        getter = getattr(self.ctx, "get_node_data", None)
+        if self.ctx.tasker.stopping or not callable(getter):
+            return False
+        # 旧资源缺少节点时，仅覆盖 enabled 可能生成无识别条件的 DirectHit。
+        data = getter(node) or {}
+        if data.get("enabled") is not True or (data.get("recognition") or {}).get("type") != "Or":
+            return False
+        image = self.controller.post_screencap().wait().get()
+        if image is None or self.ctx.tasker.stopping:
+            return False
+        result = self.ctx.run_recognition(node, image)
+        return bool(result and result.hit and not self.ctx.tasker.stopping)

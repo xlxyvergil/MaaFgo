@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {ChevronDown,ChevronUp,SlidersHorizontal,X} from 'lucide-react';
+import {Check,ChevronDown,ChevronUp,SlidersHorizontal,X} from 'lucide-react';
 import {advancedFilterCount,newServantAdvancedFilters} from './model';
 import type {ServantAdvancedFilters,Catalog} from './model';
 import {bondScopes,type Target} from './bondLookupModel';
@@ -16,14 +16,39 @@ const fields:{key:'alignment'|'attribute'|'gender'|'subAttribute'|'npType'|'npCa
 const traits:[string,string][]=[['has_sprite','拥有灵衣之人'],['beast_species','兽科'],['living_human','活在当下的人类'],['fsn','FSN'],['star_power','星之力']];
 
 export function AdvancedServantFilters({catalog,value,onChange}:{catalog:Catalog;value:ServantAdvancedFilters;onChange:(filters:ServantAdvancedFilters)=>void}) {
- const [open,setOpen]=useState(false),count=advancedFilterCount(value);
+ const [open,setOpen]=useState(false),count=advancedFilterCount(value),tags=value.tags??[];
  const targets=value.bondTargets??[],mode=value.bondMode??'all';
  const toggle=(target:Target)=>onChange({...value,bondTargets:targets.includes(target)
   ?targets.filter(item=>item!==target):[...targets,target]});
  return <section className={`servant-advanced-filters ${open?'open':''}`} aria-label="从者高级筛选">
-  <div className="advanced-filter-heading"><button className="advanced-filter-toggle" aria-expanded={open} aria-controls="advanced-servant-options" onClick={()=>setOpen(!open)}><SlidersHorizontal size={15}/><strong>高级筛选</strong><span>[{open?'收起':'展开'}]</span>{count>0&&<b>已选 {count} 项</b>}{value.includeConditional&&<small>含条件形态</small>}{open?<ChevronUp size={15}/>:<ChevronDown size={15}/>}</button><button className="advanced-filter-clear" disabled={!count&&!value.includeConditional} onClick={()=>onChange(newServantAdvancedFilters())}><X size={13}/>清除高级</button></div>
-  {open&&<div id="advanced-servant-options" className="advanced-filter-options"><div className="advanced-filter-fields">{fields.map(field=><label className="field" key={field.key}><span>{field.label}</span><select aria-label={`高级筛选：${field.label}`} value={value[field.key]??''} onChange={event=>onChange({...value,[field.key]:event.target.value})}><option value="">不限</option>{field.options.map(([key,label])=><option value={key} key={key}>{label}</option>)}</select></label>)}</div>
-   <div className="advanced-traits" role="group" aria-label="羁绊特性筛选"><span>羁绊特性 <small>多选时同时满足</small></span><div>{traits.map(([tag,label])=>{const selected=value.tags?.includes(tag)??false;return <button className={selected?'selected':''} key={tag} aria-pressed={selected} onClick={()=>onChange({...value,tags:selected?(value.tags??[]).filter(item=>item!==tag):[...(value.tags??[]),tag]})}>{selected&&<span aria-hidden="true">✓</span>}{label}</button>;})}</div></div>
+  <div className="advanced-filter-heading">
+   <button type="button" className="advanced-filter-toggle" aria-expanded={open} aria-controls={open?'advanced-servant-options':undefined} onClick={()=>setOpen(!open)}>
+    <SlidersHorizontal size={15} aria-hidden="true"/><strong>高级筛选</strong>
+    {count>0&&<b>已选 {count} 项</b>}{value.includeConditional&&<small>含条件形态</small>}
+    <span>{open?'收起':'展开'}{open?<ChevronUp size={14} aria-hidden="true"/>:<ChevronDown size={14} aria-hidden="true"/>}</span>
+   </button>
+   <button type="button" className="advanced-filter-clear" disabled={!count&&!value.includeConditional} onClick={()=>onChange(newServantAdvancedFilters())}><X size={13} aria-hidden="true"/>清除高级</button>
+  </div>
+  {open&&<div id="advanced-servant-options" className="advanced-filter-options">
+   <div className="advanced-filter-fields">
+    {fields.map(field=><label className="field" key={field.key}>
+     <span>{field.label}</span>
+     <select aria-label={`高级筛选：${field.label}`} value={value[field.key]??''} onChange={event=>onChange({...value,[field.key]:event.target.value})}>
+      <option value="">不限</option>
+      {field.options.map(([key,label])=><option value={key} key={key}>{label}</option>)}
+     </select>
+    </label>)}
+   </div>
+   <div className="advanced-traits" role="group" aria-label="羁绊特性筛选">
+    <span>羁绊特性 <small>多选时同时满足</small></span>
+    <div>{traits.map(([tag,label])=>{
+     const selected=tags.includes(tag);
+     return <button type="button" className={selected?'selected':''} key={tag} aria-pressed={selected}
+      onClick={()=>onChange({...value,tags:selected?tags.filter(item=>item!==tag):[...tags,tag]})}>
+      {selected&&<Check size={12} strokeWidth={2.5} aria-hidden="true"/>}{label}
+     </button>;
+    })}</div>
+   </div>
    <details className="servant-bond-scopes">
     <summary>按羁绊礼装筛选{targets.length>0&&<span>已选 {targets.length} 组 · {mode==='all'?'全部满足':'满足任一'}</span>}</summary>
     <div className="scope-controls" role="group" aria-label="礼装匹配方式">

@@ -88,6 +88,24 @@ export function assertEditable(value:any):asserts value is Json {
 export function allPlanActions(data:Json):Json[] {
  return (data.actions??[]).flatMap((a:Json)=>[a,...(a?.maaExtraTurns??[]).flatMap((extra:Json)=>extra.actions)]);
 }
+export const isMasterSkill=(action:Json)=>action?.type==='skill'&&action.svt==null;
+export function clearMysticCode(data:Json){
+ data.team??={};
+ data.team.mysticCode=null;
+ // 编队和战斗执行器在队伍未指定时还会读取旧版顶层礼装。
+ delete data.mysticCode;
+}
+export function removeMasterSteps(data:Json){
+ const scopes=[data,...(data.actions??[]).flatMap((action:Json)=>action?.maaExtraTurns??[])];
+ for(const scope of scopes){
+  if(scope.delegate?.replaceMemberIndexes!=null)delete scope.delegate.replaceMemberIndexes;
+  if(!scope.actions?.some(isMasterSkill))continue;
+  const endsWithMaster=isMasterSkill(scope.actions.at(-1));
+  scope.actions=scope.actions.filter((step:Json)=>!isMasterSkill(step));
+  // 仅包含御主技能且未显式出卡的末回合也要保留。
+  if(endsWithMaster&&(!scope.actions.length||scope.actions.at(-1)?.type==='attack'))scope.actions.push({type:'attack',attacks:[]});
+ }
+}
 export const members = (data:Json):any[] => partyMembers(data);
 /** A new editor session may suggest support without recording a member in an empty slot. */
 export function newTeamSupportSlot(data:Json,enabled:boolean):0|null {
@@ -193,6 +211,7 @@ export function writeTurns(data:Json,turns:Turn[],catalog?:Catalog) {
  if(Object.keys(rebuilt.updates).length){data.delegate??={};Object.assign(data.delegate,rebuilt.updates);}markSpecialSkillChoicesRebuilt(data,rebuilt.diagnostics);return rebuilt.diagnostics;
 }
 export function appendSkillEntry(data:Json,turnIndex:number,entry:Entry,catalog?:Catalog):number {
+ if(isMasterSkill(entry.raw)&&!data.team?.mysticCode?.mysticCodeId)throw new Error('未选择御主礼装，无法安排御主技能。请先在“编队配置”中选择御主礼装。');
  const turns=clone(turnsOf(data,catalog));
  if(!Number.isInteger(turnIndex)||turnIndex<0||turnIndex>turns.length)throw new Error('回合不存在，请重新选择回合。');
  if(entry.raw?.type==='attack')throw new Error('技能步骤不能替代本回合的攻击组。');

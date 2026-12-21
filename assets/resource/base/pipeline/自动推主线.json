@@ -137,17 +137,36 @@
     },
     "doc": "复用 地图坐标导航.json 的 UI隐藏 模板，仅读取、不点击。2026-09-26 国服卡美洛东之村实测 0.9749；需先排除 主线-副本列表信息。"
   },
-  "主线-助战界面": {
+  "主线-出卡超时返回检查": {
+    "doc": "仅自动推主线在出卡等待超时后用新截图检查一次，不执行动作。沿用 StoryRunner.on_map 或 panel 的返回条件。2026-12-17 国服奏章Ⅲ回图时任务图标周期性跳动，地图使用菜单和地图控件确认。命中后仍由主线结算复核。",
+    "enabled": false,
     "recognition": {
-      "type": "TemplateMatch",
+      "type": "Or",
       "param": {
-        "template": [
-          "助战选择界面标记.png",
-          "support/助战编入确认.png",
-          "support/助战NPC.png"
-        ],
-        "threshold": 0.8,
-        "green_mask": true
+        "any_of": [
+          {"recognition": {"type": "And", "param": {"all_of": ["主线-地图菜单", "主线-地图控件"]}}},
+          "主线-副本列表信息",
+          {"recognition": {"type": "And", "param": {"all_of": ["主线-列表后退", "主线-列表NEXT"]}}},
+          {"recognition": {"type": "And", "param": {"all_of": ["主线-列表后退", "主线-地图菜单", "主线-地图任务图标"]}}}
+        ]
+      }
+    }
+  },
+  "主线-助战界面": {
+    "doc": "先查右上标题，再查列表的编入确认或 NPC 旗标。日服列表按钮右缘约在 1180，好友申请页相似按钮延伸到 1211，列表搜索止于 1196。",
+    "recognition": {
+      "type": "Or",
+      "param": {
+        "any_of": [
+          {"recognition": {"type": "TemplateMatch", "param": {
+            "roi": [900, 0, 380, 100], "template": "助战选择界面标记.png",
+            "threshold": 0.8, "green_mask": true
+          }}},
+          {"recognition": {"type": "TemplateMatch", "param": {
+            "roi": [1020, 135, 176, 585], "template": ["support/助战编入确认.png", "support/助战NPC.png"],
+            "threshold": 0.8, "green_mask": true
+          }}}
+        ]
       }
     }
   },
@@ -201,6 +220,7 @@
           "战斗_经验结算页",
           {"recognition": {"type": "TemplateMatch", "param": {
             "template": "battle/scene_postbattle.png",
+            "roi": [900, 560, 380, 160],
             "threshold": 0.8
           }}}
         ]

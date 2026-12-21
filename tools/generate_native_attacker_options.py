@@ -17,13 +17,13 @@ FACE_DIR = Path("resource/base/image/servant_face")
 
 # Load the standalone alias rules without initializing Chaldea's network client.
 sys.path.insert(0, str(ROOT / "agent/chaldea"))
-from servant_aliases import canonical_servants
+from servant_aliases import selectable_servants
 
 
 def build_document(root=ROOT, *, opening=False):
     catalog = json.loads((root / "agent/custom/servant_list.json").read_text(encoding="utf-8"))
     groups = defaultdict(list)
-    for servant in canonical_servants(catalog["servants"]):
+    for servant in selectable_servants(catalog["servants"]):
         groups[servant["class"]].append(servant)
 
     class_option = OPENING_CLASS_OPTION if opening else CLASS_OPTION
@@ -40,7 +40,7 @@ def build_document(root=ROOT, *, opening=False):
 
     classes = [selection_case("none", empty_label)]
     options = {class_option: {"type": "select", "label": "目标从者职阶" if opening else "职阶", "default": "none", "cases": classes}}
-    class_labels = {**catalog["class_cn"], "loreGrandCaster": "冠位术"}
+    class_labels = catalog["class_cn"]
     for job_class in (*class_labels, *sorted(groups.keys() - class_labels.keys())):
         servants = groups.get(job_class)
         if not servants:

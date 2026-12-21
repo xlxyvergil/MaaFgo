@@ -5,7 +5,7 @@
             "type": "TemplateMatch",
             "param": {
                 "template": "battle/bond/img_txt_servantbonds01.png",
-                "roi": [60, 150, 400, 90],
+                "roi": [63, 151, 342, 70],
                 "method": 5,
                 "green_mask": true,
                 "threshold": 0.8
@@ -41,6 +41,58 @@
                 "threshold": 0.8
             }
         }
+    },
+    "羁绊结算-第1栏空位": {
+        "doc": "日服2、3、4名自有从者结算仍显示五栏。逐栏仅检查灰卡中央菱形，实拍0.990以上。必须同时核对卡底和本场自有人数，遮挡或冲突时不作位置判断。",
+        "recognition": {"type": "TemplateMatch", "param": {
+            "template": "battle/bond/羁绊结算空位.png", "roi": [141, 259, 108, 132], "threshold": 0.90
+        }}
+    },
+    "羁绊结算-第2栏空位": {
+        "recognition": {"type": "TemplateMatch", "param": {
+            "template": "battle/bond/羁绊结算空位.png", "roi": [363, 259, 108, 132], "threshold": 0.90
+        }}
+    },
+    "羁绊结算-第3栏空位": {
+        "recognition": {"type": "TemplateMatch", "param": {
+            "template": "battle/bond/羁绊结算空位.png", "roi": [586, 259, 108, 132], "threshold": 0.90
+        }}
+    },
+    "羁绊结算-第4栏空位": {
+        "recognition": {"type": "TemplateMatch", "param": {
+            "template": "battle/bond/羁绊结算空位.png", "roi": [808, 259, 108, 132], "threshold": 0.90
+        }}
+    },
+    "羁绊结算-第5栏空位": {
+        "recognition": {"type": "TemplateMatch", "param": {
+            "template": "battle/bond/羁绊结算空位.png", "roi": [1031, 259, 108, 132], "threshold": 0.90
+        }}
+    },
+    "羁绊结算-第1栏卡底": {
+        "doc": "从者卡底条位于灰色空卡下缘以外，金银铜及冠位底色均有明亮的绿色分量。只在已确认的羁绊页中与空卡模板相互校验。",
+        "recognition": {"type": "ColorMatch", "param": {
+            "roi": [137, 401, 116, 9], "method": 4, "lower": [0, 90, 0], "upper": [255, 255, 255], "count": 600
+        }}
+    },
+    "羁绊结算-第2栏卡底": {
+        "recognition": {"type": "ColorMatch", "param": {
+            "roi": [359, 401, 116, 9], "method": 4, "lower": [0, 90, 0], "upper": [255, 255, 255], "count": 600
+        }}
+    },
+    "羁绊结算-第3栏卡底": {
+        "recognition": {"type": "ColorMatch", "param": {
+            "roi": [582, 401, 116, 9], "method": 4, "lower": [0, 90, 0], "upper": [255, 255, 255], "count": 600
+        }}
+    },
+    "羁绊结算-第4栏卡底": {
+        "recognition": {"type": "ColorMatch", "param": {
+            "roi": [804, 401, 116, 9], "method": 4, "lower": [0, 90, 0], "upper": [255, 255, 255], "count": 600
+        }}
+    },
+    "羁绊结算-第5栏卡底": {
+        "recognition": {"type": "ColorMatch", "param": {
+            "roi": [1027, 401, 116, 9], "method": 4, "lower": [0, 90, 0], "upper": [255, 255, 255], "count": 600
+        }}
     },
     "羁绊结算-第1栏MAX": {
         "doc": "去掉助战后的结算第1栏，不能直接作为编队1号位。五栏ROI已由2026-11-01日服实机截图确认；本场编队6号位在助战4号位排除后对应结算第5栏。指定模式仅放行已校准的五名自有从者布局，MAX匹配必须由羁绊页门控。日服MAX使用自截图，国服仍为BBC临时素材。",

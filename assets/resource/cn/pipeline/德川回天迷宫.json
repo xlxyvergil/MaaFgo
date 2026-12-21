@@ -1,0 +1,264 @@
+{
+  "大奥-横幅": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [1017, 114, 174, 471], "template": "main_interlude/ooku_banner.png", "threshold": 0.91}
+    }
+  },
+  "大奥-徽记": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [643, 148, 128, 441], "template": "main_interlude/ooku_quest.png", "threshold": 0.91}
+    }
+  },
+  "大奥-列表": {"recognition": {"type": "And", "param": {"all_of": ["主线-列表后退", "大奥-徽记"]}}},
+  "地图导航-大奥": {
+    "next": ["地图导航-打开大奥", "地图导航-进入大奥列表", "[JumpBack]地图导航-主线查找入口", "[JumpBack]地图导航-主线物语归位", "[JumpBack]地图导航-主线物语下翻"],
+    "timeout": 5000,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-进入大奥列表": {
+    "recognition": {"type": "And", "param": {"all_of": ["地图导航-打开主线物语"]}},
+    "action": {"type": "Click"},
+    "post_delay": 1000,
+    "next": ["地图导航-打开大奥", "[JumpBack]地图导航-主线物语归位", "[JumpBack]地图导航-主线物语下翻"],
+    "timeout": 8000,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-打开大奥": {
+    "recognition": {"type": "And", "param": {"all_of": ["主线-列表后退", "大奥-横幅"], "box_index": 1}},
+    "action": {"type": "Click"},
+    "post_delay": 1200,
+    "next": ["地图导航-确认大奥"],
+    "timeout": 30000,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-确认大奥": {
+    "recognition": {"type": "Or", "param": {"any_of": ["大奥-地图", "大奥-列表"]}},
+    "next": ["地图导航-抵达"],
+    "doc": "参考地图导航-确认虚数大海战。大奥序幕及第一幕从终端右侧列表进本，进入迷宫后再识别地图。"
+  },
+  "大奥-地图": {"recognition": {"type": "And", "param": {"all_of": ["大奥-地图标题", "主线-地图菜单", "主线-地图控件"]}}},
+  "大奥-地图标题": {"recognition": {"type": "Or", "param": {"any_of": ["大奥-地图徽记", "大奥-决战地图标题"]}}},
+  "大奥-可进入": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [109, 17, 1056, 527], "template": "main_interlude/ooku_one.png", "threshold": 0.92}
+    },
+    "action": {"type": "Click", "param": {"target_offset": [-15, 54, -26, -26]}},
+    "post_delay": 600,
+    "doc": "取数字1与内圈，避开透明边缘的地板亮度变化；点击数字左下的房间或灯笼，再核对大奥列表和地点。"
+  },
+  "大奥-三骑封位": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [687, 333, 133, 90], "template": "main_interlude/ooku_locked_three.png", "threshold": 0.94}
+    },
+    "doc": "首次编成时会弹出编成条件，后续进本可能只显示限定3骑。仅在进本-队伍确认命中后复核第4位封锁，避免向不可用的后排填入六人方案。"
+  },
+  "大奥-地点": {
+    "recognition": {
+      "type": "OCR",
+      "param": {"roi": [229, 461, 250, 49], "expected": [".+"], "threshold": 0.84, "replace": [["^满是櫥柜的房间$", "满是橱柜的房间"]]}
+    },
+    "doc": "地图的灯笼岔路都显示下一个，且无地名。只读打开列表后左侧放大图标下的地名条，并与主线路线逐字比对。 国服实拍满是橱柜的房间会读成繁体櫥，仅修正完整地名，保留与满是坐垫的房间的区分。"
+  },
+  "大奥-迷宫对话": {
+    "recognition": {
+      "type": "And",
+      "param": {
+        "all_of": [{"recognition": {"type": "TemplateMatch", "param": {"roi": [1186, 517, 74, 149], "template": "main_interlude/ooku_talk.png", "threshold": 0.91}}}, "大奥-地图标题"]
+      }
+    },
+    "action": {"type": "Click", "param": {"target": [598, 590, 84, 44]}},
+    "post_delay": 600,
+    "doc": "地图短对话与全屏剧情共用右下的记录和自动，必须同时确认右上大奥徽记，避免在剧情跳过确认框上重复点击。"
+  },
+  "大奥-等待地图展开": {"action": {"type": "DoNothing"}, "post_delay": 250},
+  "大奥-房间地块": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [279, 348, 140, 100], "template": "main_interlude/ooku_room.png", "threshold": 0.65}
+    },
+    "doc": "仅在数字1已命中的地块下方辨别房间和灯笼，用于决定检查顺序，不能直接进本。蓝色光标经过房间时下沿仍可辨识，进本前再核对地名。"
+  },
+  "大奥-查找上": {
+    "action": {"type": "Swipe", "param": {"begin": [656, 200, 1, 1], "end": [656, 435, 1, 1], "duration": 750}},
+    "post_delay": 480,
+    "doc": "大奥连续探索时地图可能仍停留在上一房间中心，蝶之间等入口会超出屏幕。短距离滑动后重新识别，不能沿用上次点击坐标。"
+  },
+  "大奥-查找下": {
+    "action": {"type": "Swipe", "param": {"begin": [656, 450, 1, 1], "end": [656, 215, 1, 1], "duration": 750}},
+    "post_delay": 480
+  },
+  "大奥-查找左": {
+    "action": {"type": "Swipe", "param": {"begin": [380, 285, 1, 1], "end": [738, 285, 1, 1], "duration": 750}},
+    "post_delay": 480
+  },
+  "大奥-查找右": {
+    "action": {"type": "Swipe", "param": {"begin": [830, 285, 1, 1], "end": [472, 285, 1, 1], "duration": 750}},
+    "post_delay": 480
+  },
+  "大奥-抵达第二层": {
+    "recognition": {
+      "type": "ColorMatch",
+      "param": {"roi": [1168, 193, 83, 40], "method": 4, "lower": [172, 11, 0], "upper": [255, 111, 97], "count": 565}
+    }
+  },
+  "大奥-抵达第三层": {
+    "recognition": {
+      "type": "ColorMatch",
+      "param": {"roi": [1168, 264, 83, 40], "method": 4, "lower": [172, 11, 0], "upper": [255, 111, 97], "count": 565}
+    }
+  },
+  "大奥-抵达第四层": {
+    "recognition": {
+      "type": "ColorMatch",
+      "param": {"roi": [1168, 335, 83, 40], "method": 4, "lower": [172, 11, 0], "upper": [255, 111, 97], "count": 565}
+    }
+  },
+  "大奥-抵达第五层": {
+    "recognition": {
+      "type": "ColorMatch",
+      "param": {"roi": [1168, 406, 83, 40], "method": 4, "lower": [172, 11, 0], "upper": [255, 111, 97], "count": 565}
+    }
+  },
+  "大奥-抵达最底层": {
+    "recognition": {
+      "type": "ColorMatch",
+      "param": {"roi": [1168, 477, 83, 40], "method": 4, "lower": [172, 11, 0], "upper": [255, 111, 97], "count": 565}
+    }
+  },
+  "大奥-脚步踉跄的走廊": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [263, 465, 119, 40], "template": "main_interlude/ooku_stagger.png", "threshold": 0.94}
+    }
+  },
+  "大奥-满是橱柜的房间": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [263, 465, 119, 40], "template": "main_interlude/ooku_cabinet.png", "threshold": 0.94}
+    }
+  },
+  "大奥-序幕": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [767, 122, 85, 45], "template": "main_interlude/ooku_prologue.png", "threshold": 0.9}
+    }
+  },
+  "大奥-第一幕": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [767, 122, 175, 45], "template": "main_interlude/ooku_act1.png", "threshold": 0.9}
+    }
+  },
+  "大奥-终端剧情": {"recognition": {"type": "Or", "param": {"any_of": ["大奥-序幕", "大奥-第一幕"]}}},
+  "大奥-宇宙入口": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [582, 293, 140, 110], "template": "main_interlude/ooku_cosmos.png", "threshold": 0.9}
+    },
+    "action": {"type": "Click", "param": {"target_offset": [-10, 26, -10, -10]}},
+    "post_delay": 600,
+    "doc": "第七幕从第二节开始，宇宙地图的标记缩小到一半。仅在第六层中央查找。"
+  },
+  "大奥-花牌数": {
+    "recognition": {"type": "OCR", "param": {"roi": [1040, 44, 54, 39], "expected": ["^[0-9]{1,2}$"], "threshold": 0.91}},
+    "doc": "仅在第八幕末节和花牌战斗结算回到地图后读取。"
+  },
+  "大奥-切到第二层": {"action": {"type": "Click", "param": {"target": [1185, 206, 40, 18]}}, "post_delay": 1250},
+  "大奥-切到第四层": {"action": {"type": "Click", "param": {"target": [1185, 348, 40, 18]}}, "post_delay": 1250},
+  "大奥-远移下": {
+    "action": {"type": "Swipe", "param": {"begin": [660, 600, 1, 1], "end": [660, 90, 1, 1], "duration": 850}},
+    "post_delay": 620
+  },
+  "大奥-远移上": {
+    "action": {"type": "Swipe", "param": {"begin": [660, 105, 1, 1], "end": [660, 615, 1, 1], "duration": 850}},
+    "post_delay": 620
+  },
+  "大奥-远移右": {
+    "action": {"type": "Swipe", "param": {"begin": [1010, 340, 1, 1], "end": [203, 340, 1, 1], "duration": 850}},
+    "post_delay": 620
+  },
+  "大奥-第二节进度": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [882, 180, 118, 74], "template": "main_interlude/ooku_two_last.png", "threshold": 0.94}
+    },
+    "doc": "仅在大奥外部和玄关的列表内确认一蓝一灰的两个进度箭头，区分第八幕和终幕各自的第一节与第二节。"
+  },
+  "大奥-德川化槽说明": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [517, 22, 211, 88], "template": "main_interlude/ooku_gauge.png", "threshold": 0.93}
+    }
+  },
+  "大奥-说明前进": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [1073, 638, 126, 74], "template": "main_interlude/ooku_forward.png", "threshold": 0.91}
+    }
+  },
+  "大奥-说明下一页": {
+    "recognition": {"type": "And", "param": {"all_of": ["大奥-德川化槽说明", "大奥-说明前进"], "box_index": 1}},
+    "action": {"type": "Click"},
+    "post_delay": 650
+  },
+  "大奥-交换道具": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [1111, 2, 150, 73], "template": "main_interlude/ooku_shop.png", "threshold": 0.93}
+    }
+  },
+  "大奥-决战地图标题": {
+    "recognition": {"type": "And", "param": {"all_of": ["大奥-交换道具", "大奥-德川化槽印笼"]}},
+    "doc": "决战开放后右上角的徽记变为交换道具，用左侧印笼复核，避开会透出地块的花牌数量栏。"
+  },
+  "大奥-地图徽记": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {
+        "roi": [1146, 0, 81, 89],
+        "template": ["main_interlude/ooku_title.png", "main_interlude/ooku_title_overlay.png"],
+        "threshold": 0.91
+      }
+    },
+    "doc": "国服地图会透出徽记下的走廊和灯笼，第三层战前对话也有同样情况。仅取大奥两字，分别验证普通与灯笼重叠的场景。"
+  },
+  "大奥-印笼限定": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [53, 655, 70, 65], "template": "main_interlude/ooku_inro.png", "threshold": 0.93}
+    },
+    "doc": "第十幕最终战可以正常编成六骑，但御主装备按钮带有限定的金色印笼。只跳过本场御主礼装核对，保留从者、概念礼装与助战核对。"
+  },
+  "大奥-德川化槽印笼": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [11, 100, 84, 108], "template": "main_interlude/ooku_gauge_top.png", "threshold": 0.91}
+    }
+  },
+  "大奥-终幕标题": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [763, 118, 87, 46], "template": "main_interlude/ooku_epilogue.png", "threshold": 0.9}
+    }
+  },
+  "大奥-回忆战标题": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [763, 121, 143, 57], "template": "main_interlude/ooku_replay.png", "threshold": 0.94}
+    }
+  },
+  "大奥-无限进度": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [893, 185, 105, 80], "template": "main_interlude/ooku_repeat.png", "threshold": 0.95}
+    }
+  },
+  "大奥-已通关": {
+    "recognition": {"type": "And", "param": {"all_of": ["大奥-回忆战标题", "大奥-无限进度"]}},
+    "doc": "终幕完成后，春日局的大奥仍有数字1。仅在大奥列表中同时确认回忆战标题和无限进度，不能把该标记当成未完成的主线。"
+  }
+}

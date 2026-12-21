@@ -134,9 +134,13 @@ class ExpballServantPipelineTests(unittest.TestCase):
         ascension = prefix + "突破已完成"
         terminal = prefix + "强化一次完成"
         selected = P + "从者强化已选页面"
+        # 下方回放会清零延时，先检查正式配置给突破返回留足切页时间。
+        self.assertEqual(self.production[ascension]["post_delay"], 3000)
+        self.assertEqual(self.production[ascension]["max_hit"], 4)
         cases = (
             (["ready"], [confirm, skip], True),
             (["prompt", "prompt", "ascension", "ready"], [confirm, skip, prompt, prompt, ascension], True),
+            (["ascension", "ascension", "ready"], [confirm, skip, ascension, ascension], True),
             (["transition", "transition", "unknown"], [confirm, skip, skip, skip], False),
         )
 

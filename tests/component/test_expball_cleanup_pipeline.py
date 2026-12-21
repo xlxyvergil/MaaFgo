@@ -227,7 +227,9 @@ class CleanupPipelineTests(unittest.TestCase):
                     branch = ".0" if controller.network_kind == "download" else ".1"
                     if not leaf.startswith(branch):
                         return None
-                    if leaf.endswith(".0"):
+                    # Determine which visual is being simulated from its search area.
+                    # Changing evaluation order must not swap the returned boxes.
+                    if cfg["roi"][0] < 640:
                         return (220, 230, 800, 80) if controller.network_body else None
                     return (735, 535, 205, 55) if controller.network_button else None
                 if name == P + "列表到底":
@@ -314,7 +316,8 @@ class CleanupPipelineTests(unittest.TestCase):
             if kind == "DirectHit": return copy.deepcopy(recognition)
             return {"type": "Custom", "param": {
                 "custom_recognition": "cleanup_screen",
-                "custom_recognition_param": {"node": owner, "leaf": leaf},
+                "custom_recognition_param": {"node": owner, "leaf": leaf,
+                                             "roi": recognition.get("param", {}).get("roi")},
             }}
 
         def input_action(name, source_action):

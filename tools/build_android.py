@@ -13,8 +13,21 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from android_build_common import PYTHON_OCR_FILES, android_build_lock
+
 SHELL = ROOT / "Android/MaaFwApp"
 VERSIONS = json.loads((ROOT / "Android/versions.json").read_text(encoding="utf-8"))
+
+
+def inference_files(abi: str) -> tuple[str, ...]:
+    formats = {"arm64-v8a": ("ncnn.bin", "ncnn.param"), "x86_64": ("onnx",)}
+    return (
+        *(f"resource/base/model/ocr/{kind}.{ext}" for kind in ("det", "rec") for ext in formats[abi]),
+        "resource/base/model/ocr/keys.txt",
+        *(f"resource/model/ocr/{name}" for name in PYTHON_OCR_FILES),
+        "agent/utils/quest_detect.onnx", "agent/utils/support_det.onnx",
+    )
 
 
 def run(args, **kwargs):
@@ -47,16 +60,29 @@ def environment():
     return sdk, ndk, problems
 
 
-def validate_agent_assets(apk: zipfile.ZipFile):
+def validate_core(core: dict, abi: str):
+    version = core.get("provides", {}).get("maafw")
+    tag = f"{core.get('python')}-maafw{version}"
+    if core.get("abi") != abi or tag != VERSIONS["python_core"] or f"v{version}" != VERSIONS["maafw"]:
+        raise RuntimeError(f"{abi} 的 Python 内核与 Android/versions.json 不匹配（实际 {tag}），"
+                           "请核对版本并去掉 --skip-runtime 重新构建")
+
+
+def validate_agent_assets(apk: zipfile.ZipFile, abi: str):
     # bundle.zip 是 Python 运行环境，实际运行的代码和技能表由外壳打进 pi.zip。
     manifest = ROOT / "Android/out/resource-sha256.json"
     hashes = json.loads(manifest.read_text(encoding="utf-8-sig"))
-    prefixes = ("agent/", "resource/SupportCE/", "interface.json")
+    prefixes = ("agent/", "resource/SupportCE/", "interface.json", "resource/base/model/ocr/", "resource/model/ocr/")
     expected = {path: digest for path, digest in hashes.items() if path.startswith(prefixes)}
+    models = inference_files(abi)
+    for path in expected:
+        if (path.startswith("resource/base/model/ocr/")
+                and path.endswith((".onnx", ".ncnn.bin", ".ncnn.param")) and path not in models):
+            raise RuntimeError(f"{abi} 不应打包 {path}，请按目标架构重新生成安卓资源")
     for path in ("agent/battle/data/untargeted_servant_skills.json", "agent/battle/data/servant_identity.py",
                  "agent/battle/runtime/runtime.py", "agent/battle/execution/executor.py",
                  "agent/custom/auto_battle_repeat_action.py", "agent/custom/support_action.py",
-                 "agent/support_ce.py", "interface.json", "resource/SupportCE/manifest.json"):
+                 "agent/support_ce.py", "interface.json", "resource/SupportCE/manifest.json", *models):
         if path not in expected:
             raise RuntimeError(f"安卓资源清单缺少 {path}，请检查 tools/prepare_android.py 的生成结果")
     with apk.open("assets/pi.zip") as stream, zipfile.ZipFile(stream) as pi:
@@ -65,6 +91,8 @@ def validate_agent_assets(apk: zipfile.ZipFile):
                 raise RuntimeError(f"APK 误收录 {entry.filename}，请仅将助战模板和清单放入 resource/SupportCE")
             if entry.is_dir() or not entry.filename.startswith(prefixes):
                 continue
+            if entry.filename in models and not entry.file_size:
+                raise RuntimeError(f"APK 中的 {entry.filename} 为空，请检查安卓识别模型和字典后重新打包")
             if expected.pop(entry.filename, None) != hashlib.sha256(pi.read(entry)).hexdigest():
                 raise RuntimeError(f"APK 中的 {entry.filename} 与本次生成的资源不一致，请检查 Gradle 资源同步")
     if expected:
@@ -75,16 +103,17 @@ def validate_apk(apk: Path, abi="arm64-v8a"):
     with zipfile.ZipFile(apk) as zf:
         names = set(zf.namelist())
         required = [f"lib/{abi}/" + name for name in (
-            "libMaaFramework.so", "libMaaAgentServer.so", "libonnxruntime.so", "libc++_shared.so")]
+            "libMaaFramework.so", "libMaaAgentServer.so", "libncnn.so", "libonnxruntime.so", "libc++_shared.so")]
         required += ["assets/agent/bundle.zip", "assets/agent/agent-runtime.json", "assets/pi.zip"]
         missing = [name for name in required if name not in names]
         if missing:
             raise RuntimeError(f"APK 缺少必要文件: {missing}")
-        validate_agent_assets(zf)
+        validate_agent_assets(zf, abi)
         with zipfile.ZipFile(io.BytesIO(zf.read("assets/agent/bundle.zip"))) as bundle:
-            for name in (f"{abi}/bin/python3", f"{abi}/site-packages/cv2.so"):
+            for name in (f"{abi}/bin/python3", f"{abi}/site-packages/cv2.so", f"{abi}/agent-core.json"):
                 if name not in bundle.namelist():
                     raise RuntimeError(f"APK Python bundle 缺少 {name}")
+            validate_core(json.loads(bundle.read(f"{abi}/agent-core.json")), abi)
 
 
 def main():
@@ -105,14 +134,25 @@ def main():
         return 0
     if args.release and not all(os.environ.get(name) for name in ("KEYSTORE_PATH", "KEYSTORE_PASSWORD", "KEY_ALIAS", "KEY_PASSWORD")):
         parser.error("release 需要 KEYSTORE_PATH、KEYSTORE_PASSWORD、KEY_ALIAS、KEY_PASSWORD；日常测试使用默认 debug")
+    with android_build_lock(ROOT):
+        return build_apk_locked(args, sdk, ndk)
+
+
+def build_apk_locked(args, sdk: Path, ndk: Path):
+    # 在同一进程中准备资源，避免子进程再次等待当前构建持有的锁。
+    from prepare_android import prepare_locked
+
     if not args.skip_runtime:
         run([sys.executable, SHELL / "scripts/build_agent_bundle.py", "--out", ROOT / "Android/agent-dist",
              "--abi", args.abi, "--core-tag", VERSIONS["python_core"]])
         run([sys.executable, ROOT / "tools/build_android_opencv.py", "--abi", args.abi, "--ndk", ndk])
-    if not (ROOT / f"Android/agent-dist/{args.abi}/bundle/site-packages/cv2.so").is_file():
-        raise RuntimeError("Python 运行时缺少 cv2.so，请去掉 --skip-runtime 重新构建")
+    bundle = ROOT / f"Android/agent-dist/{args.abi}/bundle"
+    for name in ("site-packages/cv2.so", "agent-core.json"):
+        if not (bundle / name).is_file():
+            raise RuntimeError(f"Python 运行时缺少 {name}，请去掉 --skip-runtime 重新构建")
+    validate_core(json.loads((bundle / "agent-core.json").read_bytes()), args.abi)
     run([sys.executable, SHELL / "scripts/setup_maa_framework.py", "--abi", args.abi, "--tag", VERSIONS["maafw"]])
-    run([sys.executable, ROOT / "tools/prepare_android.py"])
+    prepare_locked(ROOT, ROOT / "Android/assets", abi=args.abi)
     # 保留开发者已有的机器配置，只补充本次构建所需键。
     props = SHELL / "local.properties"
     lines = props.read_text(encoding="utf-8-sig").splitlines() if props.exists() else []

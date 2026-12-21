@@ -22,8 +22,8 @@ class PostAttackDownloadTests(FrameworkResources, unittest.TestCase):
         self.assertIsNotNone(image)
         return image
 
-    def probe(self, image, callback, *, click_destination=None):
-        resource = self.resource('cn')
+    def probe(self, image, callback, *, click_destination=None, server="cn"):
+        resource = self.resource(server)
         class Controller(ScreenController):
             def click(self, x, y):
                 self.clicks.append((x, y))
@@ -54,6 +54,41 @@ class PostAttackDownloadTests(FrameworkResources, unittest.TestCase):
             return outcomes[0], controller.clicks
         finally:
             tasker.post_stop().wait()
+
+    def test_only_cn_post_attack_skips_japanese_ocr_on_template_miss(self):
+        frame = self.fixture('battle_preset_fallback_cn/partial_cards.png')
+
+        def check(ctx, controller):
+            def steps(result):
+                return [item["algorithm"] for item in result.raw_detail]
+
+            retry = ctx.run_recognition("战斗-出卡后下载重试", frame)
+            entry = ctx.run_recognition("进本-断网重连", frame)
+            inner = retry.raw_detail[0]
+            trace = ([item["algorithm"] for item in inner["detail"]]
+                     if inner["algorithm"] == "Or" else steps(retry))
+            return retry.hit, trace, entry.hit, steps(entry)
+
+        for server in ("cn", "jp"):
+            with self.subTest(server=server):
+                observed, clicks = self.probe(frame, check, server=server)
+                both = ["TemplateMatch", "OCR"]
+                self.assertEqual(observed, (False, ["TemplateMatch"] if server == "cn" else both, False, both))
+                self.assertEqual(clicks, [])
+
+    def test_cn_entry_and_post_attack_locate_the_same_shifted_retry_button(self):
+        error = self.fixture('strengthening/cn_download_error.png')
+
+        def check(ctx, controller):
+            for dx, dy in ((0, 0), (-12, -12), (12, 12)):
+                frame = np.roll(error, (dy, dx), axis=(0, 1))
+                for name in ("进本-断网重连", "战斗-出卡后下载重试"):
+                    result = ctx.run_recognition(name, frame)
+                    self.assertTrue(result.hit, (name, dx, dy))
+                    self.assertEqual(tuple(result.box), (753 + dx, 538 + dy, 185, 50))
+
+        _, clicks = self.probe(error, check)
+        self.assertEqual(clicks, [])
 
     def test_actual_download_retry_clicks_right_button_and_waits_for_main(self):
         error = self.fixture('strengthening/cn_download_error.png')

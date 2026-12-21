@@ -6203,6 +6203,32 @@
           },
           "icon": "resource/base/image/servant_face/f_25017000.png",
           "description": "炸药利休 · ID 2501700\n\n<img src=\"resource/base/image/servant_face/f_25017000.png\" width=\"79\" alt=\"炸药利休\" />"
+        },
+        {
+          "name": "306500",
+          "label": "488. 贞德·Alter·Santa（5星·枪(lancer)）[306500]",
+          "pipeline_override": {
+            "执行搓丸子": {
+              "attach": {
+                "level_servant_id": "306500"
+              }
+            }
+          },
+          "icon": "resource/base/image/servant_face/f_3065000.png",
+          "description": "贞德·Alter·Santa · ID 306500\n\n<img src=\"resource/base/image/servant_face/f_3065000.png\" width=\"79\" alt=\"贞德·Alter·Santa\" />"
+        },
+        {
+          "name": "506100",
+          "label": "489. 天草四郎〔圣诞〕（4星·术(caster)）[506100]",
+          "pipeline_override": {
+            "执行搓丸子": {
+              "attach": {
+                "level_servant_id": "506100"
+              }
+            }
+          },
+          "icon": "resource/base/image/servant_face/f_5061000.png",
+          "description": "天草四郎〔圣诞〕 · ID 506100\n\n<img src=\"resource/base/image/servant_face/f_5061000.png\" width=\"79\" alt=\"天草四郎〔圣诞〕\" />"
         }
       ],
       "description": "可搜索名称或 ID。目录复用工程已有资料；缺少可用识别图的保留目标会在启动前说明并停止。"

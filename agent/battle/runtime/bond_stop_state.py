@@ -12,6 +12,36 @@ BOND_GOAL_REASONS = frozenset({"bond_max", "bond_nine"})
 
 
 @dataclass
+class BondRotation:
+    """同关周回的编队与羁绊处理记录。待核对的结算证据保留到下一场编队。"""
+    plan: dict
+    used: set[int] = field(default_factory=set)
+    pending: str = ""
+    completed: int = 0
+    mash_cost: int | None = None
+    flame_slots: tuple[int, ...] = ()
+    stop_slots: tuple[int, ...] = ()
+    stop_nine: bool = False
+    max_seen: bool = False
+    nine_seen: bool = False
+    # () 尚未看到 MAX；None 表示看到 MAX 但无法确定全部号位。
+    max_slots: tuple[int, ...] | None = ()
+    previous_ids: dict[int, int] = field(default_factory=dict)
+    # 本次周回已核实为 15/15 或剧情上限。只有号位及自有身份都未变时才跳过。
+    capped_ids: dict[int, int] = field(default_factory=dict)
+
+    def flame_targets(self, ids: dict[int, int]) -> set[int]:
+        return {i for i in self.flame_slots if i not in self.capped_ids or self.capped_ids[i] != ids.get(i)}
+
+    def clear_pending(self) -> None:
+        """仅在这一批处理完毕后调用，保留任务设置与已经用过的从者。"""
+        self.pending = ""
+        self.max_seen = self.nine_seen = False
+        self.max_slots = ()
+        self.previous_ids.clear()
+
+
+@dataclass
 class BondStop:
     reason: str
     message: str
@@ -42,6 +72,7 @@ class _Run:
     owner: str = ""
     battle: int = 1
     formation: tuple[dict, ...] = ()
+    formation_ids: dict[int, int] = field(default_factory=dict)
     checked_images: tuple[str, ...] = ()
     stopped: BondStop | None = None
     another_battle_planned: bool | None = None
@@ -53,6 +84,8 @@ class _Run:
     restricted: bool = False
     panel_checked: bool = False
     consecutive_page_misses: int = 0
+    rotation: BondRotation | None = None
+    rotation_notice_sent: bool = False
 
 
 class BondStopStates:
@@ -78,6 +111,62 @@ class BondStopStates:
             run = self._runs.get(root)
             return bool(run and run.token == token)
 
+    def start_rotation(self, root: int, plan: dict, *, flame_slots=()) -> BondRotation:
+        with self._lock:
+            run = self._runs[root]
+            run.rotation = BondRotation(plan, flame_slots=tuple(flame_slots))
+            return run.rotation
+
+    def rotation(self, root: int) -> BondRotation | None:
+        with self._lock:
+            run = self._runs.get(root)
+            return run.rotation if run else None
+
+    def request_rotation(self, root: int, token: str, reason: str, *, slots=None) -> bool:
+        """首次命中结束主动轮询，后续回调仍可合并本场其他号位或升 9 的证据。"""
+        with self._lock:
+            if not self.valid(root, token) or not self.can_defer(root):
+                return False
+            rotation = self._runs[root].rotation
+            if rotation is None or reason not in BOND_GOAL_REASONS:
+                return False
+            run = self._runs[root]
+            if not rotation.pending:
+                # 下场选择助战或重建编队会更新当前快照。此处保留触发时已经确认的自有身份。
+                rotation.previous_ids = run.formation_ids.copy()
+                rotation.pending = reason
+            if reason == "bond_max":
+                rotation.max_seen = True
+                if not slots or rotation.max_slots is None:
+                    rotation.max_slots = None
+                else:
+                    rotation.max_slots = tuple(sorted(set(rotation.max_slots).union(slots)))
+            else:
+                rotation.nine_seen = True
+            run.observation_completed = True
+            run.consecutive_page_misses = 0
+            return True
+
+    def finish_rotation(self, root: int, rotation: BondRotation) -> None:
+        with self._lock:
+            if self.rotation(root) is rotation:
+                self._runs[root].rotation = None
+
+    def needs_rotation_notice(self, root: int) -> bool:
+        """跳过战斗方案时，已提示或正在周回的任务无需再读取原方案。"""
+        with self._lock:
+            run = self._runs.get(root)
+            return run is None or (run.rotation is None and not run.rotation_notice_sent)
+
+    def claim_rotation_notice(self, root: int) -> bool:
+        with self._lock:
+            self.ensure(root)
+            run = self._runs[root]
+            if run.rotation is not None or run.rotation_notice_sent:
+                return False
+            run.rotation_notice_sent = True
+            return True
+
     def battle_started(self, root: int, battle: int, *, keep_formation=False,
                        another_battle_planned: bool | None = None) -> None:
         with self._lock:
@@ -97,11 +186,17 @@ class BondStopStates:
             run.checked_images = ()
             if not keep_formation:
                 run.formation = ()
+                run.formation_ids.clear()
 
     def formation(self, root: int) -> tuple[dict, ...]:
         with self._lock:
             run = self._runs.get(root)
             return tuple(dict(slot) for slot in run.formation) if run else ()
+
+    def flame_targets(self, root: int) -> set[int]:
+        with self._lock:
+            run = self._runs.get(root)
+            return run.rotation.flame_targets(run.formation_ids) if run and run.rotation else set()
 
     def battle_number(self, root: int) -> int:
         with self._lock:
@@ -109,13 +204,26 @@ class BondStopStates:
             return run.battle if run else 1
 
     def set_formation(self, root: int, slots) -> None:
-        """只保留槽位证据，不保留姓名、身份模板或动态前排位置。"""
+        """栏位映射与喂梦火前的身份复核分开存放。绝不使用未确认的候选 ID。"""
         fields = ("slot", "status", "is_support", "reason")
-        value = tuple({key: slot.get(key) if isinstance(slot, dict) else getattr(slot, key, None)
-                       for key in fields} for slot in slots)
+        rows, ids = [], {}
+        for slot in slots:
+            get = slot.get if isinstance(slot, dict) else lambda key, item=slot: getattr(item, key, None)
+            row = {key: get(key) for key in fields}
+            rows.append(row)
+            number, sid = row["slot"], get("servant_id")
+            if (row["status"] != "identified" or row["is_support"] is not False
+                    or row["reason"] == "formation_frame_disagreement"
+                    or type(number) is not int or not 1 <= number <= 6):
+                continue
+            if isinstance(sid, str) and sid.isascii() and sid.isdecimal():
+                sid = int(sid)
+            if type(sid) is int and sid > 0:
+                ids[number] = sid
         with self._lock:
             self.ensure(root)
-            self._runs[root].formation = value
+            self._runs[root].formation = tuple(rows)
+            self._runs[root].formation_ids = ids
             self._runs[root].checked_images = ()
 
     def clear_formation(self, root: int) -> None:
@@ -123,6 +231,7 @@ class BondStopStates:
             run = self._runs.get(root)
             if run:
                 run.formation = ()
+                run.formation_ids.clear()
                 run.checked_images = ()
 
     def checked(self, root: int, digest: str) -> bool:
@@ -219,6 +328,9 @@ class BondStopStates:
                 return None
             run = self._runs[root]
             if run.stopped is None:
+                if run.rotation is not None:
+                    # 同场后到的停止条件或识别异常必须撤销此前登记的所有处理动作。
+                    run.rotation.clear_pending()
                 run.stopped = BondStop(reason, message, run.battle, tuple(formation_slots),
                                        tuple(result_columns), image.copy() if image is not None else None,
                                        latest_image.copy() if latest_image is not None else None)

@@ -5155,6 +5155,23 @@
       "source": "https://static.atlasacademy.io/JP/Servants/Commands/306400/card_servant_np.png",
       "source_sha256": "60eb3e0380687c55218ec1677bdcd9a094cd0df3d4e7e8a550a3a40fe80c55a0"
     },
+    "306500": {
+      "alpha_mask_changed_pixels": 0,
+      "file": "np/306500/card_servant_np.png",
+      "fully_transparent_changed_pixels": 0,
+      "mode": "P",
+      "name_rows": [
+        0
+      ],
+      "quantization_profile": "libimagequant-256-alpha-classes-v1",
+      "sha256": "f7a50345acdc7eff9e960e6e103e2d3213e29a70c26088b134bd016c553fcf9a",
+      "size": [
+        256,
+        256
+      ],
+      "source": "https://static.atlasacademy.io/JP/Servants/Commands/306500/card_servant_np.png",
+      "source_sha256": "be461fec447ea9d8cdc051f9084997782bf2b38f4ced2cbbb15c0cf5a5527f61"
+    },
     "3300100": {
       "alpha_mask_changed_pixels": 0,
       "file": "np/3300100/card_servant_np.png",
@@ -7008,6 +7025,23 @@
       ],
       "source": "https://static.atlasacademy.io/JP/Servants/Commands/506000/card_servant_np.png",
       "source_sha256": "a147fbc3d99a8c8729718419663bfd2d9eb2e84575893387bceaf9c976407eb8"
+    },
+    "506100": {
+      "alpha_mask_changed_pixels": 0,
+      "file": "np/506100/card_servant_np.png",
+      "fully_transparent_changed_pixels": 0,
+      "mode": "P",
+      "name_rows": [
+        0
+      ],
+      "quantization_profile": "libimagequant-256-alpha-classes-v1",
+      "sha256": "eb384778c1569928b4cfd64bcefd9bffde5092d754686ddba1a58f94240c3cc6",
+      "size": [
+        256,
+        256
+      ],
+      "source": "https://static.atlasacademy.io/JP/Servants/Commands/506100/card_servant_np.png",
+      "source_sha256": "3d05100f6d2395762caf6b2294c2a61d40c4a9a620fecf7a7561a07ae5310053"
     },
     "600100": {
       "alpha_mask_changed_pixels": 0,

@@ -27,6 +27,14 @@ npm run build
 规则依据：[FGO 官方冠位编队说明](https://news.fate-go.jp/2025/grand_graph_system/)。
 回归样本 `tests/fixtures/battle_editor/chaldea_94255.json` 的初始 COST 为40。
 
+“满羁绊自动换人”随方案保存在顶层 `maaBondRotation` 中。每次打开弹窗时草稿总开关默认打开，
+取消不改变原方案。关闭开关后点“应用设置”，需确认“仅保存配置”才会应用到草稿。
+只有 `enabled` 为真且 `servantIds` 中有候选时才启用换人。名单缺省或为空时沿用任务原有的羁绊停止设置。
+两个独立条件 `replaceMax`、`replaceNine` 初始都不勾选，启用换人时至少选一项。候选从者 ID 按勾选顺序
+写入 `servantIds`，与“自动羁绊最大化”的排除名单相互独立。仅在换人生效时同步 `costLimit` 与编队 COST 上限。
+“换人号位”以 `slots` 记录 1～6 的号位编号。新方案和没有此字段的旧方案默认全选。
+点击号位可取消或重新选中，开启时至少选一个号位。助战始终跳过，未选中的号位即使符合换人条件也继续上场。
+
 导入新草稿时，若 `delegate.actWeightSelections` 仅包含 `-1`，会移除这条
 “跳过随机效果”的模拟记录；实际技能选择、宝具类型、换人及未知字段保持原样。
 打开已有方案、恢复草稿或编辑原始 JSON 时不自动清理；外部源文件也不会改写。

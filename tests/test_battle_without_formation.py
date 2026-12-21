@@ -221,13 +221,19 @@ class WithoutFormationTests(unittest.TestCase):
 
     @patch("battle.runtime.runtime.time.sleep")
     def test_extra_turn_identifies_deferred_reserve_when_it_reaches_frontline(self, _sleep):
+        for reserve in (5, 6):
+            with self.subTest(reserve=reserve):
+                self._check_deferred_reserve_recovery(reserve)
+
+    def _check_deferred_reserve_recovery(self, reserve):
         frontline = ("504400", "1100300", "504500")
+        deferred = FormationSlot(reserve, "unknown", is_support=False, reason=DEFERRED_FORMATION_SLOT_REASON)
         initial = InitialFormation(
             slots=(*(FormationSlot(slot, "identified", sid, is_support=slot == 1)
                      for slot, sid in enumerate(frontline, 1)),
                    FormationSlot(4, "identified", "500800", is_support=False),
-                   FormationSlot(5, "unknown", is_support=False, reason=DEFERRED_FORMATION_SLOT_REASON),
-                   FormationSlot(6, "empty", is_support=False)),
+                   deferred if reserve == 5 else FormationSlot(5, "identified", "500100", is_support=False),
+                   deferred if reserve == 6 else FormationSlot(6, "empty", is_support=False)),
             task_id=1, session_id="test", revision=1, captured_at="", captured_battle=1,
             source=VERIFIED_FORMATION_SOURCE, calibration_id="test-calibration",
         )
@@ -655,7 +661,7 @@ class VerifiedFormationPlanTests(unittest.TestCase):
     @patch("battle.runtime.runtime.time.sleep")
     @patch.object(perception, "occupied_frontline_slots", return_value=(1, 2, 3))
     def test_run_reads_enemy_hud_only_for_explicit_attack_target(self, _slots, _sleep):
-        gauge = config.DOUBLE_ROW_ENEMY_GAUGE_NODE
+        gauges = config.DOUBLE_ROW_ENEMY_GAUGE_NODES
         alive = config.ENEMY_NODE.format(slot=2)
         targeted = config.ENEMY_TARGET_NODE.format(slot=2)
         for slot in (None, 2):
@@ -673,14 +679,14 @@ class VerifiedFormationPlanTests(unittest.TestCase):
                 rt.ctx.run_recognition.side_effect = recognize
                 self.assertTrue(rt.run().ok)
                 nodes = [args.args[0] for args in rt.ctx.run_recognition.call_args_list]
-                enemy_nodes = {gauge, *(config.ENEMY_NODE.format(slot=i) for i in (1, 2, 3)),
+                enemy_nodes = {*gauges, *(config.ENEMY_NODE.format(slot=i) for i in (1, 2, 3)),
                                *(config.ENEMY_TARGET_NODE.format(slot=i) for i in (1, 2, 3))}
                 if slot is None:
                     rt.executor.select_enemy.assert_not_called()
                     self.assertTrue(enemy_nodes.isdisjoint(nodes))
                 else:
                     rt.executor.select_enemy.assert_called_once_with(slot, double_row=False)
-                    self.assertEqual([node for node in nodes if node in enemy_nodes], [gauge, alive, targeted] * 2)
+                    self.assertEqual([node for node in nodes if node in enemy_nodes], [*gauges, alive, targeted] * 2)
 
     @patch("battle.runtime.runtime.time.sleep")
     @patch.object(perception, "occupied_frontline_slots", return_value=(1, 2, 3))

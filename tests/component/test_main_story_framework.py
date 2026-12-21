@@ -20,6 +20,7 @@ sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 from main_story_action import MainStoryAction, StoryRunner, StoryStopped, map_swipes, next_names
 from main_story_action import _select_support_once
 from main_story_recognition import MainStoryNext
+from battle.runtime.runtime import AutoBattleRuntime
 
 
 class ScreenController(CustomController):
@@ -59,6 +60,201 @@ class FrameworkResources:
 
 
 class FrameworkTests(FrameworkResources, unittest.TestCase):
+    def test_entry_and_settlement_regions_cover_both_servers_and_shifted_buttons(self):
+        # 每组包含实拍和偏移位置、应排除的旧搜索区域。关闭按钮有左中右三种布局。
+        cases = (
+            # 结算也用此按钮拦截 ESC，日服模板宽 233，详情页右缘可达 1068。
+            (("进本-点击任务开始",), ((650, 530), (630, 510), (715, 552), (835, 510), (865, 530)),
+             ((430, 536), (850, 360))),
+            (("战斗_技能无法使用弹窗",), ((595, 576), (385, 550), (784, 580)), ((200, 540),)),
+            (("进本-编队提示-点击开始",), ((770, 537), (600, 470), (830, 580)), ()),
+            (("进本-实际点击队伍确认",), ((1097, 653), (1106, 651), (1085, 637)), ((900, 640),)),
+            (("战斗_战利品下一步",), ((1043, 611), (1049, 610), (1031, 599), (1061, 623)),
+             ((920, 610), (1043, 575))),
+            (("战斗_经验结算页",), ((650, 184), (642, 172), (662, 196)), ((650, 165),)),
+            (("作战成功_结束战斗", "作战成功_结束战斗_继续", "作战成功",
+              "地狱的试炼-结算下一步"), ((1043, 611), (1049, 610), (940, 590), (1080, 630)),
+             ((900, 500), (1049, 510))),
+            (("战斗结束关闭_不回主界面", "战斗结束关闭_连续出击继续"),
+             ((401, 543), (601, 580), (405, 562), (387, 563), (386, 528), (583, 629), (771, 617)),
+             ((790, 460), (405, 455))),
+        )
+        for server in ("cn", "jp"):
+            with self.subTest(server=server):
+                resource = self.resource(server)
+                blank = np.zeros((720, 1280, 3), np.uint8)
+                controller = ScreenController(blank)
+                self.assertTrue(controller.post_connection().wait().succeeded)
+                checks = []
+
+                header = ((537, 39), (525, 27), (549, 51)) if server == "cn" else (
+                    (480, 26), (468, 14), (492, 38))
+                swap_x = 581 if server == "cn" else 553
+                swap_positions = ((swap_x, 603), (swap_x - 12, 591), (swap_x + 12, 615))
+                bond_y = 166 if server == "cn" else 164
+                bond_positions = ((78, bond_y), (66, bond_y - 12), (90, bond_y + 12))
+
+                class Probe(CustomAction):
+                    def run(self, ctx, argv):
+                        def check(name, template, positions, excluded):
+                            path = ROOT / "assets/resource" / server / "image" / template
+                            if not path.is_file():
+                                path = ROOT / "assets/resource/base/image" / template
+                            button = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+                            h, w = button.shape[:2]
+                            for x, y in (*positions, *excluded):
+                                frame = blank.copy()
+                                frame[y:y+h, x:x+w] = button
+                                result = ctx.run_recognition(name, frame)
+                                checks.append((name, template, x, y, result.hit, (x, y) in positions))
+                                if name == "进本-实际点击队伍确认":
+                                    # run_recognition 返回取反前的匹配。异位按钮仍须阻止加载放行。
+                                    guard = "进本-开始按钮已消失"
+                                    checks.append((guard, template, x, y, ctx.run_recognition(guard, frame).hit, True))
+
+                        for names, positions, excluded in (
+                            *cases,
+                            (("战斗_战后RESULT",), header, ((455, 0),)),
+                            (("羁绊结算-页面",), bond_positions, ((78, 185), (661, 321))),
+                            (("战斗_换人界面",), swap_positions, ((swap_x, 145), (swap_x, 500))),
+                        ):
+                            for name in names:
+                                params = ctx.get_node_data(name)["recognition"]["param"]
+                                for template in params["template"]:
+                                    check(name, template, positions, (*excluded, (50, 50), (250, 420)))
+
+                        ap = "全局-战前吃体力"
+                        for template in ("apple_stone.png", "apple_gold.png", "apple_silver.png"):
+                            check(ap, template, ((318, 119), (320, 104), (305, 450)), ((510, 126),))
+                        for template in ("AP_replenishment\u200c_UI.png", "AP_replenishment\u200c_UI2.png"):
+                            check(ap, template, ((449, 35), (425, 46)), ((446, 230),))
+                        return True
+
+                self.assertTrue(resource.register_custom_action("probe_regions", Probe()))
+                tasker = Tasker()
+                self.assertTrue(tasker.bind(resource, controller))
+                status = tasker.post_task("probe_regions", {"probe_regions": {
+                    "action": {"type": "Custom", "param": {"custom_action": "probe_regions"}}
+                }}).wait()
+                self.assertTrue(status.succeeded)
+                self.assertTrue(checks)
+                for name, template, x, y, hit, expected in checks:
+                    self.assertEqual(hit, expected, (name, template, x, y))
+
+    def test_story_support_and_loot_use_separate_template_regions(self):
+        for server in ("cn", "jp"):
+            with self.subTest(server=server):
+                resource = self.resource(server)
+                blank = np.zeros((720, 1280, 3), np.uint8)
+                controller = ScreenController(blank)
+                self.assertTrue(controller.post_connection().wait().succeeded)
+                checks = []
+                support = "主线-助战界面"
+                loot = "主线-结算界面"
+                start = (945, 601) if server == "cn" else (1026, 611)
+                cases = [
+                    (support, "助战选择界面标记.png", (1035, 4) if server == "cn" else (936, 3), True),
+                    (support, "助战选择界面标记.png", (810, 50), False),
+                    (support, "support/助战NPC.png", (1116, 622), True),
+                    (support, "support/助战NPC.png", (980, 205), False),
+                    (support, "support/助战编入确认.png", (1099, 167), True),
+                    (support, "support/助战编入确认.png", (1087, 610), True),
+                    (support, "support/助战编入确认.png", (1087, 55), False),
+                    (loot, "battle/scene_postbattle.png", start, True),
+                    (loot, "battle/scene_postbattle.png", (start[0] - 12, start[1] - 12), True),
+                    (loot, "battle/scene_postbattle.png", (start[0], 475), False),
+                ]
+                if server == "jp":
+                    # 好友申请页也有编入确认标记，但比真正的助战列表更靠右。
+                    cases.extend((support, "support/助战编入确认.png", (x, 344), False)
+                                 for x in (1118, 1106))
+                else:
+                    # 国服第四幕实拍宝具1的封印字样在 (365,196)，相邻宝具和下排面卡不能串槽。
+                    seal = "battle/card_state/command_sealed_cn.png"
+                    for slot in range(1, 4):
+                        node = f"战斗_宝具卡{slot}_封印_识别1"
+                        cases.extend((node, seal, (365 + 230 * i, 196 + 2 * i), slot == i + 1)
+                                     for i in range(3))
+                        cases.append((node, seal, (365 + 230 * (slot - 1), 493), False))
+
+                class Probe(CustomAction):
+                    def run(self, ctx, argv):
+                        for name, template, (x, y), expected in cases:
+                            path = ROOT / "assets/resource" / server / "image" / template
+                            if not path.is_file():
+                                path = ROOT / "assets/resource/base/image" / template
+                            button = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+                            h, w = button.shape[:2]
+                            frame = blank.copy()
+                            frame[y:y+h, x:x+w] = button
+                            result = ctx.run_recognition(name, frame)
+                            checks.append((tuple(result.box) if result.hit else None,
+                                           (x, y, w, h) if expected else None))
+                        return True
+
+                self.assertTrue(resource.register_custom_action("probe_story_regions", Probe()))
+                tasker = Tasker()
+                self.assertTrue(tasker.bind(resource, controller))
+                try:
+                    node = {"action": {"type": "Custom", "param": {"custom_action": "probe_story_regions"}}}
+                    self.assertTrue(tasker.post_task("probe_story_regions", {"probe_story_regions": node}).wait().succeeded)
+                    self.assertEqual(len(checks), len(cases))
+                    for case, (actual, expected) in zip(cases, checks):
+                        self.assertEqual(actual, expected, case)
+                finally:
+                    tasker.post_stop().wait()
+
+    def test_attack_timeout_rechecks_map_or_panel_only_in_main_story_battle(self):
+        node = "主线-出卡超时返回检查"
+        resource = self.resource("cn")
+        resource.register_custom_recognition("main_story_next", MainStoryNext())
+        controller = ScreenController(np.zeros((720, 1280, 3), np.uint8))
+        self.assertTrue(controller.post_connection().wait().succeeded)
+        results, errors = [], []
+
+        class Battle(CustomAction):
+            def run(self, ctx, argv):
+                runtime = AutoBattleRuntime.__new__(AutoBattleRuntime)
+                runtime.ctx, runtime.controller = ctx, controller
+                with patch("battle.runtime.runtime._ANIMATION_TIMEOUT_S", 0):
+                    ok = runtime._wait_turn_settled()
+                results.append((ok, runtime._post_attack_returned_to_map))
+                # 负例也返回，以免测试触发正式报错流程。
+                return True
+
+        class Probe(CustomAction):
+            def run(self, ctx, argv):
+                try:
+                    runner = StoryRunner(ctx)
+                    with patch.object(runner, "reach_formation"), patch.object(runner, "_start_formation_battle"):
+                        for name in ("mictlan_far", "mictlan_panel", "quest_complete_reward",
+                                     "retreat_confirmation_synthetic", "forced_choices_generic"):
+                            path = ROOT / "tests/fixtures/main_story" / f"cn_{name}.png"
+                            controller.image = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+                            runner.fight()
+                            if ctx.get_node_data(node)["enabled"]:
+                                raise AssertionError("超时补查开关泄漏到父上下文")
+                    return True
+                except Exception as exc:
+                    errors.append(repr(exc))
+                    return False
+
+        resource.register_custom_action("auto_battle", Battle())
+        resource.register_custom_action("timeout_probe", Probe())
+        tasker = Tasker()
+        self.assertTrue(tasker.bind(resource, controller))
+        try:
+            status = tasker.post_task("timeout_probe", {
+                "timeout_probe": {"action": {"type": "Custom", "param": {"custom_action": "timeout_probe"}}},
+                "原生自动战斗入口": {"pre_delay": 0, "post_delay": 0, "on_error": []},
+            }).wait()
+            self.assertTrue(status.succeeded, errors)
+            self.assertEqual(results, [(True, True)] * 2 + [(False, False)] * 3)
+            self.assertEqual(controller.clicks, [])
+            self.assertEqual(controller.swipes, [])
+        finally:
+            tasker.post_stop().wait()
+
     def test_both_bundles_and_normalized_route(self):
         for server in ("cn", "jp"):
             with self.subTest(server=server):
@@ -111,6 +307,40 @@ class FrameworkTests(FrameworkResources, unittest.TestCase):
                         self.assertEqual(outcomes, [None])
                         self.assertEqual(controller.clicks, [])
                         self.assertEqual(controller.swipes, [])
+
+    def test_jp_limited_battle_start_click_and_disappearance_guard(self):
+        path = ROOT / "tests/fixtures/main_story/jp_battle_start.png"
+        frame = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+        resource = self.resource("jp")
+        controller = ScreenController(frame)
+        self.assertTrue(controller.post_connection().wait().succeeded)
+        tasker = Tasker()
+        self.assertTrue(tasker.bind(resource, controller))
+        click, gone = "进本-实际点击队伍确认", "进本-开始按钮已消失"
+        # 先检查消失条件，用左上角点击标记放行。异位按钮既不能点击，也不能放行。
+        nodes = {
+            "probe": {"next": [gone, click, "idle"]},
+            gone: {"action": {"type": "Click", "param": {"target": [5, 5]}}, "next": []},
+            click: {"post_delay": 0, "next": []},
+            "idle": {},
+        }
+        try:
+            for dx, dy in ((0, 0), (-12, -12), (12, 12)):
+                controller.image = np.roll(frame, (dy, dx), axis=(0, 1))
+                controller.clicks.clear()
+                self.assertTrue(tasker.post_task("probe", nodes).wait().succeeded)
+                self.assertEqual(len(controller.clicks), 1)
+                x, y = controller.clicks[0]
+                self.assertTrue(1096 <= x - dx < 1233 and 651 <= y - dy < 692, (x, y))
+            controller.clicks.clear()
+            controller.image = np.roll(frame, -290, axis=1)
+            self.assertTrue(tasker.post_task("probe", nodes).wait().succeeded)
+            self.assertEqual(controller.clicks, [])
+            controller.image = np.zeros_like(frame)
+            self.assertTrue(tasker.post_task("probe", nodes).wait().succeeded)
+            self.assertEqual(controller.clicks, [(5, 5)])
+        finally:
+            tasker.post_stop().wait()
 
     def test_multiple_support_markers_require_two_in_formation_cards(self):
         for server in ("cn", "jp"):

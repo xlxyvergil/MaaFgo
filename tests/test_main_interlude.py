@@ -30,6 +30,47 @@ class MainInterludeTests(unittest.TestCase):
                 roi = recognition_override["虚数大海战-暗幕标题"]["recognition"]["param"]["roi"]
                 self.assertEqual(roi, [770, 107, 350, 58])
 
+    def test_maintenance_over_visible_map_stops_before_any_click(self):
+        context = Context([{"虚数大海战-服务器维护", "虚数大海战-地图", "主线-地图NEXT"}])
+        with self.assertRaisesRegex(StoryStopped, "服务器维护中"):
+            ImaginaryVoyageRunner(context).locate()
+        self.assertFalse(context.actions)
+
+    def test_missing_support_during_loading_stops_without_exiting_game(self):
+        runner = ImaginaryVoyageRunner(Context())
+        with self.assertRaisesRegex(StoryStopped, "该支援角色不存在"):
+            runner.interrupt({"全局-支援不存在"}, entering=True, forming=True)
+        self.assertFalse(runner.ctx.actions)
+        self.assertFalse(runner.finished)
+
+    def test_terminal_return_requires_final_title_story_and_reward(self):
+        for final, story, reward in ((True, True, True), (False, True, True),
+                                     (True, False, True), (True, True, False)):
+            with self.subTest(final=final, story=story, reward=reward):
+                panel = {"虚数大海战-副本列表", "主线-列表NEXT"}
+                if final:
+                    panel.add("虚数大海战-暗幕标题")
+                frames = [panel]
+                if story:
+                    frames.extend([{"跳过剧情-点击跳过"}, {"跳过剧情-确认跳过"}])
+                if reward:
+                    frames.append({"主线-任务完成报酬"})
+                frames.append({"地图导航-主界面"})
+                ctx = Context(frames, {"transition_timeout": 15})
+                runner = ImaginaryVoyageRunner(ctx)
+                now = [0.0]
+                runner.clock = lambda: now[0]
+                runner.sleep = lambda dt: now.__setitem__(0, now[0] + dt)
+                if final and story and reward:
+                    self.assertEqual(runner.enter(None), "story")
+                    self.assertTrue(runner.finished)
+                    self.assertGreater(ctx.recognitions.count("地图导航-主界面"), 1)
+                else:
+                    with self.assertRaisesRegex(StoryStopped, "进本超时"):
+                        runner.enter(None)
+                    self.assertFalse(runner.finished)
+                self.assertFalse(runner.final_story)
+
     def test_lost_next_never_clicks_old_position(self):
         runner = ImaginaryVoyageRunner(Context())
         runner.frame = Mock()
@@ -38,6 +79,39 @@ class MainInterludeTests(unittest.TestCase):
             with self.assertRaisesRegex(StoryStopped, "下一个"):
                 runner.enter(SimpleNamespace(box=[698, 196, 1, 1]))
         enter.assert_not_called()
+
+    def test_nautilus_is_only_searched_below_a_fresh_map_marker(self):
+        context = Context()
+        runner = ImaginaryVoyageRunner(context)
+        ship = SimpleNamespace(hit=True, box=[1021, 351, 58, 28])
+        for scale, x, y in ((0.75, 1104, 358), (1.0, 1050, 304)):
+            marker = SimpleNamespace(hit=True, box=[x, y, 1, 1], raw_detail={"best": {"detail": {"scale": scale}}})
+            context.run_recognition = Mock(side_effect=[marker, ship])
+            image = object()
+            self.assertIs(runner.reco("主线-地图NEXT", image), ship)
+            node = "虚数大海战-鹦鹉螺号船身"
+            context.run_recognition.assert_called_with(node, image, pipeline_override={
+                node: {"recognition": {"param": {"roi": [x - 55, y, 100, 90]}}},
+            })
+            context.run_recognition = Mock(side_effect=[marker, None, None])
+            self.assertIs(runner.reco("主线-地图NEXT", image), marker)
+            self.assertEqual(context.run_recognition.call_count, 3 if scale == 1.0 else 2)
+        context.run_recognition = Mock(return_value=None)
+        self.assertIsNone(runner.reco("主线-地图NEXT", image))
+        context.run_recognition.assert_called_once_with("主线-地图NEXT", image)
+
+    def test_fifth_act_shadow_must_be_under_a_native_scale_next(self):
+        runner = ImaginaryVoyageRunner(Context())
+        image = object()
+        enemy = SimpleNamespace(hit=True, box=[612, 335, 55, 52])
+        for y in (332, 340):
+            marker = SimpleNamespace(hit=True, box=[640, y, 1, 1], raw_detail={"best": {"detail": {"scale": 1.0}}})
+            runner.ctx.run_recognition = Mock(side_effect=[marker, None, enemy])
+            self.assertIs(runner.reco("主线-地图NEXT", image), enemy)
+            node = "虚数大海战-主线敌影"
+            runner.ctx.run_recognition.assert_called_with(node, image, pipeline_override={
+                node: {"recognition": {"param": {"roi": [604, y - 26, 72, 94]}}},
+            })
 
     def test_scripted_sortie_requires_the_same_quest_with_blue_progress(self):
         runner = ImaginaryVoyageRunner(Context())
@@ -88,10 +162,72 @@ class MainInterludeTests(unittest.TestCase):
         context = Context()
         runner = ImaginaryVoyageRunner(context)
         notice = "虚数大海战-关闭新扫描器说明"
-        scan_menu = "虚数大海战-扫描方式"
+        scan_menu = "虚数大海战-选择刑部结界扫描"
 
+        self.assertTrue(runner.map_target_opened({"虚数大海战-新扫描器说明"}))
         self.assertTrue(runner.interrupt({notice, scan_menu}))
         self.assertEqual([action[0] for action in context.actions], [notice])
+
+    def test_map_reads_points_once_and_does_not_probe_modal_titles(self):
+        context = Context()
+        runner = ImaginaryVoyageRunner(context)
+        runner.points = Mock(side_effect=[8000, 7500])
+        tile = "虚数大海战-可扫描地格"
+        image = {"虚数大海战-地图标题", tile}
+        self.assertFalse(runner.interrupt(image))
+        self.assertNotIn("虚数大海战-扫描方式", context.recognitions)
+        self.assertNotIn("虚数大海战-漂流物确认标题", context.recognitions)
+        self.assertEqual(runner.map_target(image)[0], tile)
+        self.assertEqual(runner.scan_goal, 8000)
+        self.assertEqual(runner.points.call_count, 2)
+
+    def test_scan_waits_for_confirmation_before_collecting(self):
+        execute = "虚数大海战-执行扫描"
+        menu = "虚数大海战-选择刑部结界扫描"
+        context = Context([set(), {"虚数大海战-扫描确认文字", execute}])
+        runner = ImaginaryVoyageRunner(context)
+        runner.pause = Mock()
+        runner.collect_points = Mock()
+        self.assertTrue(runner.interrupt({menu}))
+        self.assertEqual([name for name, _ in context.actions], [menu])
+        self.assertEqual(runner.collect_points.call_args.args[0], execute)
+
+    def test_skip_story_checks_only_while_exploring_a_confirmed_map(self):
+        runner = ImaginaryVoyageRunner(Context())
+        runner.scan_goal = 40000
+        title = {"虚数大海战-地图标题"}
+        bare_map = title | {"虚数大海战-返回管理室"}
+        with patch.object(StoryRunner, "interrupt", return_value=False) as common:
+            self.assertFalse(runner.interrupt(bare_map, forming=True))
+            common.assert_not_called()
+            runner.interrupt(title, forming=True)
+            runner.interrupt(bare_map, forming=True, entering=True)
+            runner.interrupt(bare_map | {"主线-编队弹窗关闭保底"}, forming=True)
+            runner.scan_goal = None
+            runner.interrupt(bare_map, forming=True)
+            self.assertEqual(common.call_count, 4)
+
+    def test_reinforcement_notice_over_visible_map_precedes_swiping(self):
+        context = Context()
+        runner = ImaginaryVoyageRunner(context)
+        runner.scan_goal = 57000
+        notice = "虚数大海战-关闭海域通知"
+        image = {"虚数大海战-地图标题", "虚数大海战-返回管理室", notice}
+        self.assertTrue(runner.map_target_opened(image))
+        self.assertTrue(runner.interrupt(image, forming=True))
+        scanner = "主线-右上公告关闭"
+        self.assertTrue(runner.map_target_opened({scanner}))
+        self.assertTrue(runner.interrupt({scanner}, forming=True))
+        self.assertEqual([name for name, _ in context.actions], [notice, scanner])
+
+    def test_missing_recovery_button_never_clicks_the_row_behind_the_modal(self):
+        context = Context()
+        runner = ImaginaryVoyageRunner(context)
+        image = {"虚数大海战-地图标题", "主线-列表后退",
+                 "虚数大海战-漂流物列表", "虚数大海战-漂流物确认标题"}
+        with self.assertRaisesRegex(StoryStopped, "任务开始"):
+            runner.interrupt(image)
+        self.assertFalse(context.actions)
 
     def test_fourth_sea_shadow_lock_keeps_scanning_after_the_points_threshold(self):
         runner = ImaginaryVoyageRunner(Context())
@@ -103,6 +239,51 @@ class MainInterludeTests(unittest.TestCase):
         self.assertEqual(runner.scan_goal, 113601)
         tile = "虚数大海战-可扫描地格"
         self.assertEqual(runner.map_target({"主线-地图NEXT", tile})[0], tile)
+
+    def test_abyss_lock_resumes_exploration_and_ignores_the_locked_ship_marker(self):
+        runner = ImaginaryVoyageRunner(Context())
+        runner.pause = Mock()
+        panel = {"虚数大海战-地图标题", "主线-列表后退", "虚数大海战-深渊解锁提示"}
+        self.assertTrue(runner.interrupt(panel, forming=True))
+        self.assertTrue(runner.exploring_abyss)
+        self.assertEqual([name for name, _ in runner.ctx.actions], ["主线-列表后退"])
+        self.assertFalse(runner.finished)
+        scan = "虚数大海战-深渊扫描"
+        image = {"主线-地图NEXT", "虚数大海战-当前深渊", scan}
+        self.assertEqual(runner.map_target(image)[0], scan)
+        with self.assertRaisesRegex(StoryStopped, "选择“深渊”"):
+            runner.map_target({scan})
+
+    def test_only_the_key_under_next_can_interrupt_abyss_scans(self):
+        runner = ImaginaryVoyageRunner(Context())
+        runner.exploring_abyss = True
+        key = SimpleNamespace(box=[303, 331, 55, 61])
+        scan = "虚数大海战-深渊扫描"
+        marker = "主线-地图NEXT"
+        hits = {"虚数大海战-当前深渊": True, "虚数大海战-幕外入口": key, scan: object()}
+        runner.reco = Mock(side_effect=lambda name, image: hits.get(name))
+        runner.ctx.run_recognition = Mock(return_value=SimpleNamespace(hit=True))
+        self.assertEqual(runner.map_target(None)[0], scan)
+        hits[marker] = SimpleNamespace(box=[1050, 320, 1, 1])
+        self.assertEqual(runner.map_target(None)[0], scan)
+        hits[marker] = SimpleNamespace(box=[330, 332, 1, 1])
+        self.assertEqual(runner.map_target(None), (marker, key))
+        badge = "虚数大海战-幕外开放角标"
+        runner.ctx.run_recognition.assert_called_with(badge, None, pipeline_override={
+            badge: {"recognition": {"param": {"roi": [335, 291, 56, 60]}}},
+        })
+        hits[marker] = SimpleNamespace(box=[330, 279, 1, 1])
+        self.assertEqual(runner.map_target(None), (marker, key))
+        runner.ctx.run_recognition.return_value = SimpleNamespace(hit=False)
+        self.assertEqual(runner.map_target(None)[0], scan)
+
+    def test_map_search_rechecks_late_next_once_without_delaying_exploration(self):
+        runner = ImaginaryVoyageRunner(Context())
+        nodes = runner.map_swipe_nodes()
+        self.assertEqual(next(nodes), "全局空节点")
+        self.assertEqual(next(nodes), "虚数大海战-向右下查找")
+        runner.scan_goal = 8000
+        self.assertEqual(next(runner.map_swipe_nodes()), "虚数大海战-向右下查找")
 
     def test_scan_crossing_threshold_recenters_only_if_next_is_out_of_view(self):
         for next_is_visible in (False, True):
@@ -121,11 +302,23 @@ class MainInterludeTests(unittest.TestCase):
                 self.assertEqual(runner.reopen_map.call_count, int(not next_is_visible))
                 self.assertIsNone(runner.scan_goal)
 
+    def test_covered_marker_after_clear_recenters_only_once_per_search(self):
+        context = Context()
+        runner = ImaginaryVoyageRunner(context)
+        runner.points = Mock(side_effect=[113000, 113400] * 2)
+        back = "虚数大海战-返回管理室"
+        node, result = runner.map_target({back})
+        self.assertEqual(node, back)
+        runner.open_panel(result, node)
+        self.assertEqual([name for name, _ in context.tasks], ["虚数大海战-重新进入剧情地图"])
+        self.assertIsNone(runner.map_target({back}))
+        self.assertEqual(runner.map_target({back, "主线-地图NEXT"})[0], "主线-地图NEXT")
+
     def test_recovery_closes_both_command_code_screens_before_checking_points(self):
         context = Context()
         runner = ImaginaryVoyageRunner(context)
-        reveal = "虚数大海战-收取指令纹章"
-        detail = "虚数大海战-关闭指令纹章详情"
+        reveal = "虚数大海战-收取卡片奖励"
+        detail = "虚数大海战-关闭奖励详情"
         runner.frame = Mock(side_effect=[{reveal}, {detail}, {"map"}, {"map"}])
         runner.pause = Mock()
         runner.points = Mock(side_effect=[28100, 28700, 28700, None])

@@ -2,27 +2,56 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+from http.client import IncompleteRead
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "4.12.0"
 HEADERS_VERSION = "3.13.16-0"
+HEADERS_SHA256 = {
+    "arm64-v8a": "fae8cfd4d3910b6f978b22279fe820c0c6ba49d0ea20f7b106aa6130f1c8f355",
+    "x86_64": "77a6a3325aff0a171c36c11c8c3b2204a53783a3d42c29cff10a5ddecee5bfb6",
+}
 
 
-def download(url, path):
-    if not path.is_file():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        part = path.with_suffix(path.suffix + ".part")
+def download(url, path, *, sha256=None):
+    if path.is_file() and (sha256 is None or hashlib.sha256(path.read_bytes()).hexdigest() == sha256):
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_suffix(path.suffix + ".part")
+    try:
         print(f"Download: {url}", flush=True)
         with urllib.request.urlopen(url, timeout=120) as response, part.open("wb") as sink:
             shutil.copyfileobj(response, sink)
+        if sha256 is not None and hashlib.sha256(part.read_bytes()).hexdigest() != sha256:
+            raise ValueError(f"{path.name} 的 SHA-256 与预期不符")
         part.replace(path)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def download_headers(cache, abi):
+    archive = cache / f"target-{HEADERS_VERSION}-{abi}.zip"
+    # Maven Central 单个入口可能临时返回 404，两处都只接受相同版本、架构和哈希。
+    errors = []
+    for host in ("repo.maven.apache.org", "repo1.maven.org"):
+        url = f"https://{host}/maven2/com/chaquo/python/target/{HEADERS_VERSION}/{archive.name}"
+        try:
+            download(url, archive, sha256=HEADERS_SHA256[abi])
+            return archive
+        except (urllib.error.URLError, TimeoutError, ConnectionError, IncompleteRead, ValueError) as exc:
+            errors.append(f"{host}: {exc}")
+            print(f"下载失败：{errors[-1]}", flush=True)
+    raise SystemExit(f"无法从 Maven Central 获取 {archive.name}，无法继续编译 OpenCV。"
+                     f"请检查网络及代理设置后重新构建。{'；'.join(errors)}")
 
 
 def build(abi, ndk, jobs):
@@ -49,8 +78,7 @@ def build(abi, ndk, jobs):
         'string(REPLACE "-Wl,--no-undefined " ""'), encoding="utf-8")
 
     headers = cache / f"python-headers-{HEADERS_VERSION}" / abi
-    header_zip = cache / f"target-{HEADERS_VERSION}-{abi}.zip"
-    download(f"https://repo.maven.apache.org/maven2/com/chaquo/python/target/{HEADERS_VERSION}/{header_zip.name}", header_zip)
+    header_zip = download_headers(cache, abi)
     if not (headers / "include/python3.13/Python.h").is_file():
         with zipfile.ZipFile(header_zip) as zf:
             for member in zf.infolist():

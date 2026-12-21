@@ -3,12 +3,13 @@
         "原生自动战斗使用Chaldea队伍": {
             "type": "switch",
             "label": "使用编辑器/chaldea配置",
-            "description": "使用编辑器或 Chaldea 方案中的编队与逐回合战斗配置。 [使用指南](https://www.bilibili.com/video/BV1s1HV6vEgr)\n\n[启动编队与战斗编辑器](./打开编队编辑器.cmd) · [打开已启动的编辑器](http://127.0.0.1:18765/)",
+            "description": "使用编辑器或 Chaldea 方案中的编队与逐回合战斗配置。展开此项可设置助战方式，开启和关闭时分别记住选择。 [使用指南](https://www.bilibili.com/video/BV1s1HV6vEgr)\n\n[启动编队与战斗编辑器](./打开编队编辑器.cmd) · [打开已启动的编辑器](http://127.0.0.1:18765/)",
             "default_case": "No",
             "cases": [
                 {
                     "name": "No",
                     "label": "否",
+                    "option": ["原生自动战斗-未启用方案助战方式"],
                     "pipeline_override": {
                         "Chaldea助战action": {
                             "attach": {
@@ -22,7 +23,44 @@
                     "label": "是",
                     "option": [
                         "Chaldea导入手动输入",
-                        "Chaldea编队方式"
+                        "Chaldea编队方式",
+                        "原生自动战斗-启用方案助战方式"
+                    ],
+                    "pipeline_override": {
+                        "Chaldea助战action": {
+                            "attach": {
+                                "chaldea_enabled": true
+                            }
+                        }
+                    }
+                }
+            ]
+        },
+        "幕间与强化-使用Chaldea队伍": {
+            "type": "switch",
+            "label": "使用编辑器/chaldea配置",
+            "description": "使用编辑器或 Chaldea 方案中的编队与逐回合战斗配置。展开此项可设置助战方式，开启和关闭时分别记住选择。 [使用指南](https://www.bilibili.com/video/BV1s1HV6vEgr)\n\n[启动编队与战斗编辑器](./打开编队编辑器.cmd) · [打开已启动的编辑器](http://127.0.0.1:18765/)",
+            "default_case": "No",
+            "cases": [
+                {
+                    "name": "No",
+                    "label": "否",
+                    "option": ["幕间与强化-助战方式"],
+                    "pipeline_override": {
+                        "Chaldea助战action": {
+                            "attach": {
+                                "chaldea_enabled": false
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "Yes",
+                    "label": "是",
+                    "option": [
+                        "Chaldea导入手动输入",
+                        "Chaldea编队方式",
+                        "幕间与强化-启用方案助战方式"
                     ],
                     "pipeline_override": {
                         "Chaldea助战action": {
@@ -220,6 +258,7 @@
             "label": "满破礼装缺失时",
             "description": "",
             "default": "查找非满破礼装",
+            "default_case": "查找非满破礼装",
             "cases": [
                 {
                     "name": "跳过礼装",

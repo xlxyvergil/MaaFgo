@@ -3,7 +3,6 @@
     "原生自动战斗是否使用茶壶": {
       "type": "select",
       "label": "是否使用茶壶",
-      "description": "使用：确认并开启茶壶；不使用：确认并关闭茶壶；不检测：跳过茶壶检测和设置，沿用游戏内当前状态。",
       "default_case": "Skip",
       "cases": [
         {
@@ -12,7 +11,9 @@
           "pipeline_override": {
             "原生战斗-茶壶配置": {
               "attach": {"use_teapot": true}
-            }
+            },
+            "原生战斗-校验茶壶": {"pre_delay": 200, "post_delay": 200},
+            "原生战斗-兜底校验茶壶": {"pre_delay": 200, "post_delay": 200}
           }
         },
         {
@@ -21,7 +22,9 @@
           "pipeline_override": {
             "原生战斗-茶壶配置": {
               "attach": {"use_teapot": false}
-            }
+            },
+            "原生战斗-校验茶壶": {"pre_delay": 200, "post_delay": 200},
+            "原生战斗-兜底校验茶壶": {"pre_delay": 200, "post_delay": 200}
           }
         },
         {
@@ -30,7 +33,9 @@
           "pipeline_override": {
             "原生战斗-茶壶配置": {
               "attach": {"use_teapot": "skip"}
-            }
+            },
+            "原生战斗-校验茶壶": {"pre_delay": 0, "post_delay": 0},
+            "原生战斗-兜底校验茶壶": {"pre_delay": 0, "post_delay": 0}
           }
         }
       ]

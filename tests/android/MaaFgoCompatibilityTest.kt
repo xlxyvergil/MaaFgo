@@ -73,7 +73,7 @@ class MaaFgoCompatibilityTest {
                 val filename = option.cases.first { it.name != "0_空.png" }.name
                 val values = mapOf(
                     "battle_mode" to OptionValue.SingleCase("native"),
-                    "原生自动战斗助战方式" to OptionValue.SingleCase("自定义助战"),
+                    "原生自动战斗-未启用方案助战方式" to OptionValue.SingleCase("自定义助战"),
                     "助战类型" to OptionValue.SingleCase(if (prefix.startsWith("普通")) "normal" else "grand"),
                     "普通助战-礼装" to OptionValue.SingleCase(status),
                     "冠位助战-1号礼装" to OptionValue.SingleCase(status),

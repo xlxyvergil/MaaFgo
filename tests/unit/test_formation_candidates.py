@@ -1,6 +1,7 @@
 """固定槽位粗筛与原图精查的离线回归；合成图不代表实机准确率。"""
 import sys
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -76,6 +77,72 @@ class FastReaderTests(unittest.TestCase):
     def fast_pool(self):
         return patch.object(f.FormationCandidateIndex, "shortlists",
                             return_value=(CandidatePool(("1000", "2000"), False),) * 6)
+
+    def narrow_formation(self, *, offset=0, banner=False):
+        # 沿用两个身份、第一人两个灵基的目录结构，换成实际尺寸。
+        image = self.fixture.image.copy()
+        for name in ("f_10000.png", "f_10001.png", "f_20000.png"):
+            portrait = self.fixture.rng.integers(0, 256, (184, 185, 3), dtype=np.uint8)
+            identity_fixtures.image_write(self.fixture.root / "NarrowFigures" / name, portrait)
+            if name == "f_10001.png":
+                for x, _, _, _ in f.SLOT_ROIS:
+                    image[224 + offset:408 + offset, x:x + 185] = portrait
+                    if banner:
+                        image[334:374, x:x + 185] = 0
+        self.reader = self.fixture.reader(replace(
+            self.fixture.calibration, identity_threshold=.80, identity_margin=.15))
+        return image
+
+    def test_fast_portrait_excludes_banner_and_skips_full_slot_search(self):
+        image = self.narrow_formation(banner=True)
+        with self.fast_pool(), patch.object(f.mfaalog, "progress") as notice, \
+                patch.object(self.reader, "_rank", wraps=self.reader._rank) as rank:
+            slots = self.reader.read_frame(image)
+        notice.assert_not_called()
+        self.assertEqual(rank.call_count, 6)
+        self.assertEqual(rank.call_args_list[0].args[1], (48, 227, 171, 104))
+        self.assertTrue(all(s.search_scope == "fast_crop" and s.servant_id == "1000"
+                            and s.matched_template == "f_10001.png" for s in slots))
+
+    def test_fast_portrait_score_margin_and_calibration(self):
+        self.narrow_formation()
+        for first, second, expected in ((.90, .75, True), (.899, .2, False),
+                                        (.99, .85, False), (.995, .807, True)):
+            with self.subTest(first=first, second=second), patch.object(self.reader, "_rank",
+                    return_value=[(first, "1000", "a"), (second, "2000", "b")]):
+                self.assertEqual(bool(self.reader._fast_identity(
+                    self.fixture.image, f.SLOT_ROIS[0], ("1000", "2000"))), expected)
+        self.reader.calibration = self.fixture.calibration
+        with patch.object(self.reader, "_rank", return_value=[(.94, "1000", "a"), (.2, "2000", "b")]):
+            self.assertFalse(self.reader._fast_identity(self.fixture.image, f.SLOT_ROIS[0], ("1000", "2000")))
+
+    def test_fast_portrait_offset_falls_back_once_per_frame_and_audit_is_silent(self):
+        image = self.narrow_formation(offset=9)
+        with self.fast_pool(), patch.object(f.mfaalog, "progress") as notice:
+            for count in (1, 2):
+                slots = self.reader.read_frame(image)
+                self.assertEqual(notice.call_count, count)
+                self.assertTrue(all(s.search_scope == "coarse" and s.servant_id == "1000" for s in slots))
+            self.assertTrue(all(s.search_scope == "all_audit"
+                                for s in self.reader.read_frame(image, full_audit=True)))
+            self.assertEqual(notice.call_count, 2)
+
+    def test_nonstandard_portrait_can_block_fast_confirmation(self):
+        image = self.narrow_formation()
+        del self.reader.fast_templates["2000"]
+        with patch.object(self.reader, "_rank", side_effect=[
+                [(.99, "1000", "narrow")], [(.91, "2000", "other")]]) as rank:
+            self.assertFalse(self.reader._fast_identity(image, f.SLOT_ROIS[0], ("1000", "2000")))
+        self.assertEqual(rank.call_args.args[1:], (f.SLOT_ROIS[0], ["2000"]))
+
+    def test_weak_pool_notifies_before_original_lookup(self):
+        image = self.narrow_formation()
+        with patch.object(f.FormationCandidateIndex, "shortlists",
+                          return_value=(CandidatePool((), True),) * 6), \
+                patch.object(f.mfaalog, "progress") as notice:
+            result = self.reader.read_frame(image)
+        notice.assert_called_once()
+        self.assertTrue(all(s.search_scope == "all_fallback" and s.servant_id == "1000" for s in result))
 
     def test_coarse_proposals_still_use_original_template_scores(self):
         with self.fast_pool(), patch.object(self.reader, "_class", return_value=("caster", Confidence(.99))):

@@ -12,7 +12,7 @@ import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
@@ -77,6 +77,30 @@ class MashContractData:
 
 
 class MashRuntimeContractTests(MashContractData, unittest.TestCase):
+    def test_mash_skips_rarity_then_regular_servant_restores_it(self):
+        action = formation.AutoFormationFromChaldea()
+        action.context = Mock()
+        action.list_view_prepared = True
+        action._run_pipeline = Mock(return_value=True)
+
+        def filters_for(svt_id):
+            self.assertTrue(action._filter_servant_list(action._get_servant_info(svt_id)))
+            return action.context.override_pipeline.call_args.args[0]
+
+        for form in self.forms:
+            with self.subTest(form=form["key"]):
+                slot = action._build_expected(plan_for(form))[1]
+                mash = filters_for(slot["svt_id"])
+                self.assertEqual(mash["自动编队-筛重置"]["next"], ["自动编队-筛选职介"])
+                self.assertEqual(mash["自动编队-筛选职介"]["recognition"]["param"]["template"],
+                                 "强化从者/职介-盾兵.png")
+                self.assertNotIn("自动编队-筛选星级", mash)
+
+                caesar = filters_for(101300)
+                self.assertEqual(caesar["自动编队-筛重置"]["next"], ["自动编队-筛选星级"])
+                self.assertEqual(caesar["自动编队-筛选星级"]["recognition"]["param"]["template"],
+                                 "整理礼物盒/3星未选中.png")
+
     def test_all_registered_faces_remain_one_formation_identity(self):
         self.assertEqual(canonical_servant_id(800100), "800100")
         self.assertEqual(servant_template_ids(800100), ("800100",))

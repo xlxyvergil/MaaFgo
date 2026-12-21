@@ -80,6 +80,7 @@
             "type": "select",
             "label": "羁绊礼装",
             "default": "any",
+            "default_case": "any",
             "cases": [
                 {
                     "name": "50np",

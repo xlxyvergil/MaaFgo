@@ -39,7 +39,7 @@ from battle.core.plan_parser import (_load_action_param, _parse_battle_policy,
                                     _parse_strategy_profile)
 from battle.core.policy import StrategyProfile
 from battle.data.chaldea_converter import convert_chaldea_actions_to_battle_plan
-from battle.data.chaldea_roster import is_empty_member, laplace_replay_slots
+from battle.data.chaldea_roster import is_empty_member, laplace_replay_slots, rotation_enabled
 from battle.data.servant_identity import canonical_servant_id
 from battle.runtime.runtime import (AutoBattleRuntime, BattleResult, STARTUP_FRONTLINE_PLAN_MISMATCH,
                                     STARTUP_FRONTLINE_UNCONFIRMED)
@@ -48,10 +48,11 @@ from battle.runtime.hellish_trial import (HellishTrialDecider, HellishTrialRunti
                                          trial_config_from_source)
 from battle.runtime.formation_session import (context_session, restriction_settings,
                                                session_override, sessions)
+from battle.runtime.bond_stop_state import bond_stops
 from battle.runtime.skill_confirmation_reminder import skill_confirmation_reminders
 from bond_stop_action import (CONFIG_NODE as BOND_STOP_CONFIG_NODE, inspect_victory_settlement,
                               skip_bond_check_for_restricted_formation)
-from chaldea import fetch_share_data
+from chaldea import fetch_share_data, try_read_cached_share
 
 
 @AgentServer.tasker_sink()
@@ -153,6 +154,21 @@ class MarkNativeFormationRestricted(CustomAction):
         return CustomAction.RunResult(success=True)
 
 
+def _warn_ignored_rotation(root, share, *, skipped=False):
+    if (isinstance(share, dict) and rotation_enabled(share.get("maaBondRotation"))
+            and bond_stops.claim_rotation_notice(root)):
+        message = "当前任务不使用同一关卡的连续出击流程，已忽略方案中的「满羁绊自动换人」。"
+        mfaalog.warning(message if skipped else message + "战斗和羁绊停止设置照常执行。")
+
+
+def warn_skipped_rotation(root, raw_param):
+    """仅检查被跳过方案的本地数据，不联网、不转换战斗方案，不影响兜底开战。"""
+    if not bond_stops.needs_rotation_notice(root):
+        return
+    share = _share_data_from_param(_load_action_param(raw_param), cached_only=True)
+    _warn_ignored_rotation(root, share, skipped=True)
+
+
 @AgentServer.custom_action("auto_battle")
 class AutoBattleAction(CustomAction):
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
@@ -168,9 +184,18 @@ class AutoBattleAction(CustomAction):
                 mfaalog.error(f"[auto_battle] 初始编队会话无效: {exc}")
                 return CustomAction.RunResult(success=False)
         param = _load_action_param(argv.custom_action_param)
+        rotation = bond_stops.rotation(root)
+        if rotation is not None:
+            if rotation.pending:
+                mfaalog.error("本场未能在编队页完成羁绊处理，无法确认队伍。请手动接管当前战斗，核对编队后重试。")
+                return CustomAction.RunResult(success=False)
+            # 仅喂梦火时保留原战斗参数，不能用为识别当前队伍构造的空编队替代它。
+            if rotation.completed or rotation_enabled(rotation.plan.get("maaBondRotation")):
+                param = {**param, "chaldea_share": rotation.plan}
         node_name = getattr(argv, "node_name", "")
         battle_node = (context.get_node_data(node_name) or {}) if node_name else {}
         battle_attach = battle_node.get("attach") or {}
+        rotation_overridden = battle_attach.get("native_bond_rotation_overridden") is True
         support_fallback = bool(token and sessions.support_fallback(root, token))
         restricted = restricted or battle_attach.get("native_battle_formation_restricted") is True
         if restricted:
@@ -180,6 +205,8 @@ class AutoBattleAction(CustomAction):
                                      and getattr(initial_formation, "source", "") == CONTINUOUS_FORMATION_SOURCE)
         if support_fallback or formation_reset:
             # 使用实际采集或确认可继承的编队，舍弃绑定原助战的方案。
+            if not rotation_overridden:
+                warn_skipped_rotation(root, param)
             param = {}
             if continued_formation_reset:
                 initial_formation = None
@@ -196,6 +223,8 @@ class AutoBattleAction(CustomAction):
                      else None)
             trial_config = trial_config_from_source(battle_node, share) if trial_requested else None
             if share is not None:
+                if not rotation_overridden:
+                    _warn_ignored_rotation(root, share)
                 if plan is None:
                     plan, chaldea_roster = _build_plan_and_roster_from_share(share)
                 else:
@@ -658,7 +687,7 @@ def _share_data_from_param(param: dict, *, cached_only: bool = False) -> dict | 
     source = param.get("chaldea_import_source") or param.get("chaldea_import_source_file")
     if isinstance(source, str) and source.strip():
         if cached_only:
-            return fetch_share_data(source.strip(), allow_network=False)[0]
+            return try_read_cached_share(source.strip())
         mfaalog.info(f"[auto_battle] chaldea_import_source 开始下载/解码: {source[:100]}...")
         share_data, quest_id, team_id = fetch_share_data(source.strip())
         mfaalog.info(f"[auto_battle] fetch_share_data 结果: ok={share_data is not None} quest_id={quest_id} team_id={team_id}")
@@ -679,6 +708,10 @@ def can_defer_unconfigured_reserves(context, snapshot) -> bool:
     if (not unknown or any(slot.status != "identified" for slot in snapshot.slots[:3])
             or any(slot.reason != UNCONFIGURED_RESERVE_REASON or slot.is_support is not False for slot in unknown)
             or restriction_settings(context).get("auto_handle_restrictions") is not False):
+        return False
+    # 结算后重进时必须能比对喂梦火目标的身份，不能把这些候补留到战斗中再辨认。
+    rotation = bond_stops.rotation(snapshot.task_id)
+    if rotation and any(slot.slot in rotation.flame_slots for slot in unknown):
         return False
     completion = (context.get_node_data("执行羁绊补齐自动编队") or {}).get("attach") or {}
     bond_stop = (context.get_node_data(BOND_STOP_CONFIG_NODE) or {}).get("attach") or {}

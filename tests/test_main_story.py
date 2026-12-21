@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 from main_story_action import StoryRunner, StoryStopped, map_swipes, _SUPPORT_CHECK, _SUPPORT_MISS
 from main_story_recognition import load_templates, match_next
+from strengthening_action import StrengtheningRunner
 from battle.runtime.formation_session import sessions
 
 PANEL = {"主线-副本列表信息"}
@@ -49,8 +50,12 @@ class Context:
         child.nodes = copy.deepcopy(self.nodes)
         return child
 
-    def run_recognition(self, name, image):
+    def run_recognition(self, name, image, pipeline_override=None):
         self.recognitions.append(name)
+        if name == "主线-剧情选择-公共边框":
+            return NS(hit=any(item.startswith("主线-剧情选择-") for item in image))
+        if name.startswith("主线-剧情选择-"):
+            name = name.removesuffix("-文字")
         return NS(hit=name in image or name.removesuffix("特征") in image, box=[700, 200, 1, 1])
 
     def run_action(self, name, box, pipeline_override=None):
@@ -78,15 +83,71 @@ class Context:
         return True
 
 
-def runner(frames=(), config=None):
+def runner(frames=(), config=None, *, runner_type=StoryRunner):
     ctx = Context(frames, config)
     clock = [0.0]
     def sleep(seconds):
         clock[0] += seconds
-    return StoryRunner(ctx, clock=lambda: clock[0], sleep=sleep), ctx
+    return runner_type(ctx, clock=lambda: clock[0], sleep=sleep), ctx
 
 
 class RoutingTests(unittest.TestCase):
+    def test_confirmed_formation_skips_only_story_and_rewards_during_handoff(self):
+        page = {"进本-队伍确认", "进本-队伍确认页可开始"}
+        for kind in (StoryRunner, StrengtheningRunner):
+            with self.subTest(runner=kind):
+                r, ctx = runner([page] * 3, runner_type=kind)
+                r.skip_confirm_until = 30
+                r.reach_formation()
+                self.assertEqual(ctx.actions, [])
+                self.assertEqual(ctx.recognitions.count("进本-队伍确认"), 3)
+                self.assertEqual(ctx.recognitions.count("进本-队伍确认页可开始"), 3)
+                for name in ("主线限制-空槽", "主线限制-固定成员", "进本-攻略提示关闭",
+                             "主线-编队弹窗关闭保底", "进本-战斗教程前进"):
+                    self.assertEqual(ctx.recognitions.count(name), 3, name)
+                self.assertFalse(any(name.startswith((
+                    "剧情奖励-", "结算-奖励详情返回", "主线-剧情选择-", "跳过剧情-",
+                )) for name in ctx.recognitions))
+
+    def test_handoff_popup_takes_priority_and_next_frame_restores_story_and_rewards(self):
+        page = {"进本-队伍确认", "进本-队伍确认页可开始"}
+        hint, story = "进本-攻略提示关闭", "跳过剧情-点击跳过"
+        for kind in (StoryRunner, StrengtheningRunner):
+            with self.subTest(runner=kind):
+                frames = [page | {hint}, page, {"进本-队伍确认", story}]
+                expected = [hint, story]
+                if kind is StrengtheningRunner:
+                    frames.append({"进本-队伍确认", TOUCH_PROMPT})
+                    expected.append(TOUCH_PROMPT)
+                r, ctx = runner(frames + [page] * 3, runner_type=kind)
+                r.reach_formation()
+                self.assertEqual([name for name, _ in ctx.actions], expected)
+                self.assertFalse(ctx.frames)
+
+    def test_handoff_keeps_battle_priority_over_visible_formation(self):
+        image = {"进本-队伍确认", "进本-队伍确认页可开始", "进本-战斗主界面已出现"}
+        r, ctx = runner([image])
+        r.reach_formation()
+        self.assertEqual(r.clock(), 0)
+        self.assertEqual(ctx.actions, [])
+
+    def test_strengthening_rewards_still_take_priority_outside_handoff(self):
+        r, ctx = runner(runner_type=StrengtheningRunner)
+        image = {"进本-队伍确认", "进本-队伍确认页可开始", "剧情奖励-礼装详情关闭"}
+        for entering in (True, False):
+            self.assertTrue(r.interrupt(image, entering=entering))
+        self.assertEqual([name for name, _ in ctx.actions], ["剧情奖励-礼装详情关闭"] * 2)
+
+    def test_formation_handoff_checks_start_once_per_frame_even_on_miss(self):
+        page = "进本-队伍确认"
+        r, ctx = runner([set(), {page}, {page}, {page}])
+        r.reach_formation()
+        self.assertEqual(ctx.recognitions.count(page), 4)
+        self.assertEqual(ctx.recognitions.count("主线限制-空槽"), 3)
+        self.assertEqual(ctx.recognitions.count("主线限制-固定成员"), 3)
+        self.assertEqual(ctx.actions, [])
+        self.assertFalse(hasattr(r, "_formation_probe"))
+
     def test_chapter_title_retries_unreadable_frame_and_caches_only_for_this_run(self):
         r, ctx = runner()
         title = "主线-黄金树海标题"
@@ -262,6 +323,18 @@ class RoutingTests(unittest.TestCase):
                       {"quest_limit": 1})
         r.run()
         self.assertEqual([n for n, _ in c.tasks], ["进本流程", "原生自动战斗入口"])
+        entry = c.tasks[0][1]
+        for name in ("进本流程", "进本-队伍确认", "进本-编队处理", "进本-助战兜底跳过编队",
+                     "自动编队完成", "手动编队检查完成", "进本-点击队伍确认"):
+            with self.subTest(node=name):
+                node = {**c.nodes[name], **entry.get(name, {})}
+                self.assertNotIn("action", node)
+                self.assertEqual((node["pre_delay"], node["post_delay"]), (0, 0))
+        click = "进本-实际点击队伍确认"
+        self.assertEqual(c.nodes[click]["action"]["type"], "Click")
+        self.assertEqual(c.nodes[click]["post_delay"], 1000)
+        self.assertNotIn("pre_delay", entry[click])
+        self.assertNotIn("post_delay", entry[click])
         self.assertEqual(c.actions, [])
         self.assertNotIn("主线-列表NEXT", c.recognitions)
         self.assertEqual((r.completed, r.battles), (1, 1))
@@ -394,7 +467,7 @@ class RoutingTests(unittest.TestCase):
         r, c = runner([{popup}, {decide}, {formation}, {formation}], {"transition_timeout": 10})
         recognize = c.run_recognition
 
-        def slow_recognition(name, image):
+        def slow_recognition(name, image, pipeline_override=None):
             if name == "主线限制-空槽" and formation in image:
                 r.sleep(12)
             return recognize(name, image)
@@ -414,7 +487,7 @@ class RoutingTests(unittest.TestCase):
         recognize = c.run_recognition
         formation_checks = []
 
-        def record_recognition(name, image):
+        def record_recognition(name, image, pipeline_override=None):
             if formation in image:
                 formation_checks.append(name)
             return recognize(name, image)
@@ -805,6 +878,15 @@ class NextImageTests(unittest.TestCase):
                     self.assertEqual(result[1]["marker_box"], list(box))
                     self.assertAlmostEqual(result[1]["scale"], scale)
                     self.assertEqual(result[0][1], round(box[1]+box[3]/2+100*scale))
+
+    def test_native_scale_fast_path_keeps_scaled_fallback(self):
+        for scale in (1.0, 0.6):
+            with self.subTest(scale=scale):
+                image, templ, mask, box = self.scene("cn", scale)
+                with patch.object(cv2, "matchTemplate", wraps=cv2.matchTemplate) as match:
+                    result = match_next(image, templ, mask, prefer_native_scale=True)
+                self.assertEqual(result[1]["marker_box"], list(box))
+                self.assertEqual(match.call_count, 1 if scale == 1.0 else 39)
 
     def test_panel_uses_own_roi_and_click_offset(self):
         image, templ, mask, box = self.scene("cn", panel=True)

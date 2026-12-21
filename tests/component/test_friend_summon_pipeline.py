@@ -120,6 +120,9 @@ class FriendScreenController(CustomController):
             self.advance("confirm", "draw")
         elif self.scene in ("event_pool", "event_cn_pool", "legacy_pool") and x < 50 and 329 <= y <= 395:
             self.scene = "pool"
+        elif self.scene in ("notice", "notice_stuck") and 596 <= x <= 684 and 543 <= y <= 584:
+            if self.scene == "notice":
+                self.scene = "pool"
         elif self.scene == "confirm" and 740 <= x <= 920 and 510 <= y <= 620:
             self.confirmations += 1
             self.advance("animation", "confirm")
@@ -134,6 +137,8 @@ class FriendScreenController(CustomController):
         elif self.scene in ("detail_red", "original_red") and y < 90:
             self.detail_closes += 1
             self.advance("result", "close")
+        elif self.scene in ("ce_list", "ce_enhance") and 65 <= x <= 105 and 25 <= y <= 52:
+            self.scene = "ce_enhance" if self.scene == "ce_list" else "home"
         elif self.scene == "home" and x >= 1000 and y >= 600:
             self.scene = "menu"
         elif self.scene == "menu" and 400 <= x <= 700 and y >= 580:
@@ -175,7 +180,7 @@ class FriendSummonPipelineTests(unittest.TestCase):
                      name="测试从者", originally_locked=False, stop_on_name=False, navigation=False,
                      provide_name_guard=True, forbidden_currency=False, confirm_cost=None, network_plan=None,
                      runtime_candidate_box=None, free_authorized=False, confirm_kind="paid_jp", free_texts=None,
-                     auto_return=True, confirm_decide=True):
+                     auto_return=True, confirm_decide=True, event_lines=None, locked_name=None):
         controller = FriendScreenController(scene, confirm_count=confirm_count, correct_currency=correct_currency,
                                             name=name, originally_locked=originally_locked,
                                             forbidden_currency=forbidden_currency,
@@ -206,6 +211,11 @@ class FriendSummonPipelineTests(unittest.TestCase):
         if free_authorized:
             for name, patch in self.production[P + "导航到友情池"]["attach"]["free_10_override"].items():
                 nodes[name] = runtime.merge(nodes[name], patch)
+        if event_lines is not None:
+            for short, text in (("活动消耗", f"使用友情点{batch * 200:,}点进行召唤。"),
+                                ("活动原余额", "持有友情点：2,886,090点"),
+                                ("活动新余额", f"召唤后持有友情点：{2886090 - batch * 200:,}点")):
+                nodes[P + short]["recognition"]["param"]["expected"] = ["^" + text + "$"]
         seen, references = [], {}
         cancel_waiting, cancel_release = threading.Event(), threading.Event()
 
@@ -214,6 +224,21 @@ class FriendSummonPipelineTests(unittest.TestCase):
                 cfg = json.loads(argv.custom_recognition_param)
                 short = cfg["node"].removeprefix(P)
                 state = controller.scene
+                if short == "退出礼装强化" and state in ("ce_list", "ce_enhance"):
+                    if cfg["template"] and "后退按钮.png" in cfg["template"]:
+                        return (10, 10, 150, 60)
+                    if any(re.search(pattern, "概念礼装强化&进化") for pattern in cfg["expected"]):
+                        return (770, 5, 490, 48)
+                if short == "友情公告关闭按钮" and state in ("notice", "notice_stuck", "close_only"):
+                    return (596, 543, 88, 41)
+                if short == "友情公告标题" and state in ("notice", "notice_stuck", "title_only"):
+                    if any(re.search(pattern, "关于友情点召唤") for pattern in cfg["expected"]):
+                        return (507, 115, 265, 38)
+                if short in ("活动消耗", "活动原余额", "活动新余额"):
+                    text = (event_lines or {}).get(short, "")
+                    if state == "confirm" and any(re.search(p, text) for p in cfg["expected"]):
+                        return (460, 120, 330, 30)
+                    return None
                 if cfg["node"].startswith("搓丸子网络-"):
                     if not controller.network_kind:
                         return None
@@ -231,8 +256,9 @@ class FriendSummonPipelineTests(unittest.TestCase):
                         cancel_waiting.set()
                         cancel_release.wait(timeout=1)
                         return None
+                    title = locked_name if state == "detail_red" and locked_name is not None else controller.name
                     if state in ("detail_blue", "detail_red", "original_red") and any(
-                        re.search(pattern, controller.name) for pattern in cfg.get("expected", [])
+                        re.search(pattern, title) for pattern in cfg.get("expected", [])
                     ):
                         return (300, 30, 500, 80)
                     return None
@@ -602,6 +628,20 @@ class FriendSummonPipelineTests(unittest.TestCase):
                 self.assertEqual(seen, [P + "识别失败"])
                 self.assertEqual(c.confirmations, 0)
 
+    def test_event_confirmation_without_count_requires_matching_cost_and_both_balances(self):
+        for batch in (10, 100):
+            lines = {"活动消耗": f"使用友情点{batch * 200:,}点进行召唤。",
+                     "活动原余额": "持有友情点：2,886,090点",
+                     "活动新余额": f"召唤后持有友情点：{2886090 - batch * 200:,}点"}
+            for missing in (None, *lines, "forbidden"):
+                with self.subTest(batch=batch, missing=missing):
+                    seen, c, _ = self.run_scenario(
+                        "pool", batch=batch, confirm_count="1", confirm_cost="200",
+                        event_lines={k: v for k, v in lines.items() if k != missing},
+                        forbidden_currency=missing == "forbidden")
+                    self.assertEqual(seen, [P + ("结果就绪" if missing is None else "识别失败")])
+                    self.assertEqual(c.confirmations, int(missing is None))
+
     def test_paid_cn_actual_patterns_do_not_match_balances_or_partial_amounts(self):
         for batch, amount in ((10, "2,000"), (100, "20,000")):
             configured = (self.production if batch == 10 else
@@ -670,6 +710,26 @@ class FriendSummonPipelineTests(unittest.TestCase):
                 self.assertEqual(len(c.inputs), 1)
                 self.assertLess(c.inputs[0][1], 50)
                 self.assertEqual(c.confirmations, 0)
+
+    def test_return_from_ce_pages_clicks_back_instead_of_toggling_android_back(self):
+        for scene, count in (("ce_enhance", 1), ("ce_list", 2)):
+            seen, c, _ = self.run_scenario(scene, "导航到友情池", navigation=True)
+            self.assertEqual(seen, [P + "已到友情池"])
+            self.assertEqual(c.executed_actions.count(P + "退出礼装强化"), count)
+            self.assertEqual(len(c.inputs), count + 2)
+            self.assertTrue(all(action[0] == "click" for action in c.inputs))
+            self.assertEqual((c.draws, c.confirmations), (0, 0))
+
+    def test_notice_is_dismissed_once_then_pool_is_verified_again(self):
+        for entry in ("导航到友情池", "寻找友情池"):
+            seen, c, _ = self.run_scenario("notice", entry, navigation=True)
+            self.assertEqual(seen, [P + "已到友情池"])
+            self.assertEqual(len(c.inputs), 1)
+            self.assertEqual((c.draws, c.confirmations), (0, 0))
+        for scene, clicks in (("notice_stuck", 1), ("title_only", 0), ("close_only", 0)):
+            seen, c, _ = self.run_scenario(scene, "寻找友情池")
+            self.assertEqual(seen, [P + "识别失败"])
+            self.assertEqual(len(c.inputs), clicks)
 
     def test_general_navigation_guard_cannot_authorize_friend_draw(self):
         for scene in ("event_pool", "event_cn_pool"):
@@ -804,6 +864,48 @@ class FriendSummonPipelineTests(unittest.TestCase):
         self.assertEqual(seen, [P + "识别失败"])
         self.assertEqual(c.confirmations, 0)
 
+    def test_cn_extra_slots_title_is_in_both_regions_and_specific_to_inventory(self):
+        for kind, label in (("礼装", "概念礼装"), ("从者", "从者"), ("纹章", "指令纹章")):
+            category, full = [self.production[P + kind + suffix]["recognition"]["param"]
+                              for suffix in ("容量类别", "容量已满文字")]
+            for param in (category, full):
+                x, y, w, h = param["roi"]
+                self.assertTrue(x <= 345 and y <= 150 and x+w >= 920 and y+h >= 185)
+                title = label + "栏位（+100栏位）已达到上限。"
+                self.assertTrue(any(re.search(p, title) for p in param["expected"]))
+            for other in ("概念礼装", "从者", "指令纹章", "保管室"):
+                for suffix in ("已达到上限。", "在拥有1个以上空余之前，"):
+                    line = other + "栏位（+100栏位）" + suffix
+                    self.assertEqual(any(re.search(p, line) for p in full["expected"]),
+                                     other == label and suffix == "已达到上限。")
+
+    def test_jp_extended_inventory_title_is_specific_to_craft_essences(self):
+        full = self.production[P + "礼装容量已满文字"]["recognition"]["param"]["expected"]
+        for name in ("概念礼装", "サーヴァント", "コマンドコード"):
+            for line in ("（+100枠）が上限に達しています。", "(＋100枠)が上限に達しています",
+                         "（+100枠）に1枠以上の空きを作るまで、"):
+                self.assertEqual(any(re.search(p, name + "枠" + line) for p in full),
+                                 name == "概念礼装" and "上限" in line)
+
+    def test_animation_checks_both_ornaments_before_localized_card_text(self):
+        node = self.production[P + "跳过动画"]
+        self.assertEqual(node["recognition"]["type"], "Or")
+        pair, fallback = node["recognition"]["param"]["any_of"]
+        self.assertEqual(pair["recognition"]["type"], "And")
+        left, right = [item["recognition"]["param"] for item in pair["recognition"]["param"]["all_of"]]
+        self.assertLess(left["roi"][0] + left["roi"][2], 640)
+        self.assertGreater(right["roi"][0], 640)
+        for part in (left, right):
+            self.assertGreaterEqual(part["threshold"], 0.93)
+            self.assertTrue((ROOT / "assets/resource/base/image" / part["template"]).is_file())
+        text = fallback["recognition"]["param"]
+        self.assertGreater(text["roi"][1], 300)
+        for label in ("COMMAND CODE", "コマンドコード", "概念礼装", "指令纹章"):
+            self.assertTrue(any(re.search(p, label) for p in text["expected"]))
+        for label in ("フレンドポイント召喚", "友情点召唤", "呼符", "10回召喚"):
+            self.assertFalse(any(re.search(p, label) for p in text["expected"]))
+        self.assertEqual(node["action"]["param"]["target"], [1110, 60, 80, 80])
+
     def test_capacity_and_insufficient_endpoints_do_not_click(self):
         for state, terminal in [("full_servant", "从者仓满"), ("full_equip", "礼装仓满"),
                                 ("full_command", "纹章仓满"), ("insufficient", "友情点不足")]:
@@ -817,6 +919,14 @@ class FriendSummonPipelineTests(unittest.TestCase):
         self.assertEqual(seen, [P + "原已锁定"])
         self.assertEqual(c.lock_toggles, 0)
         self.assertEqual(c.scene, "result")
+        _, x, y = c.inputs[-1]
+        self.assertTrue(38 <= x < 42 and 39 <= y < 43, c.inputs)
+
+    def test_changed_name_after_lock_does_not_count_or_retry(self):
+        seen, c, _ = self.run_scenario("result", "锁定候选", locked_name="另一张卡")
+        self.assertEqual(seen, [P + "识别失败"])
+        self.assertEqual(c.lock_toggles, 1)
+        self.assertEqual(c.detail_closes, 0)
 
     def test_new_lock_requires_name_then_confirms_and_closes(self):
         seen, c, _ = self.run_scenario("result", "锁定候选")
@@ -838,7 +948,7 @@ class FriendSummonPipelineTests(unittest.TestCase):
         _, x, y = c.inputs[1]
         self.assertTrue(10 <= x < 60 and 150 <= y < 200, c.inputs)
         _, close_x, close_y = c.inputs[2]
-        self.assertTrue(10 <= close_x < 70 and 10 <= close_y < 70, c.inputs)
+        self.assertTrue(38 <= close_x < 42 and 39 <= close_y < 43, c.inputs)
 
     def test_missing_runtime_name_guard_fails_without_locking(self):
         seen, c, _ = self.run_scenario("result", "锁定候选", provide_name_guard=False)

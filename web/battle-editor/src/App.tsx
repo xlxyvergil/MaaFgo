@@ -13,6 +13,7 @@ import {SupportCEInstall} from './SupportCEInstall';
 import {AiTeamPanel,BondLookup,BondOptimizer,CommonTeamsDialog,ImportDialog,LocalBattleImport,ShareImageExport,SupportCEInstallDialog,preloadEditorDialogs} from './editorDialogs';
 import {clone,allPlanActions,newBattle,assertEditable,members,setMember,turnsOf,writeTurns,rosterAt,canChange,isSwap,titleOf,colorName,colorClass,colorOf,makeCard,move,actionTitle,remapSlots,skillAt,servantFor,replaceServant,swapMembers,filterCatalog,appendSkillEntry,appendNPEntry,isRetire,retirementInfoAt,actionMemberAt,bindEntryActor,bindCardActor} from './model';
 import {editExtraTurn,editTurnList,extraTurnsOf,locateExtraTurn,projectExtraTurn} from './extraTurns';
+import {clearMysticCode,isMasterSkill,removeMasterSteps} from './model';
 import type {TurnEdit,TurnPosition} from './extraTurns';
 import {TurnSidebar} from './TurnSidebar';
 import type {Json,Catalog,Servant,Equip,Mystic,Entry,Turn} from './model';
@@ -51,6 +52,8 @@ import type {Substitution} from './aiTeamModel';
 import {PartyCostDisplay,PartyCostSettings} from './PartyCostPanel';
 import {partyCost,partyCostLimitWarning,loadPartyCostLimit,savePartyCostLimit} from './partyCost';
 import {bondResultTeam} from './bondOptimizerModel';
+import {BondRotation} from './BondRotation';
+import {applyBondRotation,isBondRotationActive} from './bondRotationModel';
 import {usePartyPointerDrag} from './usePartyPointerDrag';
 import {useEquipPointerDrag} from './useEquipPointerDrag';
 import type {SortDirection} from './servantSelectorPreferences';
@@ -185,12 +188,13 @@ export default function App(){
  const [newTeamFirstSupport,setNewTeamFirstSupport]=useState(true);
  const defaultSupportSlot=newTeamSupportSlot(data,newTeamFirstSupport);
  const [costLimit,setCostLimit]=useState(loadPartyCostLimit);
+ const rotationEnabled=isBondRotationActive(data.maaBondRotation);
  const costSummary=useMemo(()=>partyCost(data,catalog),[data,catalog]);
  useEffect(()=>{savePartyCostLimit(costLimit);},[costLimit]);
  const [cardPreviewRegion,setCardPreviewRegion]=useState(()=>resolveCardPreviewRegion(localStorage.getItem('maafgo-editor-card-region-v1')));
  const [eventRegion,setEventRegion]=useState(()=>initialEventRegion(window.location.search,readStoredEventRegion()));
  const [offlineText,setOfflineText]=useState('');
- const [modal,setModal]=useState<'library'|'import'|'local-import'|'save'|'json'|'swap'|'drafts'|'bond'|'bond-lookup'|'cost'|'share-export'|'offline-copy'|'common-teams'|'star-map-support'|null>(null),[selector,setSelector]=useState<{type:'servant'|'equip'|'mystic';slot?:number;equip?:string;candidate?:number;createSupport?:boolean;formFor?:number;purpose?:'preferred-attacker'|'opening-hand'}|null>(null),[libraryQuery,setLibraryQuery]=useState(''),[fileName,setFileName]=useState(''),[validation,setValidation]=useState<Json|null>(null),[raw,setRaw]=useState(''),[rawOriginal,setRawOriginal]=useState<string|null>(null),[swapTarget,setSwapTarget]=useState(1);
+ const [modal,setModal]=useState<'library'|'import'|'local-import'|'save'|'json'|'swap'|'drafts'|'bond'|'rotation'|'bond-lookup'|'cost'|'share-export'|'offline-copy'|'common-teams'|'star-map-support'|null>(null),[selector,setSelector]=useState<{type:'servant'|'equip'|'mystic';slot?:number;equip?:string;candidate?:number;createSupport?:boolean;formFor?:number;purpose?:'preferred-attacker'|'opening-hand'}|null>(null),[libraryQuery,setLibraryQuery]=useState(''),[fileName,setFileName]=useState(''),[validation,setValidation]=useState<Json|null>(null),[raw,setRaw]=useState(''),[rawOriginal,setRawOriginal]=useState<string|null>(null),[swapTarget,setSwapTarget]=useState(1);
  const costWarning=status==='loading'?null:partyCostLimitWarning(costSummary,costLimit);
  const reviewIssues:Json[]=[...(validation?.issues??[]),...(costWarning?[costWarning]:[])];
  const draft=useRef({id:uid(),revision:0});const draftTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),draftChain=useRef(Promise.resolve(true));const current=useRef(data);current.current=data;
@@ -219,12 +223,13 @@ export default function App(){
  const activeActionIndex=action!=null&&editableEntries[action]?action:attackIndex<0?turnEntries.length:attackIndex;
  const selectedEntry=editableEntries[activeActionIndex];
  const selectedEmptyTurn=selectedTurn?.entries.length===1&&selectedTurn.entries[0].raw?.type==='attack'&&Array.isArray(selectedTurn.entries[0].raw.attacks)&&selectedTurn.entries[0].raw.attacks.length===0;
- const apply=useCallback((edit:((d:Json)=>void)|Json)=>{
+ const apply=useCallback((edit:((d:Json)=>void)|Json,afterReconcile?:(d:Json)=>void)=>{
   const prev=current.current,next=typeof edit==='function'?clone(prev):edit;
   let specialNotice='';
   try{
    if(typeof edit==='function')edit(next);
    specialNotice=reconcileSpecialSkillChoices(prev,next,catalog).find(item=>item.code==='special_defaults_materialized')?.message??'';
+   afterReconcile?.(next);
   }catch(e){setError((e as Error).message);return;}
   if(encode(next)===encode(prev))return;
   current.current=next;setHistory(h=>[...h.slice(-79),prev]);setFuture([]);setData(next);setValidation(null);
@@ -273,7 +278,7 @@ export default function App(){
  },[status,tab,activeData,activeTurnIndex,cap.npCardPreview,cardPreviewRegion]);
  // Reads for the first equip picker are shared with the background preload.
  // Subsequent opens check just the revision, keeping the current list visible.
- const needsDetails=aiOpen||selector?.type==='equip'||modal==='bond'||modal==='common-teams'||modal==='import'||modal==='share-export';
+ const needsDetails=aiOpen||selector?.type==='equip'||modal==='bond'||modal==='rotation'||modal==='common-teams'||modal==='import'||modal==='share-export';
  useEffect(()=>{
   if(status!=='ready'||!partial)return;
   if(needsDetails){void refreshCatalog();return;}
@@ -451,8 +456,22 @@ export default function App(){
   finally{setBusy(false);}
  };
  const copyText=async(text:string)=>{try{await navigator.clipboard.writeText(text);setNotice('已复制到剪贴板');}catch{setError('浏览器未允许复制。请选中文本后按 Ctrl+C。');}};
- const locate=(issue:Json)=>{if(issue.code==='party_cost_over_limit'){setModal('cost');return;}setModal(null);if(String(issue.path).startsWith('maaAdvancedStrategy')){setTab('turns');requestAnimationFrame(()=>{const panel=document.getElementById('global-advanced-strategy');panel?.setAttribute('open','');panel?.scrollIntoView({block:'center',behavior:'smooth'});});return;}const child=locateExtraTurn(turns,String(issue.path));if(child){selectTurn(child);setAction(child.action);setTab('turns');return;}if(issue.slot!=null){setSlot(Number(issue.slot));setTab('team');return;}if(issue.actionIndex!=null){let offset=0;for(let i=0;i<turns.length;i++){if(issue.actionIndex<offset+turns[i].entries.length){selectTurn({parent:i,extra:null});setAction(issue.actionIndex-offset);setTab('turns');return;}offset+=turns[i].entries.length;}}const m=String(issue.path).match(/(?:onFieldSvts|backupSvts)\[?(\d)/);if(m){setSlot(Number(m[1])+(String(issue.path).includes('backup')?3:0));setTab('team');}else if(issue.path==='team'||String(issue.path).startsWith('team.'))setTab('team');else{setRaw(JSON.stringify(data,null,2));setModal('json');}};
+ const locate=(issue:Json)=>{if(String(issue.path).startsWith('maaBondRotation')){setTab('team');setModal('rotation');return;}if(issue.code==='party_cost_over_limit'){setModal('cost');return;}setModal(null);if(String(issue.path).startsWith('maaAdvancedStrategy')){setTab('turns');requestAnimationFrame(()=>{const panel=document.getElementById('global-advanced-strategy');panel?.setAttribute('open','');panel?.scrollIntoView({block:'center',behavior:'smooth'});});return;}const child=locateExtraTurn(turns,String(issue.path));if(child){selectTurn(child);setAction(child.action);setTab('turns');return;}if(issue.slot!=null){setSlot(Number(issue.slot));setTab('team');return;}if(issue.actionIndex!=null){let offset=0;for(let i=0;i<turns.length;i++){if(issue.actionIndex<offset+turns[i].entries.length){selectTurn({parent:i,extra:null});setAction(issue.actionIndex-offset);setTab('turns');return;}offset+=turns[i].entries.length;}}const m=String(issue.path).match(/(?:onFieldSvts|backupSvts)\[?(\d)/);if(m){setSlot(Number(m[1])+(String(issue.path).includes('backup')?3:0));setTab('team');}else if(issue.path==='team'||String(issue.path).startsWith('team.'))setTab('team');else{setRaw(JSON.stringify(data,null,2));setModal('json');}};
  const planActions=allPlanActions(data);
+ const mysticId=data.team?.mysticCode?.mysticCodeId??data.mysticCode?.id;
+ const mystic=catalog.mysticCodes.find(item=>item.id===mysticId);
+ const clearMaster=()=>{
+  const skills=planActions.filter(isMasterSkill);
+  const swaps=skills.some(step=>isSwap(data,step));
+  const hasPairs=[data,...planActions.flatMap(step=>step?.maaExtraTurns??[])].some(scope=>scope.delegate?.replaceMemberIndexes?.length);
+  const warning=swaps||hasPairs?'换人设置也会清除，后续技能和出卡的执行者可能改变。':'';
+  if((skills.length||hasPairs)&&!window.confirm(`清除御主礼装？\n主回合和额外回合中共 ${skills.length} 个御主技能步骤将一并删除。${warning}\n从者技能和出卡会保留。可按 Ctrl+Z 撤销。`))return;
+  // 先按原动作位置核对换人取消后的从者技能选项，再移除御主步骤。
+  const before=current.current;
+  apply(clearMysticCode,removeMasterSteps);
+  if(before===current.current)return;
+  setNotice(`已清除御主礼装。${warning?'请在“回合逻辑”中核对原换人后的技能和出卡。':''}可按 Ctrl+Z 撤销。`);
+ };
  const safeRemap=planActions.every((a:any)=>['skill','attack'].includes(a?.type)&&!isSwap(data,a))&&slot<3&&swapTarget<3;
  const actionSlot=actionSlotLayout(data).partySlots.indexOf(slot);
  const usedActions=actionSlot<0?[]:planActions.filter((a:any)=>a?.svt===actionSlot||(Array.isArray(a?.attacks)&&a.attacks.some((c:any)=>c?.svt===actionSlot)));
@@ -471,7 +490,23 @@ export default function App(){
    {tab==='team'&&<div className="team-layout"><section className="team-main"><div className="section-heading"><div><span className="eyebrow">PARTY COMPOSITION</span><h1>编队配置 <span>让每个位置，各司其职</span></h1></div><button className="button" onClick={()=>{setSwapTarget((slot+1)%6);setModal('swap');}}><ArrowLeftRight size={16}/>交换 / 移动槽位</button></div>
     <div className="fgo-party-scroller"><div className="fgo-party-board"><div className="fgo-party-groups"><div><strong>前排成员</strong><span>STARTING MEMBERS</span></div><div><strong>候补成员</strong><span>SUB MEMBERS</span></div></div><div className="fgo-party-grid">{roster.map((m,index)=><PartyCard key={index} member={m} servant={servantFor(catalog,m?.svtId,m)} catalog={catalog} index={index} defaultSupport={index===defaultSupportSlot} selected={slot===index} dragging={draggedSlot===index} dropTarget={dropSlot===index&&draggedSlot!==index} equipDrag={equipDrag} onSelect={()=>{setSlot(index);requestAnimationFrame(()=>document.getElementById('member-details')?.scrollIntoView({behavior:'smooth',block:'start'}));}} onChoose={()=>{setSlot(index);setSelector({type:'servant',slot:index});}} onEquip={key=>{setSlot(index);setSelector({type:'equip',slot:index,equip:key});}} onClearEquip={key=>clearMemberEquip(index,key)} onClearMember={()=>clearMemberRequirement(index)} onBondEffectChange={value=>apply(d=>{const member=members(d)[index];if(member)setGrandBondEffect(member,value);})} {...partyDrag.bindCard(index)}/>)}</div></div></div>
     <div className="party-interaction-hint"><GripVertical size={15}/><span>拖动从者交换整位成员与礼装 · 拖动礼装仅调整该礼装 · 点击头像更换从者 · 点击礼装选择</span></div>
-    <div className="party-footer-tools"><div className="mystic-panel"><div className="mystic-heading"><Shirt size={20}/><div><strong>御主礼装</strong><span>MASTER EQUIPMENT</span></div></div><Avatar item={catalog.mysticCodes.find(m=>m.id===data.team?.mysticCode?.mysticCodeId)}/><div className="mystic-name"><b>{catalog.mysticCodes.find(m=>m.id===data.team?.mysticCode?.mysticCodeId)?.name??(data.team?.mysticCode?.mysticCodeId?`御主礼装 #${data.team.mysticCode.mysticCodeId}`:'尚未选择御主礼装')}</b><small>{canChange(data)?'支持换人 · 可配置前排与候补交换':'请确保游戏内实际穿戴相同礼装'}</small></div><NumberField label="礼装等级" value={data.team?.mysticCode?.level} min={1} max={10} onChange={v=>apply(d=>{d.team??={};d.team.mysticCode??={};updateValue(d.team.mysticCode,'level',v);})}/><button className="button mystic-change" aria-label="更换御主礼装" onClick={()=>setSelector({type:'mystic'})}><Settings2 size={15}/>更换</button></div><div className="party-footer-actions"><button className="button bond-open-button" disabled={status!=='ready'||busy} onClick={()=>{partyDrag.cancel();setModal('bond');}}><Heart size={19}/>自动羁绊最大化</button><PartyCostDisplay summary={costSummary} limit={costLimit} loading={status==='loading'} onClick={()=>{partyDrag.cancel();equipDrag.cancel();setModal('cost');}}/></div></div><Hint>编队属性是配置记录与筛选条件。等级、技能和宝具不会因此在游戏内自动提升；助战未填写的属性保持“不限制”。</Hint>
+    <div className="party-footer-tools"><div className="mystic-panel">
+     <div className="mystic-heading"><Shirt size={20}/><div><strong>御主礼装</strong><span>MASTER EQUIPMENT</span></div></div>
+     <Avatar item={mystic}/>
+     <div className={mysticId?'mystic-name':'mystic-name empty'}>
+      <b>{mysticId?mystic?.name??`御主礼装 #${mysticId}`:'未指定御主礼装'}</b>
+      <small>{!mysticId?'不检查或更换御主礼装，不使用御主技能':canChange(data)?'支持换人 · 可配置前排与候补交换':'请确保游戏内实际穿戴相同礼装'}</small>
+     </div>
+     {!!mysticId&&<NumberField label="礼装等级" value={data.team?.mysticCode?.level} min={1} max={10} onChange={v=>apply(d=>{d.team??={};d.team.mysticCode??={};updateValue(d.team.mysticCode,'level',v);})}/>}
+     <div className="mystic-actions">
+      <button type="button" className="button mystic-change" aria-label={mysticId?'更换御主礼装':'选择御主礼装'} onClick={()=>setSelector({type:'mystic'})}><Settings2 size={15}/>{mysticId?'更换':'选择'}</button>
+      {!!mysticId&&<button type="button" className="mystic-clear" aria-label="清除御主礼装" title="清除御主礼装要求" onClick={clearMaster}><X size={14} aria-hidden="true"/></button>}
+     </div>
+    </div><div className="party-footer-actions">
+     <button className={`button bond-open-button rotation-open${rotationEnabled?' enabled':''}`} disabled={status!=='ready'||busy} aria-haspopup="dialog" onClick={()=>{partyDrag.cancel();equipDrag.cancel();setModal('rotation');}}>
+      <ArrowLeftRight size={19}/>满羁绊自动换人{rotationEnabled&&<small>已开启</small>}
+     </button>
+     <button className="button bond-open-button" disabled={status!=='ready'||busy} onClick={()=>{partyDrag.cancel();setModal('bond');}}><Heart size={19}/>自动羁绊最大化</button><PartyCostDisplay summary={costSummary} limit={costLimit} loading={status==='loading'} onClick={()=>{partyDrag.cancel();equipDrag.cancel();setModal('cost');}}/></div></div><Hint>编队属性是配置记录与筛选条件。等级、技能和宝具不会因此在游戏内自动提升；助战未填写的属性保持“不限制”。</Hint>
    </section><aside className="detail-panel member-detail-panel" id="member-details"><div className="panel-heading"><div><span className="eyebrow">MEMBER DETAILS</span><h2>槽位 {String(slot+1).padStart(2,'0')} <span>{slot<3?'前排':'候补'}</span></h2></div>{selectedMember&&<button className="icon danger" aria-label="清空当前槽位" onClick={()=>clearMemberRequirement(slot)}><Trash2 size={17}/></button>}</div>{selectedMember?<><div className="selected-servant"><Avatar item={selectedServant}/><div><h3>{memberLabel(selectedMember,catalog)}</h3><span>{selectedHasIdentity?`${selectedServant?.className??'从者'} · ID ${selectedMember.svtId}`:selectedHasStarMap?'不要求从者身份':'不要求从者身份，按礼装筛选'}</span></div><button className="text-button" onClick={()=>setSelector({type:'servant',slot})}>{selectedHasIdentity?'更换':'选择从者'}</button></div><div className="detail-scroll">
      <MemberSettings member={selectedMember} servant={selectedServant} editMember={editMember}
       onChooseForm={()=>setSelector({type:'servant',slot,formFor:selectedMember.svtId})}
@@ -527,6 +562,10 @@ export default function App(){
   {selector&&!waitingForDetails&&status!=='loading'&&<Selector type={selector.type} catalog={catalog} identityOnly={!!selector.purpose} servantTitle={selector.purpose==='preferred-attacker'?'选择主输出从者':selector.purpose==='opening-hand'?'选择开局等牌目标从者':undefined} initialFormServant={selector.formFor?servantFor(catalog,selector.formFor):undefined} currentMember={selector.purpose?undefined:members(data)[selector.slot??0]} supportRequirement={selector.type==='equip'?supportEquipRequirement(members(data)[selector.slot??0],selector.equip??'equip1',selector.candidate??0,!!selector.createSupport||defaultSupportSlot===(selector.slot??0)):null} excludedIds={selector.type==='equip'?equipCandidatesForDisplay(members(data)[selector.slot??0],selector.equip??'equip1').filter((_,index)=>index!==(selector.candidate??0)).map(ce=>ce.id):[]} onInstallSupportCE={installSupportExtension} extensionInstalling={extensionInstalling} extensionInstallDisabled={status!=='ready'} onRefreshCatalog={refreshCatalog} catalogRefreshing={catalogRefreshing} catalogRefreshError={catalogRefreshError} onSelect={selectCatalogItem} onClose={()=>setSelector(null)}/>}
   {modal==='bond-lookup'&&<BondLookup catalog={catalog} onClose={()=>setModal(null)}/>}
   {modal==='common-teams'&&<CommonTeamsDialog catalog={catalog} region={eventRegion} onRegionChange={changeEventRegion} onClose={()=>setModal(null)} onImport={async teamId=>{const r=await api('/import','POST',{source:`https://link.chaldea.center/laplace/share?id=${teamId}`});if(r.teamId!==teamId)throw new Error('Chaldea 返回的队伍与所选队伍不一致，已保留当前方案。请刷新队伍列表后重新导入。');if(!await installImported(r.data,null,undefined,'chaldea',false,undefined,r.validation))return false;setTab('team');setNotice(`Chaldea 队伍 #${teamId} 已导入草稿，请在“检查与保存”核对后保存方案。`);return true;}}/>}
+  {modal==='rotation'&&<BondRotation data={data} catalog={catalog} defaultSupportSlot={defaultSupportSlot} onClose={()=>setModal(null)} onApply={settings=>{
+   apply(d=>applyBondRotation(d,settings));
+   setModal(null);
+  }}/>}
   {modal==='cost'&&<PartyCostSettings summary={costSummary} limit={costLimit} onClose={()=>setModal(null)} onSave={limit=>{setCostLimit(limit);setModal(null);}}/>}
   {modal==='bond'&&<BondOptimizer data={data} catalog={catalog} preferredSupportSlot={defaultSupportSlot} initialCostLimit={costLimit} onCostLimitChange={setCostLimit} onClose={()=>setModal(null)} onInventoryImported={()=>{catalogRequests.current.invalidate();void refreshCatalog();}} onApply={(response,snapshot)=>{const nextTeam=bondResultTeam(current.current,snapshot,response);apply(d=>{d.team=nextTeam;});setNotice('羁绊规划已应用到草稿，可用Ctrl+Z撤销。');}}/>}
   {modal==='library'&&<BattleLibrary catalog={catalog} battles={battles} loading={!plans.listing&&!plans.error} listError={plans.error} draftCount={draftList.listing?drafts.length:cap.libraryCounts?.drafts??0} battleDirectory={cap.battleDirectory} busy={busy} warning={plans.listing?.libraryWarning} query={libraryQuery} onQuery={setLibraryQuery} onClose={()=>setModal(null)} onOpen={openBattle} onCopy={async name=>{const r=await api(`/battles/${encodeURIComponent(name)}`);if(!await install(r.data,null,undefined,'local',false,availableBattleFileName(r.name,battles.map(b=>b.name),()=>uid().slice(0,6))))return;setNotice('已创建方案副本草稿，保存时默认使用新的文件名。');}} onNew={()=>install(newBattle(),null,undefined,'local',true)} onImport={()=>setModal('import')} onDrafts={()=>setModal('drafts')} onRefresh={plans.refresh} onFavorite={favoriteBattle}/>}
@@ -687,7 +726,7 @@ function ActionEditor({scope,entry,data,catalog,edit,error,npCardPreview,cardPre
  return <div className="detail-scroll"><div className="roster-preview"><div className="subsection-title">动作开始时的前排</div><div className="preview-members">{front.map((m,i)=><div key={i}><Avatar item={svt(m)}/><span>{position(i)} · {battleMemberLabel(m,catalog)}</span></div>)}</div></div><div className="action-detail-title">{actionTitle(entry,data,catalog)}</div>
   {actorIssue&&<p className="summary-retirement-error">此技能仍绑定 {battleMemberLabel(boundActor,catalog)}：{actorIssue.message}。请重新选择执行者，或删除后为递补从者重新安排技能。</p>}
   {isRetire(a)&&<RetirementDetails data={data} entry={entry} catalog={catalog}/>}
-  {a?.type==='skill'&&!swap&&<><label className="field"><span>执行者</span><select value={actorIssue?'stale':a.svt==null?'master':a.svt} onChange={event=>edit(item=>bindEntryActor(item,data,event.target.value==='master'?null:Number(event.target.value)))}><option value="master">御主</option>{actorIssue&&<option value="stale" disabled>{battleMemberLabel(boundActor,catalog)}（需重新选择）</option>}{front.map((m,i)=><option value={i} key={i} disabled={!hasServantIdentity(m)}>前排 {position(i)} · {battleMemberLabel(m,catalog)}</option>)}</select></label><label className="field"><span>技能</span><select disabled={a.svt!=null&&!hasServantIdentity(front[a.svt])} value={a.skill??''} onChange={e=>edit(e2=>e2.raw.skill=Number(e.target.value))}><option value="" disabled>请选择技能</option>{[0,1,2].map(i=><option key={i} value={i}>{i+1} · {(a.svt==null?catalog.mysticCodes.find(m=>m.id===data.team?.mysticCode?.mysticCodeId)?.skills?.[i]?.name:skillAt(front[a.svt],svt(front[a.svt]),i)?.name)??`技能 ${i+1}`}</option>)}</select></label><label className="field"><span>我方目标{(a.svt==null?catalog.mysticCodes.find(m=>m.id===data.team?.mysticCode?.mysticCodeId)?.skills?.[a.skill]:skillAt(front[a.svt],svt(front[a.svt]),a.skill))?.target==="ally"&&"（必选）"}</span><select value={resolveAllyTarget(data,a.options?.playerTarget)??''} onChange={e=>edit(e2=>{if(e.target.value===''){if(e2.raw.options)delete e2.raw.options.playerTarget;}else{e2.raw.options??={};e2.raw.options.playerTarget=Number(e.target.value);}})}><option value="">不指定 / 自动作用</option>{front.flatMap((m,i)=>m?[<option value={i} key={i}>前排 {position(i)} · {battleMemberLabel(m,catalog)}</option>]:[])}</select></label>
+  {a?.type==='skill'&&!swap&&<><label className="field"><span>执行者</span><select value={actorIssue?'stale':a.svt==null?'master':a.svt} onChange={event=>edit(item=>bindEntryActor(item,data,event.target.value==='master'?null:Number(event.target.value)))}><option value="master" disabled={!data.team?.mysticCode?.mysticCodeId}>御主</option>{actorIssue&&<option value="stale" disabled>{battleMemberLabel(boundActor,catalog)}（需重新选择）</option>}{front.map((m,i)=><option value={i} key={i} disabled={!hasServantIdentity(m)}>前排 {position(i)} · {battleMemberLabel(m,catalog)}</option>)}</select></label><label className="field"><span>技能</span><select disabled={a.svt!=null&&!hasServantIdentity(front[a.svt])} value={a.skill??''} onChange={e=>edit(e2=>e2.raw.skill=Number(e.target.value))}><option value="" disabled>请选择技能</option>{[0,1,2].map(i=><option key={i} value={i}>{i+1} · {(a.svt==null?catalog.mysticCodes.find(m=>m.id===data.team?.mysticCode?.mysticCodeId)?.skills?.[i]?.name:skillAt(front[a.svt],svt(front[a.svt]),i)?.name)??`技能 ${i+1}`}</option>)}</select></label><label className="field"><span>我方目标{(a.svt==null?catalog.mysticCodes.find(m=>m.id===data.team?.mysticCode?.mysticCodeId)?.skills?.[a.skill]:skillAt(front[a.svt],svt(front[a.svt]),a.skill))?.target==="ally"&&"（必选）"}</span><select value={resolveAllyTarget(data,a.options?.playerTarget)??''} onChange={e=>edit(e2=>{if(e.target.value===''){if(e2.raw.options)delete e2.raw.options.playerTarget;}else{e2.raw.options??={};e2.raw.options.playerTarget=Number(e.target.value);}})}><option value="">不指定 / 自动作用</option>{front.flatMap((m,i)=>m?[<option value={i} key={i}>前排 {position(i)} · {battleMemberLabel(m,catalog)}</option>]:[])}</select></label>
    <EnemyTargetField label="敌方目标（此技能前切换）" value={a.options?.enemyTarget}
     defaultLabel="不指定 / 保持当前目标" onChange={setEnemyTarget}/>
    <Hint>没有可靠目标元数据时，按技能编号编辑；不强制为无目标技能指定从者。</Hint></>}

@@ -32,6 +32,7 @@ import ticket_summon_action
 import formation_action
 import teapot_action
 import bond_completion_action
+import bond_rotation_action
 import current_bond_completion_action
 import inventory_scan_action
 import servant_up_action

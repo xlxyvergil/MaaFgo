@@ -1,0 +1,414 @@
+{
+  "深海电脑乐土-KP": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [916, 40, 73, 48], "template": "main_interlude/seraph_kp.png", "threshold": 0.9}
+    }
+  },
+  "深海电脑乐土-地图": {
+    "recognition": {"type": "And", "param": {"all_of": ["深海电脑乐土-KP", "主线-地图控件", "主线-地图菜单"]}}
+  },
+  "深海电脑乐土-列表": {
+    "recognition": {
+      "type": "And",
+      "param": {
+        "all_of": [
+          "深海电脑乐土-KP",
+          "主线-列表后退",
+          {
+            "recognition": {
+              "type": "TemplateMatch",
+              "param": {
+                "roi": [622, 108, 162, 483],
+                "template": [
+                  "main_interlude/seraph_quest.png",
+                  "main_interlude/seraph_close_quest.png",
+                  "main_interlude/seraph_final_quest.png",
+                  "main_interlude/seraph_bb_quest.png"
+                ],
+                "threshold": 0.89
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "地图导航-深海电脑乐土": {
+    "next": ["地图导航-打开深海电脑乐土", "地图导航-进入深海电脑乐土列表", "[JumpBack]地图导航-主线查找入口", "[JumpBack]地图导航-主线物语归位", "[JumpBack]地图导航-主线物语下翻"],
+    "timeout": 5000,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-进入深海电脑乐土列表": {
+    "recognition": {"type": "And", "param": {"all_of": ["地图导航-打开主线物语"]}},
+    "action": {"type": "Click"},
+    "post_delay": 1000,
+    "next": ["地图导航-打开深海电脑乐土", "[JumpBack]地图导航-主线物语归位", "[JumpBack]地图导航-主线物语下翻"],
+    "timeout": 8000,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-打开深海电脑乐土": {
+    "recognition": {
+      "type": "And",
+      "param": {
+        "all_of": [
+          "主线-列表后退",
+          {
+            "recognition": {
+              "type": "TemplateMatch",
+              "param": {"roi": [1010, 93, 191, 497], "template": "main_interlude/seraph_banner.png", "threshold": 0.9}
+            }
+          }
+        ],
+        "box_index": 1
+      }
+    },
+    "action": {"type": "Click"},
+    "post_delay": 1200,
+    "next": ["地图导航-确认深海电脑乐土", "地图导航-深海电脑乐土开场"],
+    "timeout": 30000,
+    "on_error": ["地图导航-未抵达"]
+  },
+  "地图导航-确认深海电脑乐土": {
+    "recognition": {"type": "Or", "param": {"any_of": ["深海电脑乐土-地图", "深海电脑乐土-列表"]}},
+    "next": ["地图导航-抵达"]
+  },
+  "地图导航-深海电脑乐土开场": {
+    "doc": "首次打开横幅直接播放剧情。导航停在剧情，交由自动主线物语处理跳过和公告。",
+    "recognition": {"type": "And", "param": {"all_of": ["跳过剧情-点击跳过"]}},
+    "focus": {"Node.Action.Succeeded": "已进入深海电脑乐土的开场剧情，可启动【自动主线物语】。"}
+  },
+  "深海电脑乐土-交换道具": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [1105, 6, 167, 68], "template": "main_interlude/seraph_shop.png", "threshold": 0.91}
+    },
+    "action": {"type": "Click"},
+    "post_delay": 600
+  },
+  "深海电脑乐土-商店": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [804, 174, 267, 62], "template": "main_interlude/seraph_shop_list.png", "threshold": 0.91}
+    }
+  },
+  "深海电脑乐土-樱纸币": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [735, 235, 154, 73], "template": "main_interlude/seraph_sakura.png", "threshold": 0.91}
+    },
+    "action": {"type": "Click"},
+    "post_delay": 600
+  },
+  "深海电脑乐土-主线钥匙": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [782, 277, 134, 389], "template": "main_interlude/seraph_next.png", "threshold": 0.91, "order_by": "Vertical"}
+    },
+    "action": {"type": "Click"},
+    "post_delay": 600,
+    "doc": "共用红色 NEXT 剧情前缀，覆盖剧情区域与剧情关卡。兑换前复核商品名和价格，避免误选 WANTED。"
+  },
+  "深海电脑乐土-确认主线钥匙": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [511, 215, 131, 50], "template": "main_interlude/seraph_next_dialog.png", "threshold": 0.91}
+    }
+  },
+  "深海电脑乐土-单价": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [752, 186, 207, 79], "template": "main_interlude/seraph_unit.png", "threshold": 0.91}
+    }
+  },
+  "深海电脑乐土-增加": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [864, 265, 101, 123], "template": "main_interlude/seraph_plus.png", "threshold": 0.91}
+    },
+    "action": {"type": "Click"},
+    "post_delay": 600
+  },
+  "深海电脑乐土-确认纸币兑换": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [752, 560, 126, 73], "template": "main_interlude/seraph_exchange.png", "threshold": 0.91}
+    },
+    "action": {"type": "Click"},
+    "post_delay": 600
+  },
+  "深海电脑乐土-确认钥匙兑换": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [752, 452, 126, 73], "template": "main_interlude/seraph_key_exchange.png", "threshold": 0.91}
+    },
+    "action": {"type": "Click"},
+    "post_delay": 600
+  },
+  "深海电脑乐土-成功获得": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [520, 138, 240, 126], "template": "main_interlude/seraph_received.png", "threshold": 0.91}
+    }
+  },
+  "深海电脑乐土-关闭获得": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [571, 521, 142, 89], "template": "main_interlude/seraph_dismiss.png", "threshold": 0.91}
+    },
+    "action": {"type": "Click"},
+    "post_delay": 600
+  },
+  "深海电脑乐土-空列表": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [762, 315, 331, 116], "template": "main_interlude/seraph_empty.png", "threshold": 0.91}
+    }
+  },
+  "深海电脑乐土-关卡条件": {
+    "recognition": {"type": "OCR", "param": {"roi": [774, 117, 346, 48], "expected": ["^拥有.+后开放$"], "threshold": 0.9}},
+    "doc": "仅在重查下一个位置后，使用同一行的局部文字。"
+  },
+  "深海电脑乐土-余额": {
+    "recognition": {"type": "OCR", "param": {"roi": [804, 47, 100, 31], "expected": ["^[0-9,，]+$"], "threshold": 0.95}}
+  },
+  "深海电脑乐土-支出": {
+    "recognition": {"type": "OCR", "param": {"roi": [741, 382, 157, 39], "expected": ["^[0-9,，]+$"], "threshold": 0.95}}
+  },
+  "深海电脑乐土-获得": {
+    "recognition": {"type": "OCR", "param": {"roi": [773, 461, 123, 39], "expected": ["^[0-9,，]+$"], "threshold": 0.95}}
+  },
+  "深海电脑乐土-钥匙价格": {
+    "recognition": {"type": "OCR", "param": {"roi": [835, 337, 119, 49], "expected": ["^[0-9,，]+$"], "threshold": 0.95}}
+  },
+  "深海电脑乐土-钥匙名": {
+    "recognition": {"type": "OCR", "param": {"roi": [469, 164, 420, 51], "expected": [".+"], "threshold": 0.9}}
+  },
+  "深海电脑乐土-纸币确认标题": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [466, 97, 132, 55], "template": "main_interlude/seraph_sakura_dialog.png", "threshold": 0.91}
+    }
+  },
+  "深海电脑乐土-钥匙支付纸币": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [310, 332, 140, 57], "template": "main_interlude/seraph_key_cost.png", "threshold": 0.91}
+    }
+  },
+  "深海电脑乐土-商品名": {
+    "recognition": {"type": "OCR", "param": {"roi": [739, 261, 391, 48], "expected": [".+"], "threshold": 0.9}}
+  },
+  "深海电脑乐土-商店下滑": {
+    "action": {"type": "Swipe", "param": {"begin": [992, 581, 1, 1], "end": [992, 403, 1, 1], "duration": 650}},
+    "post_delay": 1000
+  },
+  "深海电脑乐土-商店归位": {
+    "action": {"type": "Swipe", "param": {"begin": [994, 257, 1, 1], "end": [994, 615, 1, 1], "duration": 520}},
+    "post_delay": 1050
+  },
+  "深海电脑乐土-列表价格": {
+    "recognition": {"type": "OCR", "param": {"roi": [1097, 375, 130, 49], "expected": ["^[0-9,，]+$"], "threshold": 0.95}}
+  },
+  "深海电脑乐土-剩余一次": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [969, 368, 70, 58], "template": "main_interlude/seraph_stock.png", "threshold": 0.87}
+    }
+  },
+  "深海电脑乐土-亮色标题": {
+    "doc": "同帧重定位 NEXT 后检查本行白字。国服第一至四幕 26 张已开放标题均不少于 183 个白色像素，绿色“闭幕”短标题为 62 个，13 张锁定标题均为 0。未命中才读取开放条件。",
+    "recognition": {
+      "type": "ColorMatch",
+      "param": {"roi": [781, 113, 322, 54], "method": 4, "lower": [220, 220, 220], "upper": [255, 255, 255], "count": 40}
+    }
+  },
+  "深海电脑乐土-闭幕问号": {
+    "doc": "闭幕第3场后，问号地点的下一个贴在屏幕顶端，可能被樱纸币栏遮住。只查地图顶端固定高度，复核右上角1，点击蓝色地块。进本仍须检查同一列表的下一个。",
+    "recognition": {
+      "type": "And",
+      "param": {
+        "all_of": [
+          {
+            "sub_name": "cn/深海电脑乐土/闭幕问号/地名",
+            "recognition": {
+              "type": "TemplateMatch",
+              "param": {"roi": [74, 194, 1120, 86], "template": "main_interlude/seraph_unknown.png", "threshold": 0.92}
+            }
+          },
+          {
+            "recognition": {
+              "type": "TemplateMatch",
+              "param": {
+                "roi": "cn/深海电脑乐土/闭幕问号/地名",
+                "roi_offset": [51, -90, -15, 29],
+                "template": "main_interlude/abyss_available.png",
+                "threshold": 0.91
+              }
+            }
+          }
+        ],
+        "box_index": 0
+      }
+    },
+    "action": {"type": "Click", "param": {"target_offset": [34, -40, -64, -21]}},
+    "post_delay": 600
+  },
+  "深海电脑乐土-KP商店入口": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [666, 110, 147, 60], "template": "main_interlude/seraph_kp_open.png", "threshold": 0.91}
+    }
+  },
+  "深海电脑乐土-闭幕商店": {
+    "doc": "闭幕最后一段领取报酬后直接进入活动道具兑换，须同时确认国服 KP 商店入口、列表标题和关闭按钮。",
+    "recognition": {"type": "And", "param": {"all_of": ["主线-列表后退", "深海电脑乐土-商店", "深海电脑乐土-KP商店入口"], "box_index": 0}},
+    "action": {"type": "Click"},
+    "post_delay": 1100
+  },
+  "深海电脑乐土-终幕末节": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [765, 109, 310, 61], "template": "main_interlude/seraph_epilogue.png", "threshold": 0.94}
+    }
+  },
+  "深海电脑乐土-关闭BB详情": {
+    "recognition": {
+      "type": "And",
+      "param": {
+        "all_of": [
+          {
+            "recognition": {
+              "type": "TemplateMatch",
+              "param": {"roi": [1133, 0, 147, 99], "template": "main_interlude/seraph_bb_name.png", "threshold": 0.91}
+            }
+          },
+          {
+            "recognition": {
+              "type": "TemplateMatch",
+              "param": {"roi": [0, 9, 83, 68], "template": "main_interlude/seraph_bb_close.png", "threshold": 0.91}
+            }
+          }
+        ],
+        "box_index": 1
+      }
+    },
+    "action": {"type": "Click"},
+    "post_delay": 650
+  },
+  "深海电脑乐土-关闭资料更新": {
+    "recognition": {
+      "type": "And",
+      "param": {
+        "all_of": [
+          {
+            "recognition": {
+              "type": "TemplateMatch",
+              "param": {"roi": [465, 286, 334, 88], "template": "main_interlude/seraph_profile.png", "threshold": 0.91}
+            }
+          },
+          {
+            "recognition": {
+              "type": "TemplateMatch",
+              "param": {"roi": [364, 517, 167, 90], "template": "main_interlude/seraph_profile_close.png", "threshold": 0.91}
+            }
+          }
+        ],
+        "box_index": 1
+      }
+    },
+    "action": {"type": "Click"},
+    "post_delay": 650
+  },
+  "深海电脑乐土-关闭游戏公告": {
+    "recognition": {
+      "type": "And",
+      "param": {
+        "all_of": [
+          {
+            "recognition": {
+              "type": "TemplateMatch",
+              "param": {"roi": [506, 2, 264, 66], "template": "main_interlude/seraph_news.png", "threshold": 0.91}
+            }
+          },
+          {
+            "recognition": {
+              "type": "TemplateMatch",
+              "param": {"roi": [1201, 0, 79, 73], "template": "main_interlude/seraph_news_close.png", "threshold": 0.91}
+            }
+          }
+        ],
+        "box_index": 1
+      }
+    },
+    "action": {"type": "Click"},
+    "post_delay": 650
+  },
+  "深海电脑乐土-当前BB": {
+    "recognition": {
+      "type": "And",
+      "param": {
+        "all_of": [
+          {
+            "recognition": {
+              "type": "TemplateMatch",
+              "param": {"roi": [1164, 521, 100, 62], "template": "main_interlude/seraph_current_bb.png", "threshold": 0.92}
+            }
+          },
+          {
+            "recognition": {
+              "type": "ColorMatch",
+              "param": {"roi": [1173, 532, 82, 41], "method": 4, "lower": [151, 16, 0], "upper": [255, 126, 105], "count": 480}
+            }
+          }
+        ]
+      }
+    }
+  },
+  "深海电脑乐土-BB开放点": {
+    "doc": "BB 地图上的唯一之心尚未开放时也有下一个。只打开有数字1的地点，落点偏回地块中心，再核对列表的物语徽记和下一个。",
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {
+        "roi": [65, 96, 1071, 378],
+        "template": ["main_interlude/seraph_badge.png", "main_interlude/seraph_badge_glow.png"],
+        "threshold": 0.91
+      }
+    },
+    "action": {"type": "Click", "param": {"target_offset": [-27, 37, -28, -28]}},
+    "post_delay": 680
+  },
+  "深海电脑乐土-BB向下查找": {
+    "action": {"type": "Swipe", "param": {"begin": [820, 535, 1, 1], "end": [820, 182, 1, 1], "duration": 780}},
+    "post_delay": 500
+  },
+  "深海电脑乐土-BB向上查找": {
+    "action": {"type": "Swipe", "param": {"begin": [605, 163, 1, 1], "end": [605, 533, 1, 1], "duration": 780}},
+    "post_delay": 500
+  },
+  "深海电脑乐土-唯一之心": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [264, 449, 184, 76], "template": "main_interlude/seraph_heart.png", "threshold": 0.93}
+    }
+  },
+  "深海电脑乐土-BB终点": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {"roi": [840, 114, 214, 58], "template": "main_interlude/seraph_last.png", "threshold": 0.93}
+    }
+  },
+  "深海电脑乐土-居中箭头": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {
+        "roi": [569, 147, 142, 135],
+        "template": ["main_interlude/seraph_center.png", "main_interlude/seraph_center_dark.png"],
+        "threshold": 0.94
+      }
+    },
+    "action": {"type": "Click", "param": {"target": [635, 357, 10, 10]}},
+    "post_delay": 600,
+    "doc": "普通地图自动居中时，箭头上下浮动而地块固定。仅在中心小范围匹配完整文字与箭头，偏移或缩放时继续查找多尺度 NEXT。"
+  }
+}

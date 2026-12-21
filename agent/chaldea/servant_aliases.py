@@ -54,3 +54,8 @@ def canonical_servants(servants):
         for servant in items
         if lookup.get(str(servant.get("id") or "")) is servant
     ]
+
+
+def selectable_servants(servants):
+    """冠位术所罗门仅保留在识别资料中，不能作为玩家编队候选。"""
+    return [item for item in canonical_servants(servants) if str(item["id"]) != "1700100"]

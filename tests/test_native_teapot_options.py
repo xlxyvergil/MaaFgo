@@ -28,6 +28,25 @@ def pipeline_nodes():
 
 
 class NativeTeapotOptionTests(unittest.TestCase):
+    def test_refill_story_and_teapot_are_adjacent_in_native_tasks(self):
+        skip = "原生自动战斗跳过剧情"
+        for name in ("原生自动战斗", "自动幕间副本", "挑战强化本", "自动主线物语"):
+            with self.subTest(task=name):
+                keys = read(f"assets/tasks/{name}.json")["task"][0]["option"]
+                expected = ["吃苹果", OPTION] if name == "自动主线物语" else ["吃苹果", skip, OPTION]
+                start = keys.index("吃苹果")
+                self.assertEqual(keys[start:start + len(expected)], expected)
+        for name, selector in (("自动推主线", "主线-战斗方式"), ("自动清free本", "Free-战斗方式")):
+            with self.subTest(task=name):
+                task = read(f"assets/tasks/{name}.json")["task"][0]["option"]
+                self.assertIn(selector, task)
+                self.assertNotIn("吃苹果", task)
+                cases = read(f"assets/options/{name}.json")["option"][selector]["cases"]
+                modes = {case["name"]: case["option"] for case in cases}
+                self.assertEqual(modes["native"][:2], ["吃苹果", OPTION])
+                for mode in ("native", "bbc"):
+                    self.assertEqual(modes[mode].count("吃苹果"), 1)
+
     def test_empty_item_bar_detection_is_shared_without_trial_switches(self):
         nodes = pipeline_nodes()
         self.assertEqual(nodes[CONFIG]["attach"], {"use_teapot": False})
@@ -40,6 +59,8 @@ class NativeTeapotOptionTests(unittest.TestCase):
                     self.assertNotIn("native_battle_trial_profile", attach)
         trial = read("assets/tasks/地狱的试炼.json")["task"][0]["pipeline_override"]
         self.assertEqual(trial[CONFIG]["attach"], {"use_teapot": "skip"})
+        for node in (CHECK, FALLBACK_CHECK):
+            self.assertEqual(trial[node], {"pre_delay": 0, "post_delay": 0})
         self.assertIs(trial["执行自动编队"]["attach"]["trial_grand_slot_repair"], True)
 
     def test_task_option_defaults_to_skipping_teapot_detection(self):
@@ -51,8 +72,11 @@ class NativeTeapotOptionTests(unittest.TestCase):
         self.assertEqual([case["label"] for case in option["cases"]], ["使用", "不使用", "不检测"])
         self.assertEqual(set(cases), {"No", "Yes", "Skip"})
         for name, expected in (("No", False), ("Yes", True), ("Skip", "skip")):
+            delay = 0 if name == "Skip" else 200
             self.assertEqual(cases[name]["pipeline_override"], {
                 CONFIG: {"attach": {"use_teapot": expected}},
+                CHECK: {"pre_delay": delay, "post_delay": delay},
+                FALLBACK_CHECK: {"pre_delay": delay, "post_delay": delay},
             })
         nodes = pipeline_nodes()
         self.assertIs(nodes[CONFIG]["attach"]["use_teapot"], False)

@@ -1,0 +1,195 @@
+{
+  "梦火-道具": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {
+        "template": "battle/bond/梦火道具.png",
+        "roi": [
+          419,
+          432,
+          100,
+          112
+        ],
+        "threshold": 0.88
+      }
+    }
+  },
+  "梦火-返回详情": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {
+        "template": "battle/bond/梦火返回详情.png",
+        "roi": [
+          39,
+          13,
+          132,
+          62
+        ],
+        "threshold": 0.9
+      }
+    }
+  },
+  "梦火-开放按钮": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {
+        "template": "battle/bond/梦火开放按钮.png",
+        "roi": [
+          1062,
+          640,
+          156,
+          59
+        ],
+        "threshold": 0.87
+      }
+    },
+    "doc": "国服「开放」与日服「開放する」文字与置灰时形状相同，必须另验亮度。以道具和返回详情排除上层弹窗，校验前后等级与需要数量后才允许点击。"
+  },
+  "梦火-确认标题": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {
+        "template": "battle/bond/梦火确认标题.png",
+        "roi": [
+          501,
+          143,
+          277,
+          56
+        ],
+        "threshold": 0.9
+      }
+    },
+    "doc": "确认消费弹窗没有从者姓名，必须先核对上限提升页，再同帧校验此标题、决定与所需QP。决定只提交一次。"
+  },
+  "梦火-决定": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {
+        "template": "battle/bond/梦火决定.png",
+        "roi": [
+          784,
+          560,
+          110,
+          58
+        ],
+        "threshold": 0.9
+      }
+    }
+  },
+  "梦火-上限开放成功": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {
+        "template": "battle/bond/梦火上限开放成功.png",
+        "roi": [
+          723,
+          236,
+          349,
+          50
+        ],
+        "threshold": 0.78
+      }
+    },
+    "doc": "提升结果页的英文标题在光效上，需要同时识别中间的双箭头。动画期间不连续点击。"
+  },
+  "梦火-提升箭头": {
+    "recognition": {
+      "type": "TemplateMatch",
+      "param": {
+        "template": "battle/bond/梦火提升箭头.png",
+        "roi": [
+          763,
+          432,
+          134,
+          68
+        ],
+        "threshold": 0.85
+      }
+    }
+  },
+  "梦火-进入开放": {
+    "action": {
+      "type": "Click",
+      "param": {
+        "target": [
+          1133,
+          598,
+          12,
+          8
+        ]
+      }
+    },
+    "pre_delay": 0,
+    "post_delay": 550,
+    "on_error": []
+  },
+  "梦火-打开确认": {
+    "action": {
+      "type": "Click",
+      "param": {
+        "target": [
+          1138,
+          664,
+          12,
+          8
+        ]
+      }
+    },
+    "pre_delay": 0,
+    "post_delay": 450,
+    "on_error": []
+  },
+  "梦火-提交一次": {
+    "action": {
+      "type": "Click",
+      "param": {
+        "target": [
+          829,
+          583,
+          12,
+          8
+        ]
+      }
+    },
+    "pre_delay": 0,
+    "post_delay": 1300,
+    "on_error": []
+  },
+  "梦火-关闭成功提示": {
+    "action": {
+      "type": "Click",
+      "param": {
+        "target": [
+          664,
+          666,
+          12,
+          8
+        ]
+      }
+    },
+    "pre_delay": 0,
+    "post_delay": 500,
+    "on_error": []
+  },
+  "梦火-回到详情": {
+    "action": {
+      "type": "Click",
+      "param": {
+        "target": [
+          79,
+          37,
+          12,
+          8
+        ]
+      }
+    },
+    "pre_delay": 0,
+    "post_delay": 550,
+    "on_error": []
+  },
+  "梦火-等待演出": {
+    "pre_delay": 0,
+    "post_delay": 500,
+    "on_error": []
+  }
+}

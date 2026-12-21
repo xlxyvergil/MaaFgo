@@ -118,7 +118,17 @@ class DiagnosticFileTests(unittest.TestCase):
         self.assertRegex(self.path.read_text(encoding="utf8"),
                          r"\d{4}-\d{2}-\d{2} .*\[INFO\] \[SupportAction\] 英灵头像 score=0.255")
 
-    def test_only_warning_error_and_focus_reach_gui_and_keep_local_levels(self):
+    def test_progress_is_visible_without_verbose_and_uses_android_progress_markup(self):
+        for mobile, expected in ((False, "info:等待 <确认>"), (True, "<span>等待 &lt;确认&gt;</span>")):
+            stdout = io.StringIO()
+            with patch("platform_waits.is_android", return_value=mobile), \
+                    patch.object(mfaalog, "SHOW_VERBOSE_LOGS_IN_GUI", False), \
+                    contextlib.redirect_stdout(stdout):
+                mfaalog.progress("等待 <确认>")
+            self.assertEqual(stdout.getvalue().strip(), expected)
+        self.assertEqual(self.path.read_text(encoding="utf8").count("等待 <确认>"), 2)
+
+    def test_warning_error_and_focus_reach_gui_and_keep_local_levels(self):
         stdout, stderr = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             mfaalog.info("助战查找开始")

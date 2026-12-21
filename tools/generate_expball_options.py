@@ -43,11 +43,14 @@ def select(label, cases, default=None, description=None):
     return result
 
 
-def toggle(label, field, *, default=False, children=(), description=None):
-    return select(label, [
+def toggle(label, field, *, default=None, children=(), description=None):
+    result = select(label, [
         choice("off", "不启用", {field: False}),
         choice("on", "启用", {field: True}, children),
     ], "on" if default else "off", description)
+    if default is not None:
+        result["default_case"] = result["default"]
+    return result
 
 
 def integer(label, field, default, verify=POSITIVE, description=None):
@@ -183,7 +186,7 @@ def build(root=ROOT):
                    ["搓丸子-升级从者", "搓丸子-目标等级"]),
         ], "normal", "从者选择测试只查找配置的从者，不抽取、贩卖或强化。"),
         "搓丸子-自动搓丸子": toggle(
-            "自动搓丸子", "make_ball", default=True,
+            "自动搓丸子", "make_ball", default=False,
             children=["搓丸子-丸子星级", "搓丸子-额外材料", "搓丸子-推荐素材", "搓丸子-礼装强化批次上限",
                       "搓丸子-礼装强化QP上限", "搓丸子-成品入库"],
         ),
@@ -219,12 +222,14 @@ def build(root=ROOT):
             "自动抽友情", "draw_fp",
             children=["搓丸子-每批抽数", "搓丸子-寻找方向", "搓丸子-抽取批次上限",
                       "搓丸子-友情点保留量", "搓丸子-保留对象设置"],
-            description="使用友情点持续召唤，不影响原每日免费友情任务。请确认游戏自动变还设定不会处理保留对象或所需材料。",
+            description=("使用友情点持续召唤。请先在游戏的召唤确认框打开「自动变还设定」。"
+                         "国服白色表示会变还，蓝色表示保留。请将要保留的礼装和素材对应星级设为蓝色。"
+                         "游戏会在展示结果前变还卡片，任务无法找回已变还的卡片。"),
         ),
         "搓丸子-每批抽数": select("每批抽取数量", [
             choice("10", "10抽", {"draw_batch": 10}),
             choice("100", "100抽", {"draw_batch": 100}),
-        ], "10", "100抽尚未完成整批保留对象遍历，当前不允许与保留目标同时开启；流程尚待实机校准。"),
+        ], "10", "100抽无法逐页检查保留对象。需要锁定指定从者或礼装时，请选择10抽。"),
         "搓丸子-寻找方向": select("寻找友情池方向", [
             choice("left", "向左", {"direction": "left"}),
             choice("right", "向右", {"direction": "right"}),
@@ -271,7 +276,9 @@ def build(root=ROOT):
         ),
         "搓丸子-自动喂从者": toggle(
             "自动喂从者", "levelup", children=["搓丸子-升级从者", "搓丸子-目标等级"],
-            description="复用现有从者强化能力。此处是从者经验值卡，与丸子所用概念礼装无关。",
+            description=("按游戏预选消耗从者经验值卡，可能包含五星经验值卡。"
+                         "「存入4星经验值卡」等整理选项不限制强化素材。"
+                         "如需限定素材星级，请先检查游戏内的「推荐选择」，或关闭「自动喂从者」并手动强化。"),
         ),
         "搓丸子-QP满处理": select("贩卖时QP已满", [
             choice("stop", "停止", {"aqf": False}),
@@ -293,13 +300,13 @@ def build(root=ROOT):
         "name": "搓丸子", "label": "🍡 搓丸子", "entry": "搓丸子",
         "description": (
             "将允许消耗的概念礼装强化为1星或2星经验丸子，可按配置联动友情召唤、保留对象、存储、贩卖和从者升级。\n\n"
-            "默认只搓现有礼装，不抽友情、不贩卖。丸子星级决定成品，额外材料星级决定哪些礼装会被消耗。"
+            "「自动搓丸子」默认不启用。要用现有礼装搓丸子，请将「自动搓丸子」设为「启用」。丸子星级决定成品，额外材料星级决定哪些礼装会被消耗。"
             "单次任务礼装强化累计上限默认为10批、100,000 QP。"
             "重要对象请预先锁定；请核对游戏友情点自动变还设置。\n\n"
-            "首版仅从未锁定、未标记的Lv1底卡开始，本轮半成品会锁定保护；跨次自动续接历史半成品尚未开放。"
+            "仅从未锁定、未标记的Lv1底卡开始。素材用尽时尝试锁定本轮半成品。达到批次或QP上限时，请手动锁定要保留的半成品。跨次自动续接尚未开放。"
             "保留对象提供5组从者/礼装目录选择；指定份数按本次新增锁定计数。100抽与保留目标暂不能组合。"
             "友情从者与纹章贩卖暂未开放，启用后会在输入前说明并停止。"
-            "同级经验增长、满级成品、真实变还结果和完整联动仍待实机验收。无法可靠识别时停止并报告原因。"
+            "满级成品、经验值卡变还结果和完整联动仍待实机验收。无法可靠识别时停止并报告原因。"
         ),
         "option": ["搓丸子-运行方式"], "group": ["日常行为"],
     }]}

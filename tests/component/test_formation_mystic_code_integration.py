@@ -11,6 +11,7 @@ from formation_test_support import formation as f
 
 class FormationMysticCodeIntegrationTests(unittest.TestCase):
     def setUp(self):
+        self.patch("FORMATION_LOAD_SECONDS", new=0)
         for name in ("info", "warning", "error"):
             patcher = patch.object(f.mfaalog, name)
             patcher.start()
@@ -40,7 +41,7 @@ class FormationMysticCodeIntegrationTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         return result
 
-    def check(self, action, mystic_id, *, allow_change):
+    def check(self, action, mystic_id, *, allow_change, confirmed_frame):
         self.events.append(("mystic", mystic_id, allow_change))
         return True
 
@@ -73,6 +74,225 @@ class FormationMysticCodeIntegrationTests(unittest.TestCase):
     def run_action(self, action):
         return action.run(self.context, NS(node_name="test")).success
 
+    def matched_party(self):
+        action = self.action()
+        self.context.get_node_data.return_value["attach"]["auto_equip"] = True
+        self.context.run_recognition = Mock(return_value=NS(hit=True))
+        self.current[1] = dict(kind="SUPPORT", svt_id=200100)
+        self.expected[1] = dict(self.current[1], slot=1)
+        self.expected[0].update(equip_id=900, equip_status="ready")
+        frame = f.np.full((720, 1280, 3), 200, dtype=f.np.uint8)
+        action._init_scale.return_value = frame
+        action._detect_slots = Mock(return_value=self.current)
+        action._first_mismatch = f.AutoFormationFromChaldea._first_mismatch.__get__(action)
+        action._match_equip = Mock(return_value=(0.96, None))
+        return action, frame
+
+    def test_confirmed_party_uses_one_frame_without_opening_or_saving(self):
+        action, frame = self.matched_party()
+        self.assertTrue(self.run_action(action))
+        self.context.run_recognition.assert_called_once_with("进本-队伍确认页可开始", frame)
+        action._detect_slots.assert_called_once_with(frame)
+        action._match_equip.assert_called_once_with(frame, 900, f.EQUIP_TEAM_MATCH_ROIS[0])
+        action._detect_slots_stable.assert_not_called()
+        action._run_pipeline.assert_not_called()
+        self.assertIs(self.ensure.call_args.kwargs["confirmed_frame"], frame)
+        action._publish_verified_layout.assert_called_once_with(self.current)
+        self.assertEqual(self.events, [("mystic", 210, True), "publish"])
+
+    def test_only_remaining_load_time_before_first_read(self):
+        for manual, budget, preparation in ((False, 3, 1.25), (True, 5, 2), (False, 5, 7)):
+            with self.subTest(manual=manual, budget=budget, preparation=preparation):
+                action = self.action(manual=manual)
+                clock = [0.0]
+                def advance(seconds):
+                    clock[0] += seconds
+                action._prepare_target_templates.side_effect = lambda: advance(preparation)
+                starts = []
+                action._detect_slots_stable.side_effect = lambda **kw: starts.append(clock[0]) or self.current
+                with patch.object(f, "FORMATION_LOAD_SECONDS", budget), \
+                        patch.object(f.time, "monotonic", lambda: clock[0]), patch.object(f.time, "sleep", advance):
+                    self.assertTrue(self.run_action(action))
+                self.assertTrue(starts)
+                for start in starts:
+                    self.assertAlmostEqual(start, max(preparation, budget))
+
+    def test_stop_during_initial_wait_prevents_capture_and_edit(self):
+        action, _ = self.matched_party()
+        with patch.object(f, "FORMATION_LOAD_SECONDS", 5), patch.object(
+                f.time, "sleep", side_effect=lambda _: setattr(self.context.tasker, "stopping", True)):
+            self.assertFalse(self.run_action(action))
+        action._init_scale.assert_not_called()
+        action._detect_slots.assert_not_called()
+        action._should_clear_formation.assert_not_called()
+
+    def test_confirmed_party_still_requires_mystic_code(self):
+        action, _ = self.matched_party()
+        self.ensure.side_effect = None
+        self.ensure.return_value = False
+        self.assertFalse(self.run_action(action))
+        action._publish_verified_layout.assert_not_called()
+        action._run_pipeline.assert_not_called()
+
+    def test_grand_party_skips_edit_but_checks_all_required_ordinary_equips(self):
+        action, frame = self.matched_party()
+        self.expected[0].update(grand_svt=True, equip_status=None)
+        self.expected[1].update(grand_svt=True, equip_id=901)
+        for index in (2, 3, 4):
+            self.current[index] = dict(kind="LOCAL", svt_id=300100 + index)
+            self.expected[index] = dict(self.current[index], slot=index, equip_id=900 + index,
+                                        equip_status="ready")
+        self.current[5] = dict(kind="OTHER", svt_id=None)
+        self.assertTrue(self.run_action(action))
+        self.assertEqual([call.args[1:] for call in action._match_equip.call_args_list], [
+            (900 + i, f.EQUIP_TEAM_MATCH_ROIS[i]) for i in (2, 3, 4)
+        ])
+        action._detect_slots_stable.assert_not_called()
+        action._run_pipeline.assert_not_called()
+        self.assertIs(self.ensure.call_args.kwargs["confirmed_frame"], frame)
+        action._publish_verified_layout.assert_called_once_with(self.current)
+
+    def test_only_unspecified_own_reserves_can_be_left_in_place(self):
+        for index, kind, sid, allowed in (
+            (3, "LOCAL", 300100, True), (4, "OTHER", None, True), (5, "EMPTY", None, True),
+            (5, "SUPPORT", 300100, False), (5, "LOCAL", None, False), (2, "OTHER", None, False),
+        ):
+            with self.subTest(index=index, kind=kind):
+                action, frame = self.matched_party()
+                action.expected = self.expected
+                action.auto_equip = True
+                current = list(self.current)
+                current[index] = dict(kind=kind, svt_id=sid)
+                self.assertEqual(action._matches_confirmation_layout(frame, current), allowed)
+
+    def test_grand_party_still_rejects_wrong_identity_reserve_or_ordinary_equip(self):
+        action, frame = self.matched_party()
+        action.expected = self.expected
+        action.auto_equip = True
+        self.expected[0].update(grand_svt=True)
+        self.expected[5] = dict(kind="LOCAL", svt_id=300100, slot=5, equip_id=901, equip_status="ready")
+        self.current[5] = dict(kind="OTHER", svt_id=None)
+        self.assertFalse(action._matches_confirmation_layout(frame, self.current))
+        self.current[5] = dict(kind="LOCAL", svt_id=300100)
+        action._match_equip.return_value = (0.4, None)
+        self.assertFalse(action._matches_confirmation_layout(frame, self.current))
+        action._match_equip.return_value = (0.96, None)
+        self.current[0]["svt_id"] = 400100
+        self.assertFalse(action._matches_confirmation_layout(frame, self.current))
+
+    def test_uncertain_or_different_party_keeps_full_flow(self):
+        for case in ("page", "dim", "equip", "resource", "member", "support", "hidden", "hidden_reserve", "trial"):
+            with self.subTest(case=case):
+                action, frame = self.matched_party()
+                action.context = self.context
+                action.auto_equip = True
+                action.expected = self.expected
+                action.trial_grand_slot_repair_enabled = case == "trial"
+                action.use_support_substitution = False
+                action._detect_slots.return_value = [dict(slot) for slot in self.current]
+                if case == "page":
+                    self.context.run_recognition.return_value.hit = False
+                if case == "dim":
+                    frame.fill(100)
+                if case == "equip":
+                    action._match_equip.return_value = (0.5, None)
+                if case == "resource":
+                    self.expected[0]["equip_status"] = "resource_missing"
+                if case == "member":
+                    action._detect_slots.return_value[0]["svt_id"] = 123
+                if case == "support":
+                    action._detect_slots.return_value[1]["kind"] = "LOCAL"
+                if case == "hidden":
+                    action._detect_slots.return_value[0]["hidden_servant"] = True
+                if case == "hidden_reserve":
+                    action._detect_slots.return_value[5] = dict(kind="OTHER", svt_id=None, hidden_servant=True)
+                if case == "trial":
+                    self.expected[0].update(grand_svt=True)
+                layout, confirmed_frame = action._initial_formation()
+                self.assertIsNone(confirmed_frame)
+                self.assertIs(layout, self.current)
+                if case in ("page", "dim", "hidden", "hidden_reserve", "trial"):
+                    action._detect_slots_stable.assert_called_once()
+                    self.assertIsNone(action._detect_slots_stable.call_args.kwargs["first_observation"])
+                else:
+                    action._detect_slots_stable.assert_called_once()
+                    first = action._detect_slots_stable.call_args.kwargs["first_observation"]
+                    self.assertIs(first[1], action._detect_slots.return_value)
+
+    def test_equip_mismatch_reuses_first_scan_and_returns_fresh_layout(self):
+        action, frame = self.matched_party()
+        del action._detect_slots_stable
+        action.context = self.context
+        action.expected = self.expected
+        action.auto_equip = True
+        action.trial_grand_slot_repair_enabled = False
+        action.use_support_substitution = False
+        action._match_equip.return_value = (0.5, None)
+        last = frame.copy()
+        action._shot = Mock(return_value=last)
+        second = [dict(slot) for slot in self.current]
+        action._detect_slots.side_effect = [self.current, second]
+        with patch.object(f.time, "sleep"):
+            layout, confirmed_frame = action._initial_formation()
+        self.assertIsNone(confirmed_frame)
+        self.assertIs(layout, second)
+        first_call, second_call = action._detect_slots.call_args_list
+        self.assertIs(first_call.args[0], frame)
+        self.assertIs(second_call.args[0], last)
+        self.assertIs(action._match_equip.call_args.args[0], last)
+
+    def test_recovered_confirmation_reuses_last_frame_without_editing(self):
+        for case in ("member", "equip", "page"):
+            with self.subTest(case=case):
+                action, frame = self.matched_party()
+                del action._detect_slots_stable
+                last = frame.copy()
+                frames = [frame.copy(), last] if case != "equip" else [last]
+                action._shot = Mock(side_effect=frames)
+                if case == "member":
+                    loading = [dict(kind="OTHER", svt_id=None), *self.current[1:]]
+                    action._detect_slots.side_effect = [loading, self.current, self.current]
+                elif case == "equip":
+                    action._match_equip.side_effect = [(0.4, None), (0.95, None)]
+                else:
+                    self.context.run_recognition.side_effect = [NS(hit=False), NS(hit=True)]
+                with patch.object(f.time, "sleep"):
+                    self.assertTrue(self.run_action(action))
+                self.assertEqual(action._detect_slots.call_count, 3 if case == "member" else 2)
+                self.assertIs(action._detect_slots.call_args.args[0], last)
+                self.assertIs(self.context.run_recognition.call_args.args[1], last)
+                self.assertIs(action._match_equip.call_args.args[0], last)
+                self.assertIs(self.ensure.call_args.kwargs["confirmed_frame"], last)
+                action._should_clear_formation.assert_not_called()
+                action._run_pipeline.assert_not_called()
+                action._publish_verified_layout.assert_called_once_with(self.current)
+
+    def test_stable_identity_does_not_override_obscured_last_frame(self):
+        action, frame = self.matched_party()
+        del action._detect_slots_stable
+        action._shot = Mock(return_value=frame.copy())
+        action._match_equip.side_effect = [(0.4, None), (0.95, None)]
+        self.context.run_recognition.side_effect = [NS(hit=True), NS(hit=False)]
+        with patch.object(f.time, "sleep"):
+            self.assertTrue(self.run_action(action))
+        self.assertIsNone(self.ensure.call_args.kwargs["confirmed_frame"])
+        action._should_clear_formation.assert_called_once()
+
+    def test_stable_mismatch_keeps_clear_threshold_without_extra_check(self):
+        action, frame = self.matched_party()
+        del action._detect_slots_stable, action._should_clear_formation
+        action._shot = Mock(return_value=frame.copy())
+        action._detect_slots.return_value = [dict(kind="OTHER", svt_id=None), *self.current[1:]]
+        action._confirmed_now.return_value = False
+        # 到达原清空入口即中止，不操作真实队伍。
+        action._try_clear_formation = Mock(return_value="failed")
+        with patch.object(f.time, "sleep"):
+            self.assertFalse(self.run_action(action))
+        action._try_clear_formation.assert_called_once_with()
+        action._shot.assert_called_once_with()
+        self.assertEqual(action._detect_slots.call_count, 2)
+        self.context.run_recognition.assert_called_once_with("进本-队伍确认页可开始", frame)
+
     def test_auto_checks_after_save_even_when_conceptual_equip_automation_is_disabled(self):
         action = self.action()
         self.assertTrue(self.run_action(action))
@@ -80,7 +300,7 @@ class FormationMysticCodeIntegrationTests(unittest.TestCase):
         self.assertEqual(self.events, [
             "自动编队-编队决定", "confirm_popup", ("mystic", 210, True), "publish",
         ])
-        self.ensure.assert_called_once_with(action, 210, allow_change=True)
+        self.ensure.assert_called_once_with(action, 210, allow_change=True, confirmed_frame=None)
 
     def test_auto_checks_after_conceptual_equips_and_save(self):
         self.context.get_node_data.return_value["attach"]["auto_equip"] = True
@@ -129,13 +349,13 @@ class FormationMysticCodeIntegrationTests(unittest.TestCase):
                 action = self.action(manual=manual)
                 self.assertTrue(self.run_action(action))
                 self.assertTrue(self.run_action(action))
-                self.ensure.assert_called_once_with(action, 210, allow_change=not manual)
+                self.ensure.assert_called_once_with(action, 210, allow_change=not manual, confirmed_frame=None)
                 self.assertIsNone(action.expected_mystic_code_id)
 
     def test_manual_ready_formation_checks_without_changing_or_saving(self):
         action = self.action(manual=True)
         self.assertTrue(self.run_action(action))
-        self.ensure.assert_called_once_with(action, 210, allow_change=False)
+        self.ensure.assert_called_once_with(action, 210, allow_change=False, confirmed_frame=None)
         action._run_pipeline.assert_not_called()
         self.assertEqual(self.events, [("mystic", 210, False), "publish"])
 

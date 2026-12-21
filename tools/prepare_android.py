@@ -6,20 +6,31 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+import platform
 import shutil
+import subprocess
 import sys
 import tempfile
 from urllib.parse import unquote
+from urllib.request import urlopen
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 # 只导入纯数据规则，避免构建时初始化 Chaldea 的网络与日志模块。
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/chaldea"), str(ROOT / "tools")]
 import build_support_extension as support_ce
+from android_build_common import PYTHON_OCR_FILES, android_build_lock
 from battle.data.servant_identity import UNTARGETED_SKILLS_FILE, collect_untargeted_servant_skills
 from servant_aliases import build_servant_lookup
 
 OUTPUT = ROOT / "Android" / "assets"
+# 对齐 MaaFramework 5.16.1 的 NCNN。新版 pnnx 可能导出该版本无法解析的动态 Reshape。
+PNNX_VERSION = "20260112"
+PNNX_ARCHIVES = {
+    ("Windows", "amd64"): ("windows", "870f8670f29bc722849e5c1b8e8109d33897c39a08f9428bde3d4855011b7313"),
+    ("Linux", "x86_64"): ("linux", "52de0d077f1c30ae2f828f5596e16d632e0ff82a136601adf194a98042427f9b"),
+    ("Linux", "aarch64"): ("linux-aarch64", "2a3b588240203e311bdfd54de950342726ab234914dd46f8aed4da606b0cf762"),
+}
 DESKTOP_SCREENCAP_DIR = "debug/screencap/"
 ANDROID_SCREENCAP_DIR = "log/screencap/"
 ANDROID_OPTION_TYPES = {"select", "switch", "checkbox", "input"}
@@ -418,7 +429,62 @@ def prepare_support_ce(root: Path, output: Path, interface: dict):
             )
 
 
-def prepare(root: Path = ROOT, output: Path = OUTPUT) -> dict:
+def extract_pnnx(cache: Path, work: Path) -> Path:
+    host = (platform.system(), platform.machine().lower())
+    if host not in PNNX_ARCHIVES:
+        raise RuntimeError(f"尚未配置 {host} 的 pnnx，请使用 Windows x64 或 Linux x64/ARM64 构建安卓包")
+    target, digest = PNNX_ARCHIVES[host]
+    stem = f"pnnx-{PNNX_VERSION}-{target}"
+    archive = cache / f"{stem}.zip"
+    cache.mkdir(parents=True, exist_ok=True)
+    data = archive.read_bytes() if archive.is_file() else b""
+    if hashlib.sha256(data).hexdigest() != digest:
+        url = f"https://github.com/pnnx/pnnx/releases/download/{PNNX_VERSION}/{archive.name}"
+        with urlopen(url, timeout=120) as response:
+            data = response.read()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise RuntimeError(f"{archive.name} 的 SHA-256 不匹配，已停止转换，请检查下载源后重试")
+        archive.write_bytes(data)
+    tool = work / ("pnnx.exe" if target == "windows" else "pnnx")
+    with zipfile.ZipFile(archive) as package:
+        tool.write_bytes(package.read(f"{stem}/{tool.name}"))
+    tool.chmod(0o755)
+    return tool
+
+
+def prepare_ncnn_ocr(base_ocr: Path, cache: Path):
+    """只转换安卓 base bundle。独立 Python 识别仍从 resource/model/ocr 读 ONNX。"""
+    for name in ("det.onnx", "rec.onnx", "keys.txt"):
+        path = base_ocr / name
+        if not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"安卓 OCR 缺少源文件 {path}，请检查 assets/resource/base/model/ocr 是否完整")
+    # 两组尺寸使检测网络的宽高、识别网络的宽度保持动态，FP32 保留原模型精度。
+    shapes = {"det": ("[1,3,320,320]", "[1,3,256,256]"), "rec": ("[1,3,48,160]", "[1,3,48,256]")}
+    with tempfile.TemporaryDirectory() as tmp:
+        work = Path(tmp).resolve()
+        tool = extract_pnnx(cache, work)
+        for kind, (shape, shape2) in shapes.items():
+            model = base_ocr / f"{kind}.onnx"
+            shutil.copyfile(model, work / model.name)
+            subprocess.run([str(tool), model.name, f"inputshape={shape}", f"inputshape2={shape2}", "fp16=0"],
+                           cwd=work, check=True)
+            for ext in ("param", "bin"):
+                converted = work / f"{kind}.ncnn.{ext}"
+                if not converted.is_file() or not converted.stat().st_size:
+                    raise RuntimeError(f"pnnx 未生成有效的 {converted.name}，请检查上方模型转换日志")
+                shutil.copyfile(converted, base_ocr / converted.name)
+            model.unlink()
+
+
+def prepare(root: Path = ROOT, output: Path = OUTPUT, *, abi: str = "arm64-v8a") -> dict:
+    with android_build_lock(root):
+        return prepare_locked(root, output, abi=abi)
+
+
+def prepare_locked(root: Path, output: Path, *, abi: str) -> dict:
+    """调用方持有当前工程的 android_build_lock，直到资源不再被打包流程使用。"""
+    if abi not in ("arm64-v8a", "x86_64"):
+        raise ValueError(f"不支持的安卓架构 {abi}")
     assets = root / "assets"
     interface_source = load_interface(assets)
     interface = adapt_interface(interface_source, assets)
@@ -442,7 +508,7 @@ def prepare(root: Path = ROOT, output: Path = OUTPUT) -> dict:
     write_json(output / "interface.json", interface)
     write_json(output.parent / "out/interface-compatibility.json", compatibility_report(interface_source, interface))
 
-    # 即便某入口未带 battle_mode 选项，也不能落回桌面默认的 BBC 调度。
+    # 安卓端仅支持原生战斗，固定调度并禁用 BBC 相关节点。
     daily = output / "resource/base/pipeline/日常战斗.json"
     pipeline = read_json(daily)
     pipeline["通用战斗调度"]["next"] = NATIVE_NEXT
@@ -468,13 +534,24 @@ def prepare(root: Path = ROOT, output: Path = OUTPUT) -> dict:
         if pipeline != original:
             write_json(path, pipeline)
 
-    # OCR 模型既支持仓库现有文件，也支持干净 checkout 的 MaaCommonAssets。
+    # 与 MaaFwApp 的 BuildConfig.MAFW_PACKAGE_ABI 对齐。x86_64 使用原始 ONNX 权重。
+    if abi == "arm64-v8a":
+        prepare_ncnn_ocr(output / "resource/base/model/ocr", root / "Android/.cache")
+    # Python 助战等功能独立使用 ONNX 模型。
     ocr = output / "resource/model/ocr"
-    if not all((ocr / file).is_file() for file in ("rec.onnx", "det.onnx", "keys.txt")):
+    missing = [name for name in PYTHON_OCR_FILES if not (ocr / name).is_file()]
+    if missing:
         common = assets / "MaaCommonAssets/OCR/ppocr_v6/medium"
         if not common.is_dir():
-            raise ValueError("OCR 模型缺失，请运行 git submodule update --init assets/MaaCommonAssets")
+            raise ValueError(f"安卓 Python OCR 缺少 {', '.join(missing)}，无法生成资源。"
+                             "请恢复 assets/resource/model/ocr 中的文件，或运行 "
+                             "git submodule update --init assets/MaaCommonAssets 后重新构建")
         shutil.copytree(common, ocr, dirs_exist_ok=True)
+    for name in PYTHON_OCR_FILES:
+        path = ocr / name
+        if not path.is_file() or not path.stat().st_size:
+            raise ValueError(f"安卓 Python OCR 文件 {path} 缺失或为空，"
+                             "请检查 assets/resource/model/ocr 和 assets/MaaCommonAssets 后重新构建")
     # 对生成包记录哈希；不触碰既有桌面打包目录。
     hashes = {path.relative_to(output).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
               for path in sorted(output.rglob("*")) if path.is_file()}
@@ -483,6 +560,7 @@ def prepare(root: Path = ROOT, output: Path = OUTPUT) -> dict:
 
 
 if __name__ == "__main__":
-    argparse.ArgumentParser(description=__doc__).parse_args()
-    result = prepare()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--abi", choices=("arm64-v8a", "x86_64"), default="arm64-v8a")
+    result = prepare(abi=parser.parse_args().abi)
     print(f"Android 资源已生成: {OUTPUT}，{len(result['task'])} 个任务，{len(result['option'])} 个选项")

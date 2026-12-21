@@ -132,6 +132,19 @@ class CnDefeatFrameworkTests(FrameworkResources, unittest.TestCase):
         self.assertEqual(scene, Scene.DEFEAT)
         self.assertTrue(500 <= box[0] < 800 and 350 <= box[1] < 455, box)
 
+    def test_settlement_retreat_requires_the_matched_button_to_be_bright(self):
+        left = self.fixture("interlude/cn_defeat_continue.png")
+        middle = self.fixture("interlude/cn_defeat_spirit_continue.png")
+        covered = self.fixture("main_story/cn_spirit_confirmation_retreat_negative.png")
+        unrelated = (middle * .55).astype(np.uint8)
+        unrelated[290:345, 205:455] = 255
+
+        def callback(context, controller):
+            return [tuple(r.box) if r.hit else None for frame in (left, middle, covered, unrelated)
+                    for r in [context.run_recognition("战斗失败_不回主界面", frame)]]
+
+        self.assertEqual(self.probe(left, callback), [(295, 297, 70, 52), (608, 375, 70, 52), None, None])
+
     def test_left_retreat_button_alone_does_not_mean_defeat(self):
         image = self.fixture("interlude/cn_defeat_continue.png")
         button_only = image.copy()

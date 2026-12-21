@@ -11,6 +11,8 @@ from collections.abc import Mapping
 
 BOND_PAGE_NODE = "羁绊结算-页面"
 BOND_MAX_NODE = "羁绊结算-第{column}栏MAX"
+BOND_EMPTY_NODE = "羁绊结算-第{column}栏空位"
+BOND_CARD_NODE = "羁绊结算-第{column}栏卡底"
 BOND_ANY_MAX_NODE = "羁绊结算-任意MAX"
 BOND_UPGRADE_NODE = "羁绊结算-升级展示"
 BOND_NINE_NODE = "羁绊结算-升级到9"
@@ -52,7 +54,9 @@ def read_bond_upgrade(context, image) -> bool:
 def read_bond_nine(context, image) -> bool:
     """Read the new level once on a confirmed upgrade panel, never the old level."""
     result = context.run_recognition(BOND_NINE_NODE, image)
-    return bool(result and result.hit and getattr(result.best_result, "text", None) == "9")
+    if not isinstance(getattr(result, "hit", None), bool):
+        raise ValueError("未能读取羁绊升级后的等级，无法判断是否升到9级。请保留结算截图并使用客户端“导出日志”反馈。")
+    return result.hit and getattr(result.best_result, "text", None) == "9"
 
 
 def read_any_bond_max(context, image) -> bool:
@@ -67,8 +71,8 @@ def read_any_bond_max(context, image) -> bool:
     return _hit(context, BOND_ANY_MAX_NODE, image)
 
 
-def read_bond_max(context, image, columns=5) -> tuple[int, ...]:
-    """Return all MAX result columns, 1-based, in a known page/layout.
+def read_bond_max(context, image, columns=5, *, selected=None) -> tuple[int, ...]:
+    """Return MAX columns among those requested, 1-based, in a known layout.
 
     The temporary BBC calibration covers the five-own-servant layout only.
     Missing/short/no-support layouts must not be mistaken for a negative.
@@ -78,7 +82,32 @@ def read_bond_max(context, image, columns=5) -> tuple[int, ...]:
     if not read_bond_page(context, image):
         raise ValueError("bond_result_page_not_visible")
     return tuple(column for column in range(1, columns + 1)
-                 if _hit(context, BOND_MAX_NODE.format(column=column), image))
+                 if (selected is None or column in selected)
+                 and _hit(context, BOND_MAX_NODE.format(column=column), image))
+
+
+def short_result_columns(context, image, count: int) -> tuple[int, ...] | None:
+    """Confirm occupied columns in a five-column frame with empty placeholders.
+
+    An empty card has a grey emblem. An occupied one has a bright nameplate
+    below the placeholder's lower edge. A miss alone cannot establish either.
+    """
+    if type(count) is not int or not 1 <= count < 5:
+        return None
+    occupied = []
+    try:
+        if not read_bond_page(context, image):
+            return None
+        for column in range(1, 6):
+            empty = _hit(context, BOND_EMPTY_NODE.format(column=column), image)
+            card = _hit(context, BOND_CARD_NODE.format(column=column), image)
+            if empty == card:
+                return None
+            if card:
+                occupied.append(column)
+    except ValueError:
+        return None
+    return tuple(occupied) if len(occupied) == count else None
 
 
 def _field(slot, name, default=None):
