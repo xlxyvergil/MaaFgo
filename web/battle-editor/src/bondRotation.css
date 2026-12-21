@@ -69,7 +69,6 @@
 @media(min-width:1091px) and (max-width:1300px) {
  .rotation-queue {flex-basis:320px;padding:12px}
  .rotation-workspace .servant-catalog {grid-template-columns:repeat(2,minmax(0,1fr))}
- .rotation-workspace .rarity-filters {flex-basis:100%}
 }
 @media(max-width:1090px) {
  .rotation-nav {display:flex;border-bottom:1px solid var(--line)}

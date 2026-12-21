@@ -4,7 +4,7 @@ import {api,apiBondInventory} from './api';
 import type {BondInventoryImportResult,BondInventorySettings,BondInventoryStatus} from './api';
 import {Modal} from './EditorModal';
 import {BondBreakdown} from './BondBreakdown';
-import {ServantClassButtons} from './ServantClassButtons';
+import {ServantClassButtons,shortClassName} from './ServantClassButtons';
 import {ServantBrowser} from './ServantBrowser';
 import {members,isSupportMember,servantFor} from './model';
 import type {Catalog,Json} from './model';
@@ -86,7 +86,7 @@ export function BondOptimizer({data,catalog,onApply,onClose,onInventoryImported,
  };
  const saveWarning=(rememberFailed||costSaveFailed)&&<div className="bond-message" role="status"><AlertTriangle size={17}/><span>浏览器未能保存全部设置。本次仍可执行，下次打开时请核对选项和排除名单。</span></div>;
  const vacancy=roster.filter((m,i)=>!m?.svtId&&i!==effectiveReserved).length;
- const classSummary=allowedClassKeys.length?allowedClassKeys.map(key=>catalog.servants.find(s=>s.classKey===key)?.className?.split('(')[0]??key).join('、'):'不限职阶';
+ const classSummary=allowedClassKeys.length?allowedClassKeys.map(key=>shortClassName(key,catalog.servants.find(s=>s.classKey===key)?.className)).join('、'):'不限职阶';
  return <Modal title="自动羁绊最大化" onClose={onClose} wide closeDisabled={busy}>
   <nav className="bond-nav" aria-label="羁绊规划">
    <button type="button" disabled={busy} aria-pressed={panel==='settings'} onClick={()=>setPanel('settings')}><SlidersHorizontal size={16}/>规划设置</button>

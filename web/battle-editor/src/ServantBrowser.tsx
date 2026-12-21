@@ -47,7 +47,7 @@ function BondRangeControl({value,onChange}:{value:BondRange;onChange:(next:BondR
   onChange(next);
  };
  return <div className="bond-range" role="group" aria-label="羁绊等级筛选" title="只筛选有羁绊记录的从者。最低与最高相同可筛选指定等级。">
-  <span>羁绊等级</span>
+  <span>羁绊<span>等级</span></span>
   <select aria-label="最低羁绊等级" value={min??''} onChange={e=>setBound('min',e.target.value)}><option value="">最低</option>{bondOptions}</select>
   <span>至</span>
   <select aria-label="最高羁绊等级" value={max??''} onChange={e=>setBound('max',e.target.value)}><option value="">最高</option>{bondOptions}</select>
