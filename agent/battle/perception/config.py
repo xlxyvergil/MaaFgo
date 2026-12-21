@@ -22,7 +22,7 @@ from __future__ import annotations
 # 场景检测节点（按序尝试，先命中者定场景）
 SCENE_NODES = {
     "command_selection": "战斗_选卡场景",   # TemplateMatch：选卡界面特征（如卡区/返回钮）
-    "order_change": "战斗_换人界面",          # OCR："请从首发成员和候补成员中"
+    "order_change": "战斗_换人界面",          # TemplateMatch：底部更替按钮文字
     "main_battle": "战斗_主界面",            # TemplateMatch：主界面攻击钮
     "victory": "战斗_胜利",
     "defeat": "战斗_失败",

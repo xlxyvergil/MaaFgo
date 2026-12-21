@@ -1,4 +1,10 @@
 {
+  "战斗_换人界面": {
+    "doc": "国服只查底部「进行更替」文字。与日服使用不同文件名，避免叠加资源后同时匹配两张模板。未选、选一人、选齐两人均应命中，参见战斗_换人界面关闭后加速。",
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [558, 584, 164, 82], "template": "battle/skill/御主换人实行_国服.png", "threshold": 0.85
+    }}
+  },
   "战斗_战后RESULT": {
     "doc": "国服只匹配战斗结果的首字，日服仍使用完整 RESULT 标题。",
     "recognition": {"type": "TemplateMatch", "param": {

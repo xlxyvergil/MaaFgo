@@ -13,7 +13,6 @@ import cv2
 import maa
 import numpy as np
 from maa.custom_action import CustomAction
-from maa.custom_recognition import CustomRecognition
 from maa.define import LoggingLevelEnum
 from maa.library import Library
 from maa.resource import Resource
@@ -47,10 +46,6 @@ class OrderChangeReturnFrameworkTests(unittest.TestCase):
             names += (SWAP_ENTRY, SWAP_ACCELERATION, SWAP_CLOSE, SWAP_DIALOG)
         nodes = {name: copy.deepcopy(source[name]) for name in names}
         if accelerate:
-            # 用真实关闭按钮模板覆盖标题 OCR 打空的情况，也在底层绘制作战按钮。
-            nodes[SWAP_DIALOG]['recognition'] = {
-                'type': 'Custom', 'param': {'custom_recognition': 'miss_swap_title'},
-            }
             if not menu_closes:
                 nodes[SWAP_ENTRY]['timeout'] = 300
             if not main_returns:
@@ -66,12 +61,10 @@ class OrderChangeReturnFrameworkTests(unittest.TestCase):
         template = cv2.imdecode(np.fromfile(image_root / template_name, dtype=np.uint8), cv2.IMREAD_COLOR)
         close_name = 'battle/skill/御主换人关闭.png'
         if accelerate:
+            swap_name = nodes[SWAP_DIALOG]['recognition']['param']['template']
+            swap_template = cv2.imdecode(np.fromfile(image_root / swap_name, dtype=np.uint8), cv2.IMREAD_COLOR)
             close_template = cv2.imdecode(np.fromfile(image_root / close_name, dtype=np.uint8), cv2.IMREAD_COLOR)
         results, errors, samples, clicks = [], [], [], []
-
-        class MissTitle(CustomRecognition):
-            def analyze(self, context, argv):
-                return None
 
         class DynamicController(MemoryController):
             def screencap(self):
@@ -83,9 +76,13 @@ class OrderChangeReturnFrameworkTests(unittest.TestCase):
                 samples.append(int(image[545, 40, 0]))
                 self.menu_visible = accelerate and (not menu_closes or self.frames < 4)
                 if self.menu_visible:
-                    height, width = close_template.shape[:2]
-                    x, y = 1198, 112
-                    image[y:y + height, x:x + width] = close_template
+                    # 退场期间只剩其中一个按钮时，即使底下露出 Attack 也不能点击加速。
+                    if self.frames % 2:
+                        button, x, y = close_template, 1198, 112
+                    else:
+                        button, x, y = swap_template, 553, 603
+                    height, width = button.shape[:2]
+                    image[y:y + height, x:x + width] = button
                 if self.menu_visible or (main_returns and self.frames >= 3
                                          and (not accelerate or len(clicks) == 2)):
                     image[508:562, 1058:1210] = template
@@ -117,7 +114,7 @@ class OrderChangeReturnFrameworkTests(unittest.TestCase):
             bundle = Path(temp)
             (bundle / 'pipeline').mkdir()
             (bundle / 'pipeline/test.json').write_text(json.dumps(nodes, ensure_ascii=False), encoding='utf-8')
-            for name in (template_name, close_name) if accelerate else (template_name,):
+            for name in (template_name, close_name, swap_name) if accelerate else (template_name,):
                 target = bundle / 'image' / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(image_root / name, target)
@@ -125,8 +122,6 @@ class OrderChangeReturnFrameworkTests(unittest.TestCase):
             resource.use_cpu()
             self.assertTrue(resource.post_bundle(temp).wait().succeeded)
             resource.register_custom_action('test_return', WaitReturn())
-            if accelerate:
-                resource.register_custom_recognition('miss_swap_title', MissTitle())
             controller = DynamicController(np.zeros((720, 1280, 3), dtype=np.uint8))
             self.assertTrue(controller.post_connection().wait().succeeded)
             tasker = Tasker()
