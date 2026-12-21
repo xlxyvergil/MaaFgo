@@ -25,3 +25,27 @@ test('NP card summaries show only unique real variant pairs and label unpaired s
 test('advanced conditions intersect basic search, class, rarity and alias-owned filters',()=>{const c:Catalog={servants:[servant({id:1,name:'甲',classKey:'saber',rarity:5,aliases:[100],bond:{gender:'female'}}),servant({id:2,name:'乙',classKey:'saber',rarity:5,bond:{gender:'male'}})],equips:[{id:3,name:'礼装',recognizable:true,image:'/media/equip/f_30.png'}],mysticCodes:[],inventory:{servants:[100]}};assert.deepEqual(filterCatalog('servant',c,{query:'甲',classKey:'saber',rarity:'5',owned:true,advanced:{gender:'female'}}).map(item=>item.id),[1]);assert.equal(filterCatalog('servant',c,{owned:true,advanced:{gender:'male'}}).length,0);assert.equal(filterCatalog('equip',c,{advanced:{gender:'female'}}).length,1);});
 test('cleared filters are independent and counting ignores the conditional search mode',()=>{const a=newServantAdvancedFilters(),b=newServantAdvancedFilters();a.tags!.push('fsn');a.includeConditional=true;assert.equal(advancedFilterCount(a),1);assert.equal(advancedFilterCount(b),0);assert.equal(b.includeConditional,false);assert.equal(advancedFilterCount({alignment:'lawful',npType:'辅助宝具',tags:['fsn','star_power','fsn'],includeConditional:true}),4);});
 test('filter projections never mutate source bond, variants, imported properties or filter selections',()=>{const s=servant({bond:{tags:['female','star_power'],gender:'female',tags_by_ascension:{'1':['lawful_evil','star_power'],'3':['lawful_good']},tags_by_costume:['beast_species']},npFilter:{types:['辅助宝具'],cards:['Arts'],variants:[{type:'辅助宝具',card:'Arts',conditions_jp:['source condition']}]}}),filters:ServantAdvancedFilters={gender:'female',includeConditional:true,npType:'辅助宝具',npCard:'Arts'},before=clone(s),beforeFilters=clone(filters);matchServantAdvanced(s,filters);matchServantAdvanced(s,{...filters,tags:['star_power']});assert.deepEqual(s,before);assert.deepEqual(filters,beforeFilters);});
+
+test('bond card selection shares one form with other filters and honors the condition toggle',()=>{
+ const olga=servant({bond:{tags:['lawful','female','star_power'],tags_by_ascension:{
+  '1-2':['lawful_evil','star_power'],'3-4':['lawful_good']}}});
+ const both:ServantAdvancedFilters={bondTargets:['star_or_evil','lawful_good'],includeConditional:true};
+ assert.equal(match(olga,both),false);
+ assert.equal(match(olga,{...both,bondMode:'any'}),true);
+ assert.equal(match(olga,{bondTargets:['star_or_evil']}),false);
+ assert.equal(match(olga,{...both,bondTargets:['star_or_evil'],attribute:'good'}),false);
+ assert.deepEqual(matchServantAdvanced(olga,{...both,bondTargets:['lawful_good'],gender:'female'}).matchedForms,['灵基 3-4']);
+ assert.equal(advancedFilterCount(both),2);
+ assert.equal(advancedFilterCount(newServantAdvancedFilters()),0);
+});
+
+test('bond card selection intersects name, class, rarity and costume requirements',()=>{
+ const s=servant({classKey:'saber',rarity:5,bond:{tags:['has_sprite','saber_class'],tags_by_costume:['beast_species']}});
+ const catalog:Catalog={servants:[s],equips:[],mysticCodes:[]};
+ const advanced:ServantAdvancedFilters={bondTargets:['beast_species','has_sprite'],includeConditional:true};
+ assert.deepEqual(filterCatalog('servant',catalog,{query:'测试',classKey:'saber',rarity:'5',advanced}),[s]);
+ assert.deepEqual(filterCatalog('servant',catalog,{classKey:'caster',advanced}),[]);
+ assert.deepEqual(filterCatalog('servant',catalog,{rarity:'4',advanced}),[]);
+ assert.deepEqual(matchServantAdvanced(s,advanced).matchedForms,['特定灵衣']);
+ assert.equal(match(s,{...advanced,includeConditional:false}),false);
+});

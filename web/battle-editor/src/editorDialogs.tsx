@@ -42,6 +42,7 @@ export const ImportDialog=deferredDialog('导入战斗方案',()=>import('./Impo
 export const LocalBattleImport=deferredDialog('从 config/Battle 导入',()=>import('./LocalBattleImport').then(m=>m.LocalBattleImport));
 export const CommonTeamsDialog=deferredDialog('常用队伍',()=>import('./CommonTeamsDialog').then(m=>m.CommonTeamsDialog));
 export const AiTeamPanel=deferredDialog('AI 组队',()=>import('./AiTeamPanel').then(m=>m.AiTeamPanel));
+export const BondLookup=deferredDialog('羁绊户口速查表',()=>import('./BondLookup').then(m=>m.BondLookup));
 export const BondOptimizer=deferredDialog('自动羁绊最大化',()=>import('./BondOptimizer').then(m=>m.BondOptimizer));
 export const ShareImageExport=deferredDialog('导出编队与战斗一图流',()=>import('./ShareImageExport').then(m=>m.ShareImageExport));
 export const SupportCEInstallDialog=deferredDialog('安装礼装扩展',()=>import('./SupportCEInstallDialog').then(m=>m.SupportCEInstallDialog));

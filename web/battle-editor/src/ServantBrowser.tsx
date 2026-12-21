@@ -194,9 +194,8 @@ export function ServantBrowser(props:BrowserProps){
     </div>
    </div>
   </div>
-  <AdvancedServantFilters value={advanced} onChange={setAdvanced}/>
+  <AdvancedServantFilters catalog={catalog} value={advanced} onChange={setAdvanced}/>
   {multi?<div className="bond-bulk">
-   <div role="status">筛选结果 <b>{filtered.length}</b> 名<span>其中{checkedLabel} {checkedCount} 名</span></div>
    <div className="bond-bulk-actions">
     <button type="button" className="button" disabled={!checkedCount} onClick={()=>props.onChange(updateSelection(selection,filtered,false))} title={`将筛选结果中${checkedLabel}的从者移出名单`}><Undo2 size={14}/>批量移出 {checkedCount}</button>
     <button type="button" className="button" disabled={checkedCount===filtered.length} onClick={()=>props.onChange(updateSelection(selection,filtered,true))} title={rotation?"按当前排序加入所有页中符合筛选的从者":"排除所有页中符合当前筛选的从者"}><ListChecks size={16}/>{rotation?"全选加入":"全选排除"} {filtered.length-checkedCount}</button>
@@ -220,7 +219,7 @@ export function ServantBrowser(props:BrowserProps){
        {npSummary&&<small className="np-filter-summary" title={npSummary}>{npSummary}</small>}
        {level!==undefined&&<span className="servant-bond-level" title={`羁绊等级 ${level}`}><Heart size={12} fill="currentColor" aria-hidden="true"/>羁绊 {level}</span>}
       </span>}
-      {advancedMatch.conditionalOnly&&<em className="conditional-form-match" title={advancedMatch.matchedForms.join(' · ')}>部分灵基 / 灵衣</em>}
+      {advancedMatch.conditionalOnly&&<em className="conditional-form-match" title={advancedMatch.matchedForms.join(' · ')}>{advanced.bondTargets?.length?advancedMatch.matchedForms.join(' / '):'部分灵基 / 灵衣'}</em>}
       <code>{item.collectionNo?`No.${item.collectionNo} · `:''}{item.id}{rotation&&candidateCost(item)}</code>
      </div>
      {rank>0?<span className="bond-card-check bond-rank" aria-label={`候选顺序 ${rank}`}>{rank}</span>
