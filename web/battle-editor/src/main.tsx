@@ -12,6 +12,7 @@ import './localBattleImport.css';
 import './cardEditor.css';
 import './selection.css';
 import './servantBrowser.css';
+import './servantBondScopes.css';
 import './bondOptimizer.css';
 import './bondRotation.css';
 import './advancedStrategy.css';

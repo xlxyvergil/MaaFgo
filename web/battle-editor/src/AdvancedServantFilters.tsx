@@ -1,7 +1,9 @@
 import {useState} from 'react';
 import {Check,ChevronDown,ChevronUp,SlidersHorizontal,X} from 'lucide-react';
 import {advancedFilterCount,newServantAdvancedFilters} from './model';
-import type {ServantAdvancedFilters} from './model';
+import type {ServantAdvancedFilters,Catalog} from './model';
+import {bondScopes,type Target} from './bondLookupModel';
+import {Avatar} from './Avatar';
 
 const fields:{key:'alignment'|'attribute'|'gender'|'subAttribute'|'npType'|'npCard';label:string;options:[string,string][]}[]=[
  {key:'alignment',label:'阵营',options:[['lawful','秩序'],['neutral','中立'],['chaotic','混沌']]},
@@ -13,8 +15,11 @@ const fields:{key:'alignment'|'attribute'|'gender'|'subAttribute'|'npType'|'npCa
 ];
 const traits:[string,string][]=[['has_sprite','拥有灵衣之人'],['beast_species','兽科'],['living_human','活在当下的人类'],['fsn','FSN'],['star_power','星之力']];
 
-export function AdvancedServantFilters({value,onChange}:{value:ServantAdvancedFilters;onChange:(filters:ServantAdvancedFilters)=>void}) {
+export function AdvancedServantFilters({catalog,value,onChange}:{catalog:Catalog;value:ServantAdvancedFilters;onChange:(filters:ServantAdvancedFilters)=>void}) {
  const [open,setOpen]=useState(false),count=advancedFilterCount(value),tags=value.tags??[];
+ const targets=value.bondTargets??[],mode=value.bondMode??'all';
+ const toggle=(target:Target)=>onChange({...value,bondTargets:targets.includes(target)
+  ?targets.filter(item=>item!==target):[...targets,target]});
  return <section className={`servant-advanced-filters ${open?'open':''}`} aria-label="从者高级筛选">
   <div className="advanced-filter-heading">
    <button type="button" className="advanced-filter-toggle" aria-expanded={open} aria-controls={open?'advanced-servant-options':undefined} onClick={()=>setOpen(!open)}>
@@ -44,10 +49,22 @@ export function AdvancedServantFilters({value,onChange}:{value:ServantAdvancedFi
      </button>;
     })}</div>
    </div>
-   <label className="check-field advanced-condition-toggle">
-    <input type="checkbox" checked={!!value.includeConditional} onChange={event=>onChange({...value,includeConditional:event.target.checked})}/>包含灵基 / 灵衣条件
-   </label>
-   <p className="advanced-filter-help">默认只筛基础资料，勾选后逐个匹配灵基和灵衣。宝具类型与色卡须来自同一变体。筛选不会切换灵基、灵衣或宝具模式。</p>
+   <label className="check-field advanced-condition-toggle"><input type="checkbox" checked={!!value.includeConditional} onChange={event=>onChange({...value,includeConditional:event.target.checked})}/>包含灵基 / 灵衣条件</label>
+   <details className="servant-bond-scopes">
+    <summary>按羁绊礼装筛选{targets.length>0&&<span>已选 {targets.length} 组 · {mode==='all'?'全部满足':'满足任一'}</span>}</summary>
+    <div className="scope-controls" role="group" aria-label="礼装匹配方式">
+     <button aria-pressed={mode==='all'} onClick={()=>onChange({...value,bondMode:'all'})}>全部满足</button>
+     <button aria-pressed={mode==='any'} onClick={()=>onChange({...value,bondMode:'any'})}>满足任一</button>
+     <button disabled={!targets.length} onClick={()=>onChange({...value,bondTargets:[]})}>清除礼装</button>
+    </div>
+    <div className="scope-choices" role="group" aria-label="羁绊礼装多选">
+     {bondScopes.map(([id,name,label,target])=><button key={id} aria-pressed={targets.includes(target)} onClick={()=>toggle(target)}>
+      <Avatar item={catalog.equips.find(item=>item.id===id)??{name}}/>
+      <span>{name}<small>{label}</small></span>
+     </button>)}
+    </div>
+   </details>
+   <p className="advanced-filter-help">勾选后可查限定灵基或灵衣的加成。多项条件须在同一形态生效。宝具类型与色卡须来自同一变体。候选不会自动切换灵基、灵衣或宝具模式，请核对实际形态。</p>
   </div>}
  </section>;
 }
