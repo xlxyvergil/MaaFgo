@@ -8,10 +8,25 @@ import mfaalog
 from main_story_action import (
     MainStoryAction, StoryMapTargetNotFound, StoryQuestRetry, StoryRunner, StoryStopped,
 )
+from seraph_shop import SeraphShop, read_text
 
 
-class ImaginaryVoyageRunner(StoryRunner):
+class InterludeRunner(StoryRunner):
     task_name = "自动主线物语"
+
+    def reset_navigation(self):
+        for name in ("地图导航-主线查找入口", "地图导航-主线物语归位", "地图导航-主线物语下翻"):
+            self.ctx.clear_hit_count(name)
+
+    def dismiss_card_reward(self, image):
+        for node in ("虚数大海战-收取卡片奖励", "虚数大海战-关闭奖励详情"):
+            if result := self.reco(node, image):
+                self.action(node, result)
+                return True
+        return False
+
+
+class ImaginaryVoyageRunner(InterludeRunner):
     story_name = "虚数大海战 幻想急航"
 
     def __init__(self, context):
@@ -289,13 +304,6 @@ class ImaginaryVoyageRunner(StoryRunner):
             raise StoryStopped("已打开援护请求，但未识别到推荐援护或“千代纸突击队”。请将援护列表滑到顶部，关闭弹窗后重新启动【自动主线物语】。")
         return False
 
-    def dismiss_card_reward(self, image):
-        for node in ("虚数大海战-收取卡片奖励", "虚数大海战-关闭奖励详情"):
-            if result := self.reco(node, image):
-                self.action(node, result)
-                return True
-        return False
-
     def collect_points(self, node, result, image, operation):
         before = self.points("虚数大海战-当前探查点数", image)
         if before is None:
@@ -332,8 +340,7 @@ class ImaginaryVoyageRunner(StoryRunner):
         self.recentered = True
         failure = None
         for entry in ("虚数大海战-重新进入剧情地图", "地图导航-虚数大海战"):
-            for name in ("地图导航-主线查找入口", "地图导航-主线物语归位", "地图导航-查找虚数大海战"):
-                self.ctx.clear_hit_count(name)
+            self.reset_navigation()
             try:
                 self.task(entry)
                 return
@@ -408,7 +415,137 @@ class ImaginaryVoyageRunner(StoryRunner):
         return f"已完成{self.story_name}的暗幕，本次推进 {self.completed} 关，完成战斗 {self.battles} 场"
 
 
-_STORIES = {"imaginary_voyage": ImaginaryVoyageRunner}
+class SeraphRunner(InterludeRunner):
+    story_name = "深海电脑乐土 SE.RA.PH"
+
+    def __init__(self, context):
+        super().__init__(context)
+        settings = (context.get_node_data("主线物语-配置") or {}).get("attach", {})
+        self.exchange_keys = settings.get("seraph_keys") is True
+        self.unlocked = set()
+        self.epilogue = False
+        self.bb_map = False
+        self.heart_skipped = False
+        self.final_battle = False
+
+    def panel(self, image):
+        return bool(self.reco("深海电脑乐土-列表", image))
+
+    def on_map(self, image):
+        return bool(self.reco("深海电脑乐土-地图", image))
+
+    def story_end_screen(self, image):
+        # 闭幕最后一段在领取任务报酬后自动跳到商店，沿用剧情返回的持续确认。
+        if self.epilogue:
+            return bool(self.reco("地图导航-主界面", image))
+        return bool(self.reco("深海电脑乐土-闭幕商店", image))
+
+    def map_target(self, image):
+        self.bb_map = bool(self.reco("深海电脑乐土-当前BB", image))
+        if self.bb_map:
+            # 唯一之心未解锁时也标有“下一个”，先找带可挑战数量的地点。
+            if badge := self.reco("深海电脑乐土-BB开放点", image):
+                return "深海电脑乐土-BB开放点", badge
+            return None
+        if centered := self.reco("深海电脑乐土-居中箭头", image):
+            return "深海电脑乐土-居中箭头", centered
+        if marker := self.reco("主线-地图NEXT", image):
+            return "主线-地图NEXT", marker
+        if question := self.reco("深海电脑乐土-闭幕问号", image):
+            return "深海电脑乐土-闭幕问号", question
+        return None
+
+    def map_swipe_nodes(self):
+        if self.bb_map:
+            yield from ("深海电脑乐土-BB向下查找",) * 3
+            yield from ("深海电脑乐土-BB向上查找",) * 4
+        yield from super().map_swipe_nodes()
+
+    def interrupt(self, image, **kwargs):
+        if self.epilogue and kwargs.get("entering"):
+            for node in ("深海电脑乐土-关闭BB详情", "深海电脑乐土-关闭资料更新", "深海电脑乐土-关闭游戏公告"):
+                if result := self.reco(node, image):
+                    self.action(node, result)
+                    return True
+        if self.dismiss_card_reward(image):
+            return True
+        if self.reco("深海电脑乐土-空列表", image) and self.reco("深海电脑乐土-KP", image):
+            if back := self.reco("主线-列表后退", image):
+                self.action("主线-列表后退", back)
+                self.pause(1)
+                return True
+        return super().interrupt(image, **kwargs)
+
+    def enter_unlocked(self, image, current):
+        node = "深海电脑乐土-终幕末节"
+        title = self.ctx.run_recognition(node, image, pipeline_override={
+            node: {"recognition": {"param": {"roi": [765, max(0, current.box[1] - 89), 310, 58]}}},
+        })
+        self.epilogue = bool(title and title.hit)
+        try:
+            kind = super().enter(current)
+            if kind == "story":
+                returned = self.frame()
+                if self.epilogue and self.reco("地图导航-主界面", returned):
+                    self.reset_navigation()
+                    self.task("地图导航-深海电脑乐土")
+                elif shop := self.reco("深海电脑乐土-闭幕商店", returned):
+                    self.action("深海电脑乐土-闭幕商店", shop)
+            return kind
+        finally:
+            self.epilogue = False
+
+    def enter(self, _result):
+        image = self.frame()
+        current = self.reco("主线-列表NEXT", image) if self.panel(image) else None
+        if not current:
+            raise StoryStopped("未能重新确认深海电脑乐土的“下一个”关卡。请保留副本列表，重新启动【自动主线物语】。")
+        # 锁定行也有 NEXT。已亮起的标题不需要读解锁条件。
+        y = current.box[1]
+        node = "深海电脑乐土-亮色标题"
+        active = self.ctx.run_recognition(node, image, pipeline_override={
+            node: {"recognition": {"param": {"roi": [781, max(0, y - 82), 322, 54]}}},
+        })
+        if active and active.hit:
+            self.final_battle = bool(self.reco("深海电脑乐土-唯一之心", image))
+            if self.final_battle and not self.reco("深海电脑乐土-BB终点", image):
+                raise StoryStopped("未能确认“唯一之心”的最后一关。请检查列表是否显示“总有一天，在电子之海再会吧”，再重新启动【自动主线物语】。")
+            return self.enter_unlocked(image, current)
+        if self.reco("深海电脑乐土-唯一之心", image):
+            back = self.reco("主线-列表后退", image)
+            if self.heart_skipped or not back:
+                raise StoryStopped("未确认“唯一之心”已开放。请检查 BB 地图上三场前置战斗是否已通关，回到地图后重试。")
+            self.heart_skipped = True
+            self.action("主线-列表后退", back)
+            self.pause(1)
+            raise StoryQuestRetry("“唯一之心”尚未开放，返回 BB 地图查找前置战斗。")
+        title = read_text(self, "关卡条件", image, [774, max(0, y - 89), 346, 58])
+        if match := re.fullmatch(r"拥有(.+)后开放", title):
+            key = match[1].replace("＆", "&")
+            if not self.exchange_keys:
+                raise StoryStopped(f"下一关需要“{key}”。请在“交换道具”中兑换，或开启“自动兑换主线钥匙”后重新启动【自动主线物语】。")
+            keys = tuple(name for name in key.split("&") if name and name not in self.unlocked)
+            if not keys:
+                raise StoryStopped(f"已兑换“{key}”，但游戏仍提示需要该道具。请确认开放条件，返回地图后重试。")
+            # 第四幕同一关要求两把钥匙。每次只换一把，返回后重读条件。
+            key = SeraphShop(self).unlock(keys, image)
+            self.unlocked.add(key)
+            raise StoryQuestRetry(f"已兑换“{key}”，重新查找下一关。")
+        raise StoryStopped("未能确认深海电脑乐土的关卡标题或开放条件。请检查“下一个”所在的关卡，确认已开放后重试。")
+
+    def run(self):
+        while True:
+            completed, battles = self.completed, self.battles
+            self.final_battle = False
+            self.advance()
+            if self.final_battle and self.battles > battles:
+                return f"已通关{self.story_name}的“唯一之心”，本次推进 {self.completed} 关，完成战斗 {self.battles} 场"
+            if self.completed > completed:
+                self.heart_skipped = False
+                mfaalog.info(f"[{self.task_name}] {self.story_name}已推进 {self.completed} 关，战斗 {self.battles} 场")
+
+
+_STORIES = {"imaginary_voyage": ImaginaryVoyageRunner, "seraph": SeraphRunner}
 
 
 @AgentServer.custom_action("auto_main_interlude")

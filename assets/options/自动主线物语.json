@@ -15,7 +15,29 @@
               "custom_recognition_param": {"panel": false, "prefer_native_scale": true}
             }}}
           }
+        },
+        {
+          "name": "深海电脑乐土",
+          "label": "深海电脑乐土 SE.RA.PH",
+          "option": ["深海电脑乐土-自动兑换"],
+          "pipeline_override": {
+            "主线物语-配置": {"attach": {"story": "seraph"}},
+            "主线-地图NEXT": {"recognition": {"type": "Custom", "param": {
+              "custom_recognition": "main_story_next",
+              "custom_recognition_param": {"panel": false, "prefer_native_scale": true}
+            }}}
+          }
         }
+      ]
+    },
+    "深海电脑乐土-自动兑换": {
+      "type": "switch",
+      "label": "自动兑换主线钥匙",
+      "description": "遇到锁定的主线关卡时，使用樱纸币兑换对应钥匙。樱纸币不足时，每补充100张消耗10万QP。不会兑换WANTED钥匙。",
+      "default_case": "No",
+      "cases": [
+        {"name": "No", "label": "关闭", "pipeline_override": {"主线物语-配置": {"attach": {"seraph_keys": false}}}},
+        {"name": "Yes", "label": "开启", "pipeline_override": {"主线物语-配置": {"attach": {"seraph_keys": true}}}}
       ]
     }
   }
