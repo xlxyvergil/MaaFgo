@@ -49,6 +49,7 @@ export function AdvancedServantFilters({catalog,value,onChange}:{catalog:Catalog
      </button>;
     })}</div>
    </div>
+   <label className="check-field advanced-condition-toggle"><input type="checkbox" checked={!!value.includeConditional} onChange={event=>onChange({...value,includeConditional:event.target.checked})}/>包含灵基 / 灵衣条件</label>
    <details className="servant-bond-scopes">
     <summary>按羁绊礼装筛选{targets.length>0&&<span>已选 {targets.length} 组 · {mode==='all'?'全部满足':'满足任一'}</span>}</summary>
     <div className="scope-controls" role="group" aria-label="礼装匹配方式">
@@ -63,7 +64,7 @@ export function AdvancedServantFilters({catalog,value,onChange}:{catalog:Catalog
      </button>)}
     </div>
    </details>
-   <label className="check-field advanced-condition-toggle"><input type="checkbox" checked={!!value.includeConditional} onChange={event=>onChange({...value,includeConditional:event.target.checked})}/>包含灵基 / 灵衣条件</label><p className="advanced-filter-help">勾选后可查限定灵基或灵衣的加成。多项条件须在同一形态生效。宝具类型与色卡须来自同一变体。候选不会自动切换灵基、灵衣或宝具模式，请核对实际形态。</p>
+   <p className="advanced-filter-help">勾选后可查限定灵基或灵衣的加成。多项条件须在同一形态生效。宝具类型与色卡须来自同一变体。候选不会自动切换灵基、灵衣或宝具模式，请核对实际形态。</p>
   </div>}
  </section>;
 }

@@ -1,7 +1,7 @@
-.servant-bond-scopes{margin-top:12px;border-block:1px solid var(--line);padding:9px 0}
+.servant-bond-scopes{flex:0 0 100%;min-width:0;border-block:1px solid var(--line);padding:9px 0}
 .servant-bond-scopes summary{font-size:12px;color:var(--text);cursor:pointer}
 .servant-bond-scopes summary span{margin-left:9px;color:var(--purple);font-size:11px}
-.scope-controls{display:flex;gap:5px;margin:9px 0}
+.scope-controls{display:flex;flex-wrap:wrap;gap:5px;margin:9px 0}
 .servant-bond-scopes button{border:1px solid var(--line-bright);border-radius:4px;padding:5px 9px;color:var(--text);background:var(--surface);font-size:12px}
 .servant-bond-scopes button:hover{border-color:var(--purple)}
 .servant-bond-scopes button[aria-pressed=true]{background:linear-gradient(140deg,var(--party-blue-deep),var(--party-blue));color:white;box-shadow:inset 3px 0 var(--gold)}
