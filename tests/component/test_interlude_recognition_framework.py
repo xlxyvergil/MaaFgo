@@ -323,14 +323,35 @@ class InterludeRecognitionFrameworkTests(FrameworkResources, unittest.TestCase):
         self.assertTrue(any("幕間の物語" in value for value in expected))
         self.assertEqual(back["action"]["type"], "Click")
 
-    def test_jp_pending_reward_keeps_base_fallback_contract(self):
-        # 奖励尚无本轮日服实图；此处只核对合并契约，不计作实机覆盖。
+    def test_jp_reward_keeps_base_fallback_contract(self):
         resource = self.resource("jp")
         reward = resource.get_node_data("剧情奖励-展示继续")
         expected = reward["recognition"]["param"]["expected"]
         self.assertTrue(any("画面をタッチ" in value for value in expected))
         self.assertTrue(any("请点击" in value for value in expected))
         self.assertEqual(reward["action"]["type"], "Click")
+
+    def test_jp_christmas_reward_requires_title_and_prompt_for_victory(self):
+        image = cv2.imdecode(np.fromfile(
+            ROOT / "tests/fixtures/main_story/jp_quest_complete_reward.png", np.uint8), 1)
+        self.assertIsNotNone(image)
+        no_title, no_prompt = image.copy(), image.copy()
+        no_title[:220] = 0
+        no_prompt[590:] = 0
+
+        def check(context):
+            def hit(node, frame):
+                result = context.run_recognition(node, frame)
+                return bool(result and result.hit)
+
+            for node in ("剧情奖励-展示继续", "主线-任务完成报酬", "战斗_任务完成"):
+                self.assertTrue(hit(node, image), node)
+                self.assertFalse(hit(node, no_prompt), node)
+            self.assertFalse(hit("战斗_任务完成", no_title))
+            for shift in (-10, 10):
+                self.assertTrue(hit("战斗_任务完成", np.roll(image, (shift, shift), (0, 1))))
+
+        self.probe(image, check, "jp")
 
     def test_cn_gate_requires_title_and_close_button_together(self):
         image = self.fixture("cn_gate_interlude_tab.png")

@@ -35,6 +35,7 @@
 !fixtures/bond_stop/jp_bond_upgrade_banner_occluded.png
 !fixtures/bond_stop/jp_bond_before_upgrade.png
 !fixtures/bond_stop/jp_bond_upgrade_panel.png
+!fixtures/bond_stop/jp_bond_upgrade_high.png
 !fixtures/bond_stop/cn_experience_result.png
 !fixtures/bond_rotation/
 !fixtures/bond_rotation/cn_0_10.png
@@ -83,6 +84,8 @@
 !fixtures/main_story/jp_battle_start.png
 !fixtures/main_story/cn_battle_tutorial_forward.png
 !fixtures/main_story/cn_quest_complete_reward.png
+!fixtures/main_story/jp_quest_complete_reward.png
+!fixtures/main_story/jp_christmas_next.png
 !fixtures/main_story/cn_ce_detail.png
 !fixtures/main_story/jp_ce_detail.png
 # Cropped daily-quest lists with account details excluded.
