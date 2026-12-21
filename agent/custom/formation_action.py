@@ -525,7 +525,9 @@ class AutoFormationFromChaldea(CustomAction):
             if expected is None:
                 return CustomAction.RunResult(success=False)
             self.expected = expected
-            self.expected_mystic_code_id = extract_mystic_code_id(share_data)
+            self.expected_mystic_code_id = (
+                None if attach.get("ooku_inro_locked") is True else extract_mystic_code_id(share_data)
+            )
 
             expected_support_count = sum(item["kind"] == "SUPPORT" for item in expected)
             if expected_support_count > 1:
@@ -2746,7 +2748,9 @@ class ValidateFormationFromChaldea(AutoFormationFromChaldea):
             if expected is None:
                 return CustomAction.RunResult(success=False)
             self.expected = expected
-            self.expected_mystic_code_id = extract_mystic_code_id(share_data)
+            self.expected_mystic_code_id = (
+                None if attach.get("ooku_inro_locked") is True else extract_mystic_code_id(share_data)
+            )
 
             expected_support_count = sum(
                 item["kind"] == "SUPPORT" for item in self.expected

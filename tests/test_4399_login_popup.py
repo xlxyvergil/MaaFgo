@@ -62,6 +62,7 @@ RECHECK = "4399-关闭弹窗-关闭公告-复查"
 HOME_FALLBACK = [
     "主界面判断-main-ui",
     "回主界面的指引",
+    "[JumpBack]回主界面-检查从者强化",
     "[JumpBack]主界面判断-返回",
 ]
 OTHER_LOGIN_ENTRIES = (

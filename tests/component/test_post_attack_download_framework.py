@@ -76,6 +76,20 @@ class PostAttackDownloadTests(FrameworkResources, unittest.TestCase):
                 self.assertEqual(observed, (False, ["TemplateMatch"] if server == "cn" else both, False, both))
                 self.assertEqual(clicks, [])
 
+    def test_cn_entry_and_post_attack_locate_the_same_shifted_retry_button(self):
+        error = self.fixture('strengthening/cn_download_error.png')
+
+        def check(ctx, controller):
+            for dx, dy in ((0, 0), (-12, -12), (12, 12)):
+                frame = np.roll(error, (dy, dx), axis=(0, 1))
+                for name in ("进本-断网重连", "战斗-出卡后下载重试"):
+                    result = ctx.run_recognition(name, frame)
+                    self.assertTrue(result.hit, (name, dx, dy))
+                    self.assertEqual(tuple(result.box), (753 + dx, 538 + dy, 185, 50))
+
+        _, clicks = self.probe(error, check)
+        self.assertEqual(clicks, [])
+
     def test_actual_download_retry_clicks_right_button_and_waits_for_main(self):
         error = self.fixture('strengthening/cn_download_error.png')
         main = self.fixture('battle_preset_fallback_cn/main_after_cancel.png')

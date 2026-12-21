@@ -1,6 +1,6 @@
 {
   "自动主线物语调度": {
-    "doc": "从物语地图、副本列表或队伍确认界面进入，复用自动推主线调度的单关推进、限制编队与结算。虚数大海战推进到暗幕，须从对应的NEXT行读到关卡标题且确认剧情返回后才结束。",
+    "doc": "从物语地图、副本列表或队伍确认界面进入，复用自动推主线调度的单关推进、限制编队与结算。虚数大海战推进到暗幕，须从对应的NEXT行读到关卡标题且确认剧情返回后才结束。深海电脑乐土推进到 BB 地图的“唯一之心”，确认关卡和战后结算后结束。",
     "enabled": true,
     "action": {"type": "Custom", "param": {"custom_action": "auto_main_interlude"}},
     "on_error": []
@@ -97,9 +97,18 @@
     }}
   },
   "虚数大海战-幕外入口": {
-    "doc": "国服幕外(1/5)探查出紫色钥匙孔后出现 NEXT。只用来决定是否查找 NEXT，不能直接进入普通敌影或单凭图标认定通关。",
+    "doc": "国服深渊四处紫色入口图案各异。幕外(2/5)与(3/5)实拍分数均不低于0.97，单用钥匙孔最高仅0.72。还需核对右上角标和同列 NEXT，再以图标中心打开列表。",
     "recognition": {"type": "TemplateMatch", "param": {
-      "roi": [175, 94, 947, 509], "template": "main_interlude/abyss_key.png", "threshold": 0.92
+      "roi": [175, 94, 947, 509], "template": [
+        "main_interlude/abyss_key.png", "main_interlude/abyss_cross.png",
+        "main_interlude/abyss_octopus.png", "main_interlude/abyss_spiral.png"
+      ], "threshold": 0.92
+    }}
+  },
+  "虚数大海战-幕外开放角标": {
+    "doc": "国服实拍深渊左上角的漩涡有 NEXT 却没有可用关卡，角标匹配仅0.18；开放入口实测0.98以上。ROI 随“虚数大海战-幕外入口”同帧位置移动。",
+    "recognition": {"type": "TemplateMatch", "param": {
+      "roi": [747, 266, 56, 60], "template": "main_interlude/abyss_available.png", "threshold": 0.91
     }}
   },
   "虚数大海战-深渊扫描": {
@@ -137,9 +146,9 @@
     "post_delay": 600
   },
   "虚数大海战-普通敌影图标": {
-    "doc": "仅在尚未达到主线点数门槛且遍历地图未找到可扫描地格或漂流物后，才尝试打开普通敌影。打开后的关卡标题必须是“攻击？？？”。",
+    "doc": "仅在点数不足且遍历地图未找到地格或漂流物后查找普通敌影。国服第四海域重进时蓝色标记遮住眼睛，整脸最高0.817，改用下半部笑脸补查，中心仍在红色圆内。进本须复核“攻击？？？”标题。",
     "recognition": {"type": "TemplateMatch", "param": {
-      "roi": [175, 94, 947, 477], "template": ["main_interlude/shadow_enemy.png", "main_interlude/shadow_enemy_small.png"], "threshold": 0.9
+      "roi": [175, 94, 947, 477], "template": ["main_interlude/shadow_enemy.png", "main_interlude/shadow_enemy_small.png", "main_interlude/shadow_enemy_lower.png"], "threshold": [0.9, 0.9, 0.95]
     }},
     "action": {"type": "Click"},
     "post_delay": 600
@@ -370,7 +379,8 @@
     "on_error": []
   },
   "地图导航-虚数大海战": {
-    "next": ["地图导航-打开主线物语", "[JumpBack]地图导航-主线查找入口"],
+    "doc": "国服深渊实测点击管理室后有时直接返回主线物语列表。先检查带关闭按钮的物语横幅，回到主界面时仍按原路线查找入口。",
+    "next": ["地图导航-打开虚数大海战", "地图导航-打开主线物语", "[JumpBack]地图导航-主线查找入口"],
     "timeout": 5000,
     "on_error": ["地图导航-未抵达"]
   },
@@ -384,14 +394,14 @@
     }},
     "action": {"type": "Click"},
     "post_delay": 1000,
-    "next": ["地图导航-打开虚数大海战", "[JumpBack]地图导航-主线物语归位", "[JumpBack]地图导航-查找虚数大海战"],
+    "next": ["地图导航-打开虚数大海战", "[JumpBack]地图导航-主线物语归位", "[JumpBack]地图导航-主线物语下翻"],
     "timeout": 8000,
     "on_error": ["地图导航-未抵达"]
   },
   "地图导航-打开虚数大海战": {
     "recognition": {"type": "And", "param": {
       "all_of": ["主线-列表后退", {"recognition": {"type": "TemplateMatch", "param": {
-        "roi": [650, 92, 555, 500], "template": "main_interlude/imaginary_voyage_banner.png", "threshold": 0.87
+        "roi": [650, 92, 343, 567], "template": "main_interlude/imaginary_voyage_banner.png", "threshold": 0.87
       }}}],
       "box_index": 1
     }},
@@ -411,7 +421,7 @@
     "post_delay": 800,
     "on_error": ["地图导航-未抵达"]
   },
-  "地图导航-查找虚数大海战": {
+  "地图导航-主线物语下翻": {
     "recognition": {"type": "And", "param": {"all_of": ["主线-列表后退"]}},
     "action": {"type": "Swipe", "param": {"begin": [941, 541, 1, 1], "end": [941, 280, 1, 1], "duration": 650}},
     "max_hit": 8,

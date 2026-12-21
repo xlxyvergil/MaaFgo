@@ -108,7 +108,7 @@ def _recover_touch_prompt(runner):
     """仅自动推主线在战斗外超时后补查一次，其他复用结算或剧情流程的任务保持原行为。"""
     if type(runner) is not StoryRunner:
         return False
-    # 真名解锁提示比任务报酬更靠下，原报酬 ROI 会截断文字。复用奖励展示的完整底栏 OCR。
+    # 真名解锁提示比任务报酬更靠下，复用奖励展示识别并点击实际命中的提示行。
     node = "剧情奖励-展示继续"
     result = runner.reco(node, runner.frame())
     if not result:
@@ -845,10 +845,19 @@ class StoryRunner:
         self.action("主线-列表NEXT", result)
         return self.wait_after_quest_click()
 
+    def story_end_screen(self, image):
+        """子任务可在本关已跳过剧情并领取报酬后，额外确认专属的返回界面。"""
+        return False
+
+    def map_story_seen(self, image):
+        """物语的地图对话或已确认的跨层事件也可作为剧情进度。"""
+        return False
+
     def wait_after_quest_click(self, quest_node="主线-列表NEXT"):
         """关卡点击后处理弹窗/剧情；独立入口便于从已打开的现场继续验证。"""
         deadline = self.clock() + self.timeout
         departed, story_seen = False, False
+        reward_seen = False
         return_since = None
         clicks, last_click = 1, self.clock()
         recovered = False
@@ -864,6 +873,8 @@ class StoryRunner:
             self.failure(image)
             if self.battle_ready(image):
                 return "battle"
+            if not story_seen and self.map_story_seen(image):
+                story_seen = departed = True
             # AP/剧情/开始提示的优先级高于下方仍可见的列表。
             is_story = bool(self.reco("跳过剧情-点击跳过", image)
                             or self.reco("跳过剧情-强制选项", image)
@@ -875,12 +886,13 @@ class StoryRunner:
                 continue
             if story_seen and (reward := self.reco("主线-任务完成报酬", image)):
                 self.action("主线-任务完成报酬", reward)
+                reward_seen = True
                 return_since = None
                 self.pause(1)
                 continue
             panel = self.panel(image)
-            on_map = not panel and self.on_map(image)
-            if (panel or on_map) and departed and story_seen:
+            returned = panel or self.on_map(image) or (reward_seen and self.story_end_screen(image))
+            if returned and departed and story_seen:
                 if return_since is None:
                     return_since = self.clock()
                 # 剧情间可能短暂露出列表/地图；等待页面稳定和跳过后的切换窗口。
@@ -915,7 +927,7 @@ class StoryRunner:
                     self.action(quest_node, result)
                     clicks += 1
                     last_click = self.clock()
-            elif not panel and not on_map:
+            elif not returned:
                 departed = True
                 return_since = None
 
