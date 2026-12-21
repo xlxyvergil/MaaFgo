@@ -20064,7 +20064,7 @@
     {
       "id": "9311660",
       "collection_no": 2511,
-      "name": "归还于王的伟业",
+      "name": "回归王之伟业",
       "rarity": 4,
       "important": 0,
       "images": [
@@ -20078,7 +20078,8 @@
         "bonus": 0,
         "target": "",
         "effect_desc": ""
-      }
+      },
+      "bondOwner": 2801200
     },
     {
       "id": "9311670",

@@ -11956,7 +11956,7 @@
                 },
                 {
                     "name": "support-ce:9311660",
-                    "label": "归还于王的伟业",
+                    "label": "回归王之伟业",
                     "pipeline_override": {
                         "助战action": {
                             "attach": {
@@ -25630,7 +25630,7 @@
                 },
                 {
                     "name": "support-ce:9311660",
-                    "label": "归还于王的伟业",
+                    "label": "回归王之伟业",
                     "pipeline_override": {
                         "助战action": {
                             "attach": {

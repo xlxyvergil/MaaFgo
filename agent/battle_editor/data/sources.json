@@ -1051,6 +1051,30 @@
         }
       ],
       "method": "incremental; existing facts preserved except explicitly appended costume assets"
+    },
+    {
+      "date": "2026-12-22",
+      "servantIds": [
+        2801200
+      ],
+      "equipIds": [
+        9311660
+      ],
+      "sources": [
+        {
+          "url": "https://api.atlasacademy.io/nice/CN/servant/2801200",
+          "sha256": "4b98e4c517001c6cb1f350a1e5060099f0484e4c9443b49c1f6e4cdd93dfb2b3"
+        },
+        {
+          "url": "https://api.atlasacademy.io/nice/JP/servant/2801200",
+          "sha256": "1d673a74cdbb76e4c33335559c99cddf771a6481cd28a39fa32b67de1aff6db0"
+        },
+        {
+          "url": "https://api.atlasacademy.io/nice/CN/equip/9311660",
+          "sha256": "feb8de031bff658cb9ab8a11db569a727db4d0f11c7a87212a0798cd5704c7c8"
+        }
+      ],
+      "method": "Incremental CN localization of Solomon and his bond CE."
     }
   ],
   "incrementalSources": [
