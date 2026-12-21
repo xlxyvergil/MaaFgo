@@ -506,6 +506,13 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
         self.assertTrue(self.hits(
             "main_story", "cn_quest_complete_reward.png", "cn", "战斗_任务完成"))
 
+    def test_jp_high_bond_upgrade_is_not_a_quest_reward(self):
+        self.assertTrue(self.hits(
+            "bond_stop", "jp_bond_upgrade_high.png", "jp", "羁绊结算-升级展示"))
+        for name in ("jp_bond_upgrade_high.png", "jp_experience_result.png"):
+            with self.subTest(name=name):
+                self.assertFalse(self.hits("bond_stop", name, "jp", "战斗_任务完成"))
+
 
 if __name__ == "__main__":
     unittest.main()

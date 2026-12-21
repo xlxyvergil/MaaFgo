@@ -1,4 +1,4 @@
-"""主线外层状态机和 NEXT 合成图验证；不操作设备。"""
+"""主线外层状态机和 NEXT 实拍、合成图验证；不操作设备。"""
 import copy
 import json
 from pathlib import Path
@@ -856,6 +856,19 @@ class RoutingTests(unittest.TestCase):
 
 
 class NextImageTests(unittest.TestCase):
+    def test_jp_christmas_panel_distinguishes_next_from_new_and_clear(self):
+        path = ROOT / "tests/fixtures/main_story/jp_christmas_next.png"
+        image = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+        self.assertIsNotNone(image)
+        templates = load_templates("jp")
+        result = match_next(image, *templates, panel=True)
+        self.assertIsNotNone(result)
+        x, y, _, _ = result[0]
+        self.assertTrue(625 <= x < 1230 and 150 <= y < 255, result)
+        # 只遮住 NEXT，保留同行的 NEW! 和下方自由关卡的 CLEAR。
+        image[95:172, 633:754] = 0
+        self.assertIsNone(match_next(image, *templates, panel=True))
+
     def scene(self, server, scale=1.0, panel=False):
         templ, mask = load_templates(server)
         factor = 2 / 3 * scale
