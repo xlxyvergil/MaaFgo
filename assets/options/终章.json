@@ -1,0 +1,59 @@
+{
+  "option": {
+    "终章-选点方式": {
+      "type": "select",
+      "label": "选点方式",
+      "default_case": "已知点位",
+      "cases": [
+        {"name": "已知点位", "option": ["终章-已知点位"]},
+        {"name": "手动填写", "option": ["终章-地图点名称"]}
+      ]
+    },
+    "终章-已知点位": {
+      "type": "select",
+      "label": "已知点位",
+      "default_case": "Lostbelt-No.1",
+      "description": "请选择终章追忆战所在的地图点。请先在游戏中确认对应地点已开放。",
+      "cases": [
+        {"name": "Lostbelt-No.1", "label": "Lostbelt-No.1　大蛇·冻土", "pipeline_override": {"终章-地名中心": {"attach": {"target": "Lostbelt-No.1"}}}},
+        {"name": "Lostbelt-No.2", "label": "Lostbelt-No.2　阔边帽·默示录", "pipeline_override": {"终章-地名中心": {"attach": {"target": "Lostbelt-No.2"}}}},
+        {"name": "Lostbelt-No.3", "label": "Lostbelt-No.3　马亚尔·永恒", "pipeline_override": {"终章-地名中心": {"attach": {"target": "Lostbelt-No.3"}}}},
+        {"name": "Lostbelt-No.4", "label": "Lostbelt-No.4　旋涡·剃刀", "pipeline_override": {"终章-地名中心": {"attach": {"target": "Lostbelt-No.4"}}}},
+        {"name": "Lostbelt-No.5", "label": "Lostbelt-No.5　麦哲伦·星路", "pipeline_override": {"终章-地名中心": {"attach": {"target": "Lostbelt-No.5"}}}},
+        {"name": "Lostbelt-No.6", "label": "Lostbelt-No.6　赛弗特·聚光灯下", "pipeline_override": {"终章-地名中心": {"attach": {"target": "Lostbelt-No.6"}}}},
+        {"name": "Lostbelt-No.7", "label": "Lostbelt-No.7　类星体·创世记", "pipeline_override": {"终章-地名中心": {"attach": {"target": "Lostbelt-No.7"}}}},
+        {"name": "Lostbelt-NO_No.", "label": "Lostbelt-NO_No.　Ｍ·光谱", "pipeline_override": {"终章-地名中心": {"attach": {"target": "Lostbelt-NO_No."}}}}
+      ]
+    },
+    "终章-地图点名称": {
+      "type": "input",
+      "label": "地图点名称",
+      "description": "填写目标图标下方的完整地名，保留末尾编号。可直接输入斜杠和句点，例如 Lostbelt-No.3。",
+      "inputs": [{
+        "name": "map_position_name", "label": "地图点名称", "default": "",
+        "pipeline_type": "string", "verify": "^.*\\S.*$",
+        "pattern_msg": "请填写地图上显示的完整地名，或将【选点方式】改为【已知点位】。"
+      }],
+      "pipeline_override": {
+        "终章-地名中心": {"attach": {"target": "{map_position_name}"}}
+      }
+    },
+    "终章-副本顺序": {
+      "type": "select",
+      "label": "副本顺序",
+      "description": "从该地点的列表顶部向下数，包含剧情关。请选择右侧带有圆形 i 图标的周回或讨伐关卡。",
+      "default_case": "第1个",
+      "cases": [
+        {"name": "第1个", "pipeline_override": {
+          "终章-目标行": {"recognition": {"param": {"roi": [1170, 176, 70, 100]}}},
+          "终章-主线关卡": {"recognition": {"param": {"roi": [755, 126, 240, 88]}}}
+        }},
+        {"name": "第2个"},
+        {"name": "第3个", "pipeline_override": {"终章-换行": {"enabled": true, "max_hit": 1}}},
+        {"name": "第4个", "pipeline_override": {"终章-换行": {"enabled": true, "max_hit": 2}}},
+        {"name": "第5个", "pipeline_override": {"终章-换行": {"enabled": true, "max_hit": 3}}},
+        {"name": "第6个", "pipeline_override": {"终章-换行": {"enabled": true, "max_hit": 4}}}
+      ]
+    }
+  }
+}

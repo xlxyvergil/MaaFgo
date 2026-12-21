@@ -144,7 +144,7 @@ class MapNavigationFrameworkTests(FrameworkResources, unittest.TestCase):
         for key, choice in (("地图导航-目的地类型", "主线"), ("地图导航-主线篇章", "终章")):
             case = next(c for c in options[key]["cases"] if c["name"] == choice)
             overrides.update(case["pipeline_override"])
-        for node in ("地图导航-选择目的地", "地图导航-主线", "地图导航-主线直接打开章节",
+        for node in ("地图导航-选择目的地", "地图导航-终章", "地图导航-终章主界面入口",
                      "地图导航-终章二次入口", "地图导航-终章确认地图", "地图导航-抵达"):
             overrides.setdefault(node, {}).update(pre_delay=0, post_delay=0, timeout=500, rate_limit=20)
         overrides["地图导航-主线查找入口"] = {"enabled": False}
@@ -160,9 +160,10 @@ class MapNavigationFrameworkTests(FrameworkResources, unittest.TestCase):
                 self.image = pages[len(self.clicks)]
                 return True
 
-        for missing, clicks in ((None, 2), ("终章入口", 0), ("中转标题", 1),
-                                ("二次入口", 1), ("地图标题", 2), ("地图控件", 2)):
-            with self.subTest(missing=missing):
+        for missing, clicks, raid in ((None, 2, False), (None, 2, True), ("终章入口", 0, False),
+                                      ("中转标题", 1, False), ("二次入口", 1, False),
+                                      ("地图标题", 2, False), ("地图控件", 2, True)):
+            with self.subTest(missing=missing, raid=raid):
                 home = synthetic_home()
                 middle, destination = np.zeros_like(home), np.zeros_like(home)
                 pages = [home, middle, destination]
@@ -173,7 +174,9 @@ class MapNavigationFrameworkTests(FrameworkResources, unittest.TestCase):
                 if missing != "二次入口":
                     place(middle, "CitLostbelt/终章.png", 777, 174)
                 place(destination, "菜单2.png", 1124, 627)
-                if missing != "地图标题":
+                if raid:
+                    place(destination, "CitLostbelt/终章-追忆战标题.png", 655, 4)
+                elif missing != "地图标题":
                     place(destination, "CitLostbelt/终章-空洞天球理论.png", 701, 5)
                 if missing != "地图控件":
                     place(destination, "map/UI隐藏.png", 1032, 639)

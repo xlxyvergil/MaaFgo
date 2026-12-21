@@ -246,6 +246,24 @@ def resolve_quest_dir(root_dir, resource_package, template_path):
     return os.path.join(root_dir, "resource", pkg, "image", *folder.split("/"))
 
 
+def add_small_quest_title(context, quest_dir, params):
+    """仅为当前资源层中存在小字版的关卡追加同名模板，保留原图及其阈值。"""
+    templates = params.get("template") or []
+    if len(templates) != 1:
+        return
+    folder, name = os.path.split(templates[0].replace("\\", "/"))
+    if not os.path.isfile(os.path.join(quest_dir, "small", name)):
+        return
+    original_threshold = (params.get("threshold") or [0.7])[0]
+    if not context.override_pipeline({
+        "关卡选择": {"recognition": {"param": {
+            "template": [templates[0], f"{folder}/small/{name}"],
+            "threshold": [original_threshold, max(original_threshold, 0.88)],
+        }}}
+    }):
+        mfaalog.warning(f"[导航] 未能加载小字版关卡标题 {name}，仍使用原模板")
+
+
 def load_quest_templates(quest_dir):
     """加载素材目录下所有名称条截图 -> {关卡名: BGR图}"""
     import cv2
@@ -549,13 +567,15 @@ class GeneralNavigationAction(CustomAction):
             target_quest = str((node.get("attach") or {}).get("quests") or "").strip()
             sel = context.get_node_data("关卡选择") or {}
             # MaaFramework 5.x 官方 dump: recognition.param.template 为数组, 取第 0 个
-            tpl_val = ((sel.get("recognition") or {}).get("param") or {}).get("template")
+            title_params = (sel.get("recognition") or {}).get("param") or {}
+            tpl_val = title_params.get("template")
             template = tpl_val[0] if isinstance(tpl_val, list) and tpl_val else ""
             resource_package = resolve_resource_package(context, caller="导航")
             mfaalog.info(f"[导航] 导航参数: quest={target_quest} template={template} pkg={resource_package}")
 
             # 步骤2: 素材目录 + 归一化坐标表
             quest_dir = resolve_quest_dir(ROOT_DIR, resource_package, template)
+            add_small_quest_title(context, quest_dir, title_params)
             templates = load_quest_templates(quest_dir)
 
             if target_quest not in templates:

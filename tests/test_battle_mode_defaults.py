@@ -70,7 +70,7 @@ class BattleModeDefaultTests(unittest.TestCase):
             self.assertEqual(case["pipeline_override"]["Free-配置"]["attach"]["battle_mode"], case["name"])
 
     def test_battle_tasks_reference_shared_mode_and_story_keeps_its_own_mode(self):
-        for name in ("日常战斗", "直接战斗", "冠位戴冠战", "通用大活动", "通用小活动"):
+        for name in ("日常战斗", "直接战斗", "冠位戴冠战", "通用大活动", "通用小活动", "终章"):
             tasks = read(f"assets/tasks/{name}.json")["task"]
             self.assertTrue(any("battle_mode" in task["option"] for task in tasks), name)
         door = read("assets/options/迦勒底之门-副本类型.json")["option"]

@@ -2,6 +2,15 @@
     "bbc任务完成": {
         "recognition": "DirectHit"
     },
+    "BBC战斗失败": {
+        "doc": "由执行BBC任务写入具体原因。沿用原生战斗失败出口，避免全局恢复后 JumpBack 继续结算并提示正常完成。",
+        "focus": {
+            "Node.Recognition.Starting": "BBC 未能完成战斗。请检查 BBC 的提示和游戏界面，确认已进入目标副本后重试。"
+        },
+        "next": ["原生自动战斗-失败出口"],
+        "timeout": 1,
+        "on_error": []
+    },
     "bbc战斗": {
         "next": [
             "执行BBC任务"
@@ -50,6 +59,7 @@
         "next": [
             "bbc任务完成"
         ],
+        "on_error": ["BBC战斗失败"],
         "recognition": "DirectHit",
         "custom_action": "execute_bbc_task"
     }
