@@ -545,7 +545,295 @@ class SeraphRunner(InterludeRunner):
                 mfaalog.info(f"[{self.task_name}] {self.story_name}已推进 {self.completed} 关，战斗 {self.battles} 场")
 
 
-_STORIES = {"imaginary_voyage": ImaginaryVoyageRunner, "seraph": SeraphRunner}
+class _OokuAlreadyCleared(Exception):
+    """终幕完成后再次启动，列表只提供回忆战。"""
+
+
+class OokuRunner(InterludeRunner):
+    story_name = "德川回天迷宫 大奥"
+    # 蝶之间必得一张。第八幕结束后按顺序补齐第九幕所缺的花牌。
+    # 滑动只定位到附近，仍须逐个检查入口和列表地名。
+    flower_paths = (
+        ("第二层", ("查找下",), ("有宝物的房间",)),
+        ("第二层", ("远移下", "远移下", "远移下", "查找上"), ("普通的房间",)),
+        ("第四层", (), ("门锁坏掉的走廊", "门扉众多的走廊")),
+        ("第四层", ("远移右", "远移右", "远移下", "远移下", "查找上", "查找上"), ("牢房的走廊", "牢房的房间")),
+    )
+    # 只保留通往主线的房间与走廊。分岔路的不同地点可能同时标有“下一个”。
+    route = frozenset((
+        "御铃走廊 鼠之间 温暖的走廊 狸之间 喧嚷的走廊 猪之间 热闹的走廊 狐之间 芬芳的走廊 "
+        "鹿之间 漂亮的走廊 羊之间 豪华的走廊 牛之间 大房间前 "
+        "犬之间 风雅的走廊 蝶之间 软绵绵的走廊 蛋之间 鸡之间 炫目的走廊 金鱼之间 崭新的走廊 "
+        "鲤之间 心情激动的走廊 兔之间 熟睡的走廊 猫之间 通往第二层的楼梯 "
+        "虚假的房间 门户紧闭的房间 狭小的房间 只有墙壁的房间 禁止通行的房间 祛除猫的房间 "
+        "生人免进的房间 "
+        "欺瞒之间 闷热的房间 满是屏风的房间 满是橱柜的房间 危险的房间 可疑的房间 谎言之间 "
+        "没有把手的的房间 移动榻榻米的房间 奸计的房间 诡计之间 通往第三层的楼梯 "
+        "慌慌张张的走廊 传来古怪气味的走廊 充斥着甜香的走廊 晕乎乎的走廊 黄昏之间 暖洋洋的走廊 "
+        "心情舒畅的走廊 薄暮之间 心情愉快的走廊 步履蹒跚的走廊 脚步踉跄的走廊 "
+        "晓之间 变开朗的走廊 想要跳舞的走廊 语速变快的走廊 想教训人的走廊 拂晓之间 "
+        "忍不住发笑的走廊 想缠人唠叨的走廊 想要哭泣的走廊 曙之间 通往第四层的楼梯 "
+        "被门扉围住的房间 被重重封锁的走廊 被重重封锁的房间 安置着时钟的走廊 安置着时钟的房间 "
+        "布满机关的走廊 放有书架的走廊 放有书架的房间 小薄本的走廊 小薄本的房间 贴着图画的走廊 "
+        "鸟之间 满是钥匙孔的走廊 满是钥匙孔的房间 木棒的走廊 紧紧束缚的走廊 神社风的走廊 "
+        "神社风的房间 鹰之间 分岔的走廊 崩塌的走廊 崩塌的房间 自动贩卖机的走廊 鹫之间 "
+        "通往第五层的楼梯 "
+        "糜烂的走廊 魅惑的走廊 馨香四溢的走廊 樱之间 娇艳的走廊 妖艳的走廊 诱惑的房间 "
+        "甜美的走廊 甜美的房间 心痒难耐的走廊 心荡神驰的走廊 心荡神驰的房间 "
+        "葵之间 半梦半醒的走廊 半梦半醒的房间 宛若梦中的回廊 通往最底层的楼梯 "
+        "大奥最深处 大奥外部 颜色奇怪的墙壁 堕落的宇宙 爱的摇篮 春日局的大奥 玄关 "
+    ).split())
+
+    def __init__(self, context):
+        super().__init__(context)
+        self.rejected = []
+        self.recent_branches = []
+        self.selected = None
+        self.search = None
+        self.last_marker = None
+        self.last_quest = False
+        self.destination = None
+        self.moves = []
+        self.floor = None
+        self.places = ()
+        self.flower_path = None
+        self.check_flowers = False
+        self.place = ""
+        self.act_eight_end = False
+
+    def travel(self, image, floor, moves, places):
+        self.floor = floor
+        self.places = places
+        self.moves = ["大奥-" + move for move in moves]
+        if not self.reco("大奥-抵达" + floor, image):
+            self.moves.insert(0, "大奥-切到" + floor)
+        self.search = self.last_marker = self.selected = None
+        self.rejected.clear()
+        self.recent_branches.clear()
+        mfaalog.info(f"[{self.task_name}] 前往大奥{floor}的“{places[0]}”")
+
+    def plan_flowers(self, image):
+        count = self.reco("大奥-花牌数", image)
+        amount = int(count.best_result.text) if count and count.best_result.text.isdecimal() else 0
+        if not 1 <= amount <= 25:
+            raise StoryStopped("未读出大奥地图右上角的花牌数量，无法判断第九幕是否已开放。请确认持有至少5张花牌后，打开第四层“颜色奇怪的墙壁”的关卡列表重试。")
+        self.check_flowers = False
+        if amount >= 5:
+            self.flower_path = None
+            self.travel(image, "第四层", ("远移上", "远移上", "远移上", "查找左"), ("颜色奇怪的墙壁",))
+            return
+        self.flower_path = 0 if self.flower_path is None else self.flower_path + 1
+        if self.flower_path >= len(self.flower_paths):
+            raise StoryStopped("已检查花牌路线，仍未集齐第九幕需要的5张大奥花牌。请补齐后打开第四层“颜色奇怪的墙壁”的关卡列表重试。")
+        self.travel(image, *self.flower_paths[self.flower_path])
+
+    def advance(self, **kwargs):
+        before, battles = self.completed, self.battles
+        self.place = ""
+        self.last_quest = False
+        super().advance(**kwargs)
+        if self.completed == before:
+            return
+        if self.place == "大奥外部" and self.act_eight_end:
+            self.check_flowers = True
+        elif self.flower_path is not None and self.battles > battles:
+            self.check_flowers = True
+        elif self.place == "颜色奇怪的墙壁" and self.battles > battles:
+            self.floor = None
+            self.places = ()
+
+    def story_end_screen(self, image):
+        return self.last_quest and bool(self.reco("地图导航-主界面", image))
+
+    def panel(self, image):
+        return bool(self.reco("大奥-列表", image))
+
+    def find_in_panel(self, image):
+        if self.reco("大奥-已通关", image):
+            raise _OokuAlreadyCleared
+        return super().find_in_panel(image)
+
+    def on_map(self, image):
+        return bool(self.reco("大奥-地图", image))
+
+    def map_story_seen(self, image):
+        if self.destination:
+            return self.on_map(image) and bool(self.reco("大奥-抵达" + self.destination, image))
+        return bool(self.reco("大奥-迷宫对话", image))
+
+    def advance_map_dialogue(self, image):
+        if result := self.reco("大奥-迷宫对话", image):
+            self.action("大奥-迷宫对话", result)
+            return True
+        return False
+
+    def interrupt(self, image, **kwargs):
+        # 战斗房间在点击开始任务后、加载战斗前也会弹出地图对话。
+        if self.advance_map_dialogue(image):
+            return True
+        # 第十幕其之一的报酬后有两页说明，第二页由公共的右上公告关闭处理。
+        if result := self.reco("大奥-说明下一页", image):
+            self.action("大奥-说明下一页", result)
+            return True
+        if self.dismiss_card_reward(image):
+            return True
+        return super().interrupt(image, **kwargs)
+
+    def map_target(self, image):
+        if self.check_flowers:
+            self.plan_flowers(image)
+        if self.moves and self.moves[0].startswith("大奥-切到"):
+            return None
+        if self.floor and not self.reco("大奥-抵达" + self.floor, image):
+            raise StoryStopped(f"未确认已切到大奥{self.floor}。请打开“{self.places[0]}”的关卡列表后重试。")
+        if self.moves:
+            return None
+        if self.reco("大奥-抵达最底层", image) and (cosmos := self.reco("大奥-宇宙入口", image)):
+            self.selected = cosmos.best_result.box[:2]
+            return "大奥-宇宙入口", cosmos
+        node = "大奥-可进入"
+        badges = self.reco(node, image)
+        if not badges:
+            return None
+
+        def seen(marker, positions):
+            x, y = marker.box[:2]
+            return any(abs(x - u) < 15 and abs(y - v) < 15 for u, v in positions)
+
+        candidates = []
+        for marker in badges.filtered_results:
+            if seen(marker, self.rejected):
+                continue
+            # 实际落点在数字左下。靠近底边时可能被御主头像或周常任务气泡挡住。
+            x, y = marker.box[:2]
+            if (x < 240 and y >= 431) or (480 <= x <= 620 and y >= 490):
+                self.last_marker = (x, y)
+                continue
+            candidates.append(marker)
+        if not candidates:
+            return None
+        # 地图可能在结算后自动居中。上一关见过的岔路只降低优先级，不排除同坐标的新入口。
+        fresh = [r for r in candidates if not seen(r, self.recent_branches)]
+        candidates = fresh or candidates
+        candidates.sort(key=lambda r: (r.box[0] - 651) ** 2 + (r.box[1] - 300) ** 2)
+        # 已点亮的房间与未走的灯笼支路可能同时存在，先检查房间。
+        marker = candidates[0] if len(candidates) == 1 else self.prefer_room(image, candidates)
+        self.selected = marker.box[:2]
+        return node, marker
+
+    def prefer_room(self, image, candidates):
+        room = "大奥-房间地块"
+        for other in candidates:
+            hit = self.ctx.run_recognition(room, image, pipeline_override={
+                room: {"recognition": {"param": {"roi": [other.box[0] - 48, other.box[1] + 46, 74, 26]}}},
+            })
+            if hit and hit.hit:
+                return other
+        return candidates[0]
+
+    def map_swipe_nodes(self):
+        while self.moves:
+            yield self.moves.pop(0)
+        # 地图展开后灯笼与数字晚于地图标题出现。
+        yield from ("大奥-等待地图展开",) * 2
+        if self.search is None:
+            x, y = self.last_marker or (651, 300)
+            if x < 321 or x > 980:
+                near, far = ("左", "右") if x < 321 else ("右", "左")
+                # 靠近角落时相邻房间可能同时越过两条边，先沿该角的两个方向查找。
+                corner = "下" if y > 360 else "上" if y < 150 else ""
+                back = {"下": "上", "上": "下", "": ""}[corner]
+                path = near + corner + back + far + far + near + "上下下上"
+            else:
+                path = "下上上下左右右左" if y > 360 else "上下下上左右右左"
+            self.search = list(path)
+        while self.search:
+            self.rejected.clear()
+            self.recent_branches.clear()
+            yield "大奥-查找" + self.search.pop(0)
+        raise StoryStopped("附近未找到可推进的大奥主线地点。请把当前主线的“下一个”移到地图中央，或打开对应的副本列表后重试。")
+
+    def map_target_opened(self, image):
+        # 犬之间结算后，印笼说明可能在地图点击与列表出现之间弹出。
+        # 返回定位循环，由公共弹窗处理关闭，再重新检测地图，不重用旧坐标。
+        return super().map_target_opened(image) or bool(self.reco("主线-右上公告关闭", image))
+
+    def enter(self, result):
+        image = self.frame()
+        if not self.panel(image) or not (current := self.reco("主线-列表NEXT", image)):
+            raise StoryStopped("未能确认大奥关卡列表中的“下一个”。请打开要推进的关卡列表后重试。")
+        self.destination = None
+        # 仅序幕和第一幕开头直接在终端显示，没有地名。地图标题被遮挡不能放行岔路。
+        if self.selected or self.reco("大奥-地图标题", image) or not self.reco("大奥-终端剧情", image):
+            name = next((place for place in ("脚步踉跄的走廊", "满是橱柜的房间")
+                         if self.reco("大奥-" + place, image)), "")
+            if not name:
+                label = self.reco("大奥-地点", image)
+                name = label.best_result.text.strip() if label else ""
+            if not self.selected and not self.places:
+                # 重新启动时可以从玩家已打开的花牌支线接续，不能在普通寻路时提前消耗灯笼。
+                for index, (floor, _, places) in enumerate(self.flower_paths):
+                    if name in places:
+                        self.floor, self.places, self.flower_path = floor, places, index
+                        break
+            if name not in (self.places or self.route):
+                back = self.reco("主线-列表后退", image)
+                if not back or not self.selected or len(self.rejected) >= 8:
+                    raise StoryStopped(f"未确认“{name or '当前地点'}”在大奥主线路线上。请打开主线关卡的列表后重新启动任务。")
+                self.rejected.append(self.selected)
+                self.selected = None
+                self.action("主线-列表后退", back)
+                self.pause(1)
+                raise StoryQuestRetry(f"跳过“{name or '未读出地名的地点'}”，返回大奥地图检查其他入口。")
+            if name.endswith("的楼梯"):
+                self.destination = name.removeprefix("通往").removesuffix("的楼梯")
+            self.place = name
+            self.act_eight_end = name == "大奥外部" and bool(self.reco("大奥-第二节进度", image))
+            self.last_quest = (name == "玄关" and bool(self.reco("大奥-终幕标题", image))
+                               and bool(self.reco("大奥-第二节进度", image)))
+            mfaalog.info(f"[{self.task_name}] 大奥前往“{name}”")
+        self.last_marker = self.selected
+        self.selected = None
+        self.search = None
+        self.recent_branches = (self.recent_branches + self.rejected)[-6:] if not self.destination else []
+        self.rejected.clear()
+        return super().enter(current)
+
+    def run(self):
+        while True:
+            completed = self.completed
+            try:
+                self.advance()
+            except _OokuAlreadyCleared:
+                return f"{self.story_name}已完成终幕，已跳过回忆战。"
+            if self.completed == completed:
+                continue
+            if self.last_quest:
+                return f"已完成{self.story_name}的终幕，本次推进 {self.completed} 关，完成战斗 {self.battles} 场"
+            mfaalog.info(f"[{self.task_name}] {self.story_name}已推进 {self.completed} 关，战斗 {self.battles} 场")
+
+    def _check_formation_handoff(self, image):
+        # 大奥保留上一次三骑编组后可能不再显示“编成条件”弹窗。
+        if (not self.current_restricted and self.reco("进本-队伍确认", image)
+                and self.reco("大奥-三骑封位", image)):
+            self._mark_restricted("大奥仅限三骑出击")
+        return super()._check_formation_handoff(image)
+
+    def _start_formation_battle(self):
+        if not self.current_restricted:
+            image = self.frame()
+            if self.reco("进本-队伍确认", image) and self.reco("大奥-印笼限定", image):
+                # fight() 为本场单独克隆了 Context。六骑仍按导入方案检查，仅御主装备由游戏指定。
+                if not self.ctx.override_pipeline({
+                    node: {"attach": {"ooku_inro_locked": True}}
+                    for node in ("执行手动编队检查", "执行自动编队", "执行羁绊补齐自动编队")
+                }):
+                    raise StoryStopped("本关限定御主装备为印笼，未能保留游戏指定的装备。请回到“队伍确认”界面重试。")
+                mfaalog.info(f"[{self.task_name}] 本关限定印笼，保留游戏指定的御主装备，继续核对队伍。")
+        return super()._start_formation_battle()
+
+
+_STORIES = {"imaginary_voyage": ImaginaryVoyageRunner, "seraph": SeraphRunner, "ooku": OokuRunner}
 
 
 @AgentServer.custom_action("auto_main_interlude")

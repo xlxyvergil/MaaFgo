@@ -849,6 +849,10 @@ class StoryRunner:
         """子任务可在本关已跳过剧情并领取报酬后，额外确认专属的返回界面。"""
         return False
 
+    def map_story_seen(self, image):
+        """物语的地图对话或已确认的跨层事件也可作为剧情进度。"""
+        return False
+
     def wait_after_quest_click(self, quest_node="主线-列表NEXT"):
         """关卡点击后处理弹窗/剧情；独立入口便于从已打开的现场继续验证。"""
         deadline = self.clock() + self.timeout
@@ -869,6 +873,8 @@ class StoryRunner:
             self.failure(image)
             if self.battle_ready(image):
                 return "battle"
+            if not story_seen and self.map_story_seen(image):
+                story_seen = departed = True
             # AP/剧情/开始提示的优先级高于下方仍可见的列表。
             is_story = bool(self.reco("跳过剧情-点击跳过", image)
                             or self.reco("跳过剧情-强制选项", image)

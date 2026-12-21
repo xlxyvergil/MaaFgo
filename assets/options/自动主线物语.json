@@ -17,6 +17,13 @@
           }
         },
         {
+          "name": "大奥",
+          "label": "德川回天迷宫 大奥",
+          "pipeline_override": {
+            "主线物语-配置": {"attach": {"story": "ooku"}}
+          }
+        },
+        {
           "name": "深海电脑乐土",
           "label": "深海电脑乐土 SE.RA.PH",
           "option": ["深海电脑乐土-自动兑换"],
