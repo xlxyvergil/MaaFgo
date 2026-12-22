@@ -27,23 +27,19 @@ GRAPH = read("resource/base/pipeline/终章.json")
 
 
 class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
-    def test_preset_has_two_independent_rounds_and_no_automatic_consumption(self):
+    def test_preset_has_only_optional_login_and_one_finale_task(self):
         presets = read("tasks/preset/default.json")["preset"]
         raid = next(p for p in presets if p["name"] == "finale_raid")
         labels = read("i18n/zh_cn.json")
         self.assertEqual(labels[raid["label"][1:]], "终章打柱子")
-        self.assertIn("背包未满", labels[raid["description"][1:]])
-        login, *tasks = raid["task"]
+        self.assertIn("登录默认关闭", labels[raid["description"][1:]])
+        login, finale = raid["task"]
         self.assertEqual(login, {"name": "登录", "enabled": False})
-        self.assertEqual(tasks[:5], tasks[5:])
-        self.assertEqual([t["name"] for t in tasks[:5]],
-                         ["终章", "返回主界面", "强化从者", "整理礼物盒", "返回主界面"])
-        self.assertEqual([t.get("enabled", True) for t in tasks[:5]], [True, True, False, False, True])
-        self.assertEqual(tasks[0]["option"]["原生自动战斗次数"], {"battle_count": "2"})
-        self.assertEqual(tasks[0]["option"]["吃苹果"], "none")
-        self.assertEqual(tasks[2]["option"]["强化从者-整理礼物盒循环"], "off")
-        sale = tasks[3]["option"]
-        self.assertEqual({k for k, v in sale.items() if v == "Yes"}, {"整理礼物盒-贩卖大类"})
+        self.assertEqual(finale["name"], "终章")
+        self.assertTrue(finale.get("enabled", True))
+        self.assertEqual(finale["option"]["battle_mode"], "native")
+        self.assertEqual(finale["option"]["原生自动战斗次数"], {"battle_count": "2"})
+        self.assertEqual(finale["option"]["吃苹果"], "none")
 
     def test_capacity_text_is_specific_to_servants(self):
         patterns = GRAPH["终章-从者仓满提示文字"]["recognition"]["param"]["expected"]
