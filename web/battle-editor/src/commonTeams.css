@@ -23,6 +23,7 @@
 
 .common-teams-category {
  display: flex;
+ flex-wrap: wrap;
  flex: 0 0 auto;
  gap: 6px;
  padding: 2px 24px 10px;
@@ -90,6 +91,10 @@
 @media(max-width:600px) {
  .common-teams-category {
   padding: 1px 15px 7px;
+ }
+ .common-teams-category > button {
+  min-width: 0;
+  padding-inline: 9px;
  }
  .common-teams-query-row.event {
   grid-template-columns: minmax(0, 1fr) 112px;

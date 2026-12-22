@@ -1,7 +1,8 @@
 export type CommonTeamSort='upvotes'|'created';
 export type GrandTeamClass={id:string;label:string};
 export type GrandTeamQuest={id:string;classId:string;label:string;difficulty:string;phase:number;questIds:number[]};
-export type CommonTeamCatalog={classes:GrandTeamClass[];quests:GrandTeamQuest[]};
+export type FinaleTeamQuest={id:string;spot:string;label:string};
+export type CommonTeamCatalog={classes:GrandTeamClass[];quests:GrandTeamQuest[];finale:FinaleTeamQuest[]};
 export type CommonTeamRegion='CN'|'JP';
 export type CommonTeamEventScope='active'|'all';
 export type CommonTeamEvent={id:string;name:string;startedAt:number;endedAt:number;permanent:boolean};
@@ -32,7 +33,18 @@ export function readCommonTeamCatalog(value:unknown):CommonTeamCatalog {
   quests.push({id:item.id,classId:item.classId,label:text(item.label),difficulty:text(item.difficulty,50),phase:item.phase,questIds:[...new Set(item.questIds as number[])]});questIds.add(item.id);
  }
  if(!classes.length||!quests.length)throw new Error('冠位战副本目录为空，暂时无法查询队伍。请更新完整资源包后重新打开编辑器。');
- return {classes,quests};
+ // Older editor services only return the Grand catalogue.
+ const finale:FinaleTeamQuest[]=[];
+ if(value.finale!==undefined){
+  if(!Array.isArray(value.finale))throw responseError();
+  for(const item of value.finale){
+   if(!object(item)||!key(item.id)||!item.id.startsWith('finale-')||questIds.has(item.id)||!text(item.spot)||!text(item.label))throw responseError();
+   const spot=text(item.spot),label=text(item.label);
+   if(finale.some(quest=>quest.spot===spot&&quest.label===label))throw responseError();
+   finale.push({id:item.id,spot,label});questIds.add(item.id);
+  }
+ }
+ return {classes,quests,finale};
 }
 
 /** URL 中的区服来自 MXU 当前资源，优先于上次手动选择；都没有时按国服。 */

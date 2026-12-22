@@ -14,6 +14,17 @@ test('catalog keeps server class and difficulty order and safely deduplicates eq
  assert.equal(result.quests[0].difficulty,'100★★★');
 });
 
+test('finale uses a separate local key per spot and level, without event filters',()=>{
+ const raid={id:'finale-4000806',spot:'Lostbelt-No.1　大蛇·冻土',label:'追忆战α · 120★★★'};
+ const finale=[raid,{...raid,id:'finale-4000812',spot:'Lostbelt-No.2　阔边帽·默示录'}];
+ assert.deepEqual(readCommonTeamCatalog({...directory(),finale}).finale,finale);
+ assert.deepEqual(readCommonTeamCatalog(directory()).finale,[]);
+ assert.equal(commonTeamQuery({...request,questId:raid.id}),'/common-teams?quest=finale-4000806&sort=upvotes&offset=0');
+ for(const change of [{id:raid.id,spot:'另一地点'},{id:'finale-4000805'},{id:'saber_7'},{spot:''}]){
+  assert.throws(()=>readCommonTeamCatalog({...directory(),finale:[raid,{...raid,...change}]}));
+ }
+});
+
 test('catalog rejects unknown class references and duplicate selector keys rather than querying the wrong battle',()=>{
  assert.throws(()=>readCommonTeamCatalog({...directory(),quests:[{...directory().quests[0],classId:'archer'}]}));
  assert.throws(()=>readCommonTeamCatalog({...directory(),quests:[...directory().quests,...directory().quests]}));
