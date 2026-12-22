@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import cv2
 import numpy as np
@@ -76,7 +76,10 @@ class FrameworkLoggingTests(unittest.TestCase):
                 self.assertTrue(tasker.post_task("日志模板测试").wait().succeeded)
             query.assert_not_called()
             gui.assert_not_called()
-            local.assert_called_once_with("[模板] 日志模板测试 命中: 1.0000/0.8")
+            self.assertEqual(local.call_args_list, [
+                call("当前屏幕分辨率为 1280×720"),
+                call("[模板] 日志模板测试 命中: 1.0000/0.8"),
+            ])
 
 
 if __name__ == "__main__":
