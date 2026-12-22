@@ -1,0 +1,40 @@
+name: Warm Android OpenCV downloads
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "tools/build_android_opencv.py"
+      - ".github/actions/restore-android-opencv-downloads/**"
+      - ".github/workflows/android-dependencies.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-opencv-downloads-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  warm:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - uses: ./.github/actions/restore-android-opencv-downloads
+        id: dependencies
+      - name: Download and verify OpenCV and Python headers
+        run: python tools/build_android_opencv.py --download-only
+      - name: Save downloads for Android tag builds
+        if: steps.dependencies.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.MAAFGO_ANDROID_OPENCV_DOWNLOADS }}
+          key: ${{ steps.dependencies.outputs.cache-key }}
