@@ -58,6 +58,7 @@ class FinaleBattleTests(FrameworkResources, unittest.TestCase):
         task = read("tasks/终章.json")["task"][0]
         options = read("options/终章.json")["option"]
         self.assertIn("终章-选点方式", task["option"])
+        self.assertNotIn("team_index", task["option"])
         self.assertNotIn("终章-地图点名称", task["option"])
         choices = options["终章-选点方式"]["cases"]
         self.assertEqual([case["option"] for case in choices], [["终章-已知点位"], ["终章-地图点名称"]])
@@ -179,7 +180,7 @@ class FinaleBattleTests(FrameworkResources, unittest.TestCase):
         modes = read("options/战斗方式.json")["option"]["battle_mode"]["cases"]
         override.update(next(c for c in modes if c["name"] == mode)["pipeline_override"])
         # 从已核对地点的列表开始，战斗入口只记录交接，不执行出击。
-        for key in ("执行回主界面", "执行队伍选择", "执行战斗结束", "全局-战前吃体力"):
+        for key in ("执行回主界面", "执行战斗结束", "全局-战前吃体力"):
             override[key] = {"enabled": False}
         override["执行章节导航"]["next"] = ["终章-列表顶部"]
         for key in ("原生自动战斗_多次入口", "执行bbc战斗"):
@@ -206,6 +207,8 @@ class FinaleBattleTests(FrameworkResources, unittest.TestCase):
             while not job.status.done and time.monotonic() < deadline:
                 time.sleep(.01)
             self.assertTrue(job.status.succeeded, events)
+            self.assertNotIn("执行队伍选择", events)
+            self.assertNotIn("队伍选择", events)
             return events
         finally:
             tasker.post_stop().wait()

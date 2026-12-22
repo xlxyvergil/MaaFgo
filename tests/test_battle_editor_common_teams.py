@@ -311,6 +311,31 @@ class CommonTeamSearchTests(unittest.TestCase):
         common._cache.clear()
         common._latest_totals.clear()
 
+    def test_finale_spots_have_six_separate_raids_from_alpha_to_zeta(self):
+        raids = common.common_team_catalog()["finale"]
+        self.assertEqual(len(raids), 48)
+        self.assertEqual(len({q["spot"] for q in raids}), 8)
+        self.assertEqual(raids[0]["spot"], "Lostbelt-No.1　大蛇·冻土")
+        self.assertEqual(raids[-1]["spot"], "Lostbelt-NO_No.　Ｍ·光谱")
+        levels = ["α · 120★★★", "β · 110★★★", "γ · 100★★★", "δ · 100★★", "ε · 100★", "ζ · 100"]
+        for i in range(8):
+            group = raids[i * 6:i * 6 + 6]
+            self.assertEqual(len({q["spot"] for q in group}), 1)
+            self.assertEqual([q["label"] for q in group], ["追忆战" + level for level in levels])
+            self.assertEqual([q["id"] for q in group], [f"finale-{4000806 + 6 * i - j}" for j in range(6)])
+
+    def test_finale_uses_only_selected_raid_and_excludes_story_quests(self):
+        with patch.object(common, "_request_json", return_value={"total": 3, "data": [
+            row(1, quest_id=4000848), row(2, quest_id=4000847), row(3, quest_id=4000848, phase=2),
+        ]}) as request:
+            result = common.search_common_teams("finale-4000848")
+            self.assertEqual([team["id"] for team in result["teams"]], [1])
+            for key in ("finale-4000758", "finale-4000849", "finale-4000848&questId=1"):
+                with self.assertRaisesRegex(EditorError, "追忆战难度"):
+                    common.search_common_teams(key)
+            request.assert_called_once_with([("questId", 4000848), ("phase", 1), ("sort", "upvotes"),
+                                             ("limit", common.PAGE_SIZE), ("offset", 0)])
+
     def search(self, response=None, **kwargs):
         with patch.object(common, "_request_json", return_value=response or {"total": 30, "data": [row()]}) as request:
             result = common.search_common_teams(QUEST, **kwargs)

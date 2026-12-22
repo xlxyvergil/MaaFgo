@@ -16,6 +16,7 @@ from maa.tasker import Tasker
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom"), str(ROOT / "tests")]
 from formation_test_support import battle_action, formation, repeat_action
+from bond_rotation_action import OnlyQuest
 from test_main_story_framework import FrameworkResources, ScreenController
 from battle.core.enums import Scene
 from battle.core.policy import StrategyProfile
@@ -102,6 +103,49 @@ class EntryOverlayFrameworkTests(FrameworkResources, unittest.TestCase):
                     self.assertEqual(node["next"], original["next"])
                 self.assertEqual(observed[-1], (original, True, True))
                 self.assertEqual(controller.clicks, [])
+
+    def test_bond_reentry_accepts_back_or_close_only_with_a_quest_marker(self):
+        previous, only = "羁绊换人-上次执行", "羁绊换人-唯一关卡"
+        entry, miss = "羁绊换人-重进原关卡", "全局空节点"
+        overrides = {
+            entry: {"next": [previous, only, miss]},
+            **{name: {"pre_delay": 0, "post_delay": 0, "next": []} for name in (previous, only, miss)},
+        }
+
+        def read(path):
+            return cv2.imdecode(np.fromfile(ROOT / path, np.uint8), 1)
+
+        for server, back, close in (
+            ("cn", "main_story/cn_solo_sortie_confirm.png", "interlude/cn_list_direct.png"),
+            ("jp", "strengthening/jp_formation_start.png", "interlude/jp_list_direct_locked.png"),
+        ):
+            resource = self.resource(server)
+            resource.register_custom_recognition("bond_rotation_only_quest", OnlyQuest())
+            controller = ScreenController(np.zeros((720, 1280, 3), np.uint8))
+            self.assertTrue(controller.post_connection().wait().succeeded)
+            tasker = Tasker()
+            self.assertTrue(tasker.bind(resource, controller))
+            layer = "cn" if server == "cn" else "base"
+            label = read(f"assets/resource/{layer}/image/battle/上次执行.png")
+            info = read("assets/resource/base/image/副本打开标记-感叹号.png")
+            try:
+                for header in (back, close, None):
+                    for route, marker, x in ((previous, label, 624), (only, info, 1190), (miss, None, 0)):
+                        with self.subTest(server=server, header=header, route=route):
+                            frame = np.zeros_like(controller.image)
+                            if header:
+                                frame[4:104, 6:236] = read(f"tests/fixtures/{header}")[:100, :230]
+                            if marker is not None:
+                                h, w = marker.shape[:2]
+                                frame[167:167+h, x:x+w] = marker
+                            controller.image, controller.clicks = frame, []
+                            job = tasker.post_task(entry, overrides).wait()
+                            self.assertTrue(job.succeeded)
+                            expected = route if header else miss
+                            self.assertEqual(job.get().nodes[-1].name, expected)
+                            self.assertEqual(len(controller.clicks), int(expected != miss))
+            finally:
+                tasker.post_stop().wait()
 
     def test_settlement_checks_quest_markers_before_escape_on_the_same_frame(self):
         detail, escape = "结算-已返回副本详情", "结算-活动报酬返回地图"

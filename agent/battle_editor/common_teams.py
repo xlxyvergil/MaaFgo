@@ -1,6 +1,6 @@
 """Read-only, bounded Chaldea team search for the desktop editor.
 
-Quest IDs come from the local grand catalogue or Chaldea's event quest data.
+Quest IDs come from local Grand and Finale catalogues or Chaldea's event quest data.
 Only small display summaries leave this module; importing a team still uses the
 editor's existing Chaldea import and validation path.
 """
@@ -47,6 +47,26 @@ MAX_CACHE_ENTRIES = 128
 EVENT_CACHE_SECONDS = 15 * 60
 MAX_EVENT_WAR_REQUESTS = 32
 GRAND_BOARD_WAR = 8395
+# https://api.atlas.chaldea.center/nice/CN/war/407 (JP uses the same IDs).
+# At each spot the six phase-1 raids run from ζ to α in ascending ID order.
+FINALE_SPOTS = (
+    ("Lostbelt-No.1　大蛇·冻土", 4000806),
+    ("Lostbelt-No.2　阔边帽·默示录", 4000812),
+    ("Lostbelt-No.3　马亚尔·永恒", 4000818),
+    ("Lostbelt-No.4　旋涡·剃刀", 4000824),
+    ("Lostbelt-No.5　麦哲伦·星路", 4000830),
+    ("Lostbelt-No.6　赛弗特·聚光灯下", 4000836),
+    ("Lostbelt-No.7　类星体·创世记", 4000842),
+    ("Lostbelt-NO_No.　Ｍ·光谱", 4000848),
+)
+FINALE_LEVELS = ("α · 120★★★", "β · 110★★★", "γ · 100★★★", "δ · 100★★", "ε · 100★", "ζ · 100")
+FINALE_QUESTS = {
+    f"finale-{alpha - index}": {
+        "spot": spot, "label": f"追忆战{level}", "questIds": [alpha - index], "phase": 1,
+    }
+    for spot, alpha in FINALE_SPOTS
+    for index, level in enumerate(FINALE_LEVELS)
+}
 # 国服（B服与各渠道服共用一份数据）与日服。
 REGIONS = ("CN", "JP")
 EVENT_SCOPES = ("active", "all")
@@ -89,6 +109,8 @@ def common_team_catalog() -> dict:
     data = _catalogue()
     return copy.deepcopy({
         "classes": data["classes"], "quests": data["quests"],
+        "finale": [{"id": key, "spot": quest["spot"], "label": quest["label"]}
+                   for key, quest in FINALE_QUESTS.items()],
         "verifiedAt": data["verifiedAt"],
     })
 
@@ -558,7 +580,12 @@ def search_common_teams(quest_key: str, *, sort: str = "upvotes", offset: int = 
     elif event_id is None:
         if not isinstance(quest_key, str):
             raise CommonTeamsError("common_teams_quest", "尚未选择有效的冠位战副本，无法查询队伍。请在“冠位战副本”中重新选择后重试。")
-        quest = next((entry for entry in _catalogue()["quests"] if entry["id"] == quest_key), None)
+        if quest_key.startswith("finale-"):
+            quest = FINALE_QUESTS.get(quest_key)
+            if quest is None:
+                raise CommonTeamsError("common_teams_quest", "所选追忆战不在终章目录中，无法查询队伍。请重新选择“终章地点”和“追忆战难度”。")
+        else:
+            quest = next((entry for entry in _catalogue()["quests"] if entry["id"] == quest_key), None)
         if quest is None:
             raise CommonTeamsError("common_teams_quest", "所选冠位战副本不在当前关卡目录中，无法查询队伍。请在“冠位战副本”中重新选择后重试。")
     else:
