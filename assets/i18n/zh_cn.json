@@ -473,6 +473,8 @@
     "preset.daily_event.description": "登录、免费友情10连、常驻每日1抽、大活动、小活动、关闭游戏、结束进程，仅小活动默认关闭。任务选项沿用各自默认值。",
     "preset.battle_only.label": "纯战斗",
     "preset.battle_only.description": "仅包含芥学姐连续代打，默认开启。任务选项沿用默认值。",
+    "preset.finale_raid.label": "终章打柱子",
+    "preset.finale_raid.description": "两轮终章讨伐，每轮默认打 2 场，不吃苹果。请分别设置两轮的地点、副本顺序、队伍和战斗次数。确认从者背包满后提前结束本轮战斗。登录、强化和贩卖默认关闭。每轮可指定「强化从者」的从者和目标等级，或在「无限池/整理礼物盒」中选择贩卖星级，再启用对应任务。即使背包未满或战斗失败，队列仍会执行已启用的清理任务。",
     "preset.story.label": "清主线",
     "preset.story.description": "包含地图导航、自动清free本、自动推主线，默认均关闭。任务选项沿用各自默认值。",
     "preset.interlude_rank_up.label": "幕间/强化本",

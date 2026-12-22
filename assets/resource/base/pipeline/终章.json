@@ -171,7 +171,7 @@
     }},
     "action": {"type": "Click", "param": {"target_offset": [-300, -28, 0, 0]}},
     "post_delay": 1200,
-    "next": ["终章-助战确认", "[JumpBack]全局-战前吃体力"],
+    "next": ["周回-关闭从者仓满", "终章-助战确认", "[JumpBack]全局-战前吃体力"],
     "timeout": 15000,
     "on_error": ["终章-未进入助战"]
   },
