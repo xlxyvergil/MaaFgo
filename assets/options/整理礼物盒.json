@@ -3,7 +3,7 @@
         "整理礼物盒-无限池": {
             "type": "switch",
             "label": "无限池",
-            "description": "从主界面或活动无限池页面开始抽奖，自动重置可重置的奖池。礼物盒满后，按下方设置整理和贩卖。",
+            "description": "从主界面或活动无限池页面开始。可重置的奖池抽空后会自动重置并继续抽奖。",
             "default_case": "No",
             "cases": [
                 {
@@ -26,6 +26,7 @@
         "整理礼物盒-整理大类": {
             "type": "switch",
             "label": "整理礼物盒",
+            "description": "可按星级一键领取，也可按数量保留。保留数量设为 10 时，只领取少于 10 张的堆。",
             "default": "No",
             "default_case": "No",
             "cases": [
@@ -62,6 +63,7 @@
         "整理礼物盒-贩卖大类": {
             "type": "switch",
             "label": "贩卖狗粮",
+            "description": "在「灵基变还」中卖出所选星级的狗粮。QP 满时可选择继续或停止。",
             "default": "No",
             "cases": [
                 {

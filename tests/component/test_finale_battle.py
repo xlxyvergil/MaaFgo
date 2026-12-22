@@ -9,7 +9,7 @@ from maa.context import ContextEventSink
 from maa.event_sink import NotificationType
 from maa.tasker import Tasker
 
-from test_interlude_reentry_framework import template
+from test_interlude_reentry_framework import synthetic_home, template
 from test_main_story_framework import FrameworkResources, ROOT, ScreenController
 from finale_recognition import ATLAS_SPOTS, FinaleMapPoint, label_key
 
@@ -170,19 +170,15 @@ class FinaleBattleTests(FrameworkResources, unittest.TestCase):
         self.assertEqual(len(self.recognize(target, anchors, panel=True)[1]), 1)
         self.assertEqual(len(self.recognize(target, anchors[:1])[1]), 1)
 
-    def run_list(self, controller, position, mode):
+    def run_task(self, controller, mode, overrides):
         task = read("tasks/终章.json")["task"][0]
-        options = read("options/终章.json")["option"]
-        cases = options["终章-副本顺序"]["cases"]
-        self.assertEqual(cases[position - 1]["name"], f"第{position}个")
         override = task["pipeline_override"]
-        override.update(cases[position - 1].get("pipeline_override", {}))
         modes = read("options/战斗方式.json")["option"]["battle_mode"]["cases"]
         override.update(next(c for c in modes if c["name"] == mode)["pipeline_override"])
-        # 从已核对地点的列表开始，战斗入口只记录交接，不执行出击。
-        for key in ("执行回主界面", "执行战斗结束", "全局-战前吃体力"):
+        override.update(overrides)
+        # 战斗入口只记录交接，不执行出击。
+        for key in ("执行战斗结束", "全局-战前吃体力"):
             override[key] = {"enabled": False}
-        override["执行章节导航"]["next"] = ["终章-列表顶部"]
         for key in ("原生自动战斗_多次入口", "执行bbc战斗"):
             override[key] = {"action": {"type": "DoNothing"}, "next": []}
         for key in [*read("resource/base/pipeline/终章.json"), "通用战斗调度",
@@ -212,6 +208,53 @@ class FinaleBattleTests(FrameworkResources, unittest.TestCase):
             return events
         finally:
             tasker.post_stop().wait()
+
+    def run_list(self, controller, position, mode):
+        cases = read("options/终章.json")["option"]["终章-副本顺序"]["cases"]
+        self.assertEqual(cases[position - 1]["name"], f"第{position}个")
+        return self.run_task(controller, mode, {
+            **cases[position - 1].get("pipeline_override", {}),
+            "执行章节导航": {"next": ["终章-列表顶部"]},
+        })
+
+    def test_start_on_finale_map_skips_navigation_otherwise_navigates(self):
+        home = synthetic_home()
+        place(home, "CitLostbelt/终章.png", 779, 353)
+        other = np.zeros_like(home)
+        place(other, "菜单2.png", 1124, 627)
+        place(other, "map/UI隐藏.png", 1032, 639)
+        finale, raid = other.copy(), other.copy()
+        place(finale, "CitLostbelt/终章-空洞天球理论.png", 701, 5)
+        place(raid, "CitLostbelt/终章-追忆战标题.png", 655, 4)
+
+        class StartScreen(ScreenController):
+            def click_key(self, keycode):
+                if keycode != 111 or self.image is not other:
+                    return False
+                self.image = home
+                return True
+
+            def click(self, x, y):
+                if self.image is home and 779 <= x < 960 and 353 <= y < 415:
+                    self.image = finale
+                return super().click(x, y)
+
+        # 使用真实的任务入口、地图识别和导航，到达选点节点即停止。
+        overrides = {"终章-查找地点": {"action": {"type": "StopTask"}}}
+        for node in ("地图导航", "地图导航-从主界面开始", "幕间-导航列表归位", "地图导航-终章主界面入口",
+                     "回主界面", "主界面判断-main-ui", "主界面判断-返回", "无弹窗", "初始化界面"):
+            overrides[node] = dict(pre_delay=0, post_delay=0, repeat_delay=0, post_wait_freezes=0)
+        for mode, start in (("native", finale), ("bbc", raid), ("native", other), ("bbc", home)):
+            direct = start is finale or start is raid
+            with self.subTest(mode=mode, direct=direct):
+                screen = StartScreen(start)
+                events = self.run_task(screen, mode, overrides)
+                self.assertEqual(events[-2:], ["地图导航-终章确认地图", "终章-查找地点"], events)
+                self.assertEqual(events.count("回主界面"), int(start is other), events)
+                self.assertEqual(events.count("地图导航-终章主界面入口"), int(not direct), events)
+                if direct:
+                    self.assertNotIn("地图导航", events)
+                    self.assertFalse(screen.clicks or screen.swipes)
 
     def test_selected_row_hands_off_once_after_support(self):
         for position in range(1, 7):
