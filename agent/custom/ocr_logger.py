@@ -24,10 +24,33 @@ _TEMPLATE_LOG_LEVEL = "hit"
 
 @AgentServer.context_sink()
 class OcrLogger(ContextEventSink):
+    # MXU 每次启动任务队列创建一个 Agent，同一队列只检查一次有效尺寸。
+    _resolution_checked = False
+
+    def _check_resolution(self, context):
+        try:
+            width, height = context.tasker.controller.resolution
+        except Exception as exc:
+            self._resolution_checked = True
+            mfaalog.diagnostic(f"[分辨率] 读取设备原始尺寸失败：{exc}")
+            return
+        # DirectHit 可能在首次截图前执行，此时框架返回 (0, 0)。
+        if width <= 0 or height <= 0:
+            return
+        self._resolution_checked = True
+        if (width, height) != (1280, 720):
+            mfaalog.warning(
+                f"当前设备分辨率为 {width}×{height}，可能导致识别失败或点击偏移。"
+                "建议将模拟器分辨率设为 1280×720。任务将继续运行。"
+            )
+
     # 缓存节点名 -> threshold，避免每次识别都反向 IPC 查节点配置
     _threshold_cache: dict = {}
 
     def on_raw_notification(self, context, msg, details):
+        if not self._resolution_checked and msg == "Node.NextList.Starting":
+            self._check_resolution(context)
+
         # 检测 pipeline 节点识别错误（超时）：
         # 超时表现为 Node.PipelineNode.Failed 且 details 里没有 node_details
         # （正常命中后 action 失败会带 node_details；超时只有 task_id/node_id/name/focus）
