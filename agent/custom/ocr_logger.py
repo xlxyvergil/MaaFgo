@@ -10,6 +10,7 @@ from maa.agent.agent_server import AgentServer
 from maa.context import ContextEventSink
 
 import mfaalog
+from platform_waits import is_android
 
 _MAX_TEXTS = 3  # OCR 未命中时最多打印的文本条数
 _DEFAULT_THRESHOLD = 0.7  # TemplateMatch 节点未写 threshold 时的默认值
@@ -38,9 +39,12 @@ class OcrLogger(ContextEventSink):
         if width <= 0 or height <= 0:
             return
         self._resolution_checked = True
-        if (width, height) != (1280, 720):
+        message = f"当前屏幕分辨率为 {width}×{height}"
+        if is_android() or (width, height) == (1280, 720):
+            mfaalog.progress(message)
+        else:
             mfaalog.warning(
-                f"当前设备分辨率为 {width}×{height}，可能导致识别失败或点击偏移。"
+                f"{message}，可能导致识别失败或点击偏移。"
                 "建议将模拟器分辨率设为 1280×720。任务将继续运行。"
             )
 

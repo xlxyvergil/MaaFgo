@@ -1,6 +1,7 @@
 """识别日志只落文件、事件不提取截图，以及写入失败和轮转的回归。"""
 import contextlib
 import io
+import os
 import sys
 import tempfile
 import unittest
@@ -32,26 +33,41 @@ class EventLogTests(unittest.TestCase):
         self.addCleanup(local_patch.stop)
         self.addCleanup(gui_patch.stop)
 
+    @patch.dict(os.environ, MAAFGO_PLATFORM="desktop")
     def test_resolution_warning_waits_for_first_frame_and_runs_once(self):
         for size in [(1280, 720), (1920, 1080), (3200, 1440)]:
             with self.subTest(size=size):
                 self.gui.reset_mock()
+                self.local.reset_mock()
                 sink = ocr_logger.OcrLogger()
                 ctx = Mock()
                 ctx.tasker.controller.resolution = (0, 0)
                 sink.on_raw_notification(ctx, "Node.NextList.Starting", {})
                 self.gui.assert_not_called()
+                self.local.assert_not_called()
                 ctx.tasker.controller.resolution = size
                 sink.on_raw_notification(ctx, "Node.NextList.Starting", {})
                 sink.on_raw_notification(self.ctx, "Node.NextList.Starting", {})
                 if size == (1280, 720):
                     self.gui.assert_not_called()
+                    self.local.assert_called_once_with("当前屏幕分辨率为 1280×720")
                 else:
                     self.gui.assert_called_once()
                     message = self.gui.call_args.args[0]
                     self.assertIn(f"{size[0]}×{size[1]}", message)
                     self.assertIn("1280×720", message)
-                self.local.assert_not_called()
+                    self.local.assert_not_called()
+
+    @patch.dict(os.environ, MAAFGO_PLATFORM="android")
+    def test_android_only_reports_resolution_once(self):
+        ctx = Mock()
+        ctx.tasker.controller.resolution = (2400, 1080)
+        with patch.object(mfaalog, "_print_to_gui") as output:
+            for _ in range(2):
+                self.sink.on_raw_notification(ctx, "Node.NextList.Starting", {})
+        self.gui.assert_not_called()
+        self.local.assert_called_once_with("当前屏幕分辨率为 2400×1080")
+        output.assert_called_once_with("", "<span>当前屏幕分辨率为 2400×1080</span>")
 
     def test_resolution_error_is_logged_once_without_interrupting_tasks(self):
         for _ in range(2):
