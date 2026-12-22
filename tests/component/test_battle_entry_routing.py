@@ -191,7 +191,6 @@ class EntryRoutingTests(unittest.TestCase):
     def continuous_graph(self, support):
         nodes = self.entry_graph(support)
         names = (NEXT_BATTLE, LAST_BATTLE, CONTINUOUS_ENTRY, AFTER_QUEST, "执行进本",
-                 "周回-关闭从者仓满", "周回-从者仓满停止",
                  "进本-点击上一次关卡", "进本-点击关卡", "进本-识别幕间强化界面",
                  "进本-点击任务开始", "进本-编队提示-点击开始", "进本-点击关卡-等待界面切换",
                  "进本-点击关卡-重试",
