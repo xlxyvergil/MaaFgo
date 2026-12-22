@@ -188,9 +188,17 @@
         "next": ["羁绊换人-上次执行", "进本-点击任务开始", "羁绊换人-唯一关卡"],
         "on_error": []
     },
+    "羁绊换人-关卡页左上按钮": {
+        "doc": "普通副本左上显示「关闭」，冠位戴冠战显示「返回」。任一命中后仍须同帧确认关卡标记。此处只识别，不扩大「结算-活动报酬返回地图」按 ESC 的范围。",
+        "recognition": {"type": "TemplateMatch", "param": {
+            "template": ["后退按钮.png", "battle/bond/关卡返回.png"],
+            "roi": [0, 0, 230, 100],
+            "threshold": 0.9
+        }}
+    },
     "羁绊换人-上次执行": {
         "recognition": {"type": "And", "param": {"all_of": [
-            "结算-活动报酬返回地图", "进本-点击上一次关卡"
+            "羁绊换人-关卡页左上按钮", "进本-点击上一次关卡"
         ], "box_index": 1}},
         "action": {"type": "Click", "param": {"target_offset": [100, 0, 0, 0]}},
         "post_delay": 500,
@@ -200,7 +208,7 @@
     "羁绊换人-唯一关卡": {
         "doc": "没有上次执行时，仅在详情页只有一个可识别入口的情况下使用原进本信息图标偏移，多个入口不按列表顺序猜测。",
         "recognition": {"type": "And", "param": {"all_of": [
-            "结算-活动报酬返回地图",
+            "羁绊换人-关卡页左上按钮",
             {"recognition": {"type": "Custom", "param": {"custom_recognition": "bond_rotation_only_quest"}}}
         ], "box_index": 1}},
         "action": {"type": "Click", "param": {"target_offset": [-100, 0, 0, 0]}},
