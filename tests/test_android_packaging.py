@@ -26,6 +26,52 @@ opencv = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(opencv)
 
 
+class AndroidOpenCVDownloadsTests(unittest.TestCase):
+    def test_429_retries_use_retry_after_and_exponential_backoff(self):
+        url = "https://github.com/opencv/opencv/archive/refs/tags/4.12.0.zip"
+        payload = b"OpenCV source"
+        responses = [
+            HTTPError(url, 429, "Too Many Requests", {"Retry-After": "17"}, None),
+            HTTPError(url, 429, "Too Many Requests", {}, None),
+            io.BytesIO(payload),
+        ]
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(opencv, "SOURCE_SHA256", hashlib.sha256(payload).hexdigest()), \
+                patch("urllib.request.urlopen", side_effect=responses) as request, \
+                patch.object(opencv.time, "sleep") as sleep:
+            cache = Path(tmp)
+            (cache / f"opencv-{opencv.VERSION}.zip").write_bytes(b"invalid archive")
+            archive = opencv.download_source(cache)
+            self.assertEqual(archive.read_bytes(), payload)
+            self.assertEqual(opencv.download_source(cache), archive)
+            self.assertEqual(request.call_count, 3)
+            self.assertEqual([call.args[0] for call in sleep.call_args_list], [17, 20])
+            self.assertEqual(list(cache.iterdir()), [archive])
+
+    def test_429_stops_after_three_retries(self):
+        url = "https://example.test/dependency.zip"
+        responses = [HTTPError(url, 429, "Too Many Requests", {}, None) for _ in range(4)]
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch("urllib.request.urlopen", side_effect=responses) as request, \
+                patch.object(opencv.time, "sleep") as sleep:
+            cache = Path(tmp)
+            with self.assertRaisesRegex(HTTPError, "429"):
+                opencv.download(url, cache / "dependency.zip", sha256="0" * 64)
+            self.assertEqual(request.call_count, 4)
+            self.assertEqual([call.args[0] for call in sleep.call_args_list], [10, 20, 40])
+            self.assertEqual(list(cache.iterdir()), [])
+
+    def test_429_retry_after_beyond_budget_does_not_retry_early(self):
+        url = "https://example.test/dependency.zip"
+        error = HTTPError(url, 429, "Too Many Requests", {"Retry-After": "180"}, None)
+        with patch("urllib.request.urlopen", side_effect=error) as request, \
+                patch.object(opencv.time, "sleep") as sleep:
+            with self.assertRaises(HTTPError):
+                opencv.open_download(url)
+            request.assert_called_once()
+            sleep.assert_not_called()
+
+
 class AndroidOpenCVHeadersTests(unittest.TestCase):
     def test_404_uses_same_artifact_and_reuses_verified_cache(self):
         data = b"arm64 headers"

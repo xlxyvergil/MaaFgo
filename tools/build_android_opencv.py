@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 import hashlib
 from http.client import IncompleteRead
 import os
@@ -9,12 +11,16 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "4.12.0"
+SOURCE_SHA256 = "fa3faf7581f1fa943c9e670cf57dd6ba1c5b4178f363a188a2c8bff1eb28b7e4"
 HEADERS_VERSION = "3.13.16-0"
 HEADERS_SHA256 = {
     "arm64-v8a": "fae8cfd4d3910b6f978b22279fe820c0c6ba49d0ea20f7b106aa6130f1c8f355",
@@ -22,20 +28,83 @@ HEADERS_SHA256 = {
 }
 
 
-def download(url, path, *, sha256=None):
-    if path.is_file() and (sha256 is None or hashlib.sha256(path.read_bytes()).hexdigest() == sha256):
+def downloads_dir():
+    return Path(os.environ.get("MAAFGO_ANDROID_OPENCV_DOWNLOADS", ROOT / "Android/.cache"))
+
+
+def dependency_cache_key():
+    hashes = (SOURCE_SHA256, *(HEADERS_SHA256[abi] for abi in sorted(HEADERS_SHA256)))
+    digest = hashlib.sha256(":".join(hashes).encode("ascii")).hexdigest()
+    return f"android-opencv-downloads-v1-{VERSION}-python-{HEADERS_VERSION}-{digest}"
+
+
+def retry_after_seconds(value):
+    if not value:
+        return 0
+    if value.isascii() and value.isdecimal():
+        return int(value)
+    try:
+        date = parsedate_to_datetime(value)
+    except (ValueError, OverflowError):
+        return 0
+    if date.tzinfo is None:
+        date = date.replace(tzinfo=timezone.utc)
+    return max(0, (date - datetime.now(timezone.utc)).total_seconds())
+
+
+def open_download(url):
+    max_retries = 3
+    max_wait = 120
+    for attempt in range(max_retries + 1):
+        try:
+            return urllib.request.urlopen(url, timeout=120)
+        except urllib.error.HTTPError as error:
+            if error.code != 429 or attempt == max_retries:
+                raise
+            retry_after = retry_after_seconds(error.headers.get("Retry-After"))
+            if retry_after > max_wait:
+                raise
+            delay = max(10 * 2**attempt, retry_after)
+            error.close()
+            print(f"{urllib.parse.urlsplit(url).hostname} 返回 HTTP 429，等待 {delay:.0f} 秒后重试"
+                  f"（{attempt + 1}/{max_retries}）。", flush=True)
+            time.sleep(delay)
+
+
+def sha256_file(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def download(url, path, *, sha256):
+    if path.is_file() and sha256_file(path) == sha256:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    part = path.with_suffix(path.suffix + ".part")
+    part = None
     try:
         print(f"Download: {url}", flush=True)
-        with urllib.request.urlopen(url, timeout=120) as response, part.open("wb") as sink:
+        with open_download(url) as response, tempfile.NamedTemporaryFile(
+            dir=path.parent, prefix=f"{path.name}.", suffix=".part", delete=False
+        ) as sink:
+            part = Path(sink.name)
             shutil.copyfileobj(response, sink)
-        if sha256 is not None and hashlib.sha256(part.read_bytes()).hexdigest() != sha256:
+        if sha256_file(part) != sha256:
             raise ValueError(f"{path.name} 的 SHA-256 与预期不符")
         part.replace(path)
     finally:
-        part.unlink(missing_ok=True)
+        if part is not None:
+            part.unlink(missing_ok=True)
+
+
+def download_source(cache):
+    archive = cache / f"opencv-{VERSION}.zip"
+    url = f"https://github.com/opencv/opencv/archive/refs/tags/{VERSION}.zip"
+    try:
+        download(url, archive, sha256=SOURCE_SHA256)
+    except (OSError, IncompleteRead, ValueError) as exc:
+        raise SystemExit(f"无法获取 OpenCV 源码 {archive.name}，无法继续编译。"
+                         f"请检查下载错误后重新运行构建。{exc}") from exc
+    return archive
 
 
 def download_headers(cache, abi):
@@ -62,8 +131,7 @@ def build(abi, ndk, jobs):
     if not python_lib.is_file() or not numpy_headers.is_dir():
         raise SystemExit("请先用 MaaFwApp/scripts/build_agent_bundle.py 生成 Python 运行时")
     source = cache / f"opencv-{VERSION}"
-    archive = cache / f"opencv-{VERSION}.zip"
-    download(f"https://github.com/opencv/opencv/archive/refs/tags/{VERSION}.zip", archive)
+    archive = download_source(downloads_dir())
     if not source.is_dir():
         with zipfile.ZipFile(archive) as zf:
             zf.extractall(cache)
@@ -78,7 +146,7 @@ def build(abi, ndk, jobs):
         'string(REPLACE "-Wl,--no-undefined " ""'), encoding="utf-8")
 
     headers = cache / f"python-headers-{HEADERS_VERSION}" / abi
-    header_zip = download_headers(cache, abi)
+    header_zip = download_headers(downloads_dir(), abi)
     if not (headers / "include/python3.13/Python.h").is_file():
         with zipfile.ZipFile(header_zip) as zf:
             for member in zf.infolist():
@@ -137,7 +205,19 @@ if __name__ == "__main__":
     parser.add_argument("--abi", choices=("arm64-v8a", "x86_64"), default="arm64-v8a")
     parser.add_argument("--ndk", type=Path, default=os.environ.get("ANDROID_NDK_ROOT"))
     parser.add_argument("--jobs", type=int, default=min(8, os.cpu_count() or 2))
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--download-only", action="store_true", help="校验并下载两种架构共用的 OpenCV 依赖")
+    modes.add_argument("--dependency-cache-key", action="store_true", help="输出依赖下载文件的缓存键")
     args = parser.parse_args()
+    if args.dependency_cache_key:
+        print(dependency_cache_key())
+        sys.exit(0)
+    if args.download_only:
+        cache = downloads_dir()
+        download_source(cache)
+        for abi in HEADERS_SHA256:
+            download_headers(cache, abi)
+        sys.exit(0)
     if args.ndk is None or not (args.ndk / "build/cmake/android.toolchain.cmake").is_file():
         parser.error("使用 --ndk 指定 Android NDK，或设置 ANDROID_NDK_ROOT")
     build(args.abi, args.ndk.resolve(), args.jobs)

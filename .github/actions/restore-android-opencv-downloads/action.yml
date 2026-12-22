@@ -1,0 +1,23 @@
+name: Restore Android OpenCV downloads
+description: Restore the shared OpenCV source archive and Python headers
+outputs:
+  cache-key:
+    description: Cache key for the pinned downloads
+    value: ${{ steps.downloads.outputs.key }}
+  cache-hit:
+    description: Whether the shared cache was restored
+    value: ${{ steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: downloads
+      shell: bash
+      run: |
+        key=$(python tools/build_android_opencv.py --dependency-cache-key)
+        echo "key=$key" >> "$GITHUB_OUTPUT"
+        echo "MAAFGO_ANDROID_OPENCV_DOWNLOADS=$RUNNER_TEMP/maafgo-opencv-downloads" >> "$GITHUB_ENV"
+    - id: restore
+      uses: actions/cache/restore@v5
+      with:
+        path: ${{ env.MAAFGO_ANDROID_OPENCV_DOWNLOADS }}
+        key: ${{ steps.downloads.outputs.key }}

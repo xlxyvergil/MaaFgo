@@ -33,6 +33,7 @@ on:
       - "tests/android/**"
       - ".github/workflows/android.yml"
       - ".github/actions/install-native-deps/**"
+      - ".github/actions/restore-android-opencv-downloads/**"
   # 与 MXU 一致：普通分支 push 不打包；v* tag 由 install.yml 调用本流程发布。
 
 permissions:
@@ -62,6 +63,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.13'
+      - uses: ./.github/actions/restore-android-opencv-downloads
       - uses: actions/setup-java@v5
         with:
           java-version: '17'
