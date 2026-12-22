@@ -1053,8 +1053,11 @@ class SupportAction(CustomAction):
         t = str(text if text is not None else "").strip()
         if not t:
             return None
-        if not t.isdigit() or len(t) > 4:
-            raise ValueError(f"{name}={t!r}")
+        if not t.isdecimal() or len(t) > 4:
+            raise ValueError(
+                f"“{name}”填写的“{t}”无法用于助战筛选。"
+                f"请在“自定义助战”中将“{name}”改为最多四位数字，或留空后重试。"
+            )
         return int(t)
 
     def _match_fen(self, img, bx, by, need_cur, need_cap):
@@ -1468,16 +1471,15 @@ class SupportAction(CustomAction):
                 fen_cur = criteria.get("star_map_level")
                 fen_cap = criteria.get("grand_star_map_level")
             else:
+                support_type = param.get("support_type", "normal")
                 try:
                     fen_cur = SupportAction._parse_fen_level(attach.get("star_map_level"), "星图等级")
-                    fen_cap = SupportAction._parse_fen_level(attach.get("grand_star_map_level"), "冠位星图等级")
+                    # 旧配置切回普通助战后仍可能带有冠位输入，不解析也不参与筛选。
+                    fen_cap = (SupportAction._parse_fen_level(attach.get("grand_star_map_level"), "冠位星图等级")
+                               if support_type == "grand" else None)
                 except ValueError as exc:
-                    mfaalog.error(
-                        f"[SupportAction] 输入的助战星图等级无法用于筛选（{exc}）。"
-                        "请在‘自定义助战’下的‘助战星图等级’中填写最多四位数字，或留空后重试。"
-                    )
+                    mfaalog.error(f"[SupportAction] {exc}")
                     return CustomAction.RunResult(success=False)
-                support_type = param.get("support_type", "normal")
                 class_name = str(attach["class_name"]).strip()   # 玩家点击的职介
                 class_all = str(attach["class_all"]).strip()     # all=ALL 阶, def=按职介
                 skip_servant = class_name == "any"

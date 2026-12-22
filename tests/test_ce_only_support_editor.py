@@ -173,8 +173,28 @@ class CeOnlySupportValidationTests(unittest.TestCase):
 
 
 class StarMapSupportTests(unittest.TestCase):
-    def test_saved_star_map_only_support_filters_candidates(self):
-        data = team({'supportType': 'friend', 'starMapLevel': 62, 'grandStarMapLevel': 0})
+    def test_legacy_normal_support_does_not_filter_on_grand_score(self):
+        for level in (0, 16):
+            member = {'supportType': 'friend', 'starMapLevel': 62, 'grandStarMapLevel': level}
+            data = team(member)
+            self.assertTrue(validate_battle(data)['valid'])
+            criteria = build_support_criteria(data, {})
+            self.assertEqual(criteria['star_map_level'], 62)
+            self.assertIsNone(criteria['grand_star_map_level'])
+            self.assertEqual(member['grandStarMapLevel'], level)
+            member['grandSvt'] = True
+            self.assertEqual(build_support_criteria(data, {})['grand_star_map_level'], level)
+
+    def test_legacy_grand_only_filter_must_not_pick_an_arbitrary_normal_support(self):
+        data = team({'supportType': 'friend', 'grandStarMapLevel': 16})
+        self.assertIn('inactive_grand_filter_only', {i['code'] for i in errors(validate_battle(data))})
+        with self.assertRaisesRegex(ValueError, '冠位从者'):
+            build_support_criteria(data, {})
+        data['team']['onFieldSvts'][0]['equip1'] = {'id': 9400340}
+        self.assertIsNone(build_support_criteria(data, {})['grand_star_map_level'])
+
+    def test_saved_grand_star_map_only_support_filters_candidates(self):
+        data = team({'supportType': 'friend', 'grandSvt': True, 'starMapLevel': 62, 'grandStarMapLevel': 0})
         report = validate_battle(data)
         self.assertTrue(report['valid'], report)
         self.assertFalse({'missing_support', 'unrestricted_support', 'preserved_field'} &

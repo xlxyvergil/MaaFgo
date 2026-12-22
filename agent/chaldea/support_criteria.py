@@ -5,12 +5,12 @@ from .game_data import get_equip_name
 try:  # The action and editor can import from different package roots.
     from ..battle.data.support_forms import OLGA_ID, support_form_for
     from ..battle.data.chaldea_roster import (
-        SUPPORT_STAR_MAP_FIELDS, SUPPORT_TYPES, is_empty_member, is_star_map_level, support_class_filter,
+        INACTIVE_GRAND_FILTER_ONLY, SUPPORT_STAR_MAP_FIELDS, SUPPORT_TYPES, is_empty_member, is_star_map_level, support_class_filter,
     )
 except ImportError:
     from battle.data.support_forms import OLGA_ID, support_form_for
     from battle.data.chaldea_roster import (
-        SUPPORT_STAR_MAP_FIELDS, SUPPORT_TYPES, is_empty_member, is_star_map_level, support_class_filter,
+        INACTIVE_GRAND_FILTER_ONLY, SUPPORT_STAR_MAP_FIELDS, SUPPORT_TYPES, is_empty_member, is_star_map_level, support_class_filter,
     )
 
 _FULLWIDTH_ALNUM = str.maketrans({
@@ -220,6 +220,9 @@ def build_support_criteria(share_data, servant_map, resolve_name=get_equip_name)
         groups = [_equip_group(support, 1, resolve_name)]
         ce_bond = "any"
     groups = [group for group in groups if group is not None]
+    if (not grand and any_servant and not groups and support.get("starMapLevel") is None
+            and support.get("grandStarMapLevel") is not None):
+        raise ValueError(INACTIVE_GRAND_FILTER_ONLY)
     return {
         "support_type": "grand" if grand else "normal",
         "servant_id": "" if any_servant else str(servant["id"]),
@@ -236,6 +239,6 @@ def build_support_criteria(share_data, servant_map, resolve_name=get_equip_name)
         "np_level": 0 if any_servant else _level(support.get("tdLv"), "宝具等级", 5),
         "level": 0 if any_servant else _level(support.get("lv"), "从者等级", 130),
         "star_map_level": support.get("starMapLevel"),
-        "grand_star_map_level": support.get("grandStarMapLevel"),
+        "grand_star_map_level": support.get("grandStarMapLevel") if grand else None,
         "ce_bond": ce_bond,
     }

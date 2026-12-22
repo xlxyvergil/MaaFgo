@@ -1,5 +1,5 @@
 import type {Json} from './model';
-import {hasSupportStarMapRequirement} from './supportStarMap';
+import {hasStoredStarMapLevel} from './supportStarMap';
 
 const positiveId=(id:unknown):id is number=>typeof id==='number'&&Number.isSafeInteger(id)&&id>0;
 const supportRole=(member:Json|null|undefined)=>String(member?.supportType??'').toLowerCase();
@@ -16,7 +16,7 @@ export function isUnspecifiedSupport(member:Json|null|undefined):boolean {
   const candidates=member[key]?.candidates;
   return Array.isArray(candidates)?candidates.length>0:!!candidates;
  });
- return hasSupportStarMapRequirement(member)||hasCandidates||positiveId(member.equip1?.id)||positiveId(member.ceId)||
+ return hasStoredStarMapLevel(member)||hasCandidates||positiveId(member.equip1?.id)||positiveId(member.ceId)||
   (member.grandSvt===true&&(positiveId(member.equip3?.id)||typeof member.classBoardData?.grandBondEquipSkillChange==='boolean'));
 }
 

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {starMapFieldEnabled,hasSupportStarMapRequirement} from './supportStarMap';
 import assert from 'node:assert/strict';
 import {assertEditable,clone,newBattle,newServantDefaults,newTeamSupportSlot,restoreNewTeamFirstSupport,newTeamMemberDefaults,fillMissingTaskSkillDefaults,members,setMember,turnsOf,writeTurns,rosterAt,makeCard,remapSlots,servantFor,skillAt,replaceServant,swapMembers,filterCatalog,appendSkillAt,appendSkillEntry,appendNPEntry} from './model';
 import type {Json,Catalog} from './model';
@@ -72,6 +73,17 @@ test('empty support flags never reserve a position or override an explicitly cho
  assert.throws(()=>setMemberEquipRequirement(data,5,'equip1',10,false,true),/新增助战/);
  const grand={supportType:'friend',grandSvt:true,classBoardData:{grandBondEquipSkillChange:false}};
  assert.equal(isUnspecifiedSupport(grand),true);
+});
+test('grand score is editable and active only for a grand support, without losing a legacy slot',()=>{
+ const member:Json={supportType:'friend',grandStarMapLevel:0};
+ for(const grand of [undefined,true,false]){
+  member.grandSvt=grand;
+  assert.equal(starMapFieldEnabled(member,'grandStarMapLevel'),grand===true);
+  assert.equal(starMapFieldEnabled(member,'starMapLevel'),true);
+  assert.equal(hasSupportStarMapRequirement(member),grand===true);
+  assert.equal(hasSupportStarMapRequirement({...member,starMapLevel:62}),true);
+  assert.equal(isUnspecifiedSupport(member),true);
+ }
 });
 test('a star-map-only support occupies the slot and retains both filters when moved or assigned a servant',()=>{
  const data=newBattle(),member={supportType:'friend',starMapLevel:62,grandStarMapLevel:0};

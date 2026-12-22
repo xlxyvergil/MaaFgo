@@ -14,7 +14,7 @@ try:  # Both packaged ``battle_editor`` and repository ``agent.battle_editor``.
     from ..battle.data.extra_turns import extra_turn_actions, extra_turns_of
     from ..battle.data.support_forms import OLGA_ID, support_form_for
     from ..battle.data.chaldea_roster import (
-        SUPPORT_STAR_MAP_FIELDS, is_empty_member, is_star_map_level, laplace_team_order, support_class_filter,
+        INACTIVE_GRAND_FILTER_ONLY, SUPPORT_STAR_MAP_FIELDS, is_empty_member, is_star_map_level, laplace_team_order, support_class_filter,
         validate_rotation,
     )
 except ImportError:
@@ -22,7 +22,7 @@ except ImportError:
     from battle.data.extra_turns import extra_turn_actions, extra_turns_of
     from battle.data.support_forms import OLGA_ID, support_form_for
     from battle.data.chaldea_roster import (
-        SUPPORT_STAR_MAP_FIELDS, is_empty_member, is_star_map_level, laplace_team_order, support_class_filter,
+        INACTIVE_GRAND_FILTER_ONLY, SUPPORT_STAR_MAP_FIELDS, is_empty_member, is_star_map_level, laplace_team_order, support_class_filter,
         validate_rotation,
     )
 
@@ -56,7 +56,8 @@ def _identified_member(member: Any) -> bool:
 
 
 def _has_support_filter(member: dict) -> bool:
-    if any(is_star_map_level(member.get(key)) for key in SUPPORT_STAR_MAP_FIELDS):
+    if is_star_map_level(member.get("starMapLevel")) or (
+            member.get("grandSvt") is True and is_star_map_level(member.get("grandStarMapLevel"))):
         return True
     equip1 = member.get("equip1")
     first_id = equip1.get("id") if isinstance(equip1, dict) else None
@@ -276,7 +277,10 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
                     warning(path, "unspecified_support_attributes",
                             "此助战未指定从者，筛选时会忽略从者等级、技能和宝具等属性。请核对保留的属性。", **loc)
                 if not _has_support_filter(member):
-                    warning(path, "unrestricted_support", "此好友助战未设置从者、礼装或星图筛选，可能选择任意助战。请确认是否符合预期。", **loc)
+                    if member.get("grandSvt") is not True and is_star_map_level(member.get("grandStarMapLevel")):
+                        error(path + ".grandStarMapLevel", "inactive_grand_filter_only", INACTIVE_GRAND_FILTER_ONLY, **loc)
+                    else:
+                        warning(path, "unrestricted_support", "此好友助战未设置从者、礼装或星图筛选，可能选择任意助战。请确认是否符合预期。", **loc)
             sid = member.get("svtId")
             if support_type in (None, "none") and type(sid) is int and sid > 0:
                 meta = by_id.get(sid, {})
