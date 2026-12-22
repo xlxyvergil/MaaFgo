@@ -35,7 +35,10 @@ class EventLogTests(unittest.TestCase):
 
     @patch.dict(os.environ, MAAFGO_PLATFORM="desktop")
     def test_resolution_warning_waits_for_first_frame_and_runs_once(self):
-        for size in [(1280, 720), (1920, 1080), (3200, 1440)]:
+        for size, should_warn in [
+            ((1280, 720), False), ((1920, 1080), False), ((2560, 1440), False),
+            ((3200, 1440), True), ((720, 1280), True), ((1279, 720), True),
+        ]:
             with self.subTest(size=size):
                 self.gui.reset_mock()
                 self.local.reset_mock()
@@ -48,14 +51,15 @@ class EventLogTests(unittest.TestCase):
                 ctx.tasker.controller.resolution = size
                 sink.on_raw_notification(ctx, "Node.NextList.Starting", {})
                 sink.on_raw_notification(self.ctx, "Node.NextList.Starting", {})
-                if size == (1280, 720):
+                if not should_warn:
                     self.gui.assert_not_called()
-                    self.local.assert_called_once_with("当前屏幕分辨率为 1280×720")
+                    self.local.assert_called_once_with(f"当前屏幕分辨率为 {size[0]}×{size[1]}")
                 else:
                     self.gui.assert_called_once()
                     message = self.gui.call_args.args[0]
                     self.assertIn(f"{size[0]}×{size[1]}", message)
                     self.assertIn("1280×720", message)
+                    self.assertIn("16:9", message)
                     self.local.assert_not_called()
 
     @patch.dict(os.environ, MAAFGO_PLATFORM="android")

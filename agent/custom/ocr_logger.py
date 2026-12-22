@@ -40,12 +40,12 @@ class OcrLogger(ContextEventSink):
             return
         self._resolution_checked = True
         message = f"当前屏幕分辨率为 {width}×{height}"
-        if is_android() or (width, height) == (1280, 720):
+        if is_android() or width * 9 == height * 16:
             mfaalog.progress(message)
         else:
             mfaalog.warning(
-                f"{message}，可能导致识别失败或点击偏移。"
-                "建议将模拟器分辨率设为 1280×720。任务将继续运行。"
+                f"{message}，宽高比不是 16:9，可能导致识别失败或点击偏移。"
+                "建议将模拟器分辨率设为 1280×720 或 1920×1080。任务将继续运行。"
             )
 
     # 缓存节点名 -> threshold，避免每次识别都反向 IPC 查节点配置
