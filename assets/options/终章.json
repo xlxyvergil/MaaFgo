@@ -42,7 +42,7 @@
       "type": "select",
       "label": "副本顺序",
       "description": "从该地点的列表顶部向下数，包含剧情关。请选择右侧带有圆形 i 图标的周回或讨伐关卡。",
-      "default_case": "第1个",
+      "default_case": "第6个",
       "cases": [
         {"name": "第1个", "pipeline_override": {
           "终章-目标行": {"recognition": {"param": {"roi": [1170, 176, 70, 100]}}},
