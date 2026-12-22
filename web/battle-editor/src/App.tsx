@@ -107,8 +107,14 @@ function Hint({children}:{children:ReactNode}){return <div className="hint"><Inf
 function NewStarMapSupport({onClose,onCreate}:{onClose:()=>void;onCreate:(levels:SupportStarMapLevels)=>void}){
  const [levels,setLevels]=useState<SupportStarMapLevels>({});
  return <Modal title="设置好友助战" onClose={onClose}>
-  <form className="modal-content" onSubmit={e=>{e.preventDefault();if(hasSupportStarMapRequirement(levels))onCreate(levels);}}>
+  <form className="modal-content" onSubmit={e=>{e.preventDefault();if(hasSupportStarMapRequirement(levels))onCreate(levels.grandSvt?levels:{starMapLevel:levels.starMapLevel});}}>
    <div className="subsection-title">助战星图筛选 <small>达到填入值即可，留空不限</small></div>
+   <label className="member-grand">
+    <input type="checkbox" checked={levels.grandSvt===true} onChange={e=>{
+     const checked=e.target.checked;
+     setLevels(previous=>({...previous,grandSvt:checked}));
+    }}/>冠位从者
+   </label>
    <div className="field-row"><SupportStarMapFields values={levels} onChange={(key,value)=>setLevels(previous=>{
     const next={...previous};
     updateValue(next,key,value);

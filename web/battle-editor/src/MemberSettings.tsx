@@ -3,7 +3,7 @@ import {Layers,SlidersHorizontal,UserRound,UserRoundMinus,Zap} from 'lucide-reac
 import {SkillIcon} from './PartyCard';
 import {appendSkillAt,fillMissingTaskSkillDefaults,hasServantIdentity,isSupportMember,isUnspecifiedSupport,setMemberSupportType,skillAt,updateValue} from './model';
 import type {Json,Servant} from './model';
-import {supportStarMapFields} from './supportStarMap';
+import {starMapFieldEnabled,supportStarMapFields} from './supportStarMap';
 import type {SupportStarMapField} from './supportStarMap';
 import './memberSettings.css';
 
@@ -21,15 +21,16 @@ export function NumberField({label,value,onChange,min=0,max=999}:{
 export function SupportStarMapFields({values,onChange}:{values:Json;onChange:(key:SupportStarMapField,value:number|undefined)=>void}){
  const helpId=useId();
  return <>{supportStarMapFields.map(({key,label,help})=>{
-  const value=values[key];
+  const disabled=!starMapFieldEnabled(values,key);
+  const value=disabled?undefined:values[key];
   return <label className="field" key={key}><span>{label}</span>
-   <input type="text" inputMode="numeric" pattern="[0-9]{0,4}" placeholder="不限" aria-label={label} aria-describedby={helpId+key}
+   <input type="text" inputMode="numeric" pattern="[0-9]{0,4}" disabled={disabled} placeholder={disabled?'仅限冠位助战':'不限'} aria-label={label} aria-describedby={helpId+key}
     value={typeof value==='number'||typeof value==='string'?value:''}
     onChange={e=>{
      const text=e.target.value;
      if(/^[0-9]{0,4}$/.test(text))onChange(key,text===''?undefined:Number(text));
     }}/>
-   <small id={helpId+key}>{help}</small>
+   <small id={helpId+key}>{disabled?'勾选“冠位从者”后生效':help}</small>
   </label>;
  })}</>;
 }

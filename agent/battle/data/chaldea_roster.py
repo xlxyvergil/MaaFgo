@@ -3,6 +3,11 @@
 SUPPORT_TYPES = {"friend", "fixed", "npc"}
 SUPPORT_STAR_MAP_FIELDS = {"starMapLevel": "星图等级", "grandStarMapLevel": "冠位星图等级"}
 SUPPORT_STAR_MAP_MAX_LEVEL = 9999
+INACTIVE_GRAND_FILTER_ONLY = (
+    "普通助战不使用“冠位星图等级”，这份方案没有其他助战筛选条件。"
+    "请在编队编辑器中选择从者、添加普通礼装或填写“星图等级”后保存。"
+    "如需借用冠位助战，请勾选“冠位从者”。"
+)
 
 
 def rotation_enabled(settings) -> bool:

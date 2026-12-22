@@ -38,6 +38,7 @@ if _AGENT_DIR not in sys.path:
 from maa.agent.agent_server import AgentServer
 from maa.context import Context
 from maa.custom_action import CustomAction
+from maa.custom_recognition import CustomRecognition
 
 import mfaalog
 from battle.runtime.formation_session import session_override, sessions
@@ -52,6 +53,8 @@ _NODE_FIRST_BATTLE = "原生自动战斗_多次_第一场"
 _NODE_NEXT_BATTLE = "原生自动战斗_多次_下一场"
 _NODE_LAST_BATTLE = "原生自动战斗_多次_最后一场"
 _NODE_CONTINUOUS_ENTRY = "连续出击-进本轮询"
+_INVENTORY_CLOSE = "终章-关闭从者仓满"
+_INVENTORY_STOP = "终章-从者仓满停止"
 _FIRST_SUPPORT_NODE = "进本-选择助战"
 _BATTLE_READY_NODE = "进本-战斗主界面已出现"
 _CONTINUOUS_FIRST_SUPPORT_READY_NODE = "连续出击-首个助战后进入战斗"
@@ -88,6 +91,16 @@ _DEFAULT_RESET_HIT_NODES = [
     "剧情奖励-展示继续",
     "结算-羁绊升级继续"
 ]
+
+
+@AgentServer.custom_recognition("servant_inventory_full")
+class ServantInventoryFull(CustomRecognition):
+    def analyze(self, context, argv):
+        # And 先匹配关闭按钮。把 OCR 留在此处按需执行，避免批量 OCR 在每帧预取。
+        result = context.run_recognition("终章-从者仓满提示文字", argv.image)
+        if result and result.hit:
+            return CustomRecognition.AnalyzeResult(box=result.box, detail="servant_inventory_full")
+        return None
 
 
 @AgentServer.custom_action("auto_battle_repeat")
@@ -156,6 +169,9 @@ class AutoBattleRepeatAction(CustomAction):
         )
         if inner_param:
             mfaalog.info(f"[auto_battle_repeat] inner_param: {json.dumps(inner_param, ensure_ascii=False)[:200]}")
+
+        check_inventory = same_quest and attach.get("finale_inventory_check") is True
+        inventory_routes = _finale_inventory_routes(context) if check_inventory else {}
 
         if same_quest:
             if _configure_rotation(root, inner_param, battle_count, attach):
@@ -234,11 +250,14 @@ class AutoBattleRepeatAction(CustomAction):
                 if rotation is not None and rotation.pending:
                     round_override.update(_rotation_entry_override(context))
                 elif entry in (_NODE_NEXT_BATTLE, _NODE_LAST_BATTLE):
-                    round_override.update(_continuous_entry_override(context))
+                    round_override.update(_continuous_entry_override(context, check_inventory=check_inventory))
                     if rotation is not None and rotation.completed:
                         # 偶尔连续出击也会落到编队页，只核对本次周回已保存的阵容。
                         round_override["进本-编队处理"] = {"next": ["执行手动编队检查"]}
                         round_override["手动编队检查完成"] = {"next": ["进本-点击队伍确认"]}
+                # 仅覆盖本场的 next，保留连续出击和羁绊换人按场次设置的助战锚点。
+                for name, following in inventory_routes.items():
+                    round_override[name] = {**round_override.get(name, {}), "next": following}
                 detail = context.run_task(entry, pipeline_override=round_override)
             except Exception as e:
                 last_error = f"异常: {e}"
@@ -267,6 +286,14 @@ class AutoBattleRepeatAction(CustomAction):
                 last_error = "pipeline 状态异常"
                 mfaalog.error(f"[auto_battle_repeat] Battle {current} {last_error}")
                 break
+
+            # StopTask 仅结束当前单场子任务，状态也可能是成功。只认关闭复核出口，
+            # 不计作完成一场，不进入下一场，也不把进本超时当成仓满。
+            if check_inventory and context.get_hit_count(_INVENTORY_STOP) == 1:
+                context.override_pipeline({"bbc弹窗信息输出": {"focus": {
+                    "Node.Recognition.Starting": "从者背包已满，本次周回提前结束。"
+                }}})
+                return CustomAction.RunResult(success=True)
 
             success_count += 1
             mfaalog.info(
@@ -382,7 +409,28 @@ def _rotation_entry_override(context):
     }
 
 
-def _continuous_entry_override(context: Context) -> dict:
+def _finale_inventory_routes(context: Context) -> dict:
+    """仅终章读取一次当前任务的实际后继，不改变其他任务的识别候选。"""
+    entry = ("进本流程", "连续出击_继续", _NODE_CONTINUOUS_ENTRY,
+             "连续出击-关卡后查弹窗", "羁绊换人-等待助战")
+    settlement = (
+        "作战成功_结束战斗", "作战成功_结束战斗_继续",
+        "好友申请界面_不回主界面", "好友申请界面_连续出击继续",
+        "结算-关闭后返回复核", "结算-关闭后返回复核_继续", "结算-最终场连续出击关闭后复核",
+        "结束战斗_不回主界面", "结束战斗_连续出击继续",
+        "结算推进_点击右上角", "结算推进_点击右上角_继续",
+    )
+    routes = {}
+    for name in (*entry, *settlement):
+        following = (context.get_node_data(name) or {}).get("next")
+        if following:
+            # 保留结算最前面的羁绊停止和升级处理，先于普通关闭、连续出击和盲点。
+            index = 2 if name in settlement else 0
+            routes[name] = [*following[:index], _INVENTORY_CLOSE, *following[index:]]
+    return routes
+
+
+def _continuous_entry_override(context: Context, *, check_inventory=False) -> dict:
     """仅在后续场次调整共享关卡节点，沿用当前任务选定的助战方式。"""
     support = _support_node(context)
     after_quest = ["连续出击-关卡后查弹窗"]
@@ -414,6 +462,7 @@ def _continuous_entry_override(context: Context) -> dict:
             "post_wait_freezes": 0,
             "timeout": 30000,
             "next": [
+                *([_INVENTORY_CLOSE] if check_inventory else []),
                 "[JumpBack]全局-战前吃体力",
                 "进本-编队提示-点击开始",
                 "进本-点击任务开始",

@@ -9,6 +9,7 @@
       "group": ["战斗相关"],
       "option": ["终章-选点方式", "终章-副本顺序", "team_index", "battle_mode"],
       "pipeline_override": {
+        "原生自动战斗_多次入口": {"attach": {"finale_inventory_check": true}},
         "执行章节导航": {"next": ["地图导航-从主界面开始"]},
         "地图导航-选择目的地": {"next": ["地图导航-终章"]},
         "地图导航-终章确认地图": {"next": ["终章-查找地点"]},

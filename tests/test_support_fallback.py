@@ -78,7 +78,7 @@ class SupportFallbackTests(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
 
-    def search(self, context, match=None, *, chaldea=False, page_fingerprints=None,
+    def search(self, context, match=None, *, chaldea=False, grand=False, page_fingerprints=None,
                active_tabs=None, swipe_results=None, shot_sequence=None):
         action = SupportAction()
         attach = context.get_node_data("助战action")["attach"]
@@ -159,7 +159,8 @@ class SupportFallbackTests(unittest.TestCase):
         with tab_probe:
             result = action.run(context, NS(
                 node_name="Chaldea助战action" if chaldea else "助战action",
-                custom_action_param='{"source_mode":"chaldea"}' if chaldea else "{}"))
+                custom_action_param='{"source_mode":"chaldea"}' if chaldea else
+                json.dumps({"support_type": "grand" if grand else "normal"})))
         return result, action
 
     def chaldea_context(self, enabled=True):
@@ -468,13 +469,28 @@ class SupportFallbackTests(unittest.TestCase):
                     self.assertEqual(match_fen.call_args.args[-2:], (plan_level, None))
 
     def test_custom_support_uses_maa_star_map_levels(self):
+        for grand, cap in ((False, "16"), (False, "0"), (False, "旧输入"), (True, "16"), (True, "0")):
+            with self.subTest(grand=grand, cap=cap):
+                ctx = Context(enabled=False)
+                ctx.attach.update(star_map_level="62", grand_star_map_level=cap, ce_bond="any",
+                                  **{"冠位助战-1号礼装-满破": "", "冠位助战-2号礼装-满破": ""})
+                with patch.object(SupportAction, "_match_fen", return_value=True) as match_fen:
+                    result, _ = self.search(ctx, lambda *args: True, grand=grand)
+                self.assertTrue(result.success)
+                self.assertEqual(match_fen.call_count, 2)
+                self.assertEqual(match_fen.call_args.args[-2:], (62, int(cap) if grand else None))
+
+    def test_invalid_custom_grand_score_names_its_own_input(self):
+        with self.assertRaisesRegex(ValueError, "自定义助战.*冠位星图等级.*留空"):
+            SupportAction._parse_fen_level("+16", "冠位星图等级")
+
+    def test_inactive_grand_level_skips_ocr_for_normal_support(self):
         ctx = Context(enabled=False)
-        ctx.attach.update(star_map_level="62", grand_star_map_level="16")
-        with patch.object(SupportAction, "_match_fen", return_value=True) as match_fen:
+        ctx.attach.update(grand_star_map_level="16")
+        with patch.object(SupportAction, "_match_fen") as match_fen:
             result, _ = self.search(ctx, lambda *args: True)
         self.assertTrue(result.success)
-        self.assertEqual(match_fen.call_count, 2)   # 两帧各判一次
-        self.assertEqual(match_fen.call_args.args[-2:], (62, 16))
+        match_fen.assert_not_called()
 
     def test_chaldea_default_disabled_does_not_fallback(self):
         ctx = self.chaldea_context(enabled=False)
@@ -672,6 +688,13 @@ class SupportFallbackTests(unittest.TestCase):
         methods = json.loads((options_dir / "原生自动战斗助战方式.json").read_text("utf-8"))["option"]
         battle_mode = json.loads((options_dir / "战斗方式.json").read_text("utf-8"))["option"]["battle_mode"]
         star_map = "原生自动战斗星图等级"
+        grand_map = "原生自动战斗冠位星图等级"
+        fields = json.loads((options_dir / f"{star_map}.json").read_text("utf-8"))["option"]
+        types = json.loads((options_dir / "助战类型.json").read_text("utf-8"))["option"]["助战类型"]
+        self.assertEqual([case["name"] for case in types["cases"] if grand_map in case["option"]], ["grand"])
+        for name, field in ((star_map, "star_map_level"), (grand_map, "grand_star_map_level")):
+            self.assertEqual([item["name"] for item in fields[name]["inputs"]], [field])
+            self.assertEqual(fields[name]["pipeline_override"]["助战action"]["attach"], {field: "{" + field + "}"})
         for case in battle_mode["cases"]:
             self.assertNotIn(star_map, case.get("option", []))
         for method in (key for key, value in methods.items() if value["label"] == "助战方式"):
