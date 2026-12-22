@@ -18,12 +18,12 @@ from test_interlude_reentry_framework import synthetic_home
 from test_main_story_framework import FrameworkResources, ScreenController
 
 
-CLOSE = "周回-关闭从者仓满"
-STOP = "周回-从者仓满停止"
+CLOSE = "终章-关闭从者仓满"
+STOP = "终章-从者仓满停止"
 REPEAT = "原生自动战斗_多次入口"
 FIRST = "原生自动战斗_多次_第一场"
 SECOND = "原生自动战斗_多次_下一场"
-GRAPH = read("resource/base/pipeline/原生自动战斗调度.json")
+GRAPH = read("resource/base/pipeline/终章.json")
 
 
 class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
@@ -46,7 +46,7 @@ class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
         self.assertEqual({k for k, v in sale.items() if v == "Yes"}, {"整理礼物盒-贩卖大类"})
 
     def test_capacity_text_is_specific_to_servants(self):
-        patterns = GRAPH["从者仓满-提示文字"]["recognition"]["param"]["expected"]
+        patterns = GRAPH["终章-从者仓满提示文字"]["recognition"]["param"]["expected"]
         for line in ("从者栏位（+100栏位）已达到上限。", "从者持有数已达上限", "所持从者数量已超过上限。",
                      "サーヴァント枠（＋100枠）が上限に達しています。", "サーヴァントの所持数がいっぱいです。"):
             self.assertTrue(any(re.search(p, line) for p in patterns), line)
@@ -57,18 +57,27 @@ class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
 
     def test_queue_stops_current_battle_only_after_close(self):
         for stage in ("终章-进入副本", "结束战斗_连续出击继续", "连续出击_继续", "连续出击-进本轮询",
-                      "回主界面", "关闭无效", "其他弹窗", "无关闭按钮"):
+                      "关闭无效", "其他弹窗", "无关闭按钮"):
+            with self.subTest(stage=stage):
+                self.replay(stage)
+
+    def test_other_tasks_never_check_inventory_even_with_matching_button(self):
+        for stage in ("普通周回", "回主界面"):
             with self.subTest(stage=stage):
                 self.replay(stage)
 
     def replay(self, stage):
-        events, text_checks = [], []
+        events, checks, text_checks = [], [], []
         home = synthetic_home()
         popup = np.zeros_like(home)
         if stage != "无关闭按钮":
             place(popup, "友情召唤/仓满关闭.png", 594, 545)
 
         class Screen(ScreenController):
+            def click_key(self, keycode):
+                self.image = home
+                return keycode == 111
+
             def click(self, x, y):
                 if stage != "关闭无效":
                     self.image = home
@@ -80,6 +89,10 @@ class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
                 return None if stage == "其他弹窗" else (340, 154, 440, 30)
 
         class Trace(ContextEventSink):
+            def on_node_recognition(self, ctx, notification, detail):
+                if notification == NotificationType.Starting and detail.name == CLOSE:
+                    checks.append(detail.name)
+
             def on_node_action(self, ctx, notification, detail):
                 if notification == NotificationType.Succeeded:
                     events.append(detail.name)
@@ -96,23 +109,29 @@ class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
         fast = dict(pre_delay=0, post_delay=0, timeout=400, rate_limit=10)
         override = {name: dict(fast, post_wait_freezes=0) for name in read("resource/base/pipeline/回主界面.json")}
         override["无弹窗"]["next"] = []
-        override["从者仓满-提示文字"] = {"recognition": {
+        override["终章-从者仓满提示文字"] = {"recognition": {
             "type": "Custom", "param": {"custom_recognition": "inventory_text"}}}
         override[CLOSE] = dict(fast)
         override[STOP] = dict(fast)
         entry = REPEAT
         if stage == "终章-进入副本":
             entry = stage
-            override[CLOSE].update(read("tasks/终章.json")["task"][0]["pipeline_override"][CLOSE])
             override[entry] = dict(fast, recognition={"type": "DirectHit"}, action={"type": "DoNothing"})
         elif stage == "回主界面":
             entry = stage
+        elif stage == "普通周回":
+            override[REPEAT] = dict(fast, attach={"battle_count": 2})
+            override[FIRST] = dict(fast, next=["连续出击_继续"])
+            override["连续出击_继续"] = dict(fast, recognition={"type": "DirectHit"},
+                                          action={"type": "DoNothing"}, next=["初始化完成"])
+            override["连续出击-记录初始编队"] = dict(fast, action={"type": "DoNothing"})
+            override["原生自动战斗_多次_最后一场"] = dict(fast, next=[])
         elif stage in ("其他弹窗", "无关闭按钮", "关闭无效"):
             entry = "全局空节点"
             override[entry] = dict(fast, next=[CLOSE, "初始化完成"], on_error=[])
-            override[CLOSE]["enabled"] = True
         else:
-            override[REPEAT] = dict(fast, attach={"battle_count": 3})
+            attach = read("tasks/终章.json")["task"][0]["pipeline_override"][REPEAT]["attach"]
+            override[REPEAT] = dict(fast, attach={**attach, "battle_count": 3})
             # 跳过战斗，保留多次入口、结算或进本候选顺序和 StopTask。
             override[FIRST] = dict(fast, next=[stage] if stage != "连续出击-进本轮询" else [])
             override[stage] = dict(fast)
@@ -130,6 +149,13 @@ class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
         finally:
             tasker.post_stop().wait()
         self.assertEqual(events[-1], "初始化完成")
+        if stage in ("普通周回", "回主界面"):
+            self.assertEqual(checks, [])
+            self.assertEqual(text_checks, [])
+            self.assertEqual(screen.clicks, [])
+            self.assertIn("无弹窗" if stage == "回主界面" else "原生自动战斗_多次_最后一场", events)
+            return
+        self.assertTrue(checks)
         self.assertEqual(len(text_checks), int(stage != "无关闭按钮"))
         if stage in ("其他弹窗", "无关闭按钮"):
             self.assertEqual(screen.clicks, [])
@@ -137,9 +163,7 @@ class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
             self.assertEqual(len(screen.clicks), 1, events)
             x, y = screen.clicks[0]
             self.assertTrue(614 <= x <= 648 and 553 <= y <= 574, screen.clicks)
-        if stage == "回主界面":
-            self.assertIn("无弹窗", events)
-        elif stage in ("关闭无效", "其他弹窗", "无关闭按钮"):
+        if stage in ("关闭无效", "其他弹窗", "无关闭按钮"):
             self.assertNotIn(STOP, events)
         else:
             self.assertIn(CLOSE, events)
