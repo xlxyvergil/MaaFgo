@@ -36052,7 +36052,7 @@
         },
         {
           "name": "9311660",
-          "label": "2511. 王に還る偉業（4星）[9311660]",
+          "label": "2511. 回归王之伟业（4星）[9311660]",
           "pipeline_override": {
             "执行搓丸子": {
               "attach": {
@@ -36061,7 +36061,7 @@
             }
           },
           "icon": "resource/base/image/EquipFaces/team/f_93116600.png",
-          "description": "王に還る偉業 · ID 9311660\n\n<img src=\"resource/base/image/EquipFaces/team/f_93116600.png\" width=\"79\" alt=\"王に還る偉業\" />"
+          "description": "回归王之伟业 · ID 9311660\n\n<img src=\"resource/base/image/EquipFaces/team/f_93116600.png\" width=\"79\" alt=\"回归王之伟业\" />"
         },
         {
           "name": "9311310",

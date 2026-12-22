@@ -7,11 +7,11 @@
       "dataVer": 2691,
       "dateVer": 1793264400
     },
-    "curatedSha256": "cb5550c84d8100fe29f6b905011b83359f52ab8e47443015287fee638c85cd11",
+    "curatedSha256": "857bf2325233ff7e049aa85fcff61da54ce959fc1a0e4c81c9a1244bae17bcc1",
     "niceEquipSha256": "f573c926b40e18c18f9e71d7c6005b9b468e07d5f4b1813bb8b5d81eae193ed2"
   },
   "curatedCount": 1182,
-  "indexSha256": "886a1d9daf6b67705a7e2dab15c470df016f44ad81430dd36a320205c0318625",
+  "indexSha256": "f68e9f8fb89798642f2aed235a90b73d1ebf970f2af7c022b48fb87e3fceed46",
   "sources": [
     {
       "file": "JP_info.json",
@@ -828,6 +828,20 @@
           "url": "https://api.atlasacademy.io/nice/JP/equip/2730",
           "sha256": "f28f768ae690911d38bde63612ccd4faca69f248db76e92c1adf822ae479d1d4",
           "bytes": 8173
+        }
+      ]
+    },
+    {
+      "date": "2026-12-22",
+      "equipIds": [
+        9311660
+      ],
+      "sources": [
+        {
+          "file": "incremental-20261222/CN-equip-9311660.json",
+          "url": "https://api.atlasacademy.io/nice/CN/equip/9311660",
+          "sha256": "feb8de031bff658cb9ab8a11db569a727db4d0f11c7a87212a0798cd5704c7c8",
+          "bytes": 6471
         }
       ]
     }

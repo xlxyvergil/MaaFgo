@@ -1014,6 +1014,25 @@ class BundledCatalogTests(unittest.TestCase):
             self.assertNotIn(eid, local_by_id)
             self.assertFalse(equips[eid]["recognizable"])
 
+    def test_cn_solomon_and_his_bond_equip(self):
+        catalog = build_catalog(ROOT)
+        solomon = next(s for s in catalog["servants"] if s["id"] == 2801200)
+        self.assertEqual((solomon["collectionNo"], solomon["classKey"], solomon["name"]),
+                         (459, "pretender", "所罗门"))
+        self.assertEqual([skill["name"] for skill in solomon["skills"]],
+                         ["虚数之包 A", "所罗门的戒指 E", "人王之灰 EX"])
+        self.assertEqual(solomon["np"]["name"], "诞生之时已至，以此修习万象")
+
+        equip = next(e for e in catalog["equips"] if e["id"] == 9311660)
+        self.assertEqual(equip["name"], "回归王之伟业")
+        self.assertEqual(equip["filters"]["bondOwner"], solomon["id"])
+        self.assertTrue(equip["recognizable"])
+        self.assertFalse(equip["common"])
+        self.assertTrue((ROOT / "extras/support-ce/sources/f_93116600.png").is_file())
+        for kind, item in (("servant", solomon), ("equip", equip)):
+            names = ROOT / f"agent/utils/Chaldea/{kind}_names_CN.json"
+            self.assertEqual(json.loads(names.read_text(encoding="utf-8"))[str(item["id"])], item["name"])
+
     def test_christmas_2026_servants_costumes_and_extension_equips(self):
         catalog = build_catalog(ROOT)
         servants = {row["id"]: row for row in catalog["servants"]}

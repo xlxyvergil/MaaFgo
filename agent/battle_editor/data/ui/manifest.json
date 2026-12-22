@@ -4,7 +4,7 @@
   "sourceLabel": "用户本地 FGO 整包及 Atlas Academy 原始图片缓存；仅供 MaaFGO 本地界面使用，版权归原权利方",
   "sources": {
     "catalog.json": {
-      "sha256": "5d36f1a5a402d397b67f547f2190c32b69c6691ce2c49db98f5c52d46b5b6621"
+      "sha256": "87b08c0840c10293b1a6d9d61fd933c12f38d009b4e298d30490b36975ca2e0a"
     },
     "JP_nice_servant.json": {
       "sha256": "f0c3cf65d9f54e512b45bedaf6ca349884b826f9ebed7425a2cfad877d9d3697"
@@ -57,6 +57,10 @@
     "incremental/JP_servant_600700": {
       "url": "https://api.atlasacademy.io/nice/JP/servant/600700",
       "sha256": "fa7bb0e42614125823775b81e92593a5350395ea444889a757b9d3f4fb2c3478"
+    },
+    "incremental/CN_servant_2801200": {
+      "url": "https://api.atlasacademy.io/nice/CN/servant/2801200",
+      "sha256": "4b98e4c517001c6cb1f350a1e5060099f0484e4c9443b49c1f6e4cdd93dfb2b3"
     }
   },
   "files": {
@@ -44414,19 +44418,19 @@
         {
           "id": 2577550,
           "num": 1,
-          "name": "虚数の鞄 A",
+          "name": "虚数之包 A",
           "icon": "skill_00601.png"
         },
         {
           "id": 2578150,
           "num": 2,
-          "name": "ソロモンの指輪 E",
+          "name": "所罗门的戒指 E",
           "icon": "skill_00313.png"
         },
         {
           "id": 2579650,
           "num": 3,
-          "name": "人王の灰 EX",
+          "name": "人王之灰 EX",
           "icon": "skill_00315.png"
         }
       ],
