@@ -4,6 +4,7 @@ import time
 import unittest
 from types import SimpleNamespace
 
+import cv2
 import numpy as np
 from maa.context import ContextEventSink
 from maa.event_sink import NotificationType
@@ -11,7 +12,7 @@ from maa.tasker import Tasker
 
 from test_interlude_reentry_framework import synthetic_home, template
 from test_main_story_framework import FrameworkResources, ROOT, ScreenController
-from finale_recognition import ATLAS_SPOTS, FinaleMapPoint, label_key
+from finale_recognition import ATLAS_SPOTS, FinaleMapPoint, FinaleRetryMapPoint, label_key
 
 
 def read(name):
@@ -193,6 +194,8 @@ class FinaleBattleTests(FrameworkResources, unittest.TestCase):
                     events.append(detail.name)
 
         resource = self.resource("cn")
+        self.assertTrue(resource.register_custom_recognition("finale_map_point", FinaleMapPoint()))
+        self.assertTrue(resource.register_custom_action("finale_retry_map_point", FinaleRetryMapPoint()))
         self.assertTrue(controller.post_connection().wait().succeeded)
         tasker = Tasker()
         self.assertTrue(tasker.bind(resource, controller))
@@ -373,6 +376,104 @@ class FinaleBattleTests(FrameworkResources, unittest.TestCase):
                     self.assertEqual(events.count(key), int(mode == engine), events)
                     if engine == mode:
                         self.assertLess(events.index("终章-助战确认"), events.index(key))
+
+    @staticmethod
+    def point_frame(name="Lostbelt-No.1", x=534, y=418):
+        raid = FinaleBattleTests.raid_tutorial_frames()[1]
+        cv2.putText(raid, name, (x, y), cv2.FONT_HERSHEY_SIMPLEX, .9, (255, 255, 255), 2, cv2.LINE_AA)
+        return raid
+
+    def run_point(self, screen, entry="终章-打开地点"):
+        cases = read("options/终章.json")["option"]["终章-副本顺序"]["cases"]
+        return self.run_task(screen, "native", {
+            **cases[-1]["pipeline_override"],
+            "执行章节导航": {"next": [entry]},
+            "终章-地名中心": {"attach": {"target": "Lostbelt-No.1"}},
+        })
+
+    def test_retry_rechecks_map_and_replays_the_selected_row_only_once(self):
+        moved = self.point_frame(x=798, y=490)
+
+        class Map(ScreenController):
+            panel = None
+
+            def screencap(self):
+                if not self.panel:
+                    return super().screencap()
+                frame = self.panel.screencap()
+                if not self.panel.selected:
+                    cv2.putText(frame, "Lostbelt-No.1", (225, 498), cv2.FONT_HERSHEY_SIMPLEX,
+                                .9, (255, 255, 255), 2, cv2.LINE_AA)
+                return frame
+
+            def click(self, x, y):
+                if self.panel:
+                    self.panel.click(x, y)
+                    rows.extend(self.panel.selected)
+                    if len(rows) <= returns:
+                        self.panel = None
+                        self.image = moved
+                elif miss and not self.clicks:
+                    self.image = moved
+                else:
+                    self.panel = QuestList(6)
+                return super().click(x, y)
+
+            def swipe(self, x1, y1, x2, y2, duration):
+                if x1 < 1250:  # 排除打开列表后的滚动条归顶。
+                    self.panel.swipe(x1, y1, x2, y2, duration)
+                return super().swipe(x1, y1, x2, y2, duration)
+
+        for miss, returns in ((False, 0), (True, 0), (False, 1), (False, 2), (True, 1)):
+            with self.subTest(miss=miss, returns=returns):
+                rows = []
+                screen = Map(self.point_frame())
+                events = self.run_point(screen)
+                retry = int(miss or returns > 0)
+                self.assertEqual(events.count("终章-补点地点"), retry, events)
+                self.assertEqual(rows, [6] * (1 + int(not miss and returns > 0)), events)
+                self.assertEqual(len(screen.clicks), 1 + retry + len(rows))
+                self.assertAlmostEqual(screen.clicks[0][0], 618, delta=6)
+                if retry:
+                    self.assertAlmostEqual(screen.clicks[1 if miss else 2][0], 882, delta=6)
+                success = returns + miss <= 1
+                self.assertEqual(events.count("原生自动战斗_多次入口"), int(success), events)
+                if not success:
+                    self.assertEqual(events[-1], "终章-未进入助战")
+
+    def test_zoomed_retry_stops_after_second_miss(self):
+        screen = ScreenController(self.point_frame(x=798, y=490))
+        events = self.run_point(screen, "终章-坐标选点")
+        self.assertEqual(events.count("终章-坐标选点"), 1)
+        self.assertEqual(events[-2:], ["终章-补点地点", "终章-地点未打开"])
+        self.assertEqual(len(screen.clicks), 2)
+        self.assertFalse(screen.swipes)
+
+    def test_retry_requires_same_visible_point_and_no_foreground(self):
+        class ChangedScreen(ScreenController):
+            def click(self, x, y):
+                self.image = changed
+                return super().click(x, y)
+
+        overlays = {
+            "后退按钮.png": (29, 27),
+            "副本打开标记-感叹号.png": (1188, 205),
+            "助战选择界面标记.png": (970, 9),
+            "友情召唤/仓满关闭.png": (594, 545),
+            "apple_gold.png": (318, 119),
+        }
+        for case in ("地点变化", "地图消失", *overlays):
+            with self.subTest(case=case):
+                changed = self.point_frame("Lostbelt-No.2" if case == "地点变化" else "Lostbelt-No.1")
+                if case == "地图消失":
+                    changed[600:] = 0
+                elif case in overlays:
+                    place(changed, case, *overlays[case])
+                screen = ChangedScreen(self.point_frame())
+                events = self.run_point(screen)
+                self.assertEqual(events[-1], "终章-地点未打开", events)
+                self.assertEqual(len(screen.clicks), 1)
+                self.assertFalse(screen.swipes)
 
     def test_stop_never_returns_to_battle_dispatch(self):
         for position, screen, reason in (
