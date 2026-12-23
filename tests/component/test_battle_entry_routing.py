@@ -448,9 +448,12 @@ class EntryRoutingTests(unittest.TestCase):
         nodes["特殊编队-编成条件未满足"] = {"enabled": False}
         return nodes
 
-    def test_duplicate_equip_stops_before_generic_close(self):
+    def test_duplicate_equip_after_formation_rejection_before_generic_close(self):
         start, popup, duplicate = "进本-实际点击队伍确认", "进本-开始后弹窗检查", "进本-重复装备概念礼装"
         self.assertEqual(self.source[duplicate]["action"]["type"], "StopTask")
+        for node in (start, popup):
+            candidates = self.source[node]["next"]
+            self.assertLess(candidates.index("特殊编队-编成条件未满足"), candidates.index(duplicate))
         for notices in ([], [{popup}]):
             seen = self.run_graph(self.post_start_graph(), start, [{start}, *notices, {popup, duplicate}])
             self.assertEqual(seen, [start] + [popup] * len(notices) + [duplicate])

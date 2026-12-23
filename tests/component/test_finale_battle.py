@@ -256,7 +256,8 @@ class FinaleBattleTests(FrameworkResources, unittest.TestCase):
                     self.assertNotIn("地图导航", events)
                     self.assertFalse(screen.clicks or screen.swipes)
 
-    def test_raid_tutorial_requires_matching_title_and_button(self):
+    @staticmethod
+    def raid_tutorial_frames():
         raid = np.zeros((720, 1280, 3), dtype=np.uint8)
         place(raid, "菜单2.png", 1124, 627)
         place(raid, "map/UI隐藏.png", 1032, 639)
@@ -271,6 +272,56 @@ class FinaleBattleTests(FrameworkResources, unittest.TestCase):
             place(frame, f"CitLostbelt/终章-{title}.png", x + 4, y + 3)
             place(frame, button, bx - 3, by + 4)
             pages.append(frame)
+        return pages, raid
+
+    def test_slow_finale_entry_handles_tutorial_before_first_map(self):
+        pages, raid = self.raid_tutorial_frames()
+        home = synthetic_home()
+        place(home, "CitLostbelt/终章.png", 779, 353)
+        middle = np.zeros_like(home)
+        place(middle, "ordealcall/oc.png", 1029, 4)
+        place(middle, "CitLostbelt/终章.png", 777, 174)
+        entries = ["地图导航-终章主界面入口", "地图导航-终章二次入口"]
+        tutorial = ["终章-说明前进", "终章-牵绊说明关闭", "终章-玛修说明关闭"]
+        navigation = read("resource/base/pipeline/地图导航-主线.json")
+        finale = read("resource/base/pipeline/终章.json")
+        for node in entries:
+            self.assertEqual(navigation[node]["timeout"], 60000)
+        for node in tutorial:
+            self.assertEqual(finale[node]["timeout"], 30000)
+
+        class LoadingScreen(ScreenController):
+            remaining = 0
+
+            def click(self, x, y):
+                self.image = sequence[len(self.clicks)]
+                self.remaining = 2
+                return super().click(x, y)
+
+            def screencap(self):
+                if self.remaining:
+                    self.remaining -= 1
+                    return np.zeros_like(self.image)
+                return super().screencap()
+
+        for via_middle in (False, True):
+            with self.subTest(via_middle=via_middle):
+                sequence = ([middle] if via_middle else []) + pages + [raid]
+                screen = LoadingScreen(home)
+                overrides = {
+                    "执行章节导航": {"next": ["地图导航-终章"]},
+                    "终章-查找地点": {"action": {"type": "StopTask"}},
+                }
+                for node in entries:
+                    overrides[node] = dict(pre_delay=0, post_delay=0, rate_limit=10, timeout=1000)
+                events = self.run_task(screen, "native", overrides)
+                expected = entries[:2 if via_middle else 1] + tutorial + ["地图导航-终章确认地图", "终章-查找地点"]
+                self.assertEqual(events[-len(expected):], expected)
+                self.assertEqual(len(screen.clicks), len(sequence))
+                self.assertFalse(screen.swipes)
+
+    def test_raid_tutorial_requires_matching_title_and_button(self):
+        pages, raid = self.raid_tutorial_frames()
 
         class Tutorial(ScreenController):
             def click(self, x, y):
