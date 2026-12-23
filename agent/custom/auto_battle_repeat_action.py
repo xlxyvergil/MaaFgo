@@ -258,6 +258,7 @@ class AutoBattleRepeatAction(CustomAction):
                 # 仅覆盖本场的 next，保留连续出击和羁绊换人按场次设置的助战锚点。
                 for name, following in inventory_routes.items():
                     round_override[name] = {**round_override.get(name, {}), "next": following}
+                continued = context.get_hit_count("连续出击_继续")
                 detail = context.run_task(entry, pipeline_override=round_override)
             except Exception as e:
                 last_error = f"异常: {e}"
@@ -265,6 +266,16 @@ class AutoBattleRepeatAction(CustomAction):
                 break
 
             if bond_stops.get(root):
+                break
+            # 5.16.1 的 StopTask 可返回 succeeded 且 stopping 为假。
+            # 点击连续出击后才补体力时，上场已结算。进本前补体力则不计场。
+            refill_stop = next((node for node in ("全局-苹果接续-无法确认", "全局-苹果接续-普通苹果耗尽")
+                                if context.get_hit_count(node) > 0), None)
+            if refill_stop:
+                if context.get_hit_count("连续出击_继续") > continued:
+                    success_count += 1
+                last_error = refill_stop
+                mfaalog.warning(f"[auto_battle_repeat] {refill_stop}，停止周回")
                 break
             if context.tasker.stopping:
                 last_error = "任务已停止"
@@ -308,7 +319,7 @@ class AutoBattleRepeatAction(CustomAction):
             context.override_pipeline({"bbc弹窗信息输出": {
                 "focus": {"Node.Recognition.Starting": display_text}}})
             return CustomAction.RunResult(success=stopped.reason in BOND_GOAL_REASONS)
-        ok = success_count == battle_count
+        ok = not last_error and success_count == battle_count
         mfaalog.info(
             f"[auto_battle_repeat] end ok={ok} "
             f"success_count={success_count}/{battle_count}"

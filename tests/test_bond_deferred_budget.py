@@ -153,6 +153,7 @@ class Context:
         self.root, self.nodes, self.entries = root, {}, []
         self.tasker = NS(stopping=False, controller=object())
         self.clear_hit_count = Mock()
+        self.get_hit_count = Mock(return_value=0)
         self.on_task = lambda: None
 
     def get_task_job(self):

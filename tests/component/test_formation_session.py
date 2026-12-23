@@ -32,6 +32,7 @@ class FakeContext:
         self.tasker = NS(stopping=False, controller=object())
         self.run_task = Mock()
         self.clear_hit_count = Mock()
+        self.get_hit_count = Mock(return_value=0)
 
     def get_task_job(self):
         return NS(job_id=self.root)
