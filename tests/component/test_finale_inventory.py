@@ -187,17 +187,18 @@ class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
 
     def test_capacity_text_is_specific_to_servants(self):
         patterns = GRAPH["终章-从者仓满提示文字"]["recognition"]["param"]["expected"]
-        for line in ("从者栏位（+100栏位）已达到上限。", "从者持有数已达上限", "所持从者数量已超过上限。",
+        for line in ("从者数已超上限。", "从者数已超上限", "从者栏位（+100栏位）已达到上限。", "从者持有数已达上限", "所持从者数量已超过上限。",
                      "サーヴァント枠（＋100枠）が上限に達しています。", "サーヴァントの所持数がいっぱいです。"):
             self.assertTrue(any(re.search(p, line) for p in patterns), line)
-        for line in ("从者持有数达到上限时，请整理", "从者的羁绊已达到上限。", "从者强化", "QP持有数已达上限",
+        for line in ("编队从者数已超上限。", "从者数已超上限时，请整理", "概念礼装数已超上限。",
+                     "从者持有数达到上限时，请整理", "从者的羁绊已达到上限。", "从者强化", "QP持有数已达上限",
                      "概念礼装栏位（+100栏位）已达到上限。", "指令纹章栏位已达到上限。", "保管室已满",
                      "概念礼装枠が上限に達しています。", "从者栏位在拥有1个以上空余之前，"):
             self.assertFalse(any(re.search(p, line) for p in patterns), line)
 
     def test_queue_stops_current_battle_only_after_close(self):
         for stage in ("终章-进入副本", "结束战斗_连续出击继续", "连续出击_继续", "连续出击-进本轮询",
-                      "关闭无效", "其他弹窗", "无关闭按钮"):
+                     "关闭无效", "其他弹窗", "无关闭按钮", "国服模板", "模板偏移", "仅变还", "仅标题"):
             with self.subTest(stage=stage):
                 self.replay(stage)
 
@@ -212,6 +213,12 @@ class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
         popup = np.zeros_like(home)
         if stage != "无关闭按钮":
             place(popup, "友情召唤/仓满关闭.png", 594, 545)
+        offset = 16 if stage == "模板偏移" else 0
+        if stage in ("国服模板", "模板偏移", "仅变还", "无关闭按钮"):
+            place(popup, "CitLostbelt/终章-仓满变还.png", 312 + offset, 459 - offset)
+        if stage in ("国服模板", "模板偏移", "仅标题", "无关闭按钮"):
+            place(popup, "CitLostbelt/终章-从者数已超.png", 514 + offset, 151 - offset)
+        unrelated = stage in ("其他弹窗", "无关闭按钮", "仅变还", "仅标题")
 
         class Screen(ScreenController):
             def click_key(self, keycode):
@@ -226,7 +233,7 @@ class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
         class Text(CustomRecognition):
             def analyze(self, ctx, argv):
                 text_checks.append(argv.node_name)
-                return None if stage == "其他弹窗" else (340, 154, 440, 30)
+                return None if unrelated else (340, 154, 440, 30)
 
         class Trace(ContextEventSink):
             def on_node_recognition(self, ctx, notification, detail):
@@ -266,7 +273,7 @@ class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
                                           action={"type": "DoNothing"}, next=["初始化完成"])
             override["连续出击-记录初始编队"] = dict(fast, action={"type": "DoNothing"})
             override["原生自动战斗_多次_最后一场"] = dict(fast, next=[])
-        elif stage in ("其他弹窗", "无关闭按钮", "关闭无效"):
+        elif unrelated or stage in ("关闭无效", "国服模板", "模板偏移"):
             entry = "全局空节点"
             override[entry] = dict(fast, next=[CLOSE, "初始化完成"], on_error=[])
         else:
@@ -296,14 +303,14 @@ class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
             self.assertIn("无弹窗" if stage == "回主界面" else "原生自动战斗_多次_最后一场", events)
             return
         self.assertTrue(checks)
-        self.assertEqual(len(text_checks), int(stage != "无关闭按钮"))
-        if stage in ("其他弹窗", "无关闭按钮"):
+        self.assertEqual(len(text_checks), int(stage not in ("无关闭按钮", "国服模板", "模板偏移")))
+        if unrelated:
             self.assertEqual(screen.clicks, [])
         else:
             self.assertEqual(len(screen.clicks), 1, events)
             x, y = screen.clicks[0]
             self.assertTrue(614 <= x <= 648 and 553 <= y <= 574, screen.clicks)
-        if stage in ("关闭无效", "其他弹窗", "无关闭按钮"):
+        if unrelated or stage == "关闭无效":
             self.assertNotIn(STOP, events)
         else:
             self.assertIn(CLOSE, events)

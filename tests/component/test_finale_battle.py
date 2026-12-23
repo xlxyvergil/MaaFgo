@@ -404,6 +404,10 @@ class FinaleBattleTests(FrameworkResources, unittest.TestCase):
                 if not self.panel.selected:
                     cv2.putText(frame, "Lostbelt-No.1", (225, 498), cv2.FONT_HERSHEY_SIMPLEX,
                                 .9, (255, 255, 255), 2, cv2.LINE_AA)
+                    if not rows and len(self.panel.swipes) == 8 and first_mark:
+                        place(frame, "battle/上次执行.png", 624, first_mark)
+                    if rows and not self.panel.swipes and reopened_mark:
+                        place(frame, "battle/上次执行.png", 624, reopened_mark)
                 return frame
 
             def click(self, x, y):
@@ -424,14 +428,20 @@ class FinaleBattleTests(FrameworkResources, unittest.TestCase):
                     self.panel.swipe(x1, y1, x2, y2, duration)
                 return super().swipe(x1, y1, x2, y2, duration)
 
-        for miss, returns in ((False, 0), (True, 0), (False, 1), (False, 2), (True, 1)):
-            with self.subTest(miss=miss, returns=returns):
+        for miss, returns, first_mark, reopened_mark in (
+            (False, 0, 0, 0), (True, 0, 0, 0), (False, 1, 0, 0), (False, 2, 0, 0), (True, 1, 0, 0),
+            (False, 1, 316, 128), (False, 1, 128, 128), (False, 1, 316, 0), (False, 1, 316, 316),
+        ):
+            with self.subTest(miss=miss, returns=returns, marks=(first_mark, reopened_mark)):
                 rows = []
                 screen = Map(self.point_frame())
                 events = self.run_point(screen)
                 retry = int(miss or returns > 0)
                 self.assertEqual(events.count("终章-补点地点"), retry, events)
-                self.assertEqual(rows, [6] * (1 + int(not miss and returns > 0)), events)
+                # 重开列表后第六关可出现在首行。只有两次标记都在预期行才允许直达。
+                direct = first_mark == 316 and reopened_mark == 128
+                self.assertEqual(events.count("终章-补点后重进原关卡"), int(direct), events)
+                self.assertEqual(rows, [6, 1] if direct else [6] * (1 + int(not miss and returns > 0)), events)
                 self.assertEqual(len(screen.clicks), 1 + retry + len(rows))
                 self.assertAlmostEqual(screen.clicks[0][0], 618, delta=6)
                 if retry:

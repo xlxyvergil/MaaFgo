@@ -170,8 +170,12 @@ class FinaleMapPoint(CustomRecognition):
 @AgentServer.custom_action("finale_retry_map_point")
 class FinaleRetryMapPoint(CustomAction):
     def run(self, context, argv):
-        # 重新打开列表后会回到顶部，必须从头计算第 3～6 个副本的翻行次数。
-        if context.get_hit_count("终章-换行") and not context.clear_hit_count("终章-换行"):
+        # 打开地点就超时、没翻行，或标记在另一关时，仍需按原顺序从头选关。
+        scrolled = context.get_hit_count("终章-换行")
+        previous = bool(scrolled and context.get_hit_count("终章-目标行上次执行"))
+        if not context.override_pipeline({"终章-补点后重进原关卡": {"enabled": previous}}):
+            return False
+        if scrolled and not context.clear_hit_count("终章-换行"):
             return False
         result = context.run_action("终章-打开地点", argv.reco_detail.box)
         return bool(result and result.success)
