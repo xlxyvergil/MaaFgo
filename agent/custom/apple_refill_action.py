@@ -73,7 +73,7 @@ class AppleRefill:
             raise RefillUnconfirmed(f"未确认 {apple} 的持有数量，识别到 {text!r}")
         return int(parsed[1].replace(",", "")), [x, y, w, h]
 
-    def consume(self, apple, box, maximize=False):
+    def consume(self, apple, box, maximize=False, stock=None):
         name = APPLE_NAMES[apple]
         verb = "消[費费耗]|使用"
         expected = f"(?:{verb}).{{0,18}}(?:{name})|(?:{name}).{{0,18}}(?:{verb})"
@@ -81,10 +81,15 @@ class AppleRefill:
         select = {"action": {"param": {"target": box}}}
         if maximize and apple == "copper":
             select["next"] = [PREFIX + "拉满铜苹果"]
-        self.task("选择道具", {
+        override = {
             PREFIX + "选择道具": select,
             PREFIX + "确认文字": {"recognition": {"param": {"expected": expected}}},
-        })
+        }
+        if maximize and apple == "copper" and stock:
+            # 国服库存恰好够用时，最大值也是最小值，菱形不会移动。
+            pattern = rf"赤铜果实的消耗数\s*[:：]?\s*{stock}\s*个"
+            override[PREFIX + "消耗全部库存"] = {"recognition": {"param": {"expected": pattern}}}
+        self.task("选择道具", override)
 
     def refill(self, preferred, *, order=None, maximize=False, depleted=None):
         custom = order is not None
@@ -122,7 +127,7 @@ class AppleRefill:
                 if not row or not row[0]:
                     raise RefillUnconfirmed(f"重新定位 {apple} 时库存未获确认")
             if maximize and apple == "copper" and row[0] > 1:
-                self.consume(apple, row[1], maximize=True)
+                self.consume(apple, row[1], maximize=True, stock=row[0])
             else:
                 self.consume(apple, row[1])
             return
