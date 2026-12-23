@@ -8,40 +8,13 @@ import time
 
 import maa
 from maa.controller import AdbController
-from maa.define import MaaAdbInputMethodEnum as Input, MaaAdbScreencapMethodEnum as Capture
+from maa.define import MaaAdbInputMethodEnum as Input
 from maa.library import Library
 from maa.tasker import Tasker
-from maa.toolkit import Toolkit
-
-
-def capture_options(adb, address, mode):
-    if mode == "default":
-        return {}
-    if mode == "netcat":
-        return {"screencap_methods": Capture.RawByNetcat}
-    # Only use configuration for the requested instance. Never pick the first emulator.
-    # Specifying adb here returns generic entries without emulator extras on MuMu 12.
-    matches = [
-        device for device in Toolkit.find_adb_devices()
-        if device.address == address and device.adb_path.resolve() == adb.resolve()
-        and device.screencap_methods & Capture.EmulatorExtras and device.config
-    ]
-    if len(matches) != 1:
-        if mode == "extras":
-            raise RuntimeError("没有唯一匹配的模拟器增强配置，无法单独测试增强截图")
-        print("没有唯一匹配的增强配置，沿用默认截图")
-        return {}
-    # Let MaaFramework benchmark supported methods during connection.
-    methods = Capture.EmulatorExtras if mode == "extras" else Capture.Default
-    return {"screencap_methods": methods, "config": matches[0].config}
-
-
-def read_frame(controller):
-    job = controller.post_screencap().wait()
-    frame = job.get() if job.succeeded else None
-    if frame is None or frame.shape[:2] != (720, 1280):
-        raise RuntimeError("截图失败或未得到 1280×720 横屏画面")
-    return frame
+if __package__:
+    from .maafgo_capture import capture_options, read_frame
+else:
+    from maafgo_capture import capture_options, read_frame
 
 
 def measure(controller, samples):
