@@ -9,6 +9,7 @@ from unittest.mock import patch
 import cv2
 import maa
 import numpy as np
+from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
 from maa.define import LoggingLevelEnum
@@ -23,6 +24,9 @@ from battle.runtime.bond_stop_state import bond_stops
 from bond_rotation_action import OnlyQuest, RotateBondFormation, _RotationEdit
 from bond_stop_action import NativeBondMax, NativeBondRotationPending, NativeBondUpgradeContinue
 
+with patch.object(AgentServer, "context_sink", lambda: lambda cls: cls):
+    import ocr_logger
+
 
 REPEAT = "原生自动战斗_多次入口"
 FIRST = "原生自动战斗_首场已在战斗"
@@ -30,6 +34,7 @@ BATTLE = "原生自动战斗入口"
 CONTINUE = "连续出击_继续"
 EXIT = "羁绊换人-退出连续出击"
 CLOSE = "结算-最终场连续出击关闭"
+RETURN_CHECK = "结算-最终场连续出击关闭后复核"
 PREVIOUS = "羁绊换人-上次执行"
 ONLY = "羁绊换人-唯一关卡"
 REENTER = "羁绊换人-重进原关卡"
@@ -128,7 +133,7 @@ class RotationRoutingTests(unittest.TestCase):
                 if self.stage in ("right", "prompt"):
                     if self.stage == "prompt" and x in close_x and y in close_y:
                         seen.append(CLOSE)
-                        self.stage = "detail"
+                        self.stage = "loading" if route == "loading" else "detail"
                     elif x in continue_x and y in continue_y:
                         seen.append(CONTINUE)
                         self.stage = "support"
@@ -211,7 +216,7 @@ class RotationRoutingTests(unittest.TestCase):
         parents = {
             "原生自动战斗_多次_第一场", FIRST, "原生自动战斗_多次_最后一场", "执行原生自动战斗",
             "执行战斗结束_连续出击继续", "结束战斗_连续出击继续", ADVANCE, UPGRADE, EXIT, CLOSE,
-            "结算-最终场连续出击关闭后复核", DETAIL, CONTINUE, "执行进本", "连续出击-进本轮询",
+            RETURN_CHECK, DETAIL, CONTINUE, "执行进本", "连续出击-进本轮询",
             REENTER, PREVIOUS, ONLY, "进本-点击任务开始", "羁绊换人-等待助战", *SUPPORTS, *APPLE[:3],
             *CONFIRM,
         }
@@ -221,7 +226,8 @@ class RotationRoutingTests(unittest.TestCase):
                          if not edge.startswith("[Anchor]"))
         for name in names:
             node = override.setdefault(name, {})
-            short_wait = (name == EXIT and not left) or (name == REENTER and route == "ambiguous")
+            short_wait = ((name == EXIT and not left) or (name == REENTER and route == "ambiguous")
+                          or (name == RETURN_CHECK and route == "loading"))
             node.update(pre_delay=0, post_delay=0, timeout=350 if short_wait else 3000, rate_limit=5)
             if name not in {BATTLE, CONTINUE, CLOSE, PREVIOUS, ONLY, ADJUST}:
                 node["action"] = {"type": "Custom", "param": {"custom_action": "record"}}
@@ -248,6 +254,8 @@ class RotationRoutingTests(unittest.TestCase):
         self.assertTrue(controller.post_connection().wait().succeeded)
         tasker = Tasker()
         self.assertTrue(tasker.bind(resource, controller))
+        if route == "loading":
+            tasker.add_context_sink(ocr_logger.OcrLogger())
         job = tasker.post_task(REPEAT, override)
         try:
             deadline = time.monotonic() + (45 if flame_pages else 20)
@@ -300,11 +308,24 @@ class RotationRoutingTests(unittest.TestCase):
                 self.assertNotIn("连续出击-记录初始编队", seen)
                 self.assertEqual(seen.count(BATTLE), 2)
                 self.assertEqual(seen[seen.index(ADVANCE):seen.index(CONFIRM[-1])+1], [
-                    ADVANCE, EXIT, CLOSE, "结算-最终场连续出击关闭后复核", DETAIL, "全局空节点",
+                    ADVANCE, EXIT, CLOSE, RETURN_CHECK, DETAIL, "全局空节点",
                     "原生自动战斗_多次_最后一场", "执行进本", REENTER, route, "羁绊换人-等待助战",
                     "进本-点击任务开始", "羁绊换人-等待助战", *APPLE, support, *CONFIRM,
                 ])
                 self.assertEqual(seen[-2:], [BATTLE, LAST])
+
+    def test_loading_after_close_reports_return_timeout_without_retrying_or_changing_party(self):
+        self.assertEqual(self.source[RETURN_CHECK]["timeout"], 60000)
+        with patch("auto_battle_repeat_action.mfaalog.error") as error, patch("ocr_logger.mfaalog.warning") as warning:
+            seen, clicks = self.replay(route="loading", succeeds=False)
+        self.assertEqual(seen[seen.index(CLOSE):], [CLOSE, RETURN_CHECK])
+        self.assertEqual(len(clicks), 1)
+        warning.assert_called_once()
+        for text in ("60 秒", "返回地图", "重新启动任务"):
+            self.assertIn(text, warning.call_args.args[0])
+        error.assert_called_once()
+        self.assertIn("羁绊处理未完成", error.call_args.args[0])
+        self.assertNotIn("羁绊上限", error.call_args.args[0])
 
     def test_japanese_close_declines_repeat_and_reenters_the_previous_quest(self):
         seen, clicks = self.replay(close_template="trees/交换完成关闭")

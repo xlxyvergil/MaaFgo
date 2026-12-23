@@ -64,6 +64,14 @@ class OcrLogger(ContextEventSink):
             and "node_details" not in details
         ):
             name = details.get("name", "")
+            if name == "结算-最终场连续出击关闭后复核":
+                # NextList.Failed 每轮未命中都会触发，只在整个节点超时时提示一次。
+                mfaalog.diagnostic(f"[超时] {name}")
+                mfaalog.warning(
+                    "关闭「连续出击」后，60 秒内未能确认已返回地图或关卡列表。"
+                    "请等游戏加载完成，处理弹窗后回到原关卡所在地图，再重新启动任务。"
+                )
+                return
             mfaalog.warning(f"[超时] {name} 识别超时（next 列表未命中任何节点）")
 
         # 精确匹配，排除 RecognitionNode 和 Starting 事件。

@@ -276,10 +276,15 @@ class AutoBattleRepeatAction(CustomAction):
                 break
 
             if detail.status.failed:
+                failure = f"pipeline 状态 failed (entry={detail.entry})"
                 if rotation is not None and rotation.pending:
-                    mfaalog.error("未能完成羁绊处理，已停止周回。请按上方提示检查原关卡、助战、编队与羁绊上限后重试。")
-                last_error = f"pipeline 状态 failed (entry={detail.entry})"
-                mfaalog.error(f"[auto_battle_repeat] Battle {current} 失败: {last_error}")
+                    # 结算返回、重进关卡和调整编队都可能中断，具体原因由失败节点提示。
+                    mfaalog.diagnostic(f"[auto_battle_repeat] Battle {current} 失败: {failure}")
+                    last_error = f"第{current}场羁绊处理未完成，已停止周回。请按上方提示处理后重新启动任务。"
+                    mfaalog.error(last_error)
+                else:
+                    last_error = failure
+                    mfaalog.error(f"[auto_battle_repeat] Battle {current} 失败: {last_error}")
                 break
 
             if not detail.status.succeeded:
