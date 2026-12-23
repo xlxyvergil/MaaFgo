@@ -23,6 +23,19 @@ class RefillUnconfirmed(Exception):
     pass
 
 
+def priority_order(settings):
+    order = []
+    for index in range(1, 5):
+        apple = settings.get(f"slot{index}")
+        if apple == "none":
+            continue
+        if apple not in ORDINARY_APPLES:
+            raise RefillUnconfirmed(f"第 {index} 档苹果配置无效")
+        if apple not in order:
+            order.append(apple)
+    return tuple(order)
+
+
 class AppleRefill:
     def __init__(self, context):
         self.context = context
@@ -60,47 +73,59 @@ class AppleRefill:
             raise RefillUnconfirmed(f"未确认 {apple} 的持有数量，识别到 {text!r}")
         return int(parsed[1].replace(",", "")), [x, y, w, h]
 
-    def consume(self, apple, box):
+    def consume(self, apple, box, maximize=False):
         name = APPLE_NAMES[apple]
         verb = "消[費费耗]|使用"
         expected = f"(?:{verb}).{{0,18}}(?:{name})|(?:{name}).{{0,18}}(?:{verb})"
         mfaalog.info(f"[苹果接续] 核对并使用 {apple}")
+        select = {"action": {"param": {"target": box}}}
+        if maximize and apple == "copper":
+            select["next"] = [PREFIX + "拉满铜苹果"]
         self.task("选择道具", {
-            PREFIX + "选择道具": {"action": {"param": {"target": box}}},
+            PREFIX + "选择道具": select,
             PREFIX + "确认文字": {"recognition": {"param": {"expected": expected}}},
         })
 
-    def refill(self, preferred):
+    def refill(self, preferred, *, order=None, maximize=False, depleted=None):
+        custom = order is not None
+        if not custom:
+            # 旧配置仅允许在显式首选时使用圣晶石。
+            order = (preferred, *(a for a in ORDINARY_APPLES if a != preferred))
+        if depleted is None:
+            depleted = set()
         self.list_frame()
-        self.task("列表归顶")
-        top = self.list_frame()
-        primary = self.stock(preferred, top)
-        if primary and primary[0] > 0:
-            self.consume(preferred, primary[1])
-            return
-
-        self.task("列表翻底")
-        bottom = self.list_frame()
-        # 圣晶石只能作为显式设置的首选，降级候选来自固定的四种普通苹果。
-        order = (preferred, *(apple for apple in ORDINARY_APPLES if apple != preferred))
+        frames = {}
+        position = None
         for apple in order:
-            row = self.stock(apple, bottom)
-            if row is not None:
-                if row[0] > 0:
-                    self.consume(apple, row[1])
-                    return
+            if apple in depleted:
                 continue
-
-            row = primary if apple == preferred else self.stock(apple, top)
-            if row is None or row[0] == 0:
+            # 铜、青位于下半段。优先翻到目标页，避免每次补体力都先归顶。
+            pages = ("列表翻底", "列表归顶") if apple in ("copper", "blue") else ("列表归顶", "列表翻底")
+            for page in pages:
+                if page not in frames:
+                    self.task(page)
+                    position = page
+                    frames[page] = self.list_frame()
+                row = self.stock(apple, frames[page])
+                if row is not None:
+                    break
+            if row is None:
+                if custom:
+                    raise RefillUnconfirmed(f"未定位到 {apple}，无法确认库存")
                 continue
-            self.task("列表归顶")
-            current = self.stock(apple, self.list_frame())
-            if current is None or current[0] == 0:
-                raise RefillUnconfirmed(f"重新定位 {apple} 时库存未获确认")
-            self.consume(apple, current[1])
+            if row[0] == 0:
+                depleted.add(apple)
+                continue
+            if position != page:
+                self.task(page)
+                row = self.stock(apple, self.list_frame())
+                if not row or not row[0]:
+                    raise RefillUnconfirmed(f"重新定位 {apple} 时库存未获确认")
+            if maximize and apple == "copper" and row[0] > 1:
+                self.consume(apple, row[1], maximize=True)
+            else:
+                self.consume(apple, row[1])
             return
-
         self.task("普通苹果耗尽")
 
 
@@ -108,11 +133,23 @@ class AppleRefill:
 class RefillWithOtherApples(CustomAction):
     def run(self, context, argv):
         node = context.get_node_data(argv.node_name) or {}
-        preferred = node.get("attach", {}).get("preferred")
-        if not isinstance(preferred, str) or preferred not in APPLE_NAMES:
+        settings = node.get("attach", {})
+        preferred = settings.get("preferred")
+        if not isinstance(preferred, str) or preferred not in (*APPLE_NAMES, "custom"):
             return CustomAction.RunResult(success=False)
         try:
-            AppleRefill(context).refill(preferred)
+            refill = AppleRefill(context)
+            if preferred == "custom":
+                order = priority_order(settings)
+                # 只保留当前刷本任务里 OCR 明确读到零的道具。
+                root = context.get_task_job().job_id
+                if getattr(self, "_root", None) != root:
+                    self._root = root
+                    self._depleted = set()
+                refill.refill(preferred, order=order, maximize=settings.get("maximize") is True,
+                              depleted=self._depleted)
+            else:
+                refill.refill(preferred)
         except RefillUnconfirmed as error:
             mfaalog.warning(f"[苹果接续] {error}")
             return CustomAction.RunResult(success=False)

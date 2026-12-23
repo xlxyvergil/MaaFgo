@@ -10,15 +10,17 @@ from maa.agent.agent_server import AgentServer
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "agent/custom"))
 with patch.object(AgentServer, "custom_action", lambda name: lambda cls: cls):
-    from apple_refill_action import AppleRefill, PREFIX, RefillUnconfirmed
+    from apple_refill_action import AppleRefill, PREFIX, RefillUnconfirmed, priority_order
 
 
 class AppleRefillTests(unittest.TestCase):
     @staticmethod
     def inventory(top, bottom):
+        frames = {"列表归顶": top, "列表翻底": bottom}
+        task = Mock()
         return SimpleNamespace(
-            list_frame=Mock(side_effect=["initial", top, bottom, top]),
-            task=Mock(),
+            list_frame=lambda: frames[task.call_args.args[0]] if task.called else top,
+            task=task,
             stock=lambda apple, frame: (frame[apple], [apple]) if apple in frame else None,
             consume=Mock(),
         )
@@ -76,6 +78,8 @@ class AppleRefillTests(unittest.TestCase):
         options = json.loads((ROOT / "assets/options/吃苹果.json").read_text(encoding="utf-8"))["option"]
         switch_name = "消耗完后吃其他苹果"
         for case in options["吃苹果"]["cases"]:
+            if case["name"] == "custom":
+                continue
             self.assertEqual(case.get("option", []), [] if case["name"] == "none" else [switch_name])
             if case["name"] != "none":
                 self.assertEqual(case["pipeline_override"][PREFIX + "执行"]["attach"]["preferred"], case["name"])
@@ -84,3 +88,48 @@ class AppleRefillTests(unittest.TestCase):
         self.assertEqual([case["name"] for case in switch["cases"]], ["No", "Yes"])
         self.assertNotIn("pipeline_override", switch["cases"][0])
         self.assertEqual(switch["cases"][1]["pipeline_override"]["全局-战前吃体力"]["next"], [PREFIX + "执行"])
+
+    def test_custom_options_and_defaults(self):
+        options = json.loads((ROOT / "assets/options/吃苹果.json").read_text(encoding="utf-8"))["option"]
+        custom = next(c for c in options["吃苹果"]["cases"] if c["name"] == "custom")
+        settings = {}
+        for name in custom["option"]:
+            option = options[name]
+            case = next(c for c in option["cases"] if c["name"] == option["default_case"])
+            settings.update(case["pipeline_override"][PREFIX + "执行"]["attach"])
+        self.assertEqual(priority_order(settings), ("copper", "blue", "silver", "gold"))
+        self.assertIs(settings["maximize"], True)
+        settings.update(slot1="none", slot2="gold", slot4="gold")
+        self.assertEqual(priority_order(settings), ("gold", "silver"))
+        settings["slot3"] = "colorful"
+        with self.assertRaises(RefillUnconfirmed):
+            priority_order(settings)
+
+    def test_custom_stock_and_slider(self):
+        order = ("copper", "blue", "silver", "gold")
+        for count, enabled in [(1, True), (5, False), (5, True)]:
+            inv = self.inventory({}, {"copper": count})
+            AppleRefill.refill(inv, "custom", order=order, maximize=enabled)
+            self.assertEqual(inv.consume.call_args.kwargs.get("maximize", False), enabled and count > 1)
+        depleted = set()
+        inv = self.inventory({"gold": 1}, {"copper": 0, "blue": 1})
+        AppleRefill.refill(inv, "custom", order=order, maximize=True, depleted=depleted)
+        inv.consume.assert_called_once_with("blue", ["blue"])
+        self.assertEqual(depleted, {"copper"})
+        inv = self.inventory({"gold": 1}, {"blue": 0})
+        with self.assertRaises(RefillUnconfirmed):
+            AppleRefill.refill(inv, "custom", order=order, depleted=depleted)
+        inv.consume.assert_not_called()
+        AppleRefill.refill(inv, "custom", order=())
+        self.assertEqual(inv.task.call_args.args, ("普通苹果耗尽",))
+
+    def test_maximum_requires_slider_and_confirmation(self):
+        refill = SimpleNamespace(task=Mock())
+        AppleRefill.consume(refill, "copper", [320, 420, 107, 101], maximize=True)
+        override = refill.task.call_args.args[1]
+        pipeline = json.loads((ROOT / "assets/resource/base/pipeline/苹果接续.json").read_text(encoding="utf-8"))
+        swipe = pipeline[override[PREFIX + "选择道具"]["next"][0]]
+        self.assertEqual(swipe["action"]["type"], "Swipe")
+        confirm = pipeline[swipe["next"][0]]
+        self.assertEqual(confirm["recognition"]["param"]["all_of"],
+                         [PREFIX + "确认文字", PREFIX + "决定按钮", PREFIX + "滑块右端"])
