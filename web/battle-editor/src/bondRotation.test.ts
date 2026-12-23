@@ -61,8 +61,8 @@ test('rotation buttons keep one-based positions and mark supports independently 
  const html=dialog(data);
  assert.match(html,/aria-pressed="false" title="甲"[^>]*>.*?1号位<\/button>/);
  assert.match(html,/aria-pressed="true" title="助战始终跳过"[^>]*>.*?5号位<small>助战<\/small>/);
- assert.match(html,/各号位按喂梦火、换人、停止的顺序判断/);
- assert.match(html,/整队先停，不喂梦火、不换人/);
+ assert.match(html,/同一号位按「喂梦火 → 换人 → 停止」依次判断，只选第一项符合条件的操作/);
+ assert.match(html,/若有号位触发停止，整队本轮不喂梦火、不换人/);
  assert.match(html,/未选中的号位不换人，仍按任务设置喂梦火或停止/);
  assert.match(html,/满羁绊自动喂梦火.*其他号位仍可触发停止/);
  data.maaBondRotation={...active,slots:[]};

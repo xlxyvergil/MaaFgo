@@ -37,7 +37,7 @@ export function BondRotation({data,catalog,defaultSupportSlot,onApply,onClose}:P
     aria-describedby="rotation-scope" onClick={()=>patch({enabled:!draft.enabled})}>
     <span aria-hidden="true"/>启用自动换人
    </button>
-   <p id="rotation-scope">仅适用于原生自动战斗连续刷同一关。各号位按喂梦火、换人、停止的顺序判断。若有人需要停止，整队先停，不喂梦火、不换人。</p>
+   <p id="rotation-scope">仅适用于原生自动战斗连续刷同一关。同一号位按「喂梦火 → 换人 → 停止」依次判断，只选第一项符合条件的操作。若有号位触发停止，整队本轮不喂梦火、不换人。</p>
   </div>
   <div className="rotation-conditions" role="group" aria-label="触发条件">
    <strong>触发条件</strong>

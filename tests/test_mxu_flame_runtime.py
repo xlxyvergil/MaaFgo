@@ -115,6 +115,21 @@ class MxuFlameRuntimeTests(unittest.TestCase):
                 self.ctx.run_task.assert_not_called()
                 self.assertIsNone(bond_stops.rotation(self.root))
 
+    def test_notice_distinguishes_slot_priority_from_party_stop(self):
+        for attach, params, priority, skipped in (
+            (mxu(1, 2, 3, 4), {}, "喂梦火 → 停止", "不喂梦火"),
+            (mxu(enabled=False), {"chaldea_share": self.share}, "换人 → 停止", "不换人"),
+            (mxu(1), {"chaldea_share": self.share}, "喂梦火 → 换人 → 停止", "不喂梦火、不换人"),
+        ):
+            with self.subTest(priority=priority), patch.object(repeat.mfaalog, "progress") as log:
+                bond_stops.begin(self.root)
+                repeat._configure_rotation(self.root, params, 2, attach)
+                message = log.call_args.args[0]
+                self.assertIn(f"同一号位按「{priority}」", message)
+                self.assertIn(f"若有号位触发停止，整队本轮{skipped}。", message)
+                for action in ("喂梦火", "换人"):
+                    self.assertEqual(action in message, action in priority)
+
     def test_flame_only_reenters_only_after_trigger_and_does_not_replace_battle_params(self):
         first, middle, last = self.run_rounds(mxu(1, 6), {"battle_count": 3, "max_turns": 18}, trigger=(1, 3))
         self.assertEqual([first.entry, middle.entry, last.entry],
@@ -159,7 +174,9 @@ class MxuFlameRuntimeTests(unittest.TestCase):
         self.assertNotIn("进本-队伍确认", last.override)
 
     def test_only_battle_keeps_task_stop_rules_and_cannot_request_a_flame(self):
-        (only,) = self.run_rounds(mxu(1, battle_count=1), {}, trigger=(1,))
+        with patch.object(repeat.mfaalog, "progress") as log:
+            (only,) = self.run_rounds(mxu(1, battle_count=1), {}, trigger=(1,))
+        self.assertIn("本次只打 1 场，结算后不再进本，不喂梦火。", str(log.call_args_list))
         self.assertEqual(only.entry, "原生自动战斗调度")
         self.assertFalse(only.requested)
         self.assertEqual(only.settings, ("slot", 4, True))
