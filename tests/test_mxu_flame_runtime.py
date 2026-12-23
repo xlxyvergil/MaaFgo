@@ -40,6 +40,7 @@ class MxuFlameRuntimeTests(unittest.TestCase):
                                             "native_bond_nine_enabled": True}},
         }
         self.ctx = Mock(tasker=NS(stopping=False, controller=Mock()))
+        self.ctx.get_hit_count.return_value = 0
         self.ctx.get_task_job.return_value = NS(job_id=self.root)
         self.ctx.get_node_data.side_effect = lambda name: self.nodes.get(name, {})
         self.ctx.override_pipeline.side_effect = lambda nodes: self.nodes.update(nodes) or True

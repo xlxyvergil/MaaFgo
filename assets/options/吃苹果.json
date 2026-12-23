@@ -11,6 +11,38 @@
                     "label": "不食用"
                 },
                 {
+                    "name": "custom",
+                    "label": "自定义优先级",
+                    "description": "按第 1 到第 4 档依次使用，跳过不使用和重复项。青苹果即蓝苹果。",
+                    "option": [
+                        "苹果优先级1",
+                        "苹果优先级2",
+                        "苹果优先级3",
+                        "苹果优先级4",
+                        "铜苹果一次拉满"
+                    ],
+                    "pipeline_override": {
+                        "全局-战前吃体力": {
+                            "recognition": {
+                                "type": "And",
+                                "param": {
+                                    "all_of": [
+                                        "全局-苹果接续-列表"
+                                    ]
+                                }
+                            },
+                            "next": [
+                                "全局-苹果接续-执行"
+                            ]
+                        },
+                        "全局-苹果接续-执行": {
+                            "attach": {
+                                "preferred": "custom"
+                            }
+                        }
+                    }
+                },
+                {
                     "name": "copper",
                     "label": "铜苹果",
                     "option": ["消耗完后吃其他苹果"],
@@ -75,6 +107,64 @@
                         }
                     }
                 }
+            ]
+        },
+        "苹果优先级1": {
+            "type": "select",
+            "label": "第1优先级",
+            "default_case": "copper",
+            "cases": [
+                {"name": "copper", "label": "铜苹果", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot1": "copper"}}}},
+                {"name": "blue", "label": "青苹果（蓝苹果）", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot1": "blue"}}}},
+                {"name": "silver", "label": "银苹果", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot1": "silver"}}}},
+                {"name": "gold", "label": "金苹果", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot1": "gold"}}}},
+                {"name": "none", "label": "不使用", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot1": "none"}}}}
+            ]
+        },
+        "苹果优先级2": {
+            "type": "select",
+            "label": "第2优先级",
+            "default_case": "blue",
+            "cases": [
+                {"name": "copper", "label": "铜苹果", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot2": "copper"}}}},
+                {"name": "blue", "label": "青苹果（蓝苹果）", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot2": "blue"}}}},
+                {"name": "silver", "label": "银苹果", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot2": "silver"}}}},
+                {"name": "gold", "label": "金苹果", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot2": "gold"}}}},
+                {"name": "none", "label": "不使用", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot2": "none"}}}}
+            ]
+        },
+        "苹果优先级3": {
+            "type": "select",
+            "label": "第3优先级",
+            "default_case": "silver",
+            "cases": [
+                {"name": "copper", "label": "铜苹果", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot3": "copper"}}}},
+                {"name": "blue", "label": "青苹果（蓝苹果）", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot3": "blue"}}}},
+                {"name": "silver", "label": "银苹果", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot3": "silver"}}}},
+                {"name": "gold", "label": "金苹果", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot3": "gold"}}}},
+                {"name": "none", "label": "不使用", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot3": "none"}}}}
+            ]
+        },
+        "苹果优先级4": {
+            "type": "select",
+            "label": "第4优先级",
+            "default_case": "gold",
+            "cases": [
+                {"name": "copper", "label": "铜苹果", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot4": "copper"}}}},
+                {"name": "blue", "label": "青苹果（蓝苹果）", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot4": "blue"}}}},
+                {"name": "silver", "label": "银苹果", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot4": "silver"}}}},
+                {"name": "gold", "label": "金苹果", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot4": "gold"}}}},
+                {"name": "none", "label": "不使用", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot4": "none"}}}}
+            ]
+        },
+        "铜苹果一次拉满": {
+            "type": "switch",
+            "label": "铜苹果一次拉满",
+            "description": "每次使用游戏允许的最大数量，最后一场也会拉满，可能超出体力上限。关闭时每次只吃一个。",
+            "default_case": "Yes",
+            "cases": [
+                {"name": "No", "label": "关闭", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"maximize": false}}}},
+                {"name": "Yes", "label": "开启", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"maximize": true}}}}
             ]
         },
         "消耗完后吃其他苹果": {
