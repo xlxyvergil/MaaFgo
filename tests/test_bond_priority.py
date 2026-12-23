@@ -146,6 +146,46 @@ class FormationBatchTests(unittest.TestCase):
         self.assertEqual(self.plan, original)
         self.assertFalse(self.run.pending or self.run.max_seen or self.run.completed)
 
+    def test_flame_only_checks_known_max_slot_without_reading_numbers(self):
+        self.plan.pop("maaBondRotation")
+        self.run.stop_slots = ()
+        self.run.stop_nine = False
+        self.run.max_slots = (2,)
+        self.edit.execute(self.ctx, self.run)
+        self.inspect.assert_not_called()
+        self.use.assert_called_once_with(self.ctx, self.ctx.tasker.controller, 2, None)
+        self.edit._open_initial_configuration.assert_not_called()
+
+    def test_flame_only_unlocated_max_skips_unavailable_without_caching(self):
+        self.plan["maaBondRotation"]["servantIds"] = []
+        self.run.stop_slots = ()
+        self.run.stop_nine = False
+        self.use.side_effect = [None, True]
+        self.edit.execute(self.ctx, self.run)
+        self.inspect.assert_not_called()
+        self.assertEqual([c.args[2:] for c in self.use.call_args_list], [(1, None), (2, None)])
+        self.assertFalse(self.run.capped_ids)
+
+    def test_flame_only_skips_known_max_without_entry_for_same_servant(self):
+        self.plan.pop("maaBondRotation")
+        self.run.stop_slots = ()
+        self.run.stop_nine = False
+        self.run.max_slots = (1,)
+        self.use.return_value = None
+        self.edit.execute(self.ctx, self.run)
+        self.inspect.assert_not_called()
+        self.assertEqual(self.run.capped_ids, {1: 100100})
+
+    def test_flame_only_missing_second_identity_blocks_all_consumption(self):
+        self.plan.pop("maaBondRotation")
+        self.run.stop_slots = ()
+        self.run.stop_nine = False
+        del self.run.previous_ids[2]
+        with self.assertRaisesRegex(ValueError, "上场未能确认2号位"):
+            self.edit.execute(self.ctx, self.run)
+        self.inspect.assert_not_called()
+        self.use.assert_not_called()
+
     def test_missing_second_identity_blocks_first_flame_too(self):
         del self.run.previous_ids[2]
         with self.assertRaisesRegex(ValueError, "上场未能确认2号位"):

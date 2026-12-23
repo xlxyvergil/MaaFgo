@@ -13,7 +13,7 @@ from maa.resource import Resource
 from maa.tasker import Tasker
 
 from test_formation_framework import MemoryController, ROOT
-from bond_rotation_inspect import _flame_entry, _read_progress, inspect_bonds, open_flame_detail, verify_flame_detail
+from bond_rotation_inspect import _flame_entry, _read_progress, close_flame_detail, inspect_bonds, open_flame_detail
 
 
 def load(path):
@@ -32,7 +32,7 @@ class InspectionReplayTests(unittest.TestCase):
             with self.subTest(layer=layer):
                 self.replay(layer, fixture, expected)
 
-    def test_flame_detail_opens_only_from_quest_confirmation_and_verifies_the_new_limit(self):
+    def test_flame_detail_opens_only_from_quest_confirmation_and_returns(self):
         # 日服黑 Saber 实拍的 11/11、11/12 和编队编辑页另一名从者的 10/10。
         # 只还原羁绊区域和关闭按钮，避免保存玩家队伍信息。
         def put(frame, relative, x, y):
@@ -82,7 +82,7 @@ class InspectionReplayTests(unittest.TestCase):
                 observed.append(_flame_entry(context, after, (757, 474)))
                 observed.append(open_flame_detail(context, controller, 6, 11))
                 controller.image = after
-                verify_flame_detail(context, controller, 6, 11, raised=True)
+                close_flame_detail(context, 6)
                 return True
 
         resource = Resource()

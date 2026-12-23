@@ -6,7 +6,7 @@ from unittest.mock import Mock
 import numpy as np
 
 import formation_test_support  # noqa: F401 - 加载离线 Agent 注册适配
-from bond_rotation_inspect import inspect_bonds, open_flame_detail, verify_flame_detail
+from bond_rotation_inspect import close_flame_detail, inspect_bonds, open_flame_detail
 
 
 class InspectionTests(unittest.TestCase):
@@ -45,6 +45,24 @@ class InspectionTests(unittest.TestCase):
             self.read([4, 5], ["9/10", "", "9/10", "16/16", "MAX", "12/10", "9", "9/10"])
         self.assertEqual(self.steps().count("羁绊补齐-打开从者详情"), 1)
         self.assertEqual(self.steps()[-2:], ["羁绊补齐-关闭从者详情", "羁绊换人-等待编队编辑"])
+
+    def test_misread_separator_preserves_the_actual_digits(self):
+        result = self.read([1, 2, 3, 4, 5, 6], [
+            "10110", "10/10", "11111", "11111", "11112", "11/12",
+            "９１１０", "9 1 10", "12113", "12/13", "15115", "15/15",
+        ])
+        self.assertEqual(result, {1: (10, True), 2: (11, True), 3: (11, False),
+                                  4: (9, False), 5: (12, False), 6: (15, True)})
+        self.assertEqual(self.context.run_recognition_direct.call_count, 12)
+
+    def test_misread_separator_with_story_cap_or_single_digit_level(self):
+        self.assertEqual(self.read([1, 2], ["515", "5/5", "1110", "1/10"]),
+                         {1: (5, True), 2: (1, False)})
+
+    def test_impossible_level_pair_or_invalid_separator_does_not_trigger(self):
+        for text in ("1111", "1112", "1 1 12", "9115", "1010", "12111", "10116", "11x11", "11/111"):
+            with self.subTest(text=text):
+                self.assertEqual(self.read([1], [text, text, "11/12", "11/12"]), {1: (11, False)})
 
     def test_unknown_screen_is_not_closed(self):
         self.context.run_recognition.return_value = NS(hit=False)
@@ -96,14 +114,9 @@ class InspectionTests(unittest.TestCase):
             open_flame_detail(self.context, self.controller, 5, 10)
         self.assertEqual(self.steps(), ["羁绊换人-等待队伍确认"])
 
-    def test_flame_refuses_changed_level_and_mismatched_return(self):
-        self.context.run_recognition_direct.return_value = NS(hit=True, best_result=NS(text="11/11"))
-        with self.assertRaisesRegex(RuntimeError, "11/11.*10/10"):
-            open_flame_detail(self.context, self.controller, 1, 10)
-        with self.assertRaisesRegex(RuntimeError, "预期为 11/12"):
-            verify_flame_detail(self.context, self.controller, 1, 11, raised=True)
-        self.assertNotIn("羁绊换人-详情返回确认页", self.steps())
-        verify_flame_detail(self.context, self.controller, 1, 11, raised=False)
+    def test_flame_returns_to_team_without_reading_level_again(self):
+        close_flame_detail(self.context, 1)
+        self.context.run_recognition_direct.assert_not_called()
         self.assertEqual(self.steps()[-2:], ["羁绊换人-详情返回确认页", "羁绊换人-等待队伍确认"])
 
     def test_flame_requires_aligned_template_and_bright_blue_button_on_both_frames(self):
@@ -111,7 +124,6 @@ class InspectionTests(unittest.TestCase):
         image[620:646, 1090:1190] = (200, 120, 40)
         image[628:634, 1090:1190] = 240
         self.controller.post_screencap.return_value.wait.return_value.get.return_value = image
-        self.context.run_recognition_direct.return_value = NS(hit=True, best_result=NS(text="11/11"))
 
         def read(*positions):
             positions = iter(positions)
@@ -120,7 +132,7 @@ class InspectionTests(unittest.TestCase):
                 if name == "羁绊换人-详情等级标签":
                     return NS(hit=True, best_result=NS(box=[757, 505, 60, 22]))
                 self.assertEqual(name, "羁绊换人-详情上限开放")
-                x = next(positions)
+                x = next(positions, None)
                 return NS(hit=x is not None, best_result=NS(box=[x, 620, 100, 24]))
 
             self.context.run_recognition.side_effect = recognize
@@ -134,4 +146,5 @@ class InspectionTests(unittest.TestCase):
         image[:] //= 2
         with self.assertRaisesRegex(RuntimeError, "上限开放"):
             read()
+        self.context.run_recognition_direct.assert_not_called()
         self.assertNotIn("羁绊换人-详情返回确认页", self.steps())

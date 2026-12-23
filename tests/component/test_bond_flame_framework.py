@@ -125,7 +125,7 @@ class FlameReplayTests(unittest.TestCase):
             "custom_action": "flame_probe"}}}
         try:
             if stop_before_submit:
-                # 两次核对确认框都成功，在显示即将消费的提示时模拟用户手动停止。
+                # 识别到确认框后，在显示即将消费的提示时模拟用户手动停止。
                 with patch.object(mfaalog, "progress", side_effect=lambda _: tasker.post_stop()) as stop:
                     tasker.post_task("flame_probe", override).wait()
                     # 手动中止时任务 Job 可早于自定义动作返回，等回调结束后再核对点击。
@@ -144,12 +144,19 @@ class FlameReplayTests(unittest.TestCase):
         finally:
             tasker.post_stop().wait()
 
-    def test_consume_once_then_verify_limit_and_return_to_team(self):
-        self.replay(screens(), [DETAIL, OPEN, ASK, SUBMIT, DISMISS, BACK, CLOSE], True)
-
-    def test_cn_highlighted_open_button_then_raise_once_and_return(self):
-        self.replay(screens("cn"), [DETAIL, OPEN, ASK, SUBMIT, DISMISS, BACK, CLOSE], True,
-                    region="cn", level=10)
+    def test_success_returns_to_team_without_reading_numbers(self):
+        for region, level in (("cn", 10), ("jp", 11)):
+            with self.subTest(region=region):
+                frames = screens(region)
+                # 保留详情标签、操作按钮和弹窗，遮住两次详情的等级及所有消耗数字。
+                for page in ("before", "after"):
+                    frames[page][448:504, 817:941] = 0
+                frames["open"][236:292, 442:1018] = 0
+                frames["open"][538:588, 484:548] = 0
+                frames["open"][633:664, 733:881] = 0
+                frames["confirm"][300:342, 650:874] = 0
+                self.replay(frames, [DETAIL, OPEN, ASK, SUBMIT, DISMISS, BACK, CLOSE], True,
+                            region=region, level=level)
 
     def test_cn_neighbor_button_cannot_open_flame_page(self):
         frames = screens("cn")
@@ -157,6 +164,14 @@ class FlameReplayTests(unittest.TestCase):
         before = frames["before"]
         before[589:615, 1090:1190] = before[589:615, 940:1040]
         self.replay(frames, [DETAIL], "上限开放", region="cn", level=10)
+
+    def test_flame_only_skips_detail_with_other_enhancement_button(self):
+        for region in ("cn", "jp"):
+            with self.subTest(region=region):
+                self.replay(screens(region), [(DETAIL[0], "after"), CLOSE], None, region=region, level=None)
+
+    def test_flame_only_missing_detail_never_clicks_back(self):
+        self.replay(screens(), [(DETAIL[0], "team")], "未能确认6号位的从者详情", level=None)
 
     def test_cn_wrong_confirmation_title_does_not_spend(self):
         frames = screens("cn")
@@ -169,24 +184,14 @@ class FlameReplayTests(unittest.TestCase):
         frames["open"][640:699, 1055:1225] = frames["disabled"][640:699, 1055:1225]
         self.replay(frames, [DETAIL, OPEN, (BACK[0], "before"), CLOSE], False)
 
-    def test_already_raised_disabled_page_is_not_insufficient_materials(self):
-        self.replay(screens(), [DETAIL, (OPEN[0], "disabled")], "未使用梦火")
-
-    def test_wrong_destination_cannot_open_confirmation(self):
+    def test_unknown_button_state_cannot_open_confirmation(self):
         frames = screens()
-        frames["open"][236:292, 898:1018] = frames["open"][236:292, 442:562]
+        frames["open"][640:699, 1055:1225] = 0
         self.replay(frames, [DETAIL, OPEN], "未使用梦火")
 
-    def test_more_than_one_flame_cannot_open_confirmation(self):
+    def test_confirmation_without_decision_button_cannot_consume(self):
         frames = screens()
-        # 脱敏后的持有数和需求数均为 1。重复数字，模拟需求 11，必须停在开放页。
-        frames["open"][538:563, 514:530] = frames["open"][538:563, 530:546]
-        self.replay(frames, [DETAIL, OPEN], "未使用梦火")
-
-    def test_inconsistent_qp_offer_cannot_consume(self):
-        frames = screens()
-        # 开放页展示下一级的 14,000,000，确认框仍为 12,000,000。
-        frames["open"][633:664, 733:881] = frames["disabled"][633:664, 733:881]
+        frames["confirm"][560:618, 784:894] = 0
         self.replay(frames, [DETAIL, OPEN, ASK], "未确认消费")
 
     def test_wrong_dialog_with_decision_button_cannot_consume(self):
@@ -200,13 +205,13 @@ class FlameReplayTests(unittest.TestCase):
     def test_stuck_confirmation_after_submit_never_repeats_or_leaves(self):
         self.replay(screens(), [DETAIL, OPEN, ASK, (SUBMIT[0], "confirm")], "不会再次点击")
 
-    def test_enabled_button_after_success_never_repeats_or_leaves(self):
-        self.replay(screens(), [DETAIL, OPEN, ASK, SUBMIT, (DISMISS[0], "open")], "不会再次点击")
+    def test_success_returns_without_checking_button_or_limit_again(self):
+        self.replay(screens(), [DETAIL, OPEN, ASK, SUBMIT, (DISMISS[0], "open"), (BACK[0], "before"), CLOSE], True)
 
     def test_success_title_alone_cannot_confirm_or_retry_consumption(self):
         frames = screens()
         frames["raised"][432:500, 763:897] = 0
         self.replay(frames, [DETAIL, OPEN, ASK, SUBMIT], "不会再次点击")
 
-    def test_unchanged_limit_after_success_cannot_exit_detail_or_retry(self):
-        self.replay(screens(), [DETAIL, OPEN, ASK, SUBMIT, DISMISS, (BACK[0], "before")], "预期为 11/12")
+    def test_missing_return_button_after_success_never_resubmits(self):
+        self.replay(screens(), [DETAIL, OPEN, ASK, SUBMIT, (DISMISS[0], "raised")], "已开放")
