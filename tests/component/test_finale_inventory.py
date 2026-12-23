@@ -59,6 +59,7 @@ class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
         popup = np.zeros_like(home)
         place(popup, "友情召唤/仓满关闭.png", 594, 545)
         actions, cleaned = [], []
+        resume_flags = []
         config = {}
         recover = repeat_action.finale_inventory.RECOVER
         last = "原生自动战斗_多次_最后一场"
@@ -87,6 +88,8 @@ class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
                 if notification != NotificationType.Succeeded:
                     return
                 actions.append(detail.name)
+                if detail.name == "地图导航":
+                    resume_flags.append(ctx.get_node_data("终章-重进上次执行")["enabled"])
                 if ((stage == "结算" and detail.name == battle and actions.count(battle) == 1)
                         or (stage == "次场进本" and detail.name == last and actions.count(last) == 1)):
                     screen.image = popup
@@ -153,6 +156,7 @@ class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
             tasker.post_stop().wait()
         self.assertEqual(cleaned, expected if expected is not None else ["执行整理礼物盒"], actions)
         success = not failure and still_full < len(cleaned)
+        self.assertEqual(resume_flags, [True] * (0 if failure == "强化失败" else len(cleaned)), actions)
         self.assertEqual(job.status.succeeded, success, actions)
         self.assertEqual(len(screen.clicks), 1 + still_full, actions)
         self.assertEqual(actions.count(support), int(success), actions)

@@ -78,7 +78,11 @@
         {"name": "第3个", "pipeline_override": {"终章-换行": {"enabled": true, "max_hit": 1}}},
         {"name": "第4个", "pipeline_override": {"终章-换行": {"enabled": true, "max_hit": 2}}},
         {"name": "第5个", "pipeline_override": {"终章-换行": {"enabled": true, "max_hit": 3}}},
-        {"name": "第6个", "pipeline_override": {"终章-换行": {"enabled": true, "max_hit": 4}}}
+        {"name": "第6个", "pipeline_override": {
+          "终章-第六关滑到底": {"enabled": true},
+          "终章-目标行": {"recognition": {"param": {"roi": [1170, 176, 70, 100]}}},
+          "终章-主线关卡": {"recognition": {"param": {"roi": [755, 126, 240, 88]}}}
+        }}
       ]
     }
   }

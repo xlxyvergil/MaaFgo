@@ -16,7 +16,7 @@ SUPPORT = "终章-助战确认"
 _HOME = ("主界面判断-返回", "有弹窗返回", "初始化界面", "判断是否要初始化", "回主界面-检查从者强化")
 _NAVIGATION = (
     "地图导航-执行回主界面", "地图导航-归位主界面副本条", "地图导航-主线查找入口",
-    "巡-缩小地图后重试", "终章-补点地点", "终章-换行", "终章-目标行上次执行",
+    "巡-缩小地图后重试", "终章-补点地点", "终章-换行",
     "终章-说明前进", "终章-牵绊说明关闭", "终章-玛修说明关闭",
 )
 
@@ -93,8 +93,9 @@ def recover(context):
         for step in steps:
             _clean(ctx, step)
             _reset(ctx, *_HOME, *_NAVIGATION, CLOSE, HANDOFF)
-            mfaalog.progress("正在返回终章，按原地点和副本顺序重新选关。")
-            if _run(ctx, "地图导航", SUPPORT, interrupt_override()):
+            mfaalog.progress("正在返回终章原地点，优先进入「上次执行」的副本，未找到时按配置选关。")
+            restore = {**interrupt_override(), "终章-重进上次执行": {"enabled": True}}
+            if _run(ctx, "地图导航", SUPPORT, restore):
                 return True
             if not ctx.get_hit_count(HANDOFF):
                 raise RuntimeError("整理后未能回到原关卡的助战选择。请检查体力、关卡开放状态和游戏提示后重试。")
