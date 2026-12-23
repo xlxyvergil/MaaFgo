@@ -61,6 +61,7 @@ class Context:
         self.run_recognition = Mock(return_value=NS(hit=False))
         self.wait_freezes = Mock(return_value=True)
         self.clear_hit_count = Mock()
+        self.get_hit_count = Mock(return_value=0)
 
     def get_task_job(self):
         return NS(job_id=self.root)

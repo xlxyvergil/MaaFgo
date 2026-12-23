@@ -53,6 +53,37 @@
             "roi": [700, 385, 370, 237], "template": "决定.png", "threshold": 0.9
         }}
     },
+    "全局-苹果接续-滑块左端": {
+        "doc": "按日服官方 tips_20220922 数量窗等比换算至 1280×720，滑轨中心约 (640,322)，左右端距中心约 192。取亮色菱形内部，要求连通区域覆盖至少 8×8 像素，排除细线和暗色轨道。",
+        "recognition": {"type": "ColorMatch", "param": {
+            "roi": [427, 299, 44, 46], "method": 4, "lower": [180, 195, 195], "upper": [255, 255, 255],
+            "connected": true, "count": 64
+        }}
+    },
+    "全局-苹果接续-滑块右端": {
+        "recognition": {"type": "ColorMatch", "param": {
+            "roi": [826, 299, 25, 46], "method": 4, "lower": [180, 195, 195], "upper": [255, 255, 255],
+            "connected": true, "count": 64
+        }}
+    },
+    "全局-苹果接续-拉满铜苹果": {
+        "doc": "先核对赤铜果实提示和决定按钮，再从滑块拖至右端。沿用翻页的手势时长与选择道具的弹窗等待上限，仅拖动一次。",
+        "recognition": {"type": "And", "param": {
+            "all_of": ["全局-苹果接续-确认文字", "全局-苹果接续-决定按钮", "全局-苹果接续-滑块左端"], "box_index": 2
+        }},
+        "action": {"type": "Swipe", "param": {"begin": true, "end": [849, 322, 1, 1], "duration": 520}},
+        "timeout": 5000,
+        "next": ["全局-苹果接续-核对拉满并确认"],
+        "on_error": []
+    },
+    "全局-苹果接续-核对拉满并确认": {
+        "recognition": {"type": "And", "param": {
+            "all_of": ["全局-苹果接续-确认文字", "全局-苹果接续-决定按钮", "全局-苹果接续-滑块右端"], "box_index": 1
+        }},
+        "action": {"type": "Click"},
+        "post_delay": 2000,
+        "on_error": []
+    },
     "全局-苹果接续-核对并确认": {
         "doc": "沿用「全局-吃体力点击确定」的按钮模板。日服MaaMCP实测赤铜果实的确认文字在数量窗下方，圣晶石的确认文字在上方。点决定前核对当前所选道具的回复提示。",
         "recognition": {"type": "And", "param": {
@@ -64,7 +95,7 @@
     },
     "全局-苹果接续-普通苹果耗尽": {
         "action": "StopTask",
-        "focus": {"Node.Action.Starting": "普通苹果已用完，无法继续补充体力。请等待体力恢复，或补充普通苹果后重试。"}
+        "focus": {"Node.Action.Starting": "所选苹果已用完或未启用，无法继续补充体力。请等待体力恢复，或补充普通苹果后重试。"}
     },
     "全局-苹果接续-无法确认": {
         "action": "StopTask",
