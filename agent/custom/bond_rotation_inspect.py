@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
 import numpy as np
 from maa.pipeline import JOCR
@@ -32,22 +33,24 @@ def _step(context, name, error, override=None):
         raise RuntimeError(error)
 
 
-def _read_progress(context, image):
-    """详情页是否有标签、同帧的（当前等级，上限）。"""
-    anchor, pair = _detail_progress(context, image)
-    return anchor is not None, pair
-
-
-def _detail_progress(context, image):
-    """返回标签左上角和同帧的 (当前等级, 上限)。两者均不可猜测。"""
+def _detail_anchor(context, image):
     if image is None:
-        return None, None
+        return None
     marker = context.run_recognition(_LABEL, image)
     if not marker or not marker.hit:
-        return None, None
+        return None
     x, y, _, _ = marker.best_result.box
+    return x, y
+
+
+def _read_progress(context, image):
+    """详情页是否有标签、同帧的（当前等级，上限）。"""
+    anchor = _detail_anchor(context, image)
+    if anchor is None:
+        return False, None
+    x, y = anchor
     # 国日服的普通与冠位详情共用相对位置。only_rec 一次读取完整的“等级/上限”。
-    return (x, y), read_flame_pair(context, image, (x + 60, y - 26, 124, 56))
+    return True, read_flame_pair(context, image, (x + 60, y - 26, 124, 56))
 
 
 def read_flame_pair(context, image, roi) -> tuple[int, int] | None:
@@ -59,11 +62,13 @@ def read_flame_pair(context, image, roi) -> tuple[int, int] | None:
     )
     if not detail or not detail.hit:
         return None
-    raw = detail.best_result.text.strip()
-    match = re.fullmatch(r"([0-9]|1[0-5])\s*[/／]\s*([1-9]|1[0-5])", raw)
+    raw = unicodedata.normalize("NFKC", detail.best_result.text).strip()
+    # 斜杠误读成 1 时只修正分隔位。上限超过 10 时当前等级也至少为 10，
+    # 因此 11/12 对应 11112，四位的 1112 不能解释成 1/12。
+    match = re.fullmatch(r"([0-9]|1[0-5])\s*([/1])\s*([1-9]|1[0-5])", raw)
     if match:
-        level, limit = map(int, match.groups())
-        if level <= limit:
+        level, limit = int(match[1]), int(match[3])
+        if level <= limit and (match[2] == "/" or limit <= 10 or level >= 10):
             return level, limit
     mfaalog.warning(f"[羁绊检查] 无法确认羁绊等级与上限，读数为 {raw!r}")
     return None
@@ -107,31 +112,43 @@ def _close(context, slot, *, confirm):
     _step(context, _CONFIRM if confirm else _EDIT, error)
 
 
-def _observe(context, controller, slot, *, confirm, opening_level=None):
-    read_error = f"未能确认{slot}号位的羁绊等级和上限。请检查从者详情中的羁绊数字是否完整显示后重试。"
+def _observe(context, controller, slot, *, confirm, opening=False, allow_missing=False):
+    if opening:
+        read_error = (f"未能确认{slot}号位的「羁绊上限开放」按钮可用，未使用梦火。"
+                      "请从队伍确认页长按该从者，检查右下角是否可以开放羁绊上限。")
+    else:
+        read_error = f"未能确认{slot}号位的羁绊等级和上限。请检查从者详情中的羁绊数字是否完整显示后重试。"
     previous = None
+    missing_frames = 0
     for attempt in range(20 if confirm else 8):
         if attempt:
             _step(context, _WAIT, read_error)
         if context.tasker.stopping:
             raise RuntimeError("任务已停止，已取消羁绊检查。")
         try:
-            # 要求两次独立截图的等级和上限都相同。切页途中不使用缓存帧兜底。
             image = controller.post_screencap().wait().get()
-            anchor, progress = _detail_progress(context, image)
-            box = None
-            if opening_level is not None and progress == (opening_level, opening_level):
-                box = _flame_entry(context, image, anchor)
+            if opening:
+                # 详情页的标签只用于定位普通 / 冠位入口。
+                anchor = _detail_anchor(context, image)
+                in_detail = anchor is not None
+                value = _flame_entry(context, image, anchor) if in_detail else None
+            else:
+                in_detail, value = _read_progress(context, image)
         except Exception as exc:
             raise RuntimeError(read_error) from exc
         if context.tasker.stopping:
             raise RuntimeError("任务已停止，已取消羁绊检查。")
-        if progress is not None and (progress, box) == previous:
-            return progress, box
-        previous = progress, box
+        if value is not None and value == previous:
+            return value
+        if allow_missing:
+            # 仅喂梦火时，未满或已到最终上限也可能进入检查。切页及缺帧不计入。
+            missing_frames = missing_frames + 1 if in_detail and value is None else 0
+            if missing_frames >= 5:
+                return None
+        previous = value
 
     # 未识别到详情页时不能盲按返回，这可能会取消正在编辑的队伍。
-    if anchor is None:
+    if not in_detail:
         raise RuntimeError(f"未能确认{slot}号位的从者详情，无法检查羁绊。请核对当前画面和从者后重试。")
     if not confirm:
         _close(context, slot, confirm=False)
@@ -159,46 +176,23 @@ def inspect_bonds(context, slots: list[int], *, controller=None, confirm=False) 
     result = {}
     for slot in dict.fromkeys(slots):
         _open(context, slot, confirm=confirm)
-        (level, limit), _ = _observe(context, controller, slot, confirm=confirm)
+        level, limit = _observe(context, controller, slot, confirm=confirm)
         _close(context, slot, confirm=confirm)
         mfaalog.info(f"[羁绊检查] {slot}号位羁绊 {level}/{limit}")
         result[slot] = level, level == limit
     return result
 
 
-def _validate_flame(slot, level):
-    _validate_slots([slot])
-    if type(level) is not int or not 10 <= level < 15:
-        raise ValueError(f"无法为{slot}号位使用梦火。请检查该从者是否已满羁绊且上限在 10 至 14 级。")
-
-
-def open_flame_detail(context, controller, slot, level) -> tuple[int, int, int, int]:
+def open_flame_detail(context, controller, slot, level: int | None) -> tuple[int, int, int, int] | None:
     """由队伍确认页进入详情，只核对上限开放入口，不点击或消耗道具。"""
-    _validate_flame(slot, level)
+    _validate_slots([slot])
+    if level is not None and (type(level) is not int or not 10 <= level < 15):
+        raise ValueError(f"无法为{slot}号位使用梦火。请检查该从者是否已满羁绊且上限在 10 至 14 级。")
     _step(context, _CONFIRM, "未能确认队伍确认页，无法安全使用梦火。请返回显示开始任务按钮的编队后重试。")
     _open(context, slot, confirm=True)
-    progress, box = _observe(context, controller, slot, confirm=True, opening_level=level)
-    if progress != (level, level):
-        raise RuntimeError(
-            f"{slot}号位的羁绊变为 {progress[0]}/{progress[1]}，与此前的 {level}/{level} 不符，未使用梦火。"
-            "请核对当前从者和编队位置后重试。"
-        )
-    if box is None:
-        raise RuntimeError(
-            f"未能确认{slot}号位的「羁绊上限开放」按钮可用，未使用梦火。"
-            "请从队伍确认页长按该从者，检查右下角是否可以开放羁绊上限。"
-        )
-    return box
+    return _observe(context, controller, slot, confirm=True, opening=True, allow_missing=level is None)
 
 
-def verify_flame_detail(context, controller, slot, level, *, raised: bool) -> None:
-    """仅在从者详情两次确认上限恰好符合预期时，才允许关闭详情回到队伍确认页。"""
-    _validate_flame(slot, level)
-    progress, _ = _observe(context, controller, slot, confirm=True)
-    expected = level, level + int(raised)
-    if progress != expected:
-        raise RuntimeError(
-            f"{slot}号位羁绊显示 {progress[0]}/{progress[1]}，预期为 {expected[0]}/{expected[1]}，已停止操作。"
-            "请先核对该从者的羁绊上限和剩余梦火数量。"
-        )
+def close_flame_detail(context, slot) -> None:
+    """通过详情页的关闭按钮回到队伍确认页。"""
     _close(context, slot, confirm=True)

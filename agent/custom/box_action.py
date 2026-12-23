@@ -323,7 +323,7 @@ class ExecuteBoxTask(CustomAction):
                 sell_result = None
                 # 刚完成变还，补领时若没有领到东西且背包未满，无需再去变还。
                 if do_sell and (not resume_tidy or received_any or self._giftbox_full):
-                    sell_result = self._sell_dogfood(sell3, sell4, sell5, aqf)
+                    sell_result = self._sell_dogfood(sell3, sell4, sell5, aqf, attach.get("single_batch") is True)
                     if context.tasker.stopping or sell_result is SellResult.FAILED:
                         return CustomAction.RunResult(success=False)
                     if sell_result is SellResult.QP_FULL:
@@ -905,7 +905,7 @@ class ExecuteBoxTask(CustomAction):
 
     # ---------- 贩卖狗粮 ----------
 
-    def _sell_dogfood(self, sell3, sell4, sell5, aqf):
+    def _sell_dogfood(self, sell3, sell4, sell5, aqf, single_batch=False):
         """贩卖狗粮：导航到灵基变还 → 筛选狗粮+星级 → 循环变还"""
         mfaalog.info(f"[整理礼物盒] ===== 贩卖狗粮 3/4/5星={sell3}/{sell4}/{sell5} QP自动={aqf} =====")
         # 导航到灵基变还（pipeline）
@@ -931,7 +931,7 @@ class ExecuteBoxTask(CustomAction):
         if detail is None or not detail.status.succeeded:
             mfaalog.error("[整理礼物盒] 未能确认贩卖筛选已完成。请检查「灵基变还」筛选面板后重试。")
             return SellResult.FAILED
-        return self._sell_loop(aqf, [sell3, sell4, sell5])
+        return self._sell_loop(aqf, [sell3, sell4, sell5], single_batch)
 
     def _in_ljbh(self):
         """判断当前是否在灵基变还界面"""
@@ -949,7 +949,7 @@ class ExecuteBoxTask(CustomAction):
                 return False
             time.sleep(LJBH_NAV_POLL_INTERVAL)
 
-    def _sell_loop(self, aqf, target_stars):
+    def _sell_loop(self, aqf, target_stars, single_batch=False):
         """判断有无目标狗粮 → 滑动全选 → 点决定 → pipeline(贩卖→QP满轮巡→关闭) → 循环"""
         result = SellResult.NO_TARGET
         for _round in range(MAX_SELL_ROUND):
@@ -981,6 +981,8 @@ class ExecuteBoxTask(CustomAction):
                 mfaalog.error("[整理礼物盒] 未能确认本批狗粮已变还。请查看「灵基变还」当前提示后重试。")
                 return SellResult.FAILED
             result = SellResult.SOLD
+            if single_batch:
+                return result
         mfaalog.warning("[整理礼物盒] 贩卖已达到单轮上限。请查看「灵基变还」剩余狗粮后重试。")
         return SellResult.FAILED
 

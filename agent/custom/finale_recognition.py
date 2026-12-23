@@ -1,4 +1,4 @@
-"""终章地图与地点列表共用的地名判定。"""
+"""终章地图与地点列表共用的地名判定及地图补点。"""
 
 import json
 import re
@@ -6,6 +6,7 @@ import unicodedata
 
 import numpy as np
 from maa.agent.agent_server import AgentServer
+from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
 
 
@@ -124,26 +125,37 @@ class FinaleMapPoint(CustomRecognition):
             return None if target else self.AnalyzeResult(box=[0, 0, 1, 1], detail="missing_target")
         if not target:
             return None
+        if params.get("retry"):
+            foreground = context.run_recognition("终章-补点遮挡", argv.image)
+            if foreground is None or foreground.hit:
+                return None
+            # 缩放后相邻地名可能连在一起。先复用局部识别，地图已移动时再按当前画面找地名。
+            if context.get_hit_count("终章-坐标选点"):
+                point = self._find(context, argv.image, target, atlas="read")
+                if point:
+                    return point
+        return self._find(context, argv.image, target, params.get("atlas"), params.get("panel", False))
+
+    def _find(self, context, image, target, atlas=None, panel=False):
         predicted = None
-        if mode := params.get("atlas"):
+        if atlas:
             position = _edge_position(target)
             if not position:
                 return None
             edge, predicted = position
-            if mode != "read":
+            if atlas != "read":
                 # 只用于选择缩放和固定方向的滑动，不能作为点击依据。
-                if mode not in ("known", edge):
+                if atlas not in ("known", edge):
                     return None
                 return self.AnalyzeResult(box=[0, 0, 1, 1], detail=edge)
-            labels = _local_labels(context, argv.image, predicted, 200, 66)
+            labels = _local_labels(context, image, predicted, 200, 66)
         else:
-            panel = params.get("panel", False)
             node = "终章-列表地名" if panel else "终章-地图地名"
-            labels = _labels(context.run_recognition(node, argv.image))
+            labels = _labels(context.run_recognition(node, image))
             if not panel and target in ATLAS_SPOTS:
                 predicted = _project(target, labels)
                 if predicted and not any(item[0] == target for item in labels):
-                    labels = _local_labels(context, argv.image, predicted, 300, 88)
+                    labels = _local_labels(context, image, predicted, 300, 88)
         matches = [item for item in labels if item[0] == target]
         if len(matches) != 1:
             return None
@@ -153,3 +165,16 @@ class FinaleMapPoint(CustomRecognition):
         return self.AnalyzeResult(
             box=[x, y, 1, 1], detail={"text": text, "target": target, "projected": predicted}
         )
+
+
+@AgentServer.custom_action("finale_retry_map_point")
+class FinaleRetryMapPoint(CustomAction):
+    def run(self, context, argv):
+        # 首次打开地点超时仍按配置选关。已点过副本才启用直达，保留仓满返回时的设置。
+        if context.get_hit_count("终章-进入副本"):
+            if not context.override_pipeline({"终章-重进上次执行": {"enabled": True}}):
+                return False
+        if context.get_hit_count("终章-换行") and not context.clear_hit_count("终章-换行"):
+            return False
+        result = context.run_action("终章-打开地点", argv.reco_detail.box)
+        return bool(result and result.success)

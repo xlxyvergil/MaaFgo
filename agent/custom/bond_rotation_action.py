@@ -10,13 +10,13 @@ from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
 
 import mfaalog
-from battle.data.chaldea_roster import laplace_team_order
+from battle.data.chaldea_roster import laplace_team_order, rotation_enabled
 from battle.data.servant_identity import canonical_servant_id
 from battle.runtime.bond_stop_state import bond_stops
 from battle.runtime.formation_session import context_session, sessions
 from bond_completion_action import CompleteBondFormation
 from bond_flame import use_flame
-from bond_priority import decide_batch, inspection_slots
+from bond_priority import BondBatch, decide_batch, inspection_slots
 from bond_rotation_inspect import inspect_bonds
 from bond_rotation_planner import check_cost_change, matches_rotation, plan_rotation, rotation_order, rotation_slots, rotation_targets
 from formation_action import AutoFormationFromChaldea
@@ -256,8 +256,15 @@ class _RotationEdit(CompleteBondFormation):
 
     def _review_party(self, plan, rotation):
         slots = inspection_slots(plan, rotation)
-        readings = inspect_bonds(self.context, slots, controller=self.controller, confirm=True)
-        batch = decide_batch(plan, rotation, readings)
+        flame_only = (rotation.flame_slots and not rotation.stop_slots and not rotation.stop_nine
+                      and not rotation_enabled(plan.get("maaBondRotation")))
+        if flame_only:
+            # 没有整队停止或换人决策，首次长按即可根据详情入口处理。
+            readings = {}
+            batch = BondBatch(feed=slots)
+        else:
+            readings = inspect_bonds(self.context, slots, controller=self.controller, confirm=True)
+            batch = decide_batch(plan, rotation, readings)
         if batch.stop_reason:
             root = self.context.get_task_job().job_id
             message = batch.message()
@@ -287,13 +294,18 @@ class _RotationEdit(CompleteBondFormation):
                                  f"无法用梦火继续提升上限，本轮{next_action}。")
         for slot in batch.feed:
             self._layout()
-            level = readings[slot][0]
+            level = None if flame_only else readings[slot][0]
             name = self._formation_servant_name(own[slot])
-            mfaalog.info(f"[喂梦火] 核对{slot}号位{name}，当前羁绊 {level}/{level}。")
+            mfaalog.info(f"[喂梦火] 检查{slot}号位{name}的羁绊上限开放入口。")
             raised = use_flame(self.context, self.controller, slot, level)
             self._layout()
-            if raised:
-                mfaalog.progress(f"{slot}号位{name}已使用 1 个梦火，羁绊上限从 {level} 提升到 {level + 1}，继续留队。")
+            if raised is None:
+                # MAX 未定位时，候选可能只是暂未满绊，不能屏蔽其后续结算。
+                if rotation.max_slots and slot in rotation.max_slots:
+                    rotation.capped_ids[slot] = rotation.previous_ids[slot]
+                mfaalog.progress(f"{slot}号位{name}的从者详情中没有可用的羁绊上限开放入口，继续留队。")
+            elif raised:
+                mfaalog.progress(f"{slot}号位{name}已开放羁绊上限，继续留队。")
             elif slot in targets and plan["maaBondRotation"]["replaceMax"]:
                 mfaalog.progress(f"{slot}号位{name}开放按钮已置灰，未消耗梦火，按该位置的满羁绊换人设置处理。")
                 batch.replace.append(slot)

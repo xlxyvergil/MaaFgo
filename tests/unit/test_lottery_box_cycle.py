@@ -372,6 +372,22 @@ class LotteryBoxCycleTests(unittest.TestCase):
                 self.assertFalse(success)
                 self.assertEqual(calls, ["draw"])
 
+    def test_single_batch_stops_only_after_confirmed_reward(self):
+        for single, batches in ((True, 1), (False, 2)):
+            with self.subTest(single=single):
+                action = box.ExecuteBoxTask()
+                action._context = NS(
+                    tasker=NS(stopping=False), get_hit_count=Mock(side_effect=(0, 1, 1, 2)),
+                    run_task=Mock(return_value=NS(status=NS(succeeded=True))),
+                )
+                action._has_target_dogfood = Mock(side_effect=(True, True, False))
+                action._swipe_select_all = Mock()
+                action._tap = Mock()
+                with patch.object(box, "mfaalog"):
+                    self.assertIs(action._sell_loop(True, [False, True, True], single), box.SellResult.SOLD)
+                self.assertEqual(action._swipe_select_all.call_count, batches)
+                self.assertEqual(action._context.get_hit_count.call_count, 2 * batches)
+
     def test_sale_progress_requires_confirmed_reward_even_when_pipeline_succeeds(self):
         for hits, expected in (
             ((0, 1), box.SellResult.SOLD),

@@ -64,6 +64,9 @@ class OcrLogger(ContextEventSink):
             and "node_details" not in details
         ):
             name = details.get("name", "")
+            if name == "终章-仓满交接":
+                # 故意中断单场的 JumpBack 回程，外层按本轮命中记录接手整理。
+                return
             if name == "结算-最终场连续出击关闭后复核":
                 # NextList.Failed 每轮未命中都会触发，只在整个节点超时时提示一次。
                 mfaalog.diagnostic(f"[超时] {name}")

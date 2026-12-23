@@ -81,7 +81,7 @@ class RotationRoutingTests(unittest.TestCase):
             cls.source.update(json.loads((ROOT / f"assets/resource/base/pipeline/{name}.json").read_text("utf8")))
 
     def replay(self, *, support=SUPPORTS[-1], route=PREVIOUS, reason="bond_max", left=True, succeeds=True,
-               allow_adjust=True, close_template="close_botton", stop_max=True, flame_pages=None):
+               allow_adjust=True, close_template="close_botton", stop_max=True, flame_pages=None, flame_only=False):
         # 真实结算模板、左右按钮和关卡定位。两个信息图标同时出现时，应只按“上次执行”定位。
         right = screen()
         continue_x, continue_y = place_template(right, 750, 560, "battle/连续出击_继续")
@@ -204,8 +204,13 @@ class RotationRoutingTests(unittest.TestCase):
         override["结算-羁绊满停止"] = {"attach": {"observation_timeout_ms": 1}}
         override[REPEAT] = {"action": {"param": {"custom_action_param": {"battle_count": 2, "chaldea_share": plan}}}}
         if flame_pages:
-            # 结果栏第 5 列对应编队第 6 位。此位同时勾选满停、满换及梦火，必须只喂一次。
-            plan["maaBondRotation"].update(slots=[6], replaceNine=False, servantIds=[103800])
+            # 结果栏第 5 列对应编队第 6 位。
+            override["梦火-等待演出"] = {"pre_delay": 0, "post_delay": 0}
+            if flame_only:
+                plan.pop("maaBondRotation")
+                override["原生自动战斗-羁绊停止配置"]["attach"]["native_bond_nine_enabled"] = False
+            else:
+                plan["maaBondRotation"].update(slots=[6], replaceNine=False, servantIds=[103800])
             members = [dict(svtId=sid, supportType="friend" if i == 3 else "none")
                        for i, sid in enumerate(roster, 1)]
             plan["team"] = dict(onFieldSvts=members[:3], backupSvts=members[3:])
@@ -270,18 +275,25 @@ class RotationRoutingTests(unittest.TestCase):
         self.assertEqual(pending, [reason] if reason and ADJUST in seen else [])
         return seen, clicks
 
-    def replay_flame(self, *, raised):
-        route = [flame.DETAIL, flame.CLOSE, flame.DETAIL, flame.OPEN, flame.ASK,
-                 flame.SUBMIT, flame.DISMISS]
-        route += [flame.BACK, flame.CLOSE] if raised else [(flame.BACK[0], "before")]
-        pages = flame.Pages(flame.screens(), route)
+    def replay_flame(self, *, raised, flame_only=False):
+        route = [] if flame_only else [flame.DETAIL, flame.CLOSE]
+        route += [flame.DETAIL, flame.OPEN, flame.ASK]
+        if raised:
+            route += [flame.SUBMIT, flame.DISMISS, flame.BACK, flame.CLOSE]
+        else:
+            route.append((flame.SUBMIT[0], "confirm"))
+        frames = flame.screens()
+        if flame_only:
+            frames["before"][448:504, 817:941] = 0
+        pages = flame.Pages(frames, route)
 
         # 回放页没有肖像。只替代肖像识别，保留正式的站位核对、羁绊读数和开放流程。
         def layout(edit):
             return [dict(row, score=.99) for row in edit.expected]
 
         with patch.object(_RotationEdit, "_detect_slots_stable", layout):
-            seen, clicks = self.replay(flame_pages=pages, succeeds=raised)
+            seen, clicks = self.replay(flame_pages=pages, succeeds=raised, flame_only=flame_only,
+                                       stop_max=not flame_only)
         self.assertEqual(len(clicks), 2)
         self.assertEqual(len(pages.presses), len(route), pages.presses)
         self.assertIs(pages.image, pages.frames_by_name[route[-1][1]])
@@ -292,6 +304,10 @@ class RotationRoutingTests(unittest.TestCase):
         seen = self.replay_flame(raised=True)
         self.assertEqual(seen.count(BATTLE), 2)
         self.assertEqual(seen[seen.index(ADJUST):], [*CONFIRM[1:], "执行原生自动战斗", BATTLE, LAST])
+
+    def test_flame_only_enters_detail_once_with_unreadable_level(self):
+        seen = self.replay_flame(raised=True, flame_only=True)
+        self.assertEqual(seen.count(BATTLE), 2)
 
     def test_unverified_flame_blocks_second_battle_even_when_swap_enabled(self):
         seen = self.replay_flame(raised=False)

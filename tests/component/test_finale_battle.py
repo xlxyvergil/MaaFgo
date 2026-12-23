@@ -4,6 +4,7 @@ import time
 import unittest
 from types import SimpleNamespace
 
+import cv2
 import numpy as np
 from maa.context import ContextEventSink
 from maa.event_sink import NotificationType
@@ -11,7 +12,7 @@ from maa.tasker import Tasker
 
 from test_interlude_reentry_framework import synthetic_home, template
 from test_main_story_framework import FrameworkResources, ROOT, ScreenController
-from finale_recognition import ATLAS_SPOTS, FinaleMapPoint, label_key
+from finale_recognition import ATLAS_SPOTS, FinaleMapPoint, FinaleRetryMapPoint, label_key
 
 
 def read(name):
@@ -25,10 +26,20 @@ def place(image, name, x, y):
 
 
 class QuestList(ScreenController):
-    def __init__(self, count, *, stuck=False, story=False, support=True):
+    def __init__(self, count, *, stuck=False, story=False, support=True, mark=None):
         super().__init__(np.zeros((720, 1280, 3), np.uint8))
         self.count, self.stuck, self.story, self.support = count, stuck, story, support
         self.selected = []
+        self.offset = 0
+        self.mark = mark
+
+    def swipe(self, x1, y1, x2, y2, duration):
+        if x1 >= 1250:
+            self.offset = 0
+        elif not self.stuck:
+            distance = 374 if y1 - y2 > 300 else 93.5
+            self.offset = min((self.count - 1) * 187, self.offset + distance)
+        return super().swipe(x1, y1, x2, y2, duration)
 
     def screencap(self):
         frame = self.image.copy()
@@ -37,19 +48,22 @@ class QuestList(ScreenController):
                 place(frame, "助战选择界面标记.png", 970, 9)
             return frame
         place(frame, "后退按钮.png", 29, 27)
-        if not self.swipes:
+        if not self.offset:
             place(frame, "chaldea_gate/每日任务-顶部滑块.png", 1240, 99)
-        offset = 0 if self.stuck else round(len(self.swipes) * 93.5)
+        elif self.offset == (self.count - 1) * 187:
+            place(frame, "chaldea_gate/每日任务-顶部滑块.png", 1240, 327 if self.count == 6 else 302)
+        if self.mark:
+            place(frame, "battle/上次执行.png", 624, self.mark)
         for i in range(self.count):
-            y = 205 + 187 * i - offset
-            if 95 <= y <= 575:
+            y = 205 + 187 * i - round(self.offset)
+            if 95 <= y <= 600:
                 place(frame, "副本打开标记-感叹号.png", 1188, y)
         if self.story:
             place(frame, "CitLostbelt/终章-主线关卡.png", 781, 162)
         return frame
 
     def click(self, x, y):
-        self.selected.append(1 + round((y - 196 + len(self.swipes) * 93.5) / 187))
+        self.selected.append(1 + round((y - 196 + self.offset) / 187))
         return super().click(x, y)
 
 
@@ -193,6 +207,8 @@ class FinaleBattleTests(FrameworkResources, unittest.TestCase):
                     events.append(detail.name)
 
         resource = self.resource("cn")
+        self.assertTrue(resource.register_custom_recognition("finale_map_point", FinaleMapPoint()))
+        self.assertTrue(resource.register_custom_action("finale_retry_map_point", FinaleRetryMapPoint()))
         self.assertTrue(controller.post_connection().wait().succeeded)
         tasker = Tasker()
         self.assertTrue(tasker.bind(resource, controller))
@@ -209,12 +225,14 @@ class FinaleBattleTests(FrameworkResources, unittest.TestCase):
         finally:
             tasker.post_stop().wait()
 
-    def run_list(self, controller, position, mode):
+    def run_list(self, controller, position, mode, *, resume=False):
         cases = read("options/终章.json")["option"]["终章-副本顺序"]["cases"]
         self.assertEqual(cases[position - 1]["name"], f"第{position}个")
         return self.run_task(controller, mode, {
             **cases[position - 1].get("pipeline_override", {}),
-            "执行章节导航": {"next": ["终章-列表顶部"]},
+            "执行章节导航": {"next": ["终章-核对地点"]},
+            "终章-列表地名确认": {"recognition": {"type": "DirectHit"}},
+            **({"终章-重进上次执行": {"enabled": True}} if resume else {}),
         })
 
     def test_start_on_finale_map_skips_navigation_otherwise_navigates(self):
@@ -364,15 +382,150 @@ class FinaleBattleTests(FrameworkResources, unittest.TestCase):
         for position in range(1, 7):
             mode = "native" if position % 2 else "bbc"
             with self.subTest(position=position, mode=mode):
-                screen = QuestList(6)
+                screen = QuestList(6, mark=128)
                 events = self.run_list(screen, position, mode)
                 self.assertEqual(screen.selected, [position], events)
                 self.assertTrue(880 <= screen.clicks[0][0] <= 940)
-                self.assertEqual(len(screen.swipes), 2 * max(0, position - 2))
+                self.assertEqual(events.count("终章-列表复位"), int(position != 6))
+                self.assertEqual(len(screen.swipes), 3 if position == 6 else 1 + 2 * max(0, position - 2))
                 for key, engine in (("原生自动战斗_多次入口", "native"), ("执行bbc战斗", "bbc")):
                     self.assertEqual(events.count(key), int(mode == engine), events)
                     if engine == mode:
                         self.assertLess(events.index("终章-助战确认"), events.index(key))
+
+    def test_reopen_prefers_mark_and_same_card_info_before_any_swipe(self):
+        for position, mark, row in ((6, 128, 1), (5, 316, 2), (4, 128, 1), (6, 495, 3)):
+            with self.subTest(position=position, mark=mark):
+                screen = QuestList(6, mark=mark)
+                events = self.run_list(screen, position, "native", resume=True)
+                self.assertIn("终章-重进上次执行", events)
+                self.assertEqual(screen.selected, [row])
+                self.assertFalse(screen.swipes)
+
+    def test_reopen_without_valid_mark_uses_configured_position(self):
+        graph = read("resource/base/pipeline/终章.json")
+        self.assertEqual(graph["终章-第六关滑到底"]["post_delay"], 2000)
+        for position, mark in ((4, None), (5, 215), (6, None), (6, 215)):
+            with self.subTest(position=position, mark=mark):
+                screen = QuestList(6, mark=mark)
+                events = self.run_list(screen, position, "native", resume=True)
+                self.assertNotIn("终章-重进上次执行", events)
+                self.assertEqual(screen.selected, [position])
+                if position == 6:
+                    self.assertEqual(screen.swipes, [(975, 535, 975, 136)] * 3)
+                else:
+                    self.assertEqual(screen.swipes[0], (1257, 126, 1257, 94))
+
+    @staticmethod
+    def point_frame(name="Lostbelt-No.1", x=534, y=418):
+        raid = FinaleBattleTests.raid_tutorial_frames()[1]
+        cv2.putText(raid, name, (x, y), cv2.FONT_HERSHEY_SIMPLEX, .9, (255, 255, 255), 2, cv2.LINE_AA)
+        return raid
+
+    def run_point(self, screen, entry="终章-打开地点"):
+        cases = read("options/终章.json")["option"]["终章-副本顺序"]["cases"]
+        return self.run_task(screen, "native", {
+            **cases[4]["pipeline_override"],
+            "执行章节导航": {"next": [entry]},
+            "终章-地名中心": {"attach": {"target": "Lostbelt-No.1"}},
+        })
+
+    def test_retry_rechecks_map_and_replays_the_selected_row_only_once(self):
+        moved = self.point_frame(x=798, y=490)
+
+        class Map(ScreenController):
+            panel = None
+
+            def screencap(self):
+                if not self.panel:
+                    return super().screencap()
+                frame = self.panel.screencap()
+                if not self.panel.selected:
+                    cv2.putText(frame, "Lostbelt-No.1", (225, 498), cv2.FONT_HERSHEY_SIMPLEX,
+                                .9, (255, 255, 255), 2, cv2.LINE_AA)
+                    if not rows and first_mark:
+                        place(frame, "battle/上次执行.png", 624, first_mark)
+                    if rows and not self.panel.swipes and reopened_mark:
+                        place(frame, "battle/上次执行.png", 624, reopened_mark)
+                return frame
+
+            def click(self, x, y):
+                if self.panel:
+                    self.panel.click(x, y)
+                    rows.extend(self.panel.selected)
+                    if len(rows) <= returns:
+                        self.panel = None
+                        self.image = moved
+                elif miss and not self.clicks:
+                    self.image = moved
+                else:
+                    self.panel = QuestList(6)
+                return super().click(x, y)
+
+            def swipe(self, x1, y1, x2, y2, duration):
+                if x1 < 1250:  # 排除打开列表后的滚动条归顶。
+                    self.panel.swipe(x1, y1, x2, y2, duration)
+                return super().swipe(x1, y1, x2, y2, duration)
+
+        for miss, returns, first_mark, reopened_mark in (
+            (False, 0, 0, 0), (True, 0, 0, 0), (False, 1, 0, 0), (False, 2, 0, 0), (True, 1, 0, 0),
+            (False, 1, 0, 128), (False, 1, 128, 128), (False, 1, 316, 0), (False, 1, 316, 316),
+            (True, 0, 128, 0),
+        ):
+            with self.subTest(miss=miss, returns=returns, marks=(first_mark, reopened_mark)):
+                rows = []
+                screen = Map(self.point_frame())
+                events = self.run_point(screen)
+                retry = int(miss or returns > 0)
+                self.assertEqual(events.count("终章-补点地点"), retry, events)
+                self.assertEqual(events.count("终章-重进上次执行"), int(bool(reopened_mark)), events)
+                expected = [5]
+                if not miss and returns:
+                    expected.append({128: 1, 316: 2}.get(reopened_mark, 5))
+                self.assertEqual(rows, expected, events)
+                self.assertEqual(events.count("终章-列表复位"), expected.count(5))
+                self.assertEqual(len(screen.clicks), 1 + retry + len(rows))
+                self.assertAlmostEqual(screen.clicks[0][0], 618, delta=6)
+                if retry:
+                    self.assertAlmostEqual(screen.clicks[1 if miss else 2][0], 882, delta=6)
+                success = returns + miss <= 1
+                self.assertEqual(events.count("原生自动战斗_多次入口"), int(success), events)
+                if not success:
+                    self.assertEqual(events[-1], "终章-未进入助战")
+
+    def test_zoomed_retry_stops_after_second_miss(self):
+        screen = ScreenController(self.point_frame(x=798, y=490))
+        events = self.run_point(screen, "终章-坐标选点")
+        self.assertEqual(events.count("终章-坐标选点"), 1)
+        self.assertEqual(events[-2:], ["终章-补点地点", "终章-地点未打开"])
+        self.assertEqual(len(screen.clicks), 2)
+        self.assertFalse(screen.swipes)
+
+    def test_retry_requires_same_visible_point_and_no_foreground(self):
+        class ChangedScreen(ScreenController):
+            def click(self, x, y):
+                self.image = changed
+                return super().click(x, y)
+
+        overlays = {
+            "后退按钮.png": (29, 27),
+            "副本打开标记-感叹号.png": (1188, 205),
+            "助战选择界面标记.png": (970, 9),
+            "友情召唤/仓满关闭.png": (594, 545),
+            "apple_gold.png": (318, 119),
+        }
+        for case in ("地点变化", "地图消失", *overlays):
+            with self.subTest(case=case):
+                changed = self.point_frame("Lostbelt-No.2" if case == "地点变化" else "Lostbelt-No.1")
+                if case == "地图消失":
+                    changed[600:] = 0
+                elif case in overlays:
+                    place(changed, case, *overlays[case])
+                screen = ChangedScreen(self.point_frame())
+                events = self.run_point(screen)
+                self.assertEqual(events[-1], "终章-地点未打开", events)
+                self.assertEqual(len(screen.clicks), 1)
+                self.assertFalse(screen.swipes)
 
     def test_stop_never_returns_to_battle_dispatch(self):
         for position, screen, reason in (
@@ -380,7 +533,9 @@ class FinaleBattleTests(FrameworkResources, unittest.TestCase):
             (2, QuestList(1), "终章-未找到副本"),
             (3, QuestList(4, stuck=True), "终章-未确认翻行"),
             (5, QuestList(4), "终章-未找到副本"),
-            (6, QuestList(5), "终章-未找到副本"),
+            (6, QuestList(5), "终章-未确认第六关"),
+            (6, QuestList(6, stuck=True), "终章-未确认第六关"),
+            (6, QuestList(6, story=True), "终章-主线关卡"),
             (1, QuestList(1, support=False), "终章-未进入助战"),
         ):
             with self.subTest(position=position, reason=reason):

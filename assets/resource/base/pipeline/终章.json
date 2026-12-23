@@ -6,11 +6,19 @@
       "roi": [535, 503, 210, 132], "threshold": 0.92
     }}
   },
+  "终章-从者仓满模板": {
+    "doc": "国服终章进本实测首行为「从者数已超上限」。变还按钮只用于识别，配合首行区分仓满类型。实际点击仍取「终章-仓满关闭按钮」。",
+    "recognition": {"type": "And", "param": {"all_of": [
+      {"recognition": {"type": "TemplateMatch", "param": {"template": "CitLostbelt/终章-仓满变还.png", "roi": [260, 430, 170, 96], "threshold": 0.92}}},
+      {"recognition": {"type": "TemplateMatch", "param": {"template": "CitLostbelt/终章-从者数已超.png", "roi": [444, 117, 310, 108], "threshold": 0.9}}}
+    ]}}
+  },
   "终章-从者仓满提示文字": {
-    "doc": "参考友情召唤-从者仓满检测。只接受同一行明确指向从者栏位或持有数的已满提示，排除礼装仓满正文中提到的从者、编队上限和羁绊上限。",
+    "doc": "参考友情召唤-从者仓满检测。仅模板未命中时由自定义识别调用，避免预取 OCR。只接受同一行明确指向从者栏位或持有数的已满提示，排除礼装仓满正文中提到的从者、编队上限和羁绊上限。",
     "recognition": {"type": "OCR", "param": {
       "roi": [207, 122, 866, 230], "threshold": 0.8,
       "expected": [
+        "^[从從]者[数數]已超上限[。.!！]?$",
         "^[从從]者的?((持有)?[栏欄]位([（(][+＋]100[栏欄]位[）)])?|持有[数數]量?|背包)(已[经經]?)?([达達]到?|超[出过過])了?上限([。.!！,，]|$)",
         "^(所持|持有)的?[从從]者的?[数數]量?(已[经經]?)?([达達]到?|超[出过過])了?上限([。.!！,，]|$)",
         "^[从從]者((持有)?[栏欄]位|背包)已[满滿]([。.!！,，]|$)",
@@ -19,28 +27,47 @@
     }}
   },
   "终章-关闭从者仓满": {
-    "doc": "仅终章选关和终章原生周回启用。先于普通告知和结算关闭处理，关闭后复核并结束当前任务。",
+    "doc": "仅终章选关和终章原生周回启用。关闭后复核按钮消失。启用整理时，原生单场交给周回调度区分进本与结算。",
     "recognition": {"type": "And", "param": {
       "all_of": [
         "终章-仓满关闭按钮",
-        {"recognition": {"type": "Custom", "param": {"custom_recognition": "servant_inventory_full"}}}
+        {"recognition": {"type": "Or", "param": {"any_of": [
+          "终章-从者仓满模板",
+          {"recognition": {"type": "Custom", "param": {"custom_recognition": "servant_inventory_full"}}}
+        ]}}}
       ],
       "box_index": 0
     }},
     "action": {"type": "Click", "param": {"target_offset": [20, 8, -40, -16]}},
     "post_delay": 800, "timeout": 3500, "max_hit": 1,
-    "next": ["终章-从者仓满停止"],
+    "next": ["终章-仓满整理", "终章-从者仓满停止"],
     "on_error": [],
     "focus": {
       "Node.Action.Failed": "从者背包已满，未能点击「关闭」。请手动关闭提示，腾出从者栏位后重试。",
       "Node.NextList.Failed": "从者背包已满，点击后未能确认提示已关闭。请检查游戏画面，手动关闭提示并腾出从者栏位后重试。"
     }
   },
+  "终章-仓满整理": {
+    "enabled": false,
+    "attach": {"mode": "off"},
+    "recognition": {"type": "Or", "param": {"any_of": ["终章-仓满关闭按钮"]}},
+    "inverse": true,
+    "action": {"type": "Custom", "param": {"custom_action": "finale_inventory_recover"}},
+    "on_error": []
+  },
   "终章-从者仓满停止": {
     "recognition": {"type": "Or", "param": {"any_of": ["终章-仓满关闭按钮"]}},
     "inverse": true,
     "action": {"type": "StopTask"},
-    "focus": {"Node.Action.Starting": "从者背包已满，已关闭提示并结束本次战斗任务。可通过「强化从者」或「无限池/整理礼物盒」中的「贩卖狗粮」腾出栏位。"},
+    "focus": {"Node.Action.Starting": "从者背包已满，已停止周回。请腾出从者栏位后重试，或在「终章」的「从者背包满时」中选择强化从者或贩卖狗粮。"},
+    "on_error": []
+  },
+  "终章-仓满交接": {
+    "doc": "参考「原生自动战斗-失败出口」中断单场所有 JumpBack 回程，用本轮命中记录通知调度。不能用 StopTask，否则根任务停止后无法继续整理。仅在原生单场及整理后重新选关时覆盖使用。",
+    "recognition": {"type": "Or", "param": {"any_of": ["终章-仓满关闭按钮"]}},
+    "inverse": true,
+    "next": ["原生自动战斗-失败出口"],
+    "timeout": 1,
     "on_error": []
   },
   "终章": {
@@ -149,7 +176,7 @@
     "post_delay": 1100,
     "next": ["终章-核对地点"],
     "timeout": 5500,
-    "on_error": ["终章-地点未打开"]
+    "on_error": ["终章-打开地点超时复核"]
   },
   "终章-地名中心": {
     "doc": "国服实测 OCR 框 [587,345,232,34] 内随机点到 (816,358) 未打开地点。参考「巡-找到目标-设为中心」，拖动前和点击前各自确认唯一地名，取文字中心。Atlas 40707 的第 3、4 点同高，合成图中 OCR 会合并相邻地名。用其他点推算位置后仅在附近重读，仍须确认末尾编号。",
@@ -164,7 +191,54 @@
     "post_delay": 1100,
     "next": ["终章-核对地点"],
     "timeout": 5500,
+    "on_error": ["终章-打开地点超时复核"]
+  },
+  "终章-打开地点超时复核": {
+    "doc": "超时后用新截图优先检查刚出现的列表，再决定是否补点。",
+    "next": ["终章-核对地点", "终章-补点地点", "终章-地点未打开"]
+  },
+  "终章-补点遮挡": {
+    "doc": "列表地名未读出时，左上关闭按钮或右侧 i 图标仍可证明列表已打开。助战、仓满和体力弹窗也禁止补点。",
+    "recognition": {"type": "Or", "param": {"any_of": [
+      "主线-列表后退", "主线-副本列表信息", "助战选择-界面标题锚点", "终章-仓满关闭按钮", "全局-战前吃体力"
+    ]}}
+  },
+  "终章-补点地点": {
+    "doc": "打开列表超时或等待助战超时后，先复核原目标界面。仅在当前帧仍能确认无遮挡的终章地图和同一地名时补点，两处共用一次机会。",
+    "recognition": {"type": "And", "param": {"all_of": [
+      "地图导航-终章确认地图",
+      {"recognition": {"type": "Custom", "param": {
+        "custom_recognition": "finale_map_point", "custom_recognition_param": {"retry": true}
+      }}}
+    ], "box_index": 1}},
+    "action": {"type": "Custom", "param": {"custom_action": "finale_retry_map_point"}},
+    "focus": {"Node.Action.Starting": "仍在终章地图，正在重新点击指定地点。"},
+    "max_hit": 1,
+    "next": ["终章-核对地点"],
+    "timeout": 5500,
     "on_error": ["终章-地点未打开"]
+  },
+  "终章-上次执行标记": {
+    "recognition": {"type": "TemplateMatch", "param": {
+      "template": "battle/上次执行.png", "roi": [602, 96, 110, 445], "threshold": 0.92
+    }}
+  },
+  "终章-重进上次执行": {
+    "doc": "仅在仓满返回或选关后退回地图时启用。先核对地点，再按标记定位同一张卡右侧的 i 图标，国服实测两者左上角相差 (564,83)。",
+    "enabled": false,
+    "recognition": {"type": "And", "param": {"all_of": [
+      "主线-列表后退",
+      "终章-上次执行标记",
+      {"recognition": {"type": "TemplateMatch", "param": {
+        "template": "副本打开标记-感叹号.png", "roi": "终章-上次执行标记", "roi_offset": [544, 62, 16, 60],
+        "green_mask": true, "threshold": 0.82
+      }}}
+    ], "box_index": 2}},
+    "action": {"type": "Click", "param": {"target_offset": [-300, -28, 0, 0]}},
+    "post_delay": 1200,
+    "next": ["终章-关闭从者仓满", "终章-助战确认", "[JumpBack]全局-战前吃体力"],
+    "timeout": 15000,
+    "on_error": ["终章-进入副本超时复核"]
   },
   "终章-列表地名": {
     "doc": "国服实测「迦勒底亚斯内部外围」在地图上的文字框为 [526,370,227,27]，打开后左侧为 [260,474,182,22]。只核对左侧前景标签，避免命中暗化的地图底图。实测 OCR 将「内」读为「內」，与「终章-地图地名」统一字形后再匹配完整名称。",
@@ -179,8 +253,41 @@
     }}
   },
   "终章-核对地点": {
-    "doc": "国服实测「巡-找到目标-设为中心」从 (639,384) 拖至 (638,368) 已直接打开列表，必须先检查本节点，再考虑点击。复核左上关闭按钮和左侧地名后，参考「迦门-前往顶部」将滚动条拖到顶端。",
+    "doc": "地图居中时可能已打开列表。先复核左上关闭按钮和左侧地名，重进时优先检查上次执行，再按配置选关。",
     "recognition": {"type": "And", "param": {"all_of": ["主线-列表后退", "终章-列表地名确认"]}},
+    "next": ["终章-重进上次执行", "终章-第六关滑到底", "终章-列表复位"],
+    "timeout": 3000,
+    "on_error": ["终章-地点未打开"]
+  },
+  "终章-第六关滑到底": {
+    "enabled": false,
+    "recognition": {"type": "And", "param": {"all_of": ["主线-列表后退"]}},
+    "action": {"type": "Swipe", "param": {"begin": [975, 535, 1, 1], "end": [975, 136, 1, 1], "duration": 300}},
+    "repeat": 3,
+    "repeat_delay": 350,
+    "post_delay": 2000,
+    "next": ["终章-第六关底部确认"],
+    "timeout": 3000,
+    "on_error": ["终章-未确认第六关"]
+  },
+  "终章-第六关底部确认": {
+    "doc": "六关列表到底时，国服实测滑块上端位于 (1240,325~329)。限定上端位置，防止未到底或较短列表误点首行。",
+    "recognition": {"type": "And", "param": {"all_of": [
+      "主线-列表后退",
+      {"recognition": {"type": "TemplateMatch", "param": {
+        "template": "chaldea_gate/每日任务-顶部滑块.png", "roi": [1237, 319, 43, 45], "threshold": 0.88
+      }}}
+    ]}},
+    "next": ["终章-主线关卡", "终章-进入副本"],
+    "timeout": 1800,
+    "on_error": ["终章-未找到副本"]
+  },
+  "终章-未确认第六关": {
+    "focus": {"Node.Action.Starting": "上滑后未能确认第 6 个副本已排在首行，已停止选关。请检查该地点是否已开放 6 个副本，并核对【终章】中的【副本顺序】后重试。"},
+    "action": {"type": "StopTask"}
+  },
+  "终章-列表复位": {
+    "recognition": {"type": "And", "param": {"all_of": ["主线-列表后退"]}},
     "action": {"type": "Swipe", "param": {"begin": [1257, 126, 1, 1], "end": [1257, 94, 1, 1], "duration": 340}},
     "post_delay": 650,
     "next": ["终章-列表顶部"],
@@ -200,7 +307,7 @@
     "on_error": ["终章-未找到副本"]
   },
   "终章-换行": {
-    "doc": "第1、2个直接在各自区域查找。第3至6个从第2行开始，每次将下一张卡移至第2行。用独立的必命中节点计数，避免漏识别时跳过翻行而点入前一关。",
+    "doc": "第1、2个直接在各自区域查找。第3至5个从第2行开始，每次将下一张卡移至第2行。用独立的必命中节点计数，避免漏识别时跳过翻行而点入前一关。",
     "enabled": false,
     "max_hit": 1,
     "next": ["终章-上滑半行"],
@@ -255,7 +362,11 @@
     "post_delay": 1200,
     "next": ["终章-关闭从者仓满", "终章-助战确认", "[JumpBack]全局-战前吃体力"],
     "timeout": 15000,
-    "on_error": ["终章-未进入助战"]
+    "on_error": ["终章-进入副本超时复核"]
+  },
+  "终章-进入副本超时复核": {
+    "doc": "超时后仍优先处理仓满和助战选择，只有回到目标地图点时才补点。",
+    "next": ["终章-关闭从者仓满", "终章-助战确认", "终章-补点地点", "终章-未进入助战"]
   },
   "终章-助战确认": {
     "recognition": {"type": "And", "param": {"all_of": ["助战选择-界面标题锚点"]}},
