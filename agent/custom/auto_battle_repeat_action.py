@@ -41,6 +41,7 @@ from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
 
 import mfaalog
+import finale_inventory
 from battle.runtime.formation_session import session_override, sessions
 from battle.runtime.bond_stop_state import BOND_GOAL_REASONS, bond_stops
 from bond_stop_action import save_bond_stop
@@ -53,8 +54,8 @@ _NODE_FIRST_BATTLE = "原生自动战斗_多次_第一场"
 _NODE_NEXT_BATTLE = "原生自动战斗_多次_下一场"
 _NODE_LAST_BATTLE = "原生自动战斗_多次_最后一场"
 _NODE_CONTINUOUS_ENTRY = "连续出击-进本轮询"
-_INVENTORY_CLOSE = "终章-关闭从者仓满"
-_INVENTORY_STOP = "终章-从者仓满停止"
+_INVENTORY_CLOSE = finale_inventory.CLOSE
+_INVENTORY_STOP = finale_inventory.STOP
 _FIRST_SUPPORT_NODE = "进本-选择助战"
 _BATTLE_READY_NODE = "进本-战斗主界面已出现"
 _CONTINUOUS_FIRST_SUPPORT_READY_NODE = "连续出击-首个助战后进入战斗"
@@ -172,6 +173,9 @@ class AutoBattleRepeatAction(CustomAction):
 
         check_inventory = same_quest and attach.get("finale_inventory_check") is True
         inventory_routes = _finale_inventory_routes(context) if check_inventory else {}
+        cleanup = check_inventory and finale_inventory.mode(context) != "off"
+        if cleanup:
+            battle_override.update(finale_inventory.interrupt_override())
 
         if same_quest:
             if _configure_rotation(root, inner_param, battle_count, attach):
@@ -194,14 +198,18 @@ class AutoBattleRepeatAction(CustomAction):
         success_count = 0
         last_error = ""
 
-        for i in range(battle_count):
+        resumed = False
+        retry_entry = False
+        while success_count < battle_count:
+            i = success_count
             current = i + 1
             if context.tasker.stopping:
                 last_error = "任务已停止"
                 break
-            sessions.battle_started(root, token, current)
-            bond_stops.battle_started(root, current, keep_formation=True,
-                                      another_battle_planned=current < battle_count)
+            if not retry_entry:
+                sessions.battle_started(root, token, current)
+                bond_stops.battle_started(root, current, keep_formation=True,
+                                          another_battle_planned=current < battle_count)
             is_first = (i == 0)
             is_last = (i == battle_count - 1)
             mfaalog.info(f"[auto_battle_repeat] === Battle {current}/{battle_count} ===")
@@ -225,6 +233,9 @@ class AutoBattleRepeatAction(CustomAction):
 
             # 在每场战斗前重置节点命中计数（修复 bug：Context.task_state_ 是共享的）
             _reset_hit_counts(context, reset_hit_nodes)
+            if cleanup:
+                _reset_hit_counts(context, [_INVENTORY_CLOSE, finale_inventory.HANDOFF,
+                                            "执行战斗结束_连续出击继续", "执行战斗结束_不回主界面"])
 
             # 复用当前场次，在单场入口输出客户端可见提示，不受普通日志开关影响。
             round_override = {
@@ -249,8 +260,14 @@ class AutoBattleRepeatAction(CustomAction):
                     round_override.update(_rotation_settlement_override())
                 if rotation is not None and rotation.pending:
                     round_override.update(_rotation_entry_override(context))
+                    if resumed:
+                        round_override["执行进本"]["next"] = ["羁绊换人-等待助战"]
                 elif entry in (_NODE_NEXT_BATTLE, _NODE_LAST_BATTLE):
-                    round_override.update(_continuous_entry_override(context, check_inventory=check_inventory))
+                    if resumed:
+                        # 从主界面返回后已在助战页，选好助战还要经过编队确认。
+                        round_override["执行进本"] = {"next": ["进本流程"]}
+                    else:
+                        round_override.update(_continuous_entry_override(context, check_inventory=check_inventory))
                     if rotation is not None and rotation.completed:
                         # 偶尔连续出击也会落到编队页，只核对本次周回已保存的阵容。
                         round_override["进本-编队处理"] = {"next": ["执行手动编队检查"]}
@@ -275,7 +292,8 @@ class AutoBattleRepeatAction(CustomAction):
                 mfaalog.error(f"[auto_battle_repeat] Battle {current} {last_error}")
                 break
 
-            if detail.status.failed:
+            full = cleanup and context.get_hit_count(finale_inventory.HANDOFF) == 1
+            if detail.status.failed and not full:
                 failure = f"pipeline 状态 failed (entry={detail.entry})"
                 if rotation is not None and rotation.pending:
                     # 结算返回、重进关卡和调整编队都可能中断，具体原因由失败节点提示。
@@ -287,24 +305,39 @@ class AutoBattleRepeatAction(CustomAction):
                     mfaalog.error(f"[auto_battle_repeat] Battle {current} 失败: {last_error}")
                 break
 
-            if not detail.status.succeeded:
+            if not detail.status.succeeded and not full:
                 last_error = "pipeline 状态异常"
                 mfaalog.error(f"[auto_battle_repeat] Battle {current} {last_error}")
                 break
 
-            # StopTask 仅结束当前单场子任务，状态也可能是成功。只认关闭复核出口，
-            # 不计作完成一场，不进入下一场，也不把进本超时当成仓满。
-            if check_inventory and context.get_hit_count(_INVENTORY_STOP) == 1:
+            # StopTask 可能以成功返回。只认仓满关闭复核出口，不能把其他进本失败当作仓满。
+            if check_inventory and not cleanup and context.get_hit_count(_INVENTORY_STOP) == 1:
                 context.override_pipeline({"bbc弹窗信息输出": {"focus": {
                     "Node.Recognition.Starting": "从者背包已满，本次周回提前结束。"
                 }}})
                 return CustomAction.RunResult(success=True)
 
-            success_count += 1
-            mfaalog.info(
-                f"[auto_battle_repeat] Battle {current}/{battle_count} 成功 "
-                f"(累计 {success_count})"
-            )
+            # 点击「继续」后弹出仓满时本场已打完。下一场进本时弹出则尚未战斗，
+            # 仍用当前场次和编队会话，不能重新累计战斗或重置苹果预算。
+            settled = full and any(context.get_hit_count(name) for name in (
+                "执行战斗结束_连续出击继续", "执行战斗结束_不回主界面"))
+            if full and not settled and resumed:
+                last_error = "整理后进本时从者背包仍满。请手动腾出从者栏位后重试。"
+                mfaalog.error(last_error)
+                break
+            retry_entry = full and not settled
+            resumed = full and (retry_entry or not is_last)
+            if not retry_entry:
+                success_count += 1
+                mfaalog.info(
+                    f"[auto_battle_repeat] Battle {current}/{battle_count} 成功 "
+                    f"(累计 {success_count})"
+                )
+            if resumed:
+                if not finale_inventory.recover(context):
+                    last_error = "仓满处理未完成，请按上方提示处理后重试。"
+                    break
+                mfaalog.progress(f"已回到终章助战选择，继续剩余 {battle_count - success_count} 场。")
 
         stopped = save_bond_stop(context) if bond_stops.get(root) else None
         if stopped:

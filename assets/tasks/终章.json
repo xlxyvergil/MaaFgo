@@ -7,7 +7,7 @@
       "entry": "终章",
       "controller": ["安卓设备"],
       "group": ["战斗相关"],
-      "option": ["终章-选点方式", "终章-副本顺序", "battle_mode"],
+      "option": ["终章-选点方式", "终章-副本顺序", "终章-背包满处理", "battle_mode"],
       "pipeline_override": {
         "原生自动战斗_多次入口": {"attach": {"finale_inventory_check": true}},
         "执行回主界面": {"enabled": false},

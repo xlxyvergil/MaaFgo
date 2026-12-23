@@ -1,5 +1,31 @@
 {
   "option": {
+    "终章-背包满处理": {
+      "type": "select",
+      "label": "从者背包满时",
+      "description": "仅在游戏提示从者背包已满时处理。整理后重新选择原关卡，原生自动战斗继续剩余场次。强化会消耗经验卡、QP，可能消耗再临材料。每次仓满最多贩卖一批勾选星级的经验卡。不会抽奖或从礼物盒补领。若整理后仍满则停止。",
+      "default_case": "off",
+      "cases": [
+        {"name": "off", "label": "停止任务", "pipeline_override": {"终章-仓满整理": {"enabled": false}}},
+        {"name": "enhance", "label": "强化从者", "option": ["终章-强化从者选择方式"],
+          "pipeline_override": {"终章-仓满整理": {"enabled": true, "attach": {"mode": "enhance"}}}},
+        {"name": "sell", "label": "贩卖狗粮",
+          "option": ["整理礼物盒-贩卖三星", "整理礼物盒-贩卖四星", "整理礼物盒-贩卖五星", "整理礼物盒-QP满处理"],
+          "pipeline_override": {"终章-仓满整理": {"enabled": true, "attach": {"mode": "sell"}}}},
+        {"name": "enhance_then_sell", "label": "先强化从者，仍满再贩卖狗粮",
+          "option": ["终章-强化从者选择方式", "整理礼物盒-贩卖三星", "整理礼物盒-贩卖四星", "整理礼物盒-贩卖五星", "整理礼物盒-QP满处理"],
+          "pipeline_override": {"终章-仓满整理": {"enabled": true, "attach": {"mode": "enhance_then_sell"}}}}
+      ]
+    },
+    "终章-强化从者选择方式": {
+      "type": "select",
+      "label": "从者选择方式",
+      "default_case": "all",
+      "cases": [
+        {"name": "all", "label": "搜索全从者", "option": ["强化从者-全从者列表", "强化从者-经验加成"]},
+        {"name": "link", "label": "星级/职介/从者名联动选择", "option": ["强化从者-星级", "强化从者-经验加成"]}
+      ]
+    },
     "终章-选点方式": {
       "type": "select",
       "label": "选点方式",

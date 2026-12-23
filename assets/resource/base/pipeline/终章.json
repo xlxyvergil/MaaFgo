@@ -19,7 +19,7 @@
     }}
   },
   "终章-关闭从者仓满": {
-    "doc": "仅终章选关和终章原生周回启用。先于普通告知和结算关闭处理，关闭后复核并结束当前任务。",
+    "doc": "仅终章选关和终章原生周回启用。关闭后复核按钮消失。启用整理时，原生单场交给周回调度区分进本与结算。",
     "recognition": {"type": "And", "param": {
       "all_of": [
         "终章-仓满关闭按钮",
@@ -29,18 +29,34 @@
     }},
     "action": {"type": "Click", "param": {"target_offset": [20, 8, -40, -16]}},
     "post_delay": 800, "timeout": 3500, "max_hit": 1,
-    "next": ["终章-从者仓满停止"],
+    "next": ["终章-仓满整理", "终章-从者仓满停止"],
     "on_error": [],
     "focus": {
       "Node.Action.Failed": "从者背包已满，未能点击「关闭」。请手动关闭提示，腾出从者栏位后重试。",
       "Node.NextList.Failed": "从者背包已满，点击后未能确认提示已关闭。请检查游戏画面，手动关闭提示并腾出从者栏位后重试。"
     }
   },
+  "终章-仓满整理": {
+    "enabled": false,
+    "attach": {"mode": "off"},
+    "recognition": {"type": "Or", "param": {"any_of": ["终章-仓满关闭按钮"]}},
+    "inverse": true,
+    "action": {"type": "Custom", "param": {"custom_action": "finale_inventory_recover"}},
+    "on_error": []
+  },
   "终章-从者仓满停止": {
     "recognition": {"type": "Or", "param": {"any_of": ["终章-仓满关闭按钮"]}},
     "inverse": true,
     "action": {"type": "StopTask"},
-    "focus": {"Node.Action.Starting": "从者背包已满，已关闭提示并结束本次战斗任务。可通过「强化从者」或「无限池/整理礼物盒」中的「贩卖狗粮」腾出栏位。"},
+    "focus": {"Node.Action.Starting": "从者背包已满，已停止周回。请腾出从者栏位后重试，或在「终章」的「从者背包满时」中选择强化从者或贩卖狗粮。"},
+    "on_error": []
+  },
+  "终章-仓满交接": {
+    "doc": "参考「原生自动战斗-失败出口」中断单场所有 JumpBack 回程，用本轮命中记录通知调度。不能用 StopTask，否则根任务停止后无法继续整理。仅在原生单场及整理后重新选关时覆盖使用。",
+    "recognition": {"type": "Or", "param": {"any_of": ["终章-仓满关闭按钮"]}},
+    "inverse": true,
+    "next": ["原生自动战斗-失败出口"],
+    "timeout": 1,
     "on_error": []
   },
   "终章": {
