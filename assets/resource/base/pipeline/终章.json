@@ -55,7 +55,7 @@
     "action": {"type": "Click"},
     "max_hit": 1, "post_delay": 1000,
     "next": ["终章-牵绊说明关闭"],
-    "timeout": 8000,
+    "timeout": 30000,
     "on_error": ["终章-说明未结束"]
   },
   "终章-牵绊说明关闭": {
@@ -66,7 +66,7 @@
     "action": {"type": "Click"},
     "max_hit": 1, "post_delay": 1000,
     "next": ["终章-玛修说明关闭", "地图导航-终章确认地图"],
-    "timeout": 8000,
+    "timeout": 30000,
     "on_error": ["终章-说明未结束"]
   },
   "终章-玛修说明关闭": {
@@ -77,7 +77,7 @@
     "action": {"type": "Click"},
     "max_hit": 1, "post_delay": 1000,
     "next": ["地图导航-终章确认地图"],
-    "timeout": 8000,
+    "timeout": 30000,
     "on_error": ["终章-说明未结束"]
   },
   "终章-说明未结束": {
