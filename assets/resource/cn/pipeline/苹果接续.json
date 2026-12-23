@@ -8,6 +8,24 @@
         "recognition": {"type": "ColorMatch", "param": {"roi": [838, 286, 20, 30], "method": 4, "lower": [180, 195, 195], "upper": [255, 255, 255], "connected": true, "count": 64}}
     },
     "全局-苹果接续-拉满铜苹果": {
-        "action": {"type": "Swipe", "param": {"end": [849, 301, 1, 1]}}
+        "doc": "国服最小1最大12时，拖到849实际停在778（10个）。将终点延伸到加号右侧空隙，越过滑轨末端约120像素，覆盖实测71像素落差。沿用列表翻底的520ms手势和选择道具的700ms弹窗等待，先核对右端，未到位时仅补拖一次。",
+        "action": {"type": "Swipe", "param": {"begin": true, "end": [963, 301, 1, 1], "duration": 520}},
+        "post_delay": 700,
+        "next": ["全局-苹果接续-核对拉满并确认", "全局-苹果接续-补拖铜苹果"]
+    },
+    "全局-苹果接续-滑轨内菱形": {
+        "doc": "国服滑轨中心带，覆盖原点及中途停下的菱形，避开上下亮边和两侧按钮。沿用左端亮色连通面积。",
+        "recognition": {"type": "ColorMatch", "param": {"roi": [406, 294, 425, 12], "method": 4, "lower": [180, 195, 195], "upper": [255, 255, 255], "connected": true, "count": 64}}
+    },
+    "全局-苹果接续-补拖铜苹果": {
+        "doc": "复核同一弹窗后从当前菱形补拖，只进入原右端复核，沿用首次拖动的等待上限。再次未到位则停止。",
+        "recognition": {"type": "And", "param": {
+            "all_of": ["全局-苹果接续-确认文字", "全局-苹果接续-决定按钮", "全局-苹果接续-滑轨内菱形"], "box_index": 2
+        }},
+        "action": {"type": "Swipe", "param": {"begin": true, "end": [963, 301, 1, 1], "duration": 520}},
+        "post_delay": 700,
+        "timeout": 5000,
+        "next": ["全局-苹果接续-核对拉满并确认"],
+        "on_error": []
     }
 }

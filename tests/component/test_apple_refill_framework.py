@@ -17,14 +17,14 @@ class AppleRefillFrameworkTests(FrameworkResources, unittest.TestCase):
         class Screen(ScreenController):
             def swipe(self, x1, y1, x2, y2, duration):
                 self.image[:] = 0
-                if self.move:
-                    self.image[295:307, 837:849] = 255
+                x = next(self.positions)
+                self.image[295:307, x-6:x+6] = 255
                 return super().swipe(x1, y1, x2, y2, duration)
 
         frame = np.zeros((720, 1280, 3), np.uint8)
         frame[295:307, 415:427] = 255
         screen = Screen(frame.copy())
-        screen.move = True
+        screen.positions = iter([843])
         self.assertTrue(screen.post_connection().wait().succeeded)
         tasker = Tasker()
         resource = self.resource("cn")
@@ -39,16 +39,23 @@ class AppleRefillFrameworkTests(FrameworkResources, unittest.TestCase):
         self.assertEqual(len(screen.swipes), 1)
         x, y, end_x, end_y = screen.swipes[0]
         self.assertTrue(415 <= x < 427 and 295 <= y < 307)
-        self.assertTrue(843 <= end_x < 880 and 295 <= end_y < 307)
+        self.assertTrue(843 + 71 <= end_x < 975 and 295 <= end_y < 307)
         self.assertEqual(screen.clicks, [(840, 582)])
 
-        # 模拟拖动后右端仍未出现菱形，不能再点一次决定。
-        screen.image = frame
-        screen.move = False
-        override[prefix + "拉满铜苹果"] = {"timeout": 0}
-        tasker.post_task(prefix + "拉满铜苹果", override).wait()
-        self.assertEqual(len(screen.swipes), 2)
-        self.assertEqual(screen.clicks, [(840, 582)])
+        # run14 首次拖动后停在 10/12 (x=778)，只能从当前位置补拖一次。
+        for final_x in (843, 778):
+            with self.subTest(final_x=final_x):
+                screen.image = frame.copy()
+                screen.positions = iter([778, final_x])
+                screen.swipes.clear()
+                screen.clicks.clear()
+                override[prefix + "补拖铜苹果"] = {"timeout": 0}
+                tasker.post_task(prefix + "拉满铜苹果", override).wait()
+                self.assertEqual(len(screen.swipes), 2)
+                x, y, end_x, end_y = screen.swipes[1]
+                self.assertTrue(772 <= x < 784 and 295 <= y < 307)
+                self.assertTrue(843 + 71 <= end_x < 975 and 295 <= end_y < 307)
+                self.assertEqual(screen.clicks, [(840, 582)] if final_x == 843 else [])
 
     def test_apple_stop_does_not_start_empty_rounds(self):
         for stop, settled in (("全局-苹果接续-无法确认", True), ("全局-苹果接续-普通苹果耗尽", False)):
