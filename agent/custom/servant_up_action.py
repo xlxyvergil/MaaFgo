@@ -19,6 +19,7 @@ import re
 import time
 import json
 import traceback
+import unicodedata
 
 import numpy as np
 import cv2
@@ -29,6 +30,7 @@ from maa.context import Context
 from maa.pipeline import JOCR
 
 import mfaalog
+from battle.data.support_forms import OLGA_ID
 from expball_policy import read_level
 from resource_package import resolve_resource_package
 from box_action import ExecuteBoxTask
@@ -87,6 +89,24 @@ MAX_LEVEL_READ_MISSES = 8     # 强化结果过渡时等待等级栏重新可读
 
 
 # ==================== 模块级原语 ====================
+
+# 只允许目录中的符号缺失或变体，保留称号、前缀和组合从者双方的名字。
+_NAME_DOT = r"[·・･•.． 　]?"
+_NAME_SYMBOLS = {
+    "·": _NAME_DOT, "・": _NAME_DOT, ".": _NAME_DOT, "　": r"[ 　]?",
+    "－": r"[－—–−ー-]?", "＆": r"[＆&]?", "／": r"[／/]?", "＝": r"[＝=]?", "：": r"[：:]?",
+    "〔": r"[〔【（(\[]?", "〕": r"[〕】）)\]]?", "“": r'[“"]?', "”": r'[”"]?',
+}
+
+
+def _servant_name_pattern(name):
+    def part(char):
+        if "Ａ" <= char <= "Ｚ":
+            return f"[{char}{unicodedata.normalize('NFKC', char)}]"
+        return _NAME_SYMBOLS.get(char, re.escape(char))
+
+    return "^" + "".join(part(char) for char in name) + "$"
+
 
 def _norm_img(img):
     if img is None:
@@ -815,17 +835,18 @@ class ExecuteServantUp(CustomAction):
         return False
 
     def _verify_servant_name(self, servant):
-        # 资料页 OCR 可能把称号的六角括号读成方括号，仍要求姓名和称号完整匹配。
-        expected = [
-            "^" + re.escape(name).replace("〔", r"[〔\[]").replace("〕", r"[〕\]]") + "$"
-            for name in (servant.get("name"), servant.get("name_jp")) if name
-        ]
+        if servant.get("id") == str(OLGA_ID):
+            # 仅奥尔加玛丽按各阶段共有的完整名字确认，允许 U 前缀或第三阶段姓氏残缺。
+            expected = [r"^.*奥尔加玛丽.*$", r"^.*オルガマリー.*$"]
+        else:
+            expected = [_servant_name_pattern(name)
+                        for name in (servant.get("name"), servant.get("name_jp")) if name]
         if not expected:
             return False
 
         def name_matches(node, image, card_name=None):
             # 国服部分卡面带有资料页不显示的称号。只在卡面接受目录记录的完整名称。
-            patterns = [*expected, "^" + re.escape(card_name) + "$"] if card_name else expected
+            patterns = [*expected, _servant_name_pattern(card_name)] if card_name else expected
             result = self._context.run_recognition(node, image, pipeline_override={
                 node: {"recognition": {"param": {"expected": patterns}}}
             })
