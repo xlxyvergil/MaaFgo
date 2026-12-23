@@ -47,10 +47,47 @@
     "focus": {"Node.Action.Starting": "终章伐木建议先自己通关一场确认无误后再开始全自动。"},
     "next": ["通用战斗调度"]
   },
+  "终章-说明前进": {
+    "recognition": {"type": "And", "param": {"all_of": [
+      {"recognition": {"type": "TemplateMatch", "param": {"template": "CitLostbelt/终章-空想树弱化.png", "roi": [546, 25, 149, 74], "threshold": 0.92}}},
+      {"recognition": {"type": "TemplateMatch", "param": {"template": "battle/教程前进.png", "roi": [1047, 640, 178, 68], "threshold": 0.92}}}
+    ], "box_index": 1}},
+    "action": {"type": "Click"},
+    "max_hit": 1, "post_delay": 1000,
+    "next": ["终章-牵绊说明关闭"],
+    "timeout": 8000,
+    "on_error": ["终章-说明未结束"]
+  },
+  "终章-牵绊说明关闭": {
+    "recognition": {"type": "And", "param": {"all_of": [
+      {"recognition": {"type": "TemplateMatch", "param": {"template": "CitLostbelt/终章-牵绊威力.png", "roi": [382, 25, 205, 74], "threshold": 0.92}}},
+      {"recognition": {"type": "TemplateMatch", "param": {"template": "CitLostbelt/终章-说明关闭.png", "roi": [1215, 2, 61, 62], "threshold": 0.92}}}
+    ], "box_index": 1}},
+    "action": {"type": "Click"},
+    "max_hit": 1, "post_delay": 1000,
+    "next": ["终章-玛修说明关闭", "地图导航-终章确认地图"],
+    "timeout": 8000,
+    "on_error": ["终章-说明未结束"]
+  },
+  "终章-玛修说明关闭": {
+    "recognition": {"type": "And", "param": {"all_of": [
+      {"recognition": {"type": "TemplateMatch", "param": {"template": "CitLostbelt/终章-玛修宝具.png", "roi": [166, 40, 173, 62], "threshold": 0.92}}},
+      {"recognition": {"type": "TemplateMatch", "param": {"template": "CitLostbelt/终章-说明关闭.png", "roi": [1215, 2, 61, 62], "threshold": 0.92}}}
+    ], "box_index": 1}},
+    "action": {"type": "Click"},
+    "max_hit": 1, "post_delay": 1000,
+    "next": ["地图导航-终章确认地图"],
+    "timeout": 8000,
+    "on_error": ["终章-说明未结束"]
+  },
+  "终章-说明未结束": {
+    "focus": {"Node.Action.Starting": "未能确认终章说明已结束，暂时无法选关。请看完屏幕上的说明，回到终章地图后重试。"},
+    "action": {"type": "StopTask"}
+  },
   "终章-查找地点": {
-    "doc": "优先直接打开当前视野内的唯一目标。未命中时，已知地点先缩小并对齐地图，未知地名沿用地图轮巡。",
+    "doc": "国服追忆战首次进入时，地图先出现，随后依次弹出空想树、牵绊和玛修说明。参考「地图导航-终章确认地图」，每次关闭后重新检查，只有地图可见时才轮巡。未命中时，已知地点先缩小并对齐地图，未知地名沿用地图轮巡。",
     "post_delay": 650,
-    "next": ["终章-地名不完整", "终章-打开地点", "终章-按图定位", "巡-初始化左滑"],
+    "next": ["终章-说明前进", "终章-牵绊说明关闭", "终章-玛修说明关闭", "终章-地名不完整", "终章-打开地点", "终章-按图定位", "巡-初始化左滑"],
     "on_error": ["终章-地点未打开"]
   },
   "终章-地名不完整": {

@@ -396,10 +396,25 @@
         "next": [
             "全局-支援不存在",
             "[JumpBack]进本-断网重连",
+            "进本-重复装备概念礼装",
             "特殊编队-编成条件未满足",
             "进本-开始后弹窗检查",
             "进本-开始按钮已消失"
         ],
+        "on_error": []
+    },
+    "进本-重复装备概念礼装": {
+        "doc": "国服终章受限编队中，自有冠位从者可能沿用同一张礼装。须先于「进本-开始后弹窗检查」识别，保留弹窗列出的礼装名称供玩家核对。",
+        "recognition": {"type": "And", "param": {"all_of": [
+            {"recognition": {"type": "TemplateMatch", "param": {
+                "template": "battle/重复装备概念礼装.png", "roi": [460, 89, 285, 73], "threshold": 0.9
+            }}},
+            {"recognition": {"type": "TemplateMatch", "param": {
+                "template": ["close_botton.png", "close.png"], "roi": [475, 500, 330, 120], "threshold": 0.8
+            }}}
+        ]}},
+        "focus": {"Node.Action.Starting": "多位从者装备了同一张概念礼装，无法开始任务。请记下弹窗中的礼装名称，点击「关闭」，在「队伍确认」中点选重复的礼装并更换，再重试。"},
+        "action": {"type": "StopTask"},
         "on_error": []
     },
     "进本-开始后弹窗检查": {
@@ -424,6 +439,7 @@
         "next": [
             "全局-支援不存在",
             "[JumpBack]进本-断网重连",
+            "进本-重复装备概念礼装",
             "特殊编队-编成条件未满足",
             "进本-开始后弹窗检查",
             "进本-开始按钮已消失"

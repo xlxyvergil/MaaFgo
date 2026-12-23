@@ -443,10 +443,17 @@ class EntryRoutingTests(unittest.TestCase):
 
     def post_start_graph(self):
         nodes = self.entry_graph()
-        for name in ("进本-实际点击队伍确认", "进本-开始后弹窗检查", "进本-开始按钮已消失"):
+        for name in ("进本-实际点击队伍确认", "进本-开始后弹窗检查", "进本-开始按钮已消失", "进本-重复装备概念礼装"):
             nodes[name] = copy.deepcopy(self.source[name])
         nodes["特殊编队-编成条件未满足"] = {"enabled": False}
         return nodes
+
+    def test_duplicate_equip_stops_before_generic_close(self):
+        start, popup, duplicate = "进本-实际点击队伍确认", "进本-开始后弹窗检查", "进本-重复装备概念礼装"
+        self.assertEqual(self.source[duplicate]["action"]["type"], "StopTask")
+        for notices in ([], [{popup}]):
+            seen = self.run_graph(self.post_start_graph(), start, [{start}, *notices, {popup, duplicate}])
+            self.assertEqual(seen, [start] + [popup] * len(notices) + [duplicate])
 
     def test_reconnect_after_start_and_during_loading_does_not_restart(self):
         start, disappeared = "进本-实际点击队伍确认", "进本-开始按钮已消失"

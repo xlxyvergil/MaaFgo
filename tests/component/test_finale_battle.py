@@ -256,6 +256,59 @@ class FinaleBattleTests(FrameworkResources, unittest.TestCase):
                     self.assertNotIn("地图导航", events)
                     self.assertFalse(screen.clicks or screen.swipes)
 
+    def test_raid_tutorial_requires_matching_title_and_button(self):
+        raid = np.zeros((720, 1280, 3), dtype=np.uint8)
+        place(raid, "菜单2.png", 1124, 627)
+        place(raid, "map/UI隐藏.png", 1032, 639)
+        place(raid, "CitLostbelt/终章-追忆战标题.png", 655, 4)
+        pages = []
+        for title, x, y, button, bx, by in (
+            ("空想树弱化", 556, 35, "battle/教程前进.png", 1058, 651),
+            ("牵绊威力", 392, 35, "CitLostbelt/终章-说明关闭.png", 1225, 12),
+            ("玛修宝具", 176, 50, "CitLostbelt/终章-说明关闭.png", 1225, 12),
+        ):
+            frame = np.zeros_like(raid)
+            place(frame, f"CitLostbelt/终章-{title}.png", x + 4, y + 3)
+            place(frame, button, bx - 3, by + 4)
+            pages.append(frame)
+
+        class Tutorial(ScreenController):
+            def click(self, x, y):
+                self.image = [pages[1], pages[2], raid][len(self.clicks)]
+                return super().click(x, y)
+
+        for after_map in (False, True):
+            with self.subTest(after_map=after_map):
+                screen = Tutorial(pages[0])
+                overrides = {"终章-查找地点": {"action": {"type": "StopTask"}}}
+                if after_map:
+                    # 实机先命中地图，选点前才出现说明。关闭后停在第二次地图确认。
+                    overrides = {
+                        "执行章节导航": {"next": ["终章-查找地点"]},
+                        "地图导航-终章确认地图": {"action": {"type": "StopTask"}},
+                    }
+                events = self.run_task(screen, "native", overrides)
+                index = events.index("终章-说明前进")
+                self.assertEqual(events[index:index + 4], [
+                    "终章-说明前进", "终章-牵绊说明关闭", "终章-玛修说明关闭", "地图导航-终章确认地图",
+                ])
+                self.assertEqual(len(screen.clicks), 3)
+                self.assertTrue(1050 <= screen.clicks[0][0] < 1215 and 650 <= screen.clicks[0][1] < 700)
+                self.assertTrue(all(1220 <= x < 1270 and 10 <= y < 62 for x, y in screen.clicks[1:]))
+                self.assertFalse(screen.swipes)
+
+        # 第一页标题配第二页的关闭按钮时不能执行任何点击或启动地图轮巡。
+        wrong = pages[0].copy()
+        wrong[640:] = 0
+        wrong[:80, 1200:] = pages[1][:80, 1200:]
+        screen = ScreenController(wrong)
+        events = self.run_task(screen, "native", {
+            "执行章节导航": {"next": ["终章-查找地点"]},
+            "终章-地名不完整": {"enabled": False},
+        })
+        self.assertEqual(events[-1], "终章-地点未打开")
+        self.assertFalse(screen.clicks or screen.swipes)
+
     def test_selected_row_hands_off_once_after_support(self):
         for position in range(1, 7):
             mode = "native" if position % 2 else "bbc"
