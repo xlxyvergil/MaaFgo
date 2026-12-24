@@ -51,7 +51,7 @@ from battle.runtime.formation_session import (context_session, restriction_setti
 from battle.runtime.bond_stop_state import bond_stops
 from battle.runtime.skill_confirmation_reminder import skill_confirmation_reminders
 from bond_stop_action import (CONFIG_NODE as BOND_STOP_CONFIG_NODE, inspect_victory_settlement,
-                              skip_bond_check_for_restricted_formation)
+                              save_visible_bond_max, skip_bond_check_for_restricted_formation)
 from chaldea import fetch_share_data, try_read_cached_share
 
 
@@ -293,6 +293,7 @@ class AutoBattleAction(CustomAction):
                 initial_formation=initial_formation, formation_battle=formation_battle,
                 roster_servant_ids=roster_servant_ids,
             )
+            runtime.bond_result_observer = save_visible_bond_max
             result = runtime.run()
             preset_active = (trial_config is not None or (
                 isinstance(plan, BattlePlan) and bool(plan.turns) and runtime._has_active_plan()))
@@ -403,6 +404,7 @@ def _continue_without_preset(context, controller, runtime, result, profile, *,
         replace(default_profile, max_turns=remaining), policy,
         initial_formation=None, roster_servant_ids=(None,) * 6,
     )
+    fallback.bond_result_observer = save_visible_bond_max
     # Old IDs are unordered visual candidates only. No original frontline slots,
     # retired instances, actor bindings or special-choice queues survive.
     # 延后识别的候补可能已经上场，回退时保持候选为空以全量识别当前前排。

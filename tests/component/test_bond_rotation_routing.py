@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import tempfile
 import time
 import unittest
 from unittest.mock import patch
@@ -82,6 +83,8 @@ class RotationRoutingTests(unittest.TestCase):
 
     def replay(self, *, support=SUPPORTS[-1], route=PREVIOUS, reason="bond_max", left=True, succeeds=True,
                allow_adjust=True, close_template="close_botton", stop_max=True, flame_pages=None, flame_only=False):
+        temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch("bond_stop_action.Path", side_effect=lambda value: temp / value))
         # 真实结算模板、左右按钮和关卡定位。两个信息图标同时出现时，应只按“上次执行”定位。
         right = screen()
         continue_x, continue_y = place_template(right, 750, 560, "battle/连续出击_继续")
@@ -273,6 +276,12 @@ class RotationRoutingTests(unittest.TestCase):
             tasker.post_stop().wait()
             bond_stops.finish(job.job_id)
         self.assertEqual(pending, [reason] if reason and ADJUST in seen else [])
+        saved = list(temp.rglob("bond_max_*.png"))
+        if reason == "bond_max" or (reason is None and not stop_max):
+            self.assertEqual(len(saved), 1)
+            np.testing.assert_array_equal(load(saved[0]), images["bond"])
+        else:
+            self.assertFalse(saved)
         return seen, clicks
 
     def replay_flame(self, *, raised, flame_only=False):

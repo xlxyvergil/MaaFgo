@@ -77,7 +77,7 @@ def build_options(rows):
     return {
         "满羁绊自动换人": {
             "label": "满羁绊自动换人", "type": "select", "default_case": "inherit",
-            "description": "默认沿用编队方案，未配置或候选为空时不换人。选「本任务设置」可直接使用当前队伍。各号位按喂梦火、换人、停止的顺序判断。若有人需要停止，整队先停。",
+            "description": "默认沿用编队方案，未配置或候选为空时不换人。选「本任务设置」可直接使用当前队伍。同一号位按「喂梦火 → 换人 → 停止」依次判断，只选第一项符合条件的操作。若有号位触发停止，整队本轮不喂梦火、不换人。",
             "cases": [
                 case("inherit", "沿用编队方案", mode="inherit"),
                 case("custom", "本任务设置", mode="custom", max=False, nine=False,

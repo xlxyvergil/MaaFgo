@@ -410,13 +410,20 @@ def _configure_rotation(root, param, battle_count, attach) -> bool:
             return False
     bond_stops.start_rotation(root, with_party(share), flame_slots=flames)
     actions = []
+    priority = []
     if flames:
         actions.append("满羁绊自动喂梦火（" + "、".join(map(str, flames)) + "号位）")
+        priority.append("喂梦火")
     if rotate:
         actions.append("满羁绊自动换人")
-    message = "已启用" + "、".join(actions) + "。按号位优先喂梦火、其次换人。若仍有人符合停止条件，整队先停，不喂梦火、不换人。"
+        priority.append("换人")
+    message = "已启用" + "、".join(actions) + "。"
+    skipped = "、".join("不" + action for action in priority)
     if battle_count == 1:
-        message += "本次只打 1 场，结算后不会重新进本。"
+        message += f"本次只打 1 场，结算后不再进本，{skipped}。"
+    else:
+        order = " → ".join([*priority, "停止"])
+        message += f"同一号位按「{order}」依次判断，只选第一项已开启且符合条件的操作。若有号位触发停止，整队本轮{skipped}。"
     mfaalog.progress(message)
     return not original or not original.get("team")
 

@@ -302,7 +302,7 @@ class ServantUpNavigationTests(unittest.TestCase):
                 else:
                     self.action._levelup_loop.assert_not_called()
 
-    def test_card_title_matches_only_the_exact_catalogue_entry_and_only_on_the_card(self):
+    def test_servant_name_tolerates_ocr_symbols_but_keeps_identity_and_titles(self):
         # 国服剑阶 234 号在卡面写「剪舌麻雀红阎魔」，资料页只写「红阎魔」。
         for sid, card, profile, matches in (
             ("103700", "剪舌麻雀红阎魔", "", True),
@@ -311,6 +311,31 @@ class ServantUpNavigationTests(unittest.TestCase):
             ("103700", "剪舌麻雀", "剪舌麻雀红阎魔", False),
             ("103700", "其他红阎魔", "", False),
             ("705300", "剪舌麻雀红阎魔", "", False),
+            # 第三阶段卡面长名可能只读到中间几字，缺少完整关键词时仍需查看资料。
+            ("4000100", "加玛丽阿尼姆斯", "奥尔加玛丽·阿尼姆斯菲亚", True),
+            ("4000100", "加玛丽阿尼姆斯", "加玛丽阿尼姆斯", False),
+            ("4000100", "", "オルガマリー・アニムスフィア", True),
+            ("4000100", "Ｕ－奥尔加玛丽", "", True),
+            ("4000100", "Ｕ－オルガマリー", "", True),
+            ("4000100", "", "奥尔加玛丽", True),
+            ("4000100", "U?奥尔加玛丽", "", True),
+            ("4000100", "奥尔加玛丽阿尼姆斯", "", True),
+            ("4000100", "Uーオルガマリー", "", True),
+            ("4000100", "", "オルガマリー", True),
+            ("4000100", "玛丽", "玛丽·安托瓦内特", False),
+            ("705300", "", "奥尔加玛丽·阿尼姆斯菲亚", False),
+            ("800100", "玛修基列莱特", "", True),
+            ("800100", "マシュ·キリエライト", "", True),
+            ("600700", "亨利.杰基尔&海德", "", True),
+            ("204900", "UDK-巴格斯特", "", True),
+            ("204900", "巴格斯特", "", False),
+            ("100200", "", "阿尔托莉雅潘德拉贡【Alter】", True),
+            ("100200", "", "阿尔托莉雅潘德拉贡Lily", False),
+            ("201600", "卫宫Alter", "", True),
+            ("201600", "卫宫", "卫宫〔Assassin〕", False),
+            ("200100", "", "卫宫〔Alter〕", False),
+            ("2300900", "谜之代行者CIEL", "", True),
+            ("2300900", "", "谜之代行者CxIxExL", False),
         ):
             with self.subTest(sid=sid, card=card, profile=profile):
                 def recognize(node, image, pipeline_override=None):

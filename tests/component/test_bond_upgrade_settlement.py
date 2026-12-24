@@ -279,7 +279,7 @@ class UpgradeSettlementTests(unittest.TestCase):
 
         self.run_probe(controller, Probe(), report)
 
-    def test_completed_window_ignores_changed_frames_and_allows_a_late_panel(self):
+    def test_completed_window_saves_late_max_without_reopening_checks_or_blocking_panel(self):
         initial = image("jp_bond_before_upgrade.png")
         panel = image("jp_bond_upgrade_panel.png")
         experience = image("jp_experience_result.png")
@@ -312,9 +312,15 @@ class UpgradeSettlementTests(unittest.TestCase):
                 test.assertTrue(bond.bond_stops.observation_complete(root))
                 test.assertIsNone(bond.bond_stops.upgrade_continuation(root))
                 before = controller.frames
-                with patch.object(bond, "read_bond_page", side_effect=AssertionError("completed window reread page")), \
+                late_max = image("jp_bond_slot5_max.png")
+                with tempfile.TemporaryDirectory() as tmp, \
+                     patch.object(bond, "Path", side_effect=lambda value: Path(tmp) / value), \
+                     patch.object(bond, "read_any_bond_max", side_effect=AssertionError("reopened stop check")), \
                      patch.object(bond, "read_bond_upgrade", side_effect=AssertionError("completed window reread upgrade")):
-                    test.assertIsNone(bond.inspect_bond_stop(context, image("jp_bond_slot5_max.png")))
+                    test.assertIsNone(bond.inspect_bond_stop(context, late_max))
+                    saved = list(Path(tmp).rglob("bond_max_*.png"))
+                    test.assertEqual(len(saved), 1)
+                    np.testing.assert_array_equal(image(saved[0]), late_max)
                     test.assertIsNone(bond.inspect_victory_settlement(
                         context, NS(ok=True, reason="victory"), context.tasker.controller))
                 test.assertEqual(controller.frames, before)

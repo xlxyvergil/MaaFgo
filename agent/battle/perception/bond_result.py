@@ -68,6 +68,11 @@ def read_any_bond_max(context, image) -> bool:
     """
     if not read_bond_page(context, image):
         raise ValueError("bond_result_page_not_visible")
+    return read_max_on_bond_page(context, image)
+
+
+def read_max_on_bond_page(context, image) -> bool:
+    """只供已在同一帧确认羁绊页的调用方检查整行，不推断号位。"""
     return _hit(context, BOND_ANY_MAX_NODE, image)
 
 

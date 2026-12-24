@@ -1,5 +1,6 @@
 """羁绊停止状态、同帧证据及外层停止传播；不连接设备。"""
 import copy
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -190,6 +191,8 @@ class BondActionSettlementTests(unittest.TestCase):
     """按实际出击号位合并梦火、换人及停止证据。3 号位为助战。"""
 
     def setUp(self):
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(action, "Path", side_effect=lambda value: self.tmp / value))
         self.ctx = Context(mode="off", root=8015)
         self.config = self.ctx.nodes[action.CONFIG_NODE]["attach"]
         self.addCleanup(bond_stops.finish, self.ctx.root)
@@ -227,6 +230,58 @@ class BondActionSettlementTests(unittest.TestCase):
         self.assertFalse(session.pending)
         self.assertIsNone(action.NativeBondRotationPending().analyze(self.ctx, NS()))
         self.ctx.run_task.assert_not_called()
+        action.save_bond_stop(self.ctx)
+        self.assertEqual(list(self.tmp.rglob("*.png")), [Path(stopped.screenshot_path)])
+        self.assertIn("bond_stop_", stopped.screenshot_path)
+
+    def test_flame_and_swap_save_first_hit_once_per_battle_without_extra_capture(self):
+        session = self.start(flame=(1,), swap=(5,))
+        with patch.dict(os.environ, MAAFGO_PLATFORM="android"):
+            self.assertIsNone(self.inspect(1))
+            first = bond_stops.max_snapshot(self.ctx.root)
+            self.assertIsNone(first.image)
+            self.assertEqual(Path(first.screenshot_path).parent, self.tmp / "log/screencap")
+            self.assertIn("battle1_slot1", first.screenshot_path)
+            self.assertIsNone(self.inspect(1, 4))
+            self.assertEqual(session.max_slots, (1, 5))
+            self.assertEqual(len(list(self.tmp.rglob("*.png"))), 1)
+            session.clear_pending()
+            bond_stops.battle_started(self.ctx.root, 2, keep_formation=True, another_battle_planned=True)
+            self.assertIsNone(self.inspect(4))
+            self.assertEqual(session.max_slots, (5,))
+            self.assertIn("battle2_slot5", bond_stops.max_snapshot(self.ctx.root).screenshot_path)
+        self.assertEqual(len(list(self.tmp.rglob("bond_max_*.png"))), 2)
+        self.assertIsNone(self.ctx.current)
+        self.ctx.run_task.assert_not_called()
+
+    def test_late_stop_reuses_max_frame_and_keeps_stopping_slot(self):
+        self.config.update(native_bond_stop_mode="all")
+        session = self.start(flame=(1,))
+        self.assertIsNone(self.inspect(1))
+        self.assertTrue(session.pending)
+        self.assertEqual(self.inspect(5).formation_slots, (6,))
+        result = action.save_bond_stop(self.ctx)
+        self.assertFalse(session.pending)
+        self.assertEqual(list(self.tmp.rglob("*.png")), [Path(result.screenshot_path)])
+        self.assertEqual(result.screenshot_path, bond_stops.max_snapshot(self.ctx.root).screenshot_path)
+
+    def test_failed_snapshot_never_cancels_or_repeats_rotation(self):
+        session = self.start(swap=(5,))
+        with patch.object(cv2, "imencode", side_effect=OSError("disk full")) as encode, \
+             patch.object(action.mfaalog, "warning") as warning:
+            self.assertIsNone(self.inspect(4))
+            self.assertIsNone(self.inspect(4))
+        encode.assert_called_once()
+        self.assertIn("截图保存失败", warning.call_args.args[0])
+        self.assertEqual(session.pending, "bond_max")
+        self.assertIsNone(bond_stops.get(self.ctx.root))
+
+    def test_nine_only_has_no_max_snapshot(self):
+        session = self.start(swap=(5,), nine=True)
+        self.assertIsNone(self.inspect(nine=True))
+        self.assertEqual(session.pending, "bond_nine")
+        self.assertIsNone(bond_stops.max_snapshot(self.ctx.root))
+        self.assertFalse(list(self.tmp.rglob("*.png")))
 
     def test_same_capped_servant_does_not_force_reentry_or_hide_stop(self):
         session = self.start(flame=(1,))
@@ -236,7 +291,7 @@ class BondActionSettlementTests(unittest.TestCase):
         session.capped_ids[1] = 100100
         self.assertIsNone(self.inspect(1))
         self.assertFalse(session.pending)
-        self.ctx.run_recognition.assert_not_called()
+        self.assertIsNotNone(bond_stops.max_snapshot(self.ctx.root))
         self.config.update(native_bond_stop_mode="all")
         self.assertEqual(self.inspect(1).formation_slots, (1,))
         self.assertFalse(session.pending)
@@ -345,12 +400,16 @@ class BondActionSettlementTests(unittest.TestCase):
                 self.assertTrue(session.max_seen)
                 self.assertEqual(session.max_slots, None if ambiguous else (5,))
 
-    def test_no_extra_recognition_for_support_only_or_final_round_unless_stopping(self):
+    def test_support_only_or_final_round_saves_without_triggering_actions(self):
         for more, flame in ((True, (3,)), (False, (1,))):
             session = self.start(flame=flame, more=more)
+            self.ctx.run_recognition.reset_mock()
             self.assertIsNone(self.inspect(1))
             self.assertFalse(session.pending)
-            self.ctx.run_recognition.assert_not_called()
+            self.assertEqual([c.args[0] for c in self.ctx.run_recognition.call_args_list],
+                             ["羁绊结算-页面", "羁绊结算-任意MAX"])
+            self.assertTrue(Path(bond_stops.max_snapshot(self.ctx.root).screenshot_path).is_file())
+            self.ctx.run_task.assert_not_called()
         self.config.update(native_bond_stop_mode="all")
         for more in (True, False):
             session = self.start(flame=(1,), more=more)
@@ -362,6 +421,8 @@ class BondActionSettlementTests(unittest.TestCase):
 
 class GuardTests(unittest.TestCase):
     def setUp(self):
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.object(action, "Path", side_effect=lambda value: tmp / value))
         bond_stops.finish(8001)
         self.clock = FakeClock()
         self.clock_context = patch.object(Context, "clock", self.clock)
@@ -444,10 +505,24 @@ class GuardTests(unittest.TestCase):
             self.assertEqual(action.inspect_bond_stop(ctx, frame()).reason, "bond_max")
             ocr.assert_not_called()
 
-    def test_disabled_does_not_capture_or_inspect_a_page(self):
+    def test_disabled_passively_saves_only_a_confirmed_max_without_capture_or_wait(self):
         ctx = Context(mode="off")
-        self.assertIsNone(action.inspect_bond_stop(ctx, frame()))
-        action.read_bond_page.assert_not_called()
+        ctx.run_recognition.return_value = NS(hit=True)
+        action.read_bond_page.return_value = False
+        self.assertIsNone(action.inspect_bond_stop(ctx, frame(2)))
+        ctx.run_recognition.assert_not_called()
+        action.read_bond_page.return_value = True
+        ctx.run_recognition.return_value = NS(hit=False)
+        self.assertIsNone(action.inspect_bond_stop(ctx, frame(3)))
+        self.assertIsNone(bond_stops.max_snapshot(ctx.root))
+        ctx.run_recognition.return_value = NS(hit=True)
+        self.assertIsNone(action.inspect_bond_stop(ctx, frame(4)))
+        self.assertIsNone(action.inspect_bond_stop(ctx, frame(5)))
+        snapshot = bond_stops.max_snapshot(ctx.root)
+        restored = cv2.imdecode(np.fromfile(snapshot.screenshot_path, np.uint8), cv2.IMREAD_COLOR)
+        np.testing.assert_array_equal(restored, frame(4))
+        self.assertIsNone(bond_stops.get(ctx.root))
+        self.assertIsNone(ctx.current)
         ctx.run_task.assert_not_called()
 
     def test_intentional_skip_bypasses_both_checks_and_allows_upgrade(self):
@@ -461,7 +536,8 @@ class GuardTests(unittest.TestCase):
         action.check_settlement_bond_stop(ctx, frame(), controller=controller)
         self.assertIsNotNone(action.NativeBondUpgradeContinue().analyze(ctx, NS(image=frame(9))))
         self.assertIsNone(bond_stops.get(ctx.root))
-        action.read_bond_page.assert_not_called()
+        action.read_bond_page.assert_called_once()
+        self.assertEqual([c.args[0] for c in ctx.run_recognition.call_args_list], ["羁绊结算-任意MAX"])
         controller.post_screencap.assert_not_called()
         ctx.run_task.assert_not_called()
 
@@ -675,7 +751,7 @@ class GuardTests(unittest.TestCase):
             self.assertIsNone(action.inspect_bond_stop(ctx, frame(9)))
         continuation = bond_stops.upgrade_continuation(ctx.root)
         controller = Mock()
-        with patch.object(action, "read_bond_page", side_effect=AssertionError("finished upgrade was rechecked")), \
+        with patch.object(action, "read_max_on_bond_page", side_effect=AssertionError("not a bond page")), \
              patch.object(action, "_later_settlement_page", side_effect=AssertionError("finished upgrade reported as missed")):
             for marker in (2, 3):
                 self.assertIsNone(action.inspect_bond_stop(ctx, frame(marker)))
@@ -729,7 +805,7 @@ class GuardTests(unittest.TestCase):
         self.assertIsNone(bond_stops.get(ctx.root))
         ctx.run_task.assert_not_called()
 
-    def test_deferred_battle_frames_do_not_repeat_inference_or_latch_error(self):
+    def test_max_visible_after_upgrade_saves_without_changing_deferral(self):
         ctx = Context(mode="all")
         bond_stops.battle_started(ctx.root, 1, another_battle_planned=True)
         action.read_bond_page.return_value = False
@@ -738,12 +814,12 @@ class GuardTests(unittest.TestCase):
             self.assertIsNone(action.inspect_bond_stop(ctx, frame(9)))
             deferred = bond_stops.deferred(ctx.root)
             save.assert_called_once()
-        with patch.object(action, "read_bond_page", side_effect=AssertionError("deferred frame rechecked")), \
-             patch.object(action, "read_any_bond_max", side_effect=AssertionError("MAX inferred after deferral")), \
-             patch.object(action, "_save_evidence") as save:
-            for marker in (9, 9, 2):
+        action.read_bond_page.side_effect = lambda c, img: int(img[0, 0, 0]) == 2
+        with patch.object(action, "read_max_on_bond_page", return_value=True) as row:
+            for marker in (9, 9, 2, 2):
                 self.assertIsNone(action.inspect_bond_stop(ctx, frame(marker)))
-            save.assert_not_called()
+            row.assert_called_once()
+        self.assertTrue(Path(bond_stops.max_snapshot(ctx.root).screenshot_path).is_file())
         self.assertIs(bond_stops.deferred(ctx.root), deferred)
         self.assertIsNone(bond_stops.get(ctx.root))
         ctx.run_task.assert_not_called()
@@ -1099,7 +1175,7 @@ class GuardTests(unittest.TestCase):
             first_waits = ctx.run_task.call_count
             self.assertTrue(bond_stops.observation_complete(ctx.root))
             controller = Mock()
-            with patch.object(action, "read_bond_page", side_effect=AssertionError("completed window re-read")):
+            with patch.object(action, "read_max_on_bond_page", return_value=False):
                 self.assertIsNone(action.inspect_bond_stop(ctx, frame(1), controller=controller))
                 self.assertIsNone(action.inspect_bond_stop(ctx, frame(8), controller=controller))
                 self.assertIsNone(action.inspect_victory_settlement(
