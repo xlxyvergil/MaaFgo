@@ -240,11 +240,12 @@ def _reco(context, node: str, img):
 
 
 def occupied_frontline_slots(context, image) -> tuple[int, ...]:
-    """Locate the HUD gauges independently of the expected servants."""
+    """按生命条左端判断在场位置，避开下方会发光的宝具槽。"""
     node = "战斗_前排血条框"
     occupied = []
     for slot in config.FRONTLINE_SLOTS:
-        roi = [135 + 318 * (slot - 1), 632, 30, 63]
+        # 17×19 绿幕模板沿用原来的横向 13 像素、纵向 10 像素搜索余量。
+        roi = [135 + 318 * (slot - 1), 632, 30, 29]
         result = context.run_recognition(node, image, {node: {"recognition": {"param": {"roi": roi}}}})
         if result and result.hit:
             occupied.append(slot)
