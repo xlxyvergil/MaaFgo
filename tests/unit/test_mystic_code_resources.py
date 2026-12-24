@@ -168,6 +168,42 @@ class MysticCodeScreenshotTests(unittest.TestCase):
                 result = m.match_icon(image, icons, "team", roi=(0, 0, 85, 80), scale=(1, 1))
                 self.assertGreaterEqual(result.score, m.THRESHOLD)
 
+    def test_team_samples_survive_subpixel_shift_and_jpeg(self):
+        # 取每款实图在 1/4 像素偏移网格上漏识别的样本，保留原有阈值。
+        base = ROOT / "assets/resource/base/image"
+        for name, code_id, dx, dy in (
+            ("male_team_210.png", 210, -0.25, -0.25),
+            ("female_team_210.png", 210, 0.25, -0.25),
+            ("cn_female_team_210.png", 210, 0.25, -0.25),
+            ("cn_female_team_60.png", 60, -0.5, 0.25),
+            ("cn_male_team_240.png", 240, 0.5, -0.5),
+        ):
+            with self.subTest(image=name):
+                roots = [base]
+                if name.startswith("cn_"):
+                    roots.insert(0, ROOT / "assets/resource/cn/image")
+                icons = m._icons(SimpleNamespace(image_roots=roots), m._catalog()[code_id])
+                crop = cv2.imdecode(np.fromfile(self.fixture_dir / name, dtype=np.uint8), cv2.IMREAD_COLOR)
+                shifted = cv2.warpAffine(crop, np.float32([[1, 0, dx], [0, 1, dy]]), (85, 80))
+                ok, encoded = cv2.imencode(".jpg", shifted, [cv2.IMWRITE_JPEG_QUALITY, 80])
+                self.assertTrue(ok)
+                image = cv2.imdecode(encoded, cv2.IMREAD_COLOR)
+                result = m.match_icon(image, icons, "team", roi=(0, 0, 85, 80), scale=(1, 1))
+                self.assertGreaterEqual(result.score, m.THRESHOLD)
+
+    def test_shifted_school_uniform_is_not_far_side_of_the_moon(self):
+        path = self.fixture_dir / "cn_male_team_240.png"
+        crop = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+        formation = SimpleNamespace(image_roots=[ROOT / "assets/resource/cn/image"])
+        wrong = m._icons(formation, m._catalog()[90])
+        offsets = (-0.5, -0.25, 0, 0.25, 0.5)
+        for dx in offsets:
+            for dy in offsets:
+                with self.subTest(dx=dx, dy=dy):
+                    image = cv2.warpAffine(crop, np.float32([[1, 0, dx], [0, 1, dy]]), (85, 80))
+                    result = m.match_icon(image, wrong, "team", roi=(0, 0, 85, 80), scale=(1, 1))
+                    self.assertLess(result.score, m.THRESHOLD)
+
     def test_narrow_team_icons_across_catalog(self):
         # 隔离小图宽度取整的影响。用浅底合成，不替代上面的实图和跨礼装负例。
         base = ROOT / "assets/resource/base/image"

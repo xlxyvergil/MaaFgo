@@ -25,8 +25,17 @@ THRESHOLD = 0.90
 # 单帧只接受高分的完整图标匹配，临界分数和内区复核仍需连续两帧确认。
 CONFIRMED_FRAME_THRESHOLD = 0.95
 TEAM_FALLBACK_PRIMARY_MIN = 0.88
-# 王室品牌女款的 49×53 实图在宽、高两个方向都比最小常规尺寸少一像素。
-TEAM_EXTRA_AREA_SIZES = {"masterequip00062.png": (49, 53)}
+# 两款实图在偏移、压缩后还需要宽高同时少一像素的候选。
+TEAM_EXTRA_AREA_SIZES = {
+    "masterequip00062.png": (49, 53),  # 王室品牌女款
+    "masterequip00241.png": (36, 53),  # 总耶高中校服男款
+}
+# 国日服编队小图逐款对照：仅在原匹配失败时尝试能补回漏识别的款式。
+# 男款月之背面的记忆 (91) 会误认总耶高中校服，不可全量启用。
+TEAM_CENTER_RETRY = frozenset(
+    f"masterequip{image_id:05d}.png"
+    for image_id in (61, 62, 72, 81, 92, 101, 111, 121, 152, 211, 212, 261, 361)
+)
 MAX_LIST_PAGES = 10
 
 
@@ -97,6 +106,12 @@ def _icon_scores(region, template, mask):
     return values
 
 
+def _area_match(region, area, mask, path, x, y):
+    _, score, _, point = cv2.minMaxLoc(_icon_scores(region, area, mask))
+    center = (x + point[0] + area.shape[1] // 2, y + point[1] + area.shape[0] // 2)
+    return IconMatch(float(score), center, path, area_resampled=True)
+
+
 def match_icon(image, icons, scene, *, roi=None, scale=None):
     """Match clothing interiors without transparent pixels.
 
@@ -121,7 +136,9 @@ def match_icon(image, icons, scene, *, roi=None, scale=None):
     best = None
     fallback = None
     best_area = None
+    center_candidates = []
     for path, source in icons:
+        filename = Path(path).name
         # Atlas sprite edges blend with a different background in each screen.
         # Erode at the original size before scaling, retaining interior black
         # fabric reconstructed by the resource builder's exterior flood fill.
@@ -143,11 +160,11 @@ def match_icon(image, icons, scene, *, roi=None, scale=None):
             # 国服女款极地服实图为 39×52，最小常规尺寸为 40×52。
             # 只补宽度少一像素的面积采样，按 720p 基准取整后再适配截图分辨率。
             narrow = (round(source.shape[1] * scales[0]) - 1, round(source.shape[0] * scales[0]))
-            for extra in (narrow, TEAM_EXTRA_AREA_SIZES.get(Path(path).name)):
+            for extra in (narrow, TEAM_EXTRA_AREA_SIZES.get(filename)):
                 if extra:
                     sizes.setdefault((max(1, round(extra[0] * sx)), max(1, round(extra[1] * sy))), True)
         candidates = [(size, source, source_mask, area_only) for size, area_only in sizes.items()]
-        if scene == "list" and Path(path).name == "masterequip00211.png":
+        if scene == "list" and filename == "masterequip00211.png":
             # 男款决战服在列表中可能偏移半个像素。原图和已腐蚀的掩码对称内收
             # 一像素再减半，改变采样起点，保留衣服比例和中心（100×142 → 49×70）。
             inset = source[1:-1, 1:-1]
@@ -169,16 +186,15 @@ def match_icon(image, icons, scene, *, roi=None, scale=None):
                     and target_size[1] < sprite.shape[0]):
                 area = cv2.resize(sprite[:, :, :3], target_size, interpolation=cv2.INTER_AREA)
                 area_mask = mask
-                if scene == "team" and Path(path).name in ("masterequip00112.png", "masterequip00241.png"):
+                if scene == "team" and filename in ("masterequip00112.png", "masterequip00241.png"):
                     # 女款极地服和男款总耶高中校服的深色衣缘紧贴白色按钮。按缩放后像素中心
                     # 取掩码，避免重复缩放的截图混入按钮底色，不扩大内区回退范围。
                     area_mask = cv2.resize(sprite_mask, target_size, interpolation=cv2.INTER_NEAREST_EXACT)
-                area_values = _icon_scores(region, area, area_mask)
-                _, area_score, _, area_point = cv2.minMaxLoc(area_values)
-                if best_area is None or area_score > best_area.score:
-                    best_area = IconMatch(float(area_score),
-                        (x + area_point[0] + target_size[0] // 2, y + area_point[1] + target_size[1] // 2),
-                        path, area_resampled=True)
+                elif scene == "team" and filename in TEAM_CENTER_RETRY:
+                    center_candidates.append((area, sprite_mask, path))
+                candidate = _area_match(region, area, area_mask, path, x, y)
+                if best_area is None or candidate.score > best_area.score:
+                    best_area = candidate
             if area_only:
                 continue
             scaled = cv2.resize(sprite[:, :, :3], target_size, interpolation=cv2.INTER_LINEAR)
@@ -201,7 +217,17 @@ def match_icon(image, icons, scene, *, roi=None, scale=None):
                         path, float(values[inner_point[1], inner_point[0]]))
     result = best if best is not None and best.score >= THRESHOLD else fallback or best
     if best_area is not None and (result is None or best_area.score > result.score):
-        return best_area
+        result = best_area
+    if result is not None and result.score >= THRESHOLD:
+        return result
+    # 保留原匹配成功时的分数和复核路径；仅改变同一 5×5 掩码的采样位置。
+    for area, sprite_mask, path in center_candidates:
+        mask = cv2.resize(sprite_mask, area.shape[1::-1], interpolation=cv2.INTER_NEAREST_EXACT)
+        if np.count_nonzero(mask) < 20:
+            continue
+        candidate = _area_match(region, area, mask, path, x, y)
+        if result is None or candidate.score > result.score:
+            result = candidate
     return result
 
 
