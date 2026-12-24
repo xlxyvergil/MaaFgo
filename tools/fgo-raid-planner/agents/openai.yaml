@@ -1,0 +1,6 @@
+interface:
+  display_name: "FGO 刷柱指南"
+  short_description: "按库存、星图、养成目标和实际耗时分配刷柱场次"
+  icon_large: "./assets/compass.png"
+  brand_color: "#1465B5"
+  default_prompt: "用 $fgo-raid-planner 比较当前开放的柱子，给出首批建议和换柱条件。"
