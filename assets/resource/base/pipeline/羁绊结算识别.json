@@ -1,6 +1,6 @@
 {
     "羁绊结算-页面": {
-        "doc": "使用原包img_txt_servantbonds01完整文字，tools/generate_bond_text_templates.py按720p字号放大1.25倍并将背景制成纯绿遮罩；国服cn覆盖同名中文资源。日服普通页真实框架回放0.910。01文字也是升级说明02的前缀，必须限制左上，不能全屏搜索；MAX只在本节点命中后读取。参考羁绊结算-升级展示、test_bond_result_images.py及docs/verification/bond_stop_templates.json。",
+        "doc": "使用原包img_txt_servantbonds01完整文字，tools/generate_bond_text_templates.py按720p字号放大1.25倍并将背景制成纯绿遮罩；国服cn覆盖同名中文资源。日服普通页真实框架回放0.910。01文字也是升级说明02的前缀，必须限制左上，不能全屏搜索；全选模式也可由同帧羁绊菱形或升级横幅确认页面。参考羁绊结算-升级展示、test_bond_result_images.py及docs/verification/bond_stop_templates.json。",
         "recognition": {
             "type": "TemplateMatch",
             "param": {
@@ -9,6 +9,30 @@
                 "method": 5,
                 "green_mask": true,
                 "threshold": 0.8
+            }
+        }
+    },
+    "羁绊结算-羁绊菱形": {
+        "doc": "取已有 jp_bond_slot5_max.png 的十级羁绊菱形簇 [335,431,44,44]，横向搜索整行。国服三场可见MAX时最低0.987，经验页和掉落页为0，沿用结算模板0.8阈值。只确认页面，不推断满绊或号位。",
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "template": "battle/bond/bond_diamonds.png",
+                "roi": [0, 418, 1280, 66],
+                "threshold": 0.8
+            }
+        }
+    },
+    "羁绊结算-升级横幅": {
+        "doc": "只用于全选模式同帧检查MAX，不代表奖励弹窗。取横幅右端不受滚动文字影响的金色区域。国服三场和日服横幅样本在此HSV范围内命中6185至6200像素，普通羁绊页、经验和掉落样本为0，要求至少95%覆盖。",
+        "recognition": {
+            "type": "ColorMatch",
+            "param": {
+                "roi": [1232, 75, 40, 155],
+                "method": 40,
+                "lower": [16, 100, 170],
+                "upper": [29, 210, 245],
+                "count": 5890
             }
         }
     },

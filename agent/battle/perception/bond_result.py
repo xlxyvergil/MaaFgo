@@ -41,6 +41,12 @@ def read_bond_page(context, image) -> bool:
     return _hit(context, BOND_PAGE_NODE, image)
 
 
+def read_bond_row_or_banner(context, image) -> bool:
+    """羁绊菱形或金色升级横幅可确认整行 MAX 检查，不用于判定奖励弹窗。"""
+    return (_hit(context, "羁绊结算-羁绊菱形", image)
+            or _hit(context, "羁绊结算-升级横幅", image))
+
+
 def read_bond_upgrade(context, image) -> bool:
     """Whether the bond-level-up presentation currently covers the results.
 

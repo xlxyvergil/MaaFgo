@@ -670,20 +670,18 @@ class GuardTests(unittest.TestCase):
         ctx.run_task.assert_not_called()
         ctx.wait_freezes.assert_not_called()
 
-    def test_upgrade_banner_hides_title_but_preserves_bond_portraits(self):
-        first = np.zeros((720, 1280, 3), dtype=np.uint8)
-        first[260:360, 100:300] = 200
-        current = first.copy()
-        current[100:230] = 255
-        self.assertFalse(action._same_bond_portraits(first, np.flip(current, axis=1)))
-        self.assertFalse(action._same_bond_portraits(np.zeros_like(first), current))
-        ctx = Context(frames=[current])
-        action.read_bond_page.side_effect = [True, False]
-        with patch.object(action, "read_any_bond_max", return_value=False), \
-             patch.object(action, "read_max_on_bond_page", return_value=True):
-            result = action.inspect_bond_stop(ctx, first)
-        self.assertEqual(result.reason, "bond_max")
-        np.testing.assert_array_equal(result.image, current)
+    def test_banner_allows_max_on_first_frame_or_during_observation(self):
+        for first in (True, False):
+            with self.subTest(first=first):
+                ctx = Context(frames=[frame(2)])
+                bond_stops.finish(ctx.root)
+                action.read_bond_page.side_effect = [False] if first else [True, False]
+                with patch.object(action, "read_bond_row_or_banner", return_value=True), \
+                     patch.object(action, "read_any_bond_max", return_value=False), \
+                     patch.object(action, "read_max_on_bond_page", return_value=True):
+                    result = action.inspect_bond_stop(ctx, frame())
+                self.assertEqual(result.reason, "bond_max")
+                np.testing.assert_array_equal(result.image, frame(1 if first else 2))
 
     def test_max_appearing_after_initial_negative_is_still_detected(self):
         ctx = Context(frames=[frame(2), frame(3), frame(4)])

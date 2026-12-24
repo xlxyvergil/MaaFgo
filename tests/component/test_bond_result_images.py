@@ -19,7 +19,7 @@ from maa.tasker import Tasker
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "agent"), str(Path(__file__).resolve().parent)]
 from battle.perception.bond_result import (
-    BOND_MAX_NODE, read_any_bond_max, read_bond_max, read_bond_page, read_bond_upgrade, short_result_columns,
+    BOND_MAX_NODE, read_bond_row_or_banner, read_any_bond_max, read_bond_max, read_bond_page, read_bond_upgrade, short_result_columns,
 )
 from test_formation_framework import MemoryController
 
@@ -59,6 +59,10 @@ class BondResultImageTests(unittest.TestCase):
                 test.assertIsNone(short_result_columns(context, positive, 4))
                 test.assertIsNone(short_result_columns(context, overlay, 3))
                 test.assertTrue(read_bond_page(context, positive))
+                test.assertTrue(read_bond_row_or_banner(context, positive))
+                test.assertTrue(read_bond_row_or_banner(context, load_image("jp_bond_upgrade_banner.png")))
+                for name in ("cn_experience_result.png", "jp_loot_header_and_next.png"):
+                    test.assertFalse(read_bond_row_or_banner(context, load_image(name)))
                 test.assertFalse(read_bond_upgrade(context, positive))
                 test.assertTrue(read_any_bond_max(context, positive))
                 test.assertEqual(read_bond_max(context, positive), (5,))

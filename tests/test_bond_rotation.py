@@ -52,6 +52,7 @@ class RotationTests(unittest.TestCase):
             guard.CONFIG_NODE: {"attach": {"native_bond_stop_mode": "off", "native_bond_stop_slot": 0}},
         }
         self.ctx = Mock(tasker=NS(stopping=False, controller=Mock()))
+        self.ctx.run_recognition.return_value = NS(hit=False)
         self.ctx.get_hit_count.return_value = 0
         self.ctx.get_task_job.return_value = NS(job_id=self.root)
         self.ctx.get_node_data.side_effect = lambda key: self.nodes.get(key, {})

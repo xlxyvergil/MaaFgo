@@ -175,9 +175,10 @@ class BondResultPerceptionTests(unittest.TestCase):
         for layer in ("base", "cn"):
             for param in leaves:
                 relative = f"assets/resource/{layer}/image/{param['template']}"
-                if (layer == "cn" and param["template"] == "battle/bond/羁绊结算空位.png"
+                if (layer == "cn" and param["template"] in (
+                        "battle/bond/羁绊结算空位.png", "battle/bond/bond_diamonds.png")
                         and not (ROOT / relative).exists()):
-                    # The empty placeholder contains no text. Both regions use the base asset.
+                    # These symbols contain no text. Both regions use the base asset.
                     relative = f"assets/resource/base/image/{param['template']}"
                 asset = ROOT / relative
                 self.assertEqual(hashlib.sha256(asset.read_bytes()).hexdigest(), outputs[relative]["output_sha256"])

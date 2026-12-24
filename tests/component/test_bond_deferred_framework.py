@@ -95,6 +95,7 @@ class BondDeferredFrameworkTests(unittest.TestCase):
             self.assertTrue(tasker.bind(resource, controller))
             page_side_effect = ValueError("bond_result_recognition_unavailable:page") if recognition_error else None
             with patch.object(action, "read_bond_page", return_value=False, side_effect=page_side_effect), \
+                 patch.object(action, "read_bond_row_or_banner", return_value=False), \
                  patch.object(action, "read_bond_upgrade", return_value=True) as upgrade, \
                  patch.object(action, "Path", side_effect=lambda value: temp / value):
                 job = tasker.post_task("root")

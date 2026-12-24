@@ -13,6 +13,18 @@
   "source_note": "JP/CN complete bond-page and upgrade text comes from the corresponding extracted FGO game assets. JP MAX/RESULT retain local screenshot sources. CN MAX/RESULT remain temporary BBC references pending device calibration. No BBC executable or module was run.",
   "templates": [
     {
+      "source": "tests/fixtures/bond_stop/jp_bond_slot5_max.png",
+      "source_sha256": "7d818261241ea05f488441f2c27d09c3fef4fdba0578bc6c444b672df8497dd3",
+      "source_size": [1280, 720],
+      "source_mode": "RGB",
+      "server": "JP",
+      "output": "assets/resource/base/image/battle/bond/bond_diamonds.png",
+      "output_size": [44, 44],
+      "output_sha256": "a8049ca0829c096f4c4075da3af5ecb53a68b8269580721452b2c0722049a55f",
+      "operation": "crop bond diamond cluster from column 2 without resizing",
+      "crop_xywh": [335, 431, 44, 44]
+    },
+    {
       "source": "tests/fixtures/bond_stop/jp_bond_short_3.png",
       "source_sha256": "8b8369b60983010f013014a2c752544afac500e8d26066491525ac2297753a29",
       "source_size": [1280, 720],

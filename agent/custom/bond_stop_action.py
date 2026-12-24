@@ -23,7 +23,7 @@ from maa.tasker import TaskerEventSink
 
 import mfaalog
 from battle.data.chaldea_roster import rotation_enabled
-from battle.perception.bond_result import (read_bond_page, read_bond_max, read_any_bond_max, read_bond_upgrade,
+from battle.perception.bond_result import (read_bond_row_or_banner, read_bond_page, read_bond_max, read_any_bond_max, read_bond_upgrade,
                                          read_max_on_bond_page,
                                          read_bond_nine, short_result_columns,
                                          result_formation_order, result_slot_for_formation)
@@ -231,20 +231,8 @@ def _stop(context, token, image, reason, label, *, positions=(), columns=()):
                             formation_slots=positions, result_columns=columns)
 
 
-def _same_bond_portraits(first, current):
-    """国服升级横幅遮挡标题时，用同次观察已确认的头像区验证页面连续性。"""
-    if first.shape != current.shape or first.shape[:2] != (720, 1280):
-        return False
-    # 避开上方横幅和下方等级文字。国服两场首个 MAX 帧相关度 >= .98，
-    # 立绘遮挡后 <= .75，取 .90 偏向保留完整头像的帧。纯色模板无判别力。
-    strip = first[260:360]
-    if not cv2.meanStdDev(strip)[1].any():
-        return False
-    return cv2.matchTemplate(current[260:360], strip, cv2.TM_CCOEFF_NORMED)[0, 0] >= 0.90
-
-
-def _inspect_max(context, token, image, mode, target_column, order, *, portraits_only=False):
-    if portraits_only:
+def _inspect_max(context, token, image, mode, target_column, order, *, title_hidden=False):
+    if title_hidden:
         if mode != "all" or not read_max_on_bond_page(context, image):
             return None
         maxima = ((), ())
@@ -403,7 +391,8 @@ def inspect_bond_stop(context, image, *, controller=None) -> BondStop | None:
             if not nine or bond_stops.panel_checked(root):
                 return None
             return _inspect_upgrade(context, token, image, rules, followup=True)[1]
-        if not read_bond_page(context, image):
+        page_visible = read_bond_page(context, image)
+        if not page_visible and not (mode == "all" and read_bond_row_or_banner(context, image)):
             _, stopped = _inspect_upgrade(context, token, image, rules)
             return stopped
         started_at = bond_stops.start_observation(root, token, time.monotonic())
@@ -413,7 +402,8 @@ def inspect_bond_stop(context, image, *, controller=None) -> BondStop | None:
         evidence_image = image.copy()
         original_digest = _digest(image)
         order, target_column = _slot_mapping(context, target) if mode in {"slot", "slots"} else ((), target)
-        stopped = _inspect_max(context, token, evidence_image, mode, target_column, order)
+        stopped = _inspect_max(context, token, evidence_image, mode, target_column, order,
+                               title_hidden=not page_visible)
         if stopped or bond_stops.check_skipped(root):
             return stopped
         recognized, stopped = _inspect_upgrade(context, token, image, rules,
@@ -444,9 +434,9 @@ def inspect_bond_stop(context, image, *, controller=None) -> BondStop | None:
                 raise ValueError("羁绊观察截图失败，无法确认当前结算画面。请保留日志反馈后重试。")
             current_image = captured
             page_visible = read_bond_page(context, current_image)
-            if page_visible or (mode == "all" and _same_bond_portraits(evidence_image, current_image)):
+            if page_visible or (mode == "all" and read_bond_row_or_banner(context, current_image)):
                 stopped = _inspect_max(context, token, current_image, mode, target_column, order,
-                                       portraits_only=not page_visible)
+                                       title_hidden=not page_visible)
                 if stopped or bond_stops.check_skipped(root):
                     return stopped
             recognized, stopped = _inspect_upgrade(context, token, current_image, rules,
@@ -573,6 +563,11 @@ def _handle_incomplete_check(context, token, image, late_page) -> BondStop | Non
     return None
 
 
+def _settlement_visible(context, image, mode):
+    return (read_bond_page(context, image) or (mode == "all" and read_bond_row_or_banner(context, image))
+            or read_bond_upgrade(context, image))
+
+
 def inspect_victory_settlement(context, battle_result, controller) -> BondStop | None:
     """战斗已结束后的立即交接；关闭、战败和失败均不增加截图或识别。"""
     if not battle_result.ok or battle_result.reason != "victory" or context.tasker.stopping:
@@ -583,6 +578,7 @@ def inspect_victory_settlement(context, battle_result, controller) -> BondStop |
         if mode == "off" and not nine:
             return None
     except Exception as exc:
+        mode = None
         settings_error = exc
     root = _root(context)
     token = bond_stops.ensure(root)
@@ -599,7 +595,7 @@ def inspect_victory_settlement(context, battle_result, controller) -> BondStop |
         if image is None:
             raise ValueError("胜利后的羁绊结算交接截图失败")
         evidence_image = image.copy()
-        if read_bond_page(context, image) or read_bond_upgrade(context, image):
+        if _settlement_visible(context, image, mode):
             result = inspect_bond_stop(context, image, controller=controller)
         else:
             guard = (context.get_node_data(GUARD_NODE) or {}).get("attach") or {}
@@ -618,7 +614,7 @@ def inspect_victory_settlement(context, battle_result, controller) -> BondStop |
                 image = controller.post_screencap().wait().get()
                 if image is None:
                     raise ValueError("等待羁绊结算页时截图失败")
-                if read_bond_page(context, image) or read_bond_upgrade(context, image):
+                if _settlement_visible(context, image, mode):
                     result = inspect_bond_stop(context, image, controller=controller)
                     break
     except Exception as exc:
