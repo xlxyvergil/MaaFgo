@@ -1059,6 +1059,9 @@ class SupportAction(CustomAction):
         t = str(text).strip()
         m = None
         if "/" in t:
+            # OCR 偶尔会在完整的双项分值末尾多读一个横杠（如 "+62/+16-"）。
+            if re.fullmatch(r"\+?\d{1,4}/\s*\+?\d{1,4}-", t):
+                t = t[:-1]
             m = re.search(r"\+?(\d{1,4})(?:/\s*\+?(\d{1,4}))?\s*$", t)
         else:
             # 斜杠整段丢失/被读成 7 时: "58716" 或 "58 7+16" -> (58, 16)
