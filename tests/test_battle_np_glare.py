@@ -159,9 +159,38 @@ class NpGlareRetryTests(unittest.TestCase):
         self.assertEqual(runtime.ctx.run_task.call_args_list, [call("战斗_宝具闪光重拍等待")] * 2)
         return runtime, result
 
+    def test_cn_glare_keeps_identified_faces_for_normal_selection(self):
+        # 国服 2026-12-24 11:48，术呆宝具闪光，阿周那宝具和五张面卡已确认。
+        faces = (
+            (CardColor.ARTS, 3, "202000", .9085),
+            (CardColor.ARTS, 2, "201500", .8668),
+            (CardColor.ARTS, 1, "504500", .8816),
+            (CardColor.BUSTER, 3, "202000", .8995),
+            (CardColor.BUSTER, 1, "504500", .8603),
+        )
+        cards = tuple(
+            CommandCard(i, color, slot, Confidence(score, "composed_card"),
+                        owner_confidence=Confidence(score, "composed_card"),
+                        owner_servant_id=sid, owner_reason="identified")
+            for i, (color, slot, sid, score) in enumerate(faces, 1)
+        )
+        latest = state(
+            unknown=("np[1].presence:glare", "card[2]", "card[3]", "card[4]", "card[5]"),
+            nps=(NpCard(2, Confidence(.9562, "composed_card"), owner_servant_id="201500"),),
+            cards=cards,
+        )
+        runtime, result = self.run_default_selection(latest)
+        self.assertTrue(result.ok)
+        runtime.executor.select_np.assert_called_once_with(2)
+        expected = RuleDecider().decide(replace(latest, unknown_fields=latest.unknown_fields[1:]))
+        self.assertEqual(runtime.executor.select_card.call_args_list,
+                         [call(pick.slot) for pick in expected.picks[1:]])
+        self.assertEqual(runtime.executor.select_card.call_count, 2)
+
     def test_default_selection_uses_three_confirmed_cards_after_persistent_glare(self):
         cards = (
-            CommandCard(1, CardColor.BUSTER, 1, Confidence(.89)),
+            CommandCard(1, CardColor.BUSTER, None, Confidence(.89, "composed_card"),
+                        owner_servant_id="205500", owner_reason="duplicate_owner_badge_unconfirmed"),
             CommandCard(2, CardColor.BUSTER, 2, Confidence(.98), can_attack=False),
             CommandCard(3, CardColor.BUSTER, 3, Confidence(.98)),
             CommandCard(4, CardColor.ARTS, 1, Confidence(.99)),
@@ -195,7 +224,7 @@ class NpGlareRetryTests(unittest.TestCase):
             CommandCard(1, CardColor.ARTS, 1, Confidence(.98)),
             CommandCard(2, CardColor.QUICK, 2, Confidence(.98)),
             CommandCard(3, CardColor.BUSTER, 3, Confidence(.98), can_attack=False),
-            CommandCard(4, CardColor.BUSTER, 3, Confidence(.89)),
+            CommandCard(4, CardColor.BUSTER, 3, Confidence(.89, "ocr")),
             CommandCard(5, CardColor.UNKNOWN, None, Confidence(.98)),
         ))
         runtime, result = self.run_default_selection(latest)
