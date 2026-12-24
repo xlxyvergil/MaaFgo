@@ -25,7 +25,7 @@ THRESHOLD = 0.90
 # 单帧只接受高分的完整图标匹配，临界分数和内区复核仍需连续两帧确认。
 CONFIRMED_FRAME_THRESHOLD = 0.95
 TEAM_FALLBACK_PRIMARY_MIN = 0.88
-# 1280×720 编队截图中，王室品牌女款的 49×53 小图比常规取整尺寸小一像素。
+# 王室品牌女款的 49×53 实图在宽、高两个方向都比最小常规尺寸少一像素。
 TEAM_EXTRA_AREA_SIZES = {"masterequip00062.png": (49, 53)}
 MAX_LIST_PAGES = 10
 
@@ -139,9 +139,13 @@ def match_icon(image, icons, scene, *, roi=None, scale=None):
              max(1, round(source.shape[0] * factor * sy))): False
             for factor in scales
         }
-        if scene == "team" and (extra := TEAM_EXTRA_AREA_SIZES.get(Path(path).name)):
-            # 截图导入时跟随画面缩放。与常规尺寸重合时保留原有匹配方式。
-            sizes.setdefault((max(1, round(extra[0] * sx)), max(1, round(extra[1] * sy))), True)
+        if scene == "team":
+            # 国服女款极地服实图为 39×52，最小常规尺寸为 40×52。
+            # 只补宽度少一像素的面积采样，按 720p 基准取整后再适配截图分辨率。
+            narrow = (round(source.shape[1] * scales[0]) - 1, round(source.shape[0] * scales[0]))
+            for extra in (narrow, TEAM_EXTRA_AREA_SIZES.get(Path(path).name)):
+                if extra:
+                    sizes.setdefault((max(1, round(extra[0] * sx)), max(1, round(extra[1] * sy))), True)
         candidates = [(size, source, source_mask, area_only) for size, area_only in sizes.items()]
         if scene == "list" and Path(path).name == "masterequip00211.png":
             # 男款决战服在列表中可能偏移半个像素。原图和已腐蚀的掩码对称内收
@@ -165,8 +169,8 @@ def match_icon(image, icons, scene, *, roi=None, scale=None):
                     and target_size[1] < sprite.shape[0]):
                 area = cv2.resize(sprite[:, :, :3], target_size, interpolation=cv2.INTER_AREA)
                 area_mask = mask
-                if scene == "team" and Path(path).name == "masterequip00241.png":
-                    # 男款总耶高中校服的深色衣缘紧贴白色按钮。按缩放后像素中心
+                if scene == "team" and Path(path).name in ("masterequip00112.png", "masterequip00241.png"):
+                    # 女款极地服和男款总耶高中校服的深色衣缘紧贴白色按钮。按缩放后像素中心
                     # 取掩码，避免重复缩放的截图混入按钮底色，不扩大内区回退范围。
                     area_mask = cv2.resize(sprite_mask, target_size, interpolation=cv2.INTER_NEAREST_EXACT)
                 area_values = _icon_scores(region, area, area_mask)
