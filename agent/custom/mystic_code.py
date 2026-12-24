@@ -25,8 +25,22 @@ THRESHOLD = 0.90
 # 单帧只接受高分的完整图标匹配，临界分数和内区复核仍需连续两帧确认。
 CONFIRMED_FRAME_THRESHOLD = 0.95
 TEAM_FALLBACK_PRIMARY_MIN = 0.88
-# 1280×720 编队截图中，王室品牌女款的 49×53 小图比常规取整尺寸小一像素。
-TEAM_EXTRA_AREA_SIZES = {"masterequip00062.png": (49, 53)}
+# 面积插值复核须保留同位置的衣缘证据。540p 男款金色庆典套用女款
+# 极地服时，去掉衣缘后可达 0.9174，原位置仅 0.6272。最终阈值仍为 0.90。
+TEAM_COVERAGE_PRIMARY_MIN = 0.70
+# 王室品牌、总耶高中校服男款按 720p 尺寸再缩到 540p 时为 28×40，
+# 从原模板直接取整会相差一像素。王室品牌女款在 720p 下也须补一个尺寸。
+TEAM_EXTRA_AREA_SIZES = {
+    "masterequip00061.png": (38, 54),
+    "masterequip00062.png": (49, 53),
+    "masterequip00241.png": (37, 54),
+}
+# 仅对实拍或缩放回放出现漏检的款式复核衣缘。不能全库启用，
+# 否则男款总耶高中校服可能被当成月之背面的记忆。
+TEAM_COVERAGE_ICONS = {
+    f"masterequip{image_id:05d}.png"
+    for image_id in (61, 62, 72, 81, 101, 112, 121, 152, 171, 172, 211, 212, 241, 261, 361)
+}
 MAX_LIST_PAGES = 10
 
 
@@ -97,6 +111,24 @@ def _icon_scores(region, template, mask):
     return values
 
 
+def _team_coverage_match(region, area, sprite_mask, area_values, path, x, y):
+    # 编队小图二次缩放会使细线变软，衣缘还会混入白色按钮。按相同面积
+    # 采样 5×5 主掩码，仅比较完全被覆盖的像素，不改 7×7 内区复核。
+    height, width = area.shape[:2]
+    coverage = cv2.resize(sprite_mask, (width, height), interpolation=cv2.INTER_AREA)
+    mask = cv2.compare(coverage, 255, cv2.CMP_EQ)
+    if np.count_nonzero(mask) < 20:
+        return None
+    softened = cv2.GaussianBlur(area, (3, 3), 0.5)
+    values = _icon_scores(region, softened, mask)
+    values[area_values < TEAM_COVERAGE_PRIMARY_MIN] = -1
+    _, score, _, (left, top) = cv2.minMaxLoc(values)
+    if score < THRESHOLD:
+        return None
+    return IconMatch(float(score), (x + left + width // 2, y + top + height // 2),
+                     path, float(area_values[top, left]), area_resampled=True)
+
+
 def match_icon(image, icons, scene, *, roi=None, scale=None):
     """Match clothing interiors without transparent pixels.
 
@@ -121,6 +153,7 @@ def match_icon(image, icons, scene, *, roi=None, scale=None):
     best = None
     fallback = None
     best_area = None
+    covered = None
     for path, source in icons:
         # Atlas sprite edges blend with a different background in each screen.
         # Erode at the original size before scaling, retaining interior black
@@ -175,6 +208,12 @@ def match_icon(image, icons, scene, *, roi=None, scale=None):
                     best_area = IconMatch(float(area_score),
                         (x + area_point[0] + target_size[0] // 2, y + area_point[1] + target_size[1] // 2),
                         path, area_resampled=True)
+                if (scene == "team" and TEAM_COVERAGE_PRIMARY_MIN <= area_score < THRESHOLD
+                        and best_area.score < THRESHOLD
+                        and Path(path).name in TEAM_COVERAGE_ICONS):
+                    candidate = _team_coverage_match(region, area, sprite_mask, area_values, path, x, y)
+                    if candidate and (covered is None or candidate.score > covered.score):
+                        covered = candidate
             if area_only:
                 continue
             scaled = cv2.resize(sprite[:, :, :3], target_size, interpolation=cv2.INTER_LINEAR)
@@ -197,7 +236,10 @@ def match_icon(image, icons, scene, *, roi=None, scale=None):
                         path, float(values[inner_point[1], inner_point[0]]))
     result = best if best is not None and best.score >= THRESHOLD else fallback or best
     if best_area is not None and (result is None or best_area.score > result.score):
-        return best_area
+        result = best_area
+    # 原有匹配优先。补充结果保留同一位置的原分，不能单帧放行。
+    if covered is not None and (result is None or result.score < THRESHOLD):
+        return covered
     return result
 
 

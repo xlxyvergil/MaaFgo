@@ -1,5 +1,5 @@
 {
-  "source": "MaaMCP JP/CN formation, 2026-10-31, 2026-12-12 and 2026-12-15, plus explicitly marked synthetic negatives; cropped icon regions only",
+  "source": "MaaMCP JP/CN formation, 2026-10-31, 2026-12-12, 2026-12-15 and 2026-12-25, plus explicitly marked synthetic negatives; cropped icon regions only",
   "expectedId": 1,
   "confusableId": 440,
   "canvasSize": [
@@ -7,6 +7,43 @@
     720
   ],
   "scenes": [
+    {
+      "image": "male_team_50.png",
+      "scene": "team",
+      "roi": [10, 640, 85, 80],
+      "source": "2026-12-25 JP MaaMCP, negative for the female polar uniform at 540p",
+      "gender": "male",
+      "expectedId": 50,
+      "confusableId": 110
+    },
+    {
+      "image": "male_team_100.png",
+      "scene": "team",
+      "roi": [10, 640, 85, 80],
+      "source": "2026-12-25 JP MaaMCP, final team check failed at 0.8766",
+      "gender": "male",
+      "expectedId": 100,
+      "confusableId": 90,
+      "expectedCenter": [55, 679]
+    },
+    {
+      "image": "male_team_110.png",
+      "scene": "team",
+      "roi": [10, 640, 85, 80],
+      "source": "2026-12-25 JP MaaMCP, male polar uniform",
+      "gender": "male",
+      "expectedId": 110,
+      "confusableId": 90
+    },
+    {
+      "image": "female_team_110.png",
+      "scene": "team",
+      "roi": [10, 640, 85, 80],
+      "source": "2026-12-25 JP MaaMCP, female polar uniform",
+      "gender": "female",
+      "expectedId": 110,
+      "confusableId": 90
+    },
     {
       "image": "team_1.png",
       "scene": "team",

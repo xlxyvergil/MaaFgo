@@ -215,6 +215,14 @@ class ScreenshotMysticCodeTests(unittest.TestCase):
                 self.assertGreaterEqual(result['score'], .90)
                 self.assertNotIn('level', result)
 
+    def test_polar_uniform_with_party_arrows_touching_panel(self):
+        for name in ('male_team_110.png', 'female_team_110.png'):
+            for left, width in ((19, 1245), (2, 1276), (0, 1280)):
+                with self.subTest(name=name, width=width):
+                    image = self.canvas(name)
+                    image.paste('white', (left, 108, left + width, 616))
+                    self.assertEqual(self.recognize(image)['id'], 110)
+
     def test_scaling_and_black_borders_use_panel_not_total_image_dimensions(self):
         for name, expected in (('team_1.png', 1), ('female_team_20.png', 20)):
             source = self.canvas(name)

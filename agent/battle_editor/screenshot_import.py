@@ -188,10 +188,12 @@ class ScreenshotIndex:
     def recognize_mystic_code(self, original, layout):
         """Only inspect the master-outfit button below the located party frame."""
         x, y, width, height = layout['panel']
-        # The live six-card light frame spans 1256 pixels on a 1280px canvas.
-        # Preserve original pixels: the frame normalization used for servants
-        # shifts this bottom button, and resampling loses small clothing detail.
+        # 翻页箭头与白框相连时，720p 实拍轮廓宽度在 1245–1280 间变化，
+        # 高度保持 508。仅在宽高比例符合完整面板时按高度缩放小图，
+        # 避免男款极地服等因宽度变化选错模板尺寸。
         scale = width / 1256
+        if abs(height / 508 - scale) <= scale * .03:
+            scale = height / 508
         left = max(0, round(x - 18 * scale))
         top = max(0, round(y + height + 15 * scale))
         right = min(original.shape[1], round(x + 97 * scale))

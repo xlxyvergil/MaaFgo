@@ -130,6 +130,28 @@ class MysticCodeScreenshotTests(unittest.TestCase):
                     self.assertLess(other.score, m.THRESHOLD,
                                     f"真实截图不能误识别为御主礼装 {other_id}")
 
+    def test_jp_team_icons_at_reduced_resolution(self):
+        formation = SimpleNamespace(image_roots=[ROOT / "assets/resource/base/image"])
+        icons = {i: m._icons(formation, item) for i, item in m._catalog().items()}
+        for code_id, gender in ((50, "male"), (100, "male"), (110, "male"), (110, "female")):
+            path = self.fixture_dir / f"{gender}_team_{code_id}.png"
+            canvas = np.zeros((720, 1280, 3), dtype=np.uint8)
+            canvas[640:720, 10:95] = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+            for size in ((960, 540), (1024, 576)):
+                with self.subTest(image=path.name, size=size):
+                    frame = cv2.resize(canvas, size, interpolation=cv2.INTER_AREA)
+                    result = m.match_icon(frame, icons[code_id], "team")
+                    self.assertGreaterEqual(result.score, m.THRESHOLD)
+                    if code_id == 100 or gender == "female":
+                        self.assertTrue(result.area_resampled)
+                        self.assertIsNotNone(result.primary_score, "衣缘复核不能单帧放行")
+                        self.assertGreaterEqual(result.primary_score, m.TEAM_COVERAGE_PRIMARY_MIN)
+                        self.assertLess(result.primary_score, m.THRESHOLD)
+                    for other_id, templates in icons.items():
+                        if other_id != code_id:
+                            other = m.match_icon(frame, templates, "team")
+                            self.assertLess(other.score, m.THRESHOLD, f"误识别为 {other_id}")
+
     def test_cn_team_icons_survive_capture_resampling(self):
         formation = SimpleNamespace(image_roots=[ROOT / "assets/resource/cn/image"])
         for code_id, image_id, gender in ((60, 62, "female"), (210, 212, "female"), (240, 241, "male")):
@@ -155,7 +177,7 @@ class MysticCodeScreenshotTests(unittest.TestCase):
         fixtures = self.fixtures["scenes"] + self.fixtures.get("pageMarkers", [])
         paths = [self.fixture_dir / fixture["image"] for fixture in fixtures]
         # 国日服男女实机服装、页面标记与相似黑服负例，均只保留必要裁区。
-        self.assertLess(sum(path.stat().st_size for path in paths), 260_000)
+        self.assertLess(sum(path.stat().st_size for path in paths), 320_000)
         for path in paths:
             with self.subTest(path=path.name), Image.open(path) as image:
                 self.assertLess(image.width * image.height, 160 * 160,
