@@ -211,6 +211,7 @@ class StarMapSupportTests(unittest.TestCase):
         action._tap = Mock()
         action._shot_base = Mock(return_value=object())
         action._ref_shift = Mock(return_value=(0, 0))
+        action._is_grand_row = Mock(return_value=True)
         with tempfile.TemporaryDirectory() as folder:
             store = BattleStorage(folder)
             saved = store.save_battle('星图助战.json', data, create=True)

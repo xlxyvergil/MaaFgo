@@ -68,7 +68,7 @@ class CandidateMatchingTests(unittest.TestCase):
         for name, value in {
             "_get_detector": NS(detect=Mock(return_value=[(0, 0, 100, 100, .99)])),
             "_init_scale": None, "_tap": None, "_shot_base": object(), "_ref_shift": (0, 0),
-            "_match_ce": False, "_match_bond": True,
+            "_is_grand_row": True, "_match_ce": False, "_match_bond": True,
         }.items():
             setattr(self.action, name, Mock(return_value=value))
         # 未命中即在第一次滑动时停止，保证反例不会无限刷新。

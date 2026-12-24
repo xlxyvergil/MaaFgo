@@ -116,7 +116,7 @@ class InstalledSupportCERuntimeTests(unittest.TestCase):
         action = support.SupportAction()
         for name, value in {"_get_servant_map": {}, "_get_detector": NS(detect=Mock(return_value=[(*self.origin, 1218, 271, .99)])),
                             "_init_scale": None, "_shot_base": frame, "_ref_shift": (0, 0),
-                            "_tap": None, "_record_selected_support": None}.items():
+                            "_is_grand_row": True, "_tap": None, "_record_selected_support": None}.items():
             setattr(action, name, Mock(return_value=value))
         action._swipe = Mock(side_effect=lambda *args: setattr(context.tasker, "stopping", True))
         action._match_ce = Mock(wraps=action._match_ce)
