@@ -19,6 +19,7 @@ class ReturnHomeTests(FrameworkResources, unittest.TestCase):
         home = synthetic_home()
         button = template("强化从者/返回强化菜单按钮.png")
         help_icon = template("强化从者/强化完成界面.png")
+        reselect = template("强化从者/重新选择从者.png")
         checks, titles = [], []
 
         class Trace(ContextEventSink):
@@ -57,6 +58,7 @@ class ReturnHomeTests(FrameworkResources, unittest.TestCase):
                 if opening in ("从者强化", "礼装强化"):
                     frame[14:14+button.shape[0], 55:55+button.shape[1]] = button
                     frame[670:670+help_icon.shape[0], 400:400+help_icon.shape[1]] = help_icon
+                    frame[18:18+reselect.shape[0], 204:204+reselect.shape[1]] = reselect
                 controller = Screen(frame)
                 self.assertTrue(controller.post_connection().wait().succeeded)
                 tasker = Tasker()

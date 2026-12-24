@@ -37,7 +37,7 @@
                     "name": "终章",
                     "option": {
                         "battle_mode": "native",
-                        "原生自动战斗次数": { "battle_count": "2" },
+                        "原生自动战斗次数": { "battle_count": "999" },
                         "吃苹果": "none"
                     }
                 },
@@ -65,7 +65,7 @@
                     "name": "终章",
                     "option": {
                         "battle_mode": "native",
-                        "原生自动战斗次数": { "battle_count": "2" },
+                        "原生自动战斗次数": { "battle_count": "999" },
                         "吃苹果": "none"
                     }
                 },

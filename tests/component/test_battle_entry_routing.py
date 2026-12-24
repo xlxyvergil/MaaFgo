@@ -22,7 +22,12 @@ from test_formation_framework import MemoryController
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "agent/custom"))
-from auto_battle_repeat_action import _DEFAULT_RESET_HIT_NODES, _build_battle_override, _continuous_entry_override
+from auto_battle_repeat_action import (
+    AutoBattleRepeatAction,
+    _DEFAULT_RESET_HIT_NODES,
+    _build_battle_override,
+    _continuous_entry_override,
+)
 from auto_battle_action import ConfirmContinuousFirstSupport
 from main_story_action import _BATTLE_RESET
 
@@ -261,6 +266,78 @@ class EntryRoutingTests(unittest.TestCase):
                     ready = FIRST_SUPPORT_READY if support == "进本-选择助战" else MAIN
                     self.assertEqual(seen, [entry, "执行进本", CONTINUOUS_ENTRY, support, ready,
                                             "执行原生自动战斗", settlement])
+
+    def test_refresh_interval_counts_settlements_and_restarts_after_any_refresh(self):
+        # 保留真实多场调度、助战锚点、JumpBack 和子任务命中计数。用记录动作代替游戏操作。
+        resource = Resource()
+        resource.use_cpu()
+        self.assertTrue(resource.post_bundle(ROOT / "assets/resource/base").wait().succeeded)
+        controller = MemoryController(np.zeros((720, 1280, 3), dtype=np.uint8))
+        self.assertTrue(controller.post_connection().wait().succeeded)
+        tasker = Tasker()
+        self.assertTrue(tasker.bind(resource, controller))
+        self.addCleanup(lambda: tasker.post_stop().wait())
+        done = "助战刷新-技能显示按钮"
+        refresh = "助战刷新"
+        battle = "执行原生自动战斗"
+        seen = []
+
+        class Record(CustomAction):
+            def run(self, context, argv):
+                seen.append(argv.node_name)
+                if argv.node_name == support and seen.count(support) == search_refresh:
+                    # 与实际筛选未命中时相同，在助战动作内嵌套调用刷新。
+                    return context.run_task(refresh).status.succeeded
+                return True
+
+        resource.register_custom_action("auto_battle_repeat", AutoBattleRepeatAction())
+        resource.register_custom_action("record", Record())
+        fast = dict(pre_delay=0, post_delay=0, timeout=150, rate_limit=5)
+        record = {"type": "Custom", "param": {"custom_action": "record"}}
+        direct = {"type": "DirectHit"}
+        for support, enabled, interval, count, search_refresh, expected, failed in (
+            ("进本-选择助战", False, 1, 3, None, (), False),
+            ("Chaldea助战action", True, 5, 6, None, (6,), False),
+            ("助战action", True, 2, 6, 2, (4, 6), False),
+            ("进本-选择助战", True, 1, 3, None, (2, 3), False),
+            ("助战action", True, 2, 2, None, (), False),
+            ("Chaldea助战action", True, 1, 2, None, (2,), True),
+        ):
+            with self.subTest(support=support, count=count, enabled=enabled, failed=failed):
+                seen.clear()
+                override = {
+                    REPEAT: dict(fast, attach={"battle_count": count, "support_refresh_enabled": enabled,
+                                               "support_refresh_interval": interval}),
+                    FIRST_BATTLE: dict(fast, next=self.source[NEXT_BATTLE]["next"]),
+                    "执行进本": fast, "进本流程": dict(fast, next=[support]),
+                    CONTINUOUS_ENTRY: dict(fast, next=["[Anchor]连续出击助战"]),
+                    "进本-选择助战": dict(fast, recognition=direct),
+                    refresh: dict(fast, action=record, next=[done]),
+                    done: dict(fast, recognition=direct, enabled=not failed, action=record),
+                    battle: dict(fast, action=record, next=[]),
+                    "执行战斗结束_连续出击继续": dict(fast, next=[]),
+                    "执行战斗结束_不回主界面": dict(fast, next=[]),
+                }
+                override[support] = dict(fast, recognition=direct, action=record, next=[])
+                job = tasker.post_task(REPEAT, override)
+                deadline = time.monotonic() + 6
+                while not job.status.done and time.monotonic() < deadline:
+                    time.sleep(.01)
+                self.assertTrue(job.status.done, seen)
+                self.assertEqual(job.status.succeeded, not failed, seen)
+                trace = []
+                for current in range(1, count + 1):
+                    if current in expected:
+                        trace.append(refresh)
+                        if failed:
+                            break
+                        trace.append(done)
+                    trace.append(support)
+                    if current == search_refresh:
+                        trace.extend([refresh, done])
+                    trace.append(battle)
+                self.assertEqual(seen, trace)
+                self.assertEqual(controller.inputs, 0)
 
     def test_first_support_confirmation_follows_retry_and_respects_reformation(self):
         support = "进本-选择助战"

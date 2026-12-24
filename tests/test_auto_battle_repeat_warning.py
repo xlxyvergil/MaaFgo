@@ -12,6 +12,21 @@ import auto_battle_repeat_action as repeat
 
 
 class RepeatWarningTests(unittest.TestCase):
+    def test_support_refresh_interval_ignores_stale_input_when_disabled(self):
+        self.assertEqual(repeat._support_refresh_interval({}), 0)
+        self.assertEqual(repeat._support_refresh_interval({
+            "support_refresh_enabled": False, "support_refresh_interval": "bad",
+        }), 0)
+
+    def test_support_refresh_interval_accepts_only_positive_whole_battle_counts(self):
+        enabled = {"support_refresh_enabled": True}
+        self.assertEqual(repeat._support_refresh_interval(enabled), 5)
+        for value in (1, "5", 999):
+            self.assertEqual(repeat._support_refresh_interval({**enabled, "support_refresh_interval": value}), int(value))
+        for value in (True, 0, -1, 1000, 1.5, "", "bad"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "连续X场战斗后刷新助战.*场次数"):
+                repeat._support_refresh_interval({**enabled, "support_refresh_interval": value})
+
     @patch.object(repeat.mfaalog, "warning")
     def test_invalid_reset_nodes_type_logs_warning(self, warning):
         nodes = repeat._parse_reset_hit_nodes({"reset_hit_nodes": "bad"})
