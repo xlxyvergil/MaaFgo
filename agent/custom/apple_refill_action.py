@@ -1,5 +1,6 @@
 import re
 import unicodedata
+from time import monotonic, sleep
 
 import numpy as np
 
@@ -25,13 +26,17 @@ class RefillUnconfirmed(Exception):
     pass
 
 
+class ListUnconfirmed(RefillUnconfirmed):
+    pass
+
+
 def apple_row_disabled(image, y, tolerance):
     """国服 1280×720 列表，按图标顶边定位两块无字背景。"""
     # 两套色板最近的通道差为 65，容差不能让两组区间重叠。
     if type(tolerance) is not int or not 0 <= tolerance <= 32:
         raise RefillUnconfirmed("苹果行色差容限应为 0 至 32 的整数")
     if image.shape != (720, 1280, 3) or not 110 <= y <= 566 - 101:
-        raise RefillUnconfirmed("苹果列表行不完整")
+        raise ListUnconfirmed("苹果列表行不完整")
     # 翻底时银、蓝、铜图标顶边分别为 148、296、442。采样名称右侧和回复量右侧。
     # 国服 PNG/JPEG 实测中位数跨帧偏差不超过 2，灰显约为正常亮度的 40%。
     # 容差可通过执行节点 attach.row_color_tolerance 调整。用底栏排除整屏变暗，
@@ -40,14 +45,14 @@ def apple_row_disabled(image, y, tolerance):
         return np.max(np.abs(np.median(patch, axis=(0, 1)) - bgr)) <= tolerance
 
     if not matches(image[582:617, 490:520], [110, 86, 55]):
-        raise RefillUnconfirmed("苹果列表底栏颜色异常")
+        raise ListUnconfirmed("苹果列表底栏颜色异常")
     upper = image[y + 8:y + 36, 620:760]
     lower = image[y + 58:y + 90, 850:945]
     if matches(upper, [218, 234, 241]) and matches(lower, [162, 143, 109]):
         return False
     if matches(upper, [87, 94, 96]) and matches(lower, [65, 58, 44]):
         return True
-    raise RefillUnconfirmed("苹果列表行未匹配可用或灰显底色")
+    raise ListUnconfirmed("苹果列表行未匹配可用或灰显底色")
 
 
 def priority_order(settings):
@@ -84,12 +89,43 @@ class AppleRefill:
         return result if result and result.hit else None
 
     def list_frame(self):
+        if self.context.tasker.stopping:
+            raise RefillUnconfirmed("任务已停止")
         image = self.controller.post_screencap().wait().get()
         title = self.recognize("列表", image) if image is not None else None
         if not title or not title.best_result:
-            raise RefillUnconfirmed("未识别到体力回复道具列表")
+            raise ListUnconfirmed("未识别到体力回复道具列表")
         self.cn = title.best_result.text.strip().startswith("行")
         return image
+
+    def wait_before_rescan(self):
+        deadline = monotonic() + 3.0
+        remaining = deadline - monotonic()
+        while remaining > 0:
+            if self.context.tasker.stopping:
+                raise RefillUnconfirmed("任务已停止")
+            sleep(min(0.1, remaining))
+            remaining = deadline - monotonic()
+
+    def read_page_stock(self, apple, *, maximize, require_available=False):
+        try:
+            return self.read_stock(apple, maximize=maximize, require_available=require_available)
+        except ListUnconfirmed:
+            return self.rescan_stock(apple, maximize=maximize, require_available=require_available)
+
+    def rescan_stock(self, apple, *, maximize, require_available=False):
+        self.wait_before_rescan()
+        image, row = self.read_stock(apple, maximize=maximize, require_available=require_available)
+        if row is None:
+            raise ListUnconfirmed(f"未定位到 {apple}，无法确认库存")
+        return image, row
+
+    def read_stock(self, apple, *, maximize, require_available=False):
+        image = self.list_frame()
+        row = self.stock(apple, image, maximize=maximize)
+        if require_available and (row is None or row[0] == 0):
+            raise ListUnconfirmed(f"重新定位 {apple} 时库存未获确认")
+        return image, row
 
     def stock(self, apple, image, *, maximize=False):
         """未定位返回 None。定位后返回 (库存, 点击框)，未读库存或灰显无点击框时对应项为 None。"""
@@ -108,10 +144,10 @@ class AppleRefill:
         text = count.best_result.text if count and count.best_result else ""
         parsed = STOCK.fullmatch(unicodedata.normalize("NFKC", text).strip())
         if parsed is None:
-            raise RefillUnconfirmed(f"未确认 {apple} 的持有数量，识别到 {text!r}")
+            raise ListUnconfirmed(f"未确认 {apple} 的持有数量，识别到 {text!r}")
         owned = int(parsed[1].replace(",", ""))
         if self.cn and apple == "copper" and not owned:
-            raise RefillUnconfirmed("赤铜果实可用行与零库存读数冲突")
+            raise ListUnconfirmed("赤铜果实可用行与零库存读数冲突")
         return owned, [x, y, w, h]
 
     def consume(self, apple, box, maximize=False, stock=None):
@@ -140,7 +176,11 @@ class AppleRefill:
             order = (preferred, *(a for a in ORDINARY_APPLES if a != preferred))
         if depleted is None:
             depleted = set()
-        self.list_frame()
+        try:
+            self.list_frame()
+        except ListUnconfirmed:
+            self.wait_before_rescan()
+            self.list_frame()
         frames = {}
         position = None
         for apple in order:
@@ -152,22 +192,29 @@ class AppleRefill:
                 if page not in frames:
                     self.task(page)
                     position = page
-                    frames[page] = self.list_frame()
-                row = self.stock(apple, frames[page], maximize=maximize)
+                    frames[page], row = self.read_page_stock(apple, maximize=maximize)
+                else:
+                    try:
+                        row = self.stock(apple, frames[page], maximize=maximize)
+                    except ListUnconfirmed:
+                        if position != page:
+                            self.task(page)
+                            position = page
+                        frames[page], row = self.rescan_stock(apple, maximize=maximize)
                 if row is not None:
                     break
             if row is None:
-                if custom:
-                    raise RefillUnconfirmed(f"未定位到 {apple}，无法确认库存")
-                continue
+                if not custom:
+                    continue
+                page = position
+                frames[page], row = self.rescan_stock(apple, maximize=maximize)
             if row[0] == 0:
                 depleted.add(apple)
                 continue
             if position != page:
                 self.task(page)
-                row = self.stock(apple, self.list_frame(), maximize=maximize)
-                if not row or row[0] == 0:
-                    raise RefillUnconfirmed(f"重新定位 {apple} 时库存未获确认")
+                position = page
+                frames[page], row = self.read_page_stock(apple, maximize=maximize, require_available=True)
             if row[1] is None:
                 mfaalog.info(f"[苹果接续] {apple} 列表行灰显，本次跳过")
                 continue
@@ -201,6 +248,7 @@ class RefillWithOtherApples(CustomAction):
             else:
                 refill.refill(preferred)
         except RefillUnconfirmed as error:
-            mfaalog.warning(f"[苹果接续] {error}")
+            if not context.tasker.stopping:
+                mfaalog.warning(f"[苹果接续] {error}")
             return CustomAction.RunResult(success=False)
         return CustomAction.RunResult(success=True)
