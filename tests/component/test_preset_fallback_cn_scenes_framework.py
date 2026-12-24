@@ -95,7 +95,8 @@ class PresetFallbackCnSceneFrameworkTests(FrameworkResources, unittest.TestCase)
         glowing_np[671:690, 453:483] = 255
         # 二号位边框左侧露出的背景随战斗场景变化。
         bright_background = full.copy()
-        bright_background[637:656, 459:465] = 255
+        for y in range(637, 656):
+            bright_background[y, 459:459 + abs(y - 646)] = 255
         missing_hp = full.copy()
         missing_hp[632:661, 453:483] = 0
         resource = self.resource("cn")
