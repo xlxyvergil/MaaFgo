@@ -93,6 +93,9 @@ class PresetFallbackCnSceneFrameworkTests(FrameworkResources, unittest.TestCase)
         # 只改二号位。宝具槽发光不应遮掉在场证据，单独留下宝具槽也不能证明在场。
         glowing_np = full.copy()
         glowing_np[671:690, 453:483] = 255
+        # 二号位边框左侧露出的背景随战斗场景变化。
+        bright_background = full.copy()
+        bright_background[637:656, 459:465] = 255
         missing_hp = full.copy()
         missing_hp[632:661, 453:483] = 0
         resource = self.resource("cn")
@@ -101,7 +104,7 @@ class PresetFallbackCnSceneFrameworkTests(FrameworkResources, unittest.TestCase)
 
         class Probe(CustomAction):
             def run(self, ctx, argv):
-                for frame in (full, solo, glowing_np, missing_hp):
+                for frame in (full, solo, glowing_np, bright_background, missing_hp):
                     outcomes.append(occupied_frontline_slots(ctx, frame))
                 controller.image = solo
                 runtime = AutoBattleRuntime(
@@ -120,7 +123,7 @@ class PresetFallbackCnSceneFrameworkTests(FrameworkResources, unittest.TestCase)
         try:
             override = {name: {"action": {"type": "Custom", "param": {"custom_action": name}}}}
             self.assertTrue(tasker.post_task(name, override).wait().succeeded)
-            self.assertEqual(outcomes, [(1, 2, 3), (2,), (1, 2, 3), (1, 3)])
+            self.assertEqual(outcomes, [(1, 2, 3), (2,), (1, 2, 3), (1, 2, 3), (1, 3)])
             result, frontline = battles[0]
             self.assertEqual(result.reason, STARTUP_FRONTLINE_PLAN_MISMATCH)
             self.assertEqual(frontline, (None, "500300", None))
