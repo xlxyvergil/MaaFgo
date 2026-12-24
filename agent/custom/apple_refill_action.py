@@ -1,6 +1,8 @@
 import re
 import unicodedata
 
+import numpy as np
+
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 
@@ -23,6 +25,41 @@ class RefillUnconfirmed(Exception):
     pass
 
 
+def apple_row_disabled(image, y, *, tolerance=8, dim_ratio=0.8):
+    """国服列表行。只在同屏存在正常行时接受灰显，避免把整屏转场当成库存不足。"""
+    # 1280×720 列表翻底后图标顶边为 148、296、442。取名称和持有数之间、
+    # 回复量右侧两块空白底色。PNG/JPEG 样本各通道中位数相差不超过 2。
+    normal = np.array([[218, 234, 241], [162, 143, 109]], dtype=float)
+
+    def colors(top):
+        return np.array([
+            np.median(image[top + 8:top + 36, 620:760], axis=(0, 1)),
+            np.median(image[top + 58:top + 90, 850:945], axis=(0, 1)),
+        ])
+
+    def active(samples):
+        return np.max(np.abs(samples - normal)) <= tolerance
+
+    if image.shape != (720, 1280, 3) or not 110 <= y <= 566 - 101:
+        raise RefillUnconfirmed("苹果列表行不完整")
+    row = colors(y)
+    if active(row):
+        return False
+    # 灰显可能是黑色遮罩或去色。遮罩应让两块底色同比变暗，去色应保留明暗层次。
+    # 缺少实机灰显标定，允许通过执行节点 attach 调整色差和遮罩上界。
+    ratio = row.mean() / normal.mean()
+    dimmed = ratio <= dim_ratio and np.max(np.abs(row - normal * ratio)) <= tolerance
+    grey = np.all(np.ptp(row, axis=1) <= tolerance)
+    contrast = row[0].mean() - row[1].mean()
+    if contrast > 2 * tolerance and (dimmed or grey):
+        # 归顶时图标顶边为 119、271、418，翻底后为 148、296、442。
+        # 上下各检查两行；采样带在行内，能容纳两种布局的行距差。
+        neighbors = (y + offset for offset in (-294, -147, 147, 294))
+        if any(active(colors(top)) for top in neighbors if 110 <= top <= 465):
+            return True
+    raise RefillUnconfirmed(f"苹果灰显状态不明，底色 {row.tolist()}")
+
+
 def priority_order(settings):
     order = []
     for index in range(1, 5):
@@ -37,7 +74,8 @@ def priority_order(settings):
 
 
 class AppleRefill:
-    def __init__(self, context):
+    def __init__(self, context, *, apple_row_style=None):
+        self.apple_row_style = apple_row_style or {}
         self.context = context
         self.controller = context.tasker.controller
 
@@ -71,7 +109,11 @@ class AppleRefill:
         parsed = STOCK.fullmatch(unicodedata.normalize("NFKC", text).strip())
         if parsed is None:
             raise RefillUnconfirmed(f"未确认 {apple} 的持有数量，识别到 {text!r}")
-        return int(parsed[1].replace(",", "")), [x, y, w, h]
+        owned = int(parsed[1].replace(",", ""))
+        if apple in ORDINARY_APPLES and owned and parsed[0].endswith("持有"):
+            if apple_row_disabled(image, y, **self.apple_row_style):
+                return owned, None
+        return owned, [x, y, w, h]
 
     def consume(self, apple, box, maximize=False, stock=None):
         name = APPLE_NAMES[apple]
@@ -127,6 +169,10 @@ class AppleRefill:
                 row = self.stock(apple, self.list_frame())
                 if not row or not row[0]:
                     raise RefillUnconfirmed(f"重新定位 {apple} 时库存未获确认")
+            if row[1] is None:
+                # 自然恢复 AP 后可能重新可用，不加入跨场次耗尽记录。
+                mfaalog.info(f"[苹果接续] {apple} 列表行灰显，本次跳过")
+                continue
             if maximize and apple == "copper" and row[0] > 1:
                 self.consume(apple, row[1], maximize=True, stock=row[0])
             else:
@@ -144,7 +190,7 @@ class RefillWithOtherApples(CustomAction):
         if not isinstance(preferred, str) or preferred not in (*APPLE_NAMES, "custom"):
             return CustomAction.RunResult(success=False)
         try:
-            refill = AppleRefill(context)
+            refill = AppleRefill(context, apple_row_style=settings.get("apple_row_style"))
             if preferred == "custom":
                 order = priority_order(settings)
                 # 只保留当前刷本任务里 OCR 明确读到零的道具。
