@@ -47,7 +47,7 @@ class SkillWaitScopeTests(unittest.TestCase):
                                                  check_skill_overlays=True, quick_return=quick)
                 self.assertEqual(result, not covered and not stopping)
                 if quick and not covered:
-                    sleep.assert_called_once_with(.05)
+                    sleep.assert_called_once_with(.15)
                 else:
                     sleep.assert_not_called()
 
