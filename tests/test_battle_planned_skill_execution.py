@@ -120,6 +120,7 @@ class PlannedSkillExecutionTests(unittest.TestCase):
         self.assertEqual([item[0] for item in events.mock_calls], ["cast", "accelerate", "wait"])
         self.assertEqual(events.accelerate.call_args.args[0], ACCELERATION)
         self.assertTrue(events.wait.call_args.kwargs["check_skill_overlays"])
+        self.assertTrue(events.wait.call_args.kwargs["quick_return"])
         runtime._run_special_skill_pipeline.assert_not_called()
 
     def test_first_skill_after_continuous_swap_uses_new_frontline_frame(self):
@@ -317,6 +318,7 @@ class PlannedSkillExecutionTests(unittest.TestCase):
         no_overlay = events.recover.call_args.args[0][NO_OVERLAY]
         self.assertEqual(no_overlay["action"]["type"], "DoNothing")
         self.assertEqual(no_overlay["repeat"], 1)
+        self.assertEqual([c.kwargs["quick_return"] for c in events.wait.call_args_list], [True, False])
         self.assertTrue(all(call.kwargs["check_skill_overlays"]
                             for call in events.wait.call_args_list))
         self.assertFalse(any(call.kwargs.get("tap_close", False)
@@ -461,7 +463,7 @@ class AutoSkillExecutionTests(unittest.TestCase):
         rt.ctx.run_task.return_value.status.succeeded = False
         rt._wait_until = Mock()
         self.assertFalse(execute(rt, skill, Mock()))
-        rt.ctx.run_task.assert_called_once_with(ACCELERATION)
+        rt.ctx.run_task.assert_called_once_with(ACCELERATION, pipeline_override={ACCELERATION: {"post_delay": 800}})
         rt._wait_until.assert_not_called()
 
     def test_failed_master_menu_or_skill_click_is_reported(self):
