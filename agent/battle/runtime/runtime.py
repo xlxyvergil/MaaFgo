@@ -197,6 +197,7 @@ class AutoBattleRuntime:
         self._retired_instances = set()
         # 固定回合只依赖本场核验过的前排。排除特殊技能则必须掌握整队身份。
         self._verified_frontline = self._formation_issue(3) is None
+        self._continuous_ally_frontline = self._continuous_ally_snapshot_matches(formation_battle)
         self._special_skill_servant_ids, self._special_skill_scope_reason = self._special_skill_roster()
         self.servant_recognizer = None
         self._startup_frontline_pending = True
@@ -1968,6 +1969,38 @@ class AutoBattleRuntime:
                 return direct, node
         return direct, None
 
+    def _continuous_ally_snapshot_matches(self, battle: int) -> bool:
+        """只为提前等待选人框核对续战快照，不扩大整队身份或特殊技能的可信范围。"""
+        initial = self.initial_formation
+        if (initial is None or initial.source != CONTINUOUS_FORMATION_SOURCE
+                or initial.captured_battle != battle or initial.calibration_id in ("", "unverified")):
+            return False
+        supports = [slot for slot in initial.slots if slot.is_support]
+        if (len(supports) != 1 or supports[0].reason != "continuous_support_selected"
+                or supports[0].status != "identified"):
+            return False
+        for slot in initial.slots[:3]:
+            sid = canonical_servant_id(slot.servant_id)
+            if (slot.status != "identified" or sid is None or slot.is_support is None
+                    or sid != canonical_servant_id(self._initial_servant_ids[slot.slot - 1])):
+                return False
+        return True
+
+    def _can_reuse_ally_frontline(self) -> bool:
+        if not (self._continuous_ally_frontline and self._uses_fixed_skill_plan()
+                and self._opening_roster_unchanged()):
+            return False
+        expected = tuple(canonical_servant_id(sid) for sid in self._initial_servant_ids[:3])
+        for seen, sid in zip(self._last_seen_frontline_ids, expected):
+            if seen and canonical_servant_id(seen) != sid:
+                return False
+        state, _ = self._skill_frontline_observation
+        return state is None or all(
+            not member.servant_id or (is_slot(member.slot, 1, 3)
+                                      and canonical_servant_id(member.servant_id) == expected[member.slot - 1])
+            for member in state.servants
+        )
+
     def _can_wait_for_ally(self, skill, target_ally, return_scenes) -> bool:
         if is_android() or not is_slot(target_ally, 1, 3) or return_scenes != (Scene.MAIN_BATTLE,):
             return False
@@ -1986,6 +2019,9 @@ class AutoBattleRuntime:
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             mfaalog.warning(f"[自动战斗] 无法核对技能目标类型，保留常规弹窗流程：{exc}")
             return False
+        if self._can_reuse_ally_frontline():
+            mfaalog.diagnostic(f"[AutoBattle] 续战选人沿用本场站位 slot={skill.servant_slot}")
+            return True
         return self._uses_planned_frontline() or self._matches_skill_actor(skill.servant_slot, sid)
 
     def _execute_skill_cast(self, label, cast_callable, target_ally, return_scenes, return_timeout,

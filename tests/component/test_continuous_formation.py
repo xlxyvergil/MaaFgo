@@ -16,10 +16,17 @@ from formation_test_support import repeat_action
 from test_formation_session import FakeContext
 from test_support_fallback import Context
 from support_action import SupportAction
-from battle.core.models import Confidence, FormationSlot, CONTINUOUS_FORMATION_SOURCE
+from battle.core.decider import RuleDecider
+from battle.core.enums import Scene
+from battle.core.models import (
+    BattlePlan, Confidence, FormationSlot, CONTINUOUS_FORMATION_SOURCE, ServantSkillAction, TurnPlan,
+)
+from battle.core.policy import StrategyProfile
 from battle.perception.bond_result import result_formation_order, result_slot_for_formation
 from battle.runtime.formation_session import FormationSessions, sessions, session_override, CONTINUE_NODE
 from battle.runtime.bond_stop_state import bond_stops
+from battle.runtime.runtime import AutoBattleRuntime
+from test_battle_planned_skill_execution import ACCELERATION, execute
 
 
 def initial_slots(support=3):
@@ -33,6 +40,64 @@ def publish(store, root, token, slots=None):
     slots = initial_slots() if slots is None else slots
     store.append_frame(root, token, revision, slots)
     return store.publish(root, token, revision, slots, "test-calibration")
+
+
+class ContinuousAllyTimingTests(unittest.TestCase):
+    def runtime(self, support="604200", *, battle=2, fixed=True, change=None):
+        store = FormationSessions()
+        token = store.begin(1, repeat=True)
+        ids = ("2300900", "604200", "100100", "504100", "505300", "800100")
+        slots = tuple(replace(slot, servant_id=sid) for slot, sid in zip(initial_slots(), ids))
+        publish(store, 1, token, slots)
+        self.assertTrue(store.prepare_continuation(1, token))
+        store.battle_started(1, token, 2)
+        current = store.support_selected(1, token, support)
+        if change:
+            current = change(current)
+        skills = tuple(ServantSkillAction(slot, index, target_ally=1)
+                       for slot in (2, 3) for index in (1, 2, 3))
+        plan = BattlePlan((TurnPlan(servant_skills=skills, skill_sequence=skills),)) if fixed else None
+        rt = AutoBattleRuntime(NS(tasker=NS(stopping=False)), Mock(), RuleDecider(plan=plan),
+                               StrategyProfile(), initial_formation=current, formation_battle=battle)
+        rt._run_special_skill_pipeline = Mock(return_value=ACCELERATION)
+        rt._wait_until = Mock(return_value=True)
+        rt._matches_skill_actor = Mock(return_value=False)
+        return rt, skills
+
+    def test_current_support_and_owned_duplicate_use_early_prompt_only(self):
+        rt, skills = self.runtime()
+        self.assertFalse(rt._uses_planned_frontline())
+        self.assertIsNone(rt._special_skill_servant_ids)
+        for skill in skills:
+            with patch("battle.runtime.runtime.time.sleep") as sleep:
+                self.assertTrue(execute(rt, skill, Mock()))
+            sleep.assert_not_called()
+            override = rt._run_special_skill_pipeline.call_args.args[0]
+            self.assertEqual(override[rt._SPECIAL_SKILL_PIPELINE]["pre_delay"], 0)
+            self.assertFalse(override[rt._SKILL_NO_OVERLAY_BRANCH]["enabled"])
+        rt._matches_skill_actor.assert_not_called()
+
+    def test_invalid_snapshots_and_nonfixed_turn_keep_old_wait(self):
+        for options in (dict(support=None), dict(battle=3), dict(fixed=False),
+                        dict(change=lambda f: replace(f, calibration_id="unverified")),
+                        dict(change=lambda f: replace(f, slots=(FormationSlot(1, "unknown", is_support=False),
+                                                               *f.slots[1:])))):
+            with self.subTest(options=options):
+                rt, skills = self.runtime(**options)
+                with patch("battle.runtime.runtime.time.sleep") as sleep:
+                    self.assertTrue(execute(rt, skills[0], Mock()))
+                sleep.assert_called_once_with(.6)
+
+    def test_changed_positions_and_conflicts_recheck_caster(self):
+        for field, value in (("_member_order", [0, 2, 1, 3, 4, 5]), ("_retired_instances", {2}),
+                             ("_last_seen_frontline_ids", (None, "100100", None)),
+                             ("roster_servant_ids", ("2300900", "604200", "100100", None, None, None)),
+                             ("_skill_frontline_observation", (NS(servants=[NS(slot=2, servant_id="100100")]), None))):
+            with self.subTest(field=field):
+                rt, skills = self.runtime()
+                setattr(rt, field, value)
+                self.assertFalse(rt._can_wait_for_ally(skills[0], 1, (Scene.MAIN_BATTLE,)))
+                rt._matches_skill_actor.assert_called_once_with(2, "604200")
 
 
 class ContinuationSessionTests(unittest.TestCase):
