@@ -25,8 +25,8 @@ class RefillUnconfirmed(Exception):
     pass
 
 
-def apple_row_disabled(image, y, *, tolerance=8, dim_ratio=0.8):
-    """国服列表行。只在同屏存在正常行时接受灰显，避免把整屏转场当成库存不足。"""
+def copper_row_disabled(image, y, *, tolerance=8, dim_ratio=0.8):
+    """国服赤铜果实列表行。只在同屏存在正常行时接受灰显，避免把整屏转场当成库存不足。"""
     # 1280×720 列表翻底后图标顶边为 148、296、442。取名称和持有数之间、
     # 回复量右侧两块空白底色。PNG/JPEG 样本各通道中位数相差不超过 2。
     normal = np.array([[218, 234, 241], [162, 143, 109]], dtype=float)
@@ -74,8 +74,8 @@ def priority_order(settings):
 
 
 class AppleRefill:
-    def __init__(self, context, *, apple_row_style=None):
-        self.apple_row_style = apple_row_style or {}
+    def __init__(self, context, *, copper_row_style=None):
+        self.copper_row_style = copper_row_style or {}
         self.context = context
         self.controller = context.tasker.controller
 
@@ -110,8 +110,8 @@ class AppleRefill:
         if parsed is None:
             raise RefillUnconfirmed(f"未确认 {apple} 的持有数量，识别到 {text!r}")
         owned = int(parsed[1].replace(",", ""))
-        if apple in ORDINARY_APPLES and owned and parsed[0].endswith("持有"):
-            if apple_row_disabled(image, y, **self.apple_row_style):
+        if apple == "copper" and owned and parsed[0].endswith("持有"):
+            if copper_row_disabled(image, y, **self.copper_row_style):
                 return owned, None
         return owned, [x, y, w, h]
 
@@ -190,7 +190,7 @@ class RefillWithOtherApples(CustomAction):
         if not isinstance(preferred, str) or preferred not in (*APPLE_NAMES, "custom"):
             return CustomAction.RunResult(success=False)
         try:
-            refill = AppleRefill(context, apple_row_style=settings.get("apple_row_style"))
+            refill = AppleRefill(context, copper_row_style=settings.get("copper_row_style"))
             if preferred == "custom":
                 order = priority_order(settings)
                 # 只保留当前刷本任务里 OCR 明确读到零的道具。

@@ -11,7 +11,7 @@ from maa.agent.agent_server import AgentServer
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "agent/custom"))
 with patch.object(AgentServer, "custom_action", lambda name: lambda cls: cls):
-    from apple_refill_action import AppleRefill, PREFIX, RefillUnconfirmed, apple_row_disabled, priority_order
+    from apple_refill_action import AppleRefill, PREFIX, RefillUnconfirmed, copper_row_disabled, priority_order
 
 
 class AppleRefillTests(unittest.TestCase):
@@ -77,7 +77,7 @@ class AppleRefillTests(unittest.TestCase):
         image = self.list_image()
         image[442:543] //= 2
         inv = self.inventory({}, {})
-        inv.apple_row_style = {}
+        inv.copper_row_style = {}
         inv.list_frame = lambda: image
         inv.stock = lambda apple, frame: AppleRefill.stock(inv, apple, frame)
         copper = SimpleNamespace(box=[320, 442, 107, 101])
@@ -95,33 +95,33 @@ class AppleRefillTests(unittest.TestCase):
         inv.consume.assert_called_once_with("copper", copper.box)
         self.assertEqual(inv.recognize.call_count, 6)
 
-    def test_cn_disabled_rows_cover_all_ordinary_apples(self):
-        for apple, y in (("gold", 271), ("silver", 148), ("blue", 296), ("copper", 442)):
-            with self.subTest(apple=apple):
-                image = self.list_image()
-                if apple == "gold":
-                    image = np.roll(image, -25, axis=0)
-                image[y:y+101] //= 2
+    def test_only_cn_copper_checks_row_color(self):
+        image = self.list_image() // 2
+        for apple, text in (("gold", "1个持有"), ("silver", "1个持有"),
+                            ("blue", "1个持有"), ("copper", "1個所持")):
+            with self.subTest(apple=apple, text=text):
+                box = [320, 442, 107, 101]
                 inv = self.inventory({}, {})
-                inv.apple_row_style = {}
                 inv.recognize = Mock(side_effect=[
-                    SimpleNamespace(box=[320, y, 107, 101]),
-                    SimpleNamespace(best_result=SimpleNamespace(text="1个持有")),
+                    SimpleNamespace(box=box),
+                    SimpleNamespace(best_result=SimpleNamespace(text=text)),
                 ])
-                self.assertEqual(AppleRefill.stock(inv, apple, image), (1, None))
+                with patch("apple_refill_action.copper_row_disabled") as check:
+                    self.assertEqual(AppleRefill.stock(inv, apple, image), (1, box))
+                    check.assert_not_called()
 
     def test_copper_desaturation_and_ambiguous_frames(self):
         image = self.list_image()
         image[442:490] = 230
         image[490:543] = 140
-        self.assertTrue(apple_row_disabled(image, 442))
+        self.assertTrue(copper_row_disabled(image, 442))
         for frame in (self.list_image() // 2, np.zeros_like(image), image[:500]):
             with self.assertRaises(RefillUnconfirmed):
-                apple_row_disabled(frame, 442)
+                copper_row_disabled(frame, 442)
         image = self.list_image()
         image[442:490] //= 2
         with self.assertRaises(RefillUnconfirmed):
-            apple_row_disabled(image, 442)
+            copper_row_disabled(image, 442)
 
     def test_ordinary_approval_requires_the_selected_name(self):
         refill = SimpleNamespace(task=Mock())
