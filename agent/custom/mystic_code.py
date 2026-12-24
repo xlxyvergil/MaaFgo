@@ -22,8 +22,9 @@ TEAM_ROI = (10, 640, 85, 80)
 SELECTED_ROI = (594, 160, 154, 154)
 LIST_ROI = (552, 611, 662, 80)
 THRESHOLD = 0.90
-# 单帧只接受高分的完整图标匹配，临界分数和内区复核仍需连续两帧确认。
+# 编队快检沿用确认帧的完整图标门槛；其余情况进入装备页，不再靠低分小图放行。
 CONFIRMED_FRAME_THRESHOLD = 0.95
+# 截图导入没有可打开的装备页，保留原有小图补偿；实机快检不走这些回退。
 TEAM_FALLBACK_PRIMARY_MIN = 0.88
 # 两款实图在偏移、压缩后还需要宽高同时少一像素的候选。
 TEAM_EXTRA_AREA_SIZES = {
@@ -36,6 +37,10 @@ TEAM_CENTER_RETRY = frozenset(
     f"masterequip{image_id:05d}.png"
     for image_id in (61, 62, 72, 81, 92, 101, 111, 121, 152, 211, 212, 261, 361)
 )
+# 切页时 MuMu 可能连续两次返回空缓存，另需两帧确认。沿用列表点击后的八帧上限。
+TRANSITION_CHECKS = 8
+# 与打开、关闭页面的 post_delay 一致。100 ms 仅让点击生效，成功仍以画面为准。
+CLICK_SETTLE_SECONDS = 0.1
 MAX_LIST_PAGES = 10
 
 
@@ -123,6 +128,7 @@ def match_icon(image, icons, scene, *, roi=None, scale=None):
         return None
     sx, sy = scale if scale is not None else (image.shape[1] / 1280, image.shape[0] / 720)
     default_roi, scales = {
+        "quick": (TEAM_ROI, (0.370, 0.375, 0.380)),
         "team": (TEAM_ROI, (0.370, 0.375, 0.380)),
         "selected": (SELECTED_ROI, (0.99, 1.00, 1.01)),
         "list": (LIST_ROI, (0.495, 0.500, 0.505)),
@@ -182,7 +188,7 @@ def match_icon(image, icons, scene, *, roi=None, scale=None):
                 continue
             # 编队和列表图标缩小时，决战服的细线在线性采样时容易丢失。
             # 面积插值沿用 5×5 掩码和列表等级遮挡，不参与 7×7 内区放行。
-            if (scene in ("team", "list") and target_size[0] < sprite.shape[1]
+            if (scene in ("quick", "team", "list") and target_size[0] < sprite.shape[1]
                     and target_size[1] < sprite.shape[0]):
                 area = cv2.resize(sprite[:, :, :3], target_size, interpolation=cv2.INTER_AREA)
                 area_mask = mask
@@ -231,29 +237,30 @@ def match_icon(image, icons, scene, *, roi=None, scale=None):
     return result
 
 
-def _match(formation, icons, scene, name):
-    result = match_icon(formation._shot(), icons, scene)
+def _match(image, icons, scene, name):
+    result = match_icon(image, icons, scene)
     if result is not None:
         detail = f" 内区复核前分数={result.primary_score:.4f}" if result.primary_score is not None else ""
         if result.area_resampled:
             detail += " 缩放=面积插值"
-        mfaalog.info(f"[御主礼装] {name} scene={scene} 最高分={result.score:.4f} 阈值={THRESHOLD:.2f} 模板={result.template} 坐标={result.center}{detail}")
+        mfaalog.info(f"[御主礼装] {name} scene={scene} 最高分={result.score:.4f} 阈值={CONFIRMED_FRAME_THRESHOLD if scene == 'quick' else THRESHOLD:.2f} 模板={result.template} 坐标={result.center}{detail}")
     return result
 
 
 def _stable_match(formation, icons, scene, name, *, max_checks=3):
     last = None
-    for _ in range(max_checks):
+    for attempt in range(max_checks):
+        if attempt:
+            time.sleep(0.25)
         if formation.context.tasker.stopping:
             return None
-        current = _match(formation, icons, scene, name)
+        current = _match(formation._shot(), icons, scene, name)
         if current is not None and current.score >= THRESHOLD:
             if last is not None and max(abs(current.center[i] - last.center[i]) for i in (0, 1)) <= 6:
                 return current
             last = current
         else:
             last = None
-        time.sleep(0.25)
     return None
 
 
@@ -268,8 +275,84 @@ def _error(formation, message):
     return formation._fail(message)
 
 
+def _fast_match(formation, icons, name, frame=None):
+    image = frame if frame is not None else formation._shot()
+    if image is None:
+        return False
+    match = _match(image, icons, "quick", name)
+    return (match is not None and match.primary_score is None
+            and match.score >= CONFIRMED_FRAME_THRESHOLD)
+
+
+def _equipped_id(formation, item, icons):
+    """仅在打开后读装备状态。预览时大图可变，必须在同帧看到装备中标记。"""
+    previous = None
+    # 先查目标，未命中才辨别其他礼装。第二帧优先复查上次命中的礼装。
+    catalog = _catalog()
+    for attempt in range(TRANSITION_CHECKS):
+        if attempt:
+            time.sleep(0.25)
+        if formation.context.tasker.stopping:
+            return None
+        image = formation._shot()
+        if image is None:
+            previous = None
+            continue
+        marker = formation.context.run_recognition("御主礼装-检测装备中", image)
+        if not marker or not marker.hit:
+            previous = None
+            continue
+        current = None
+        for code_id in dict.fromkeys((item["id"], previous or item["id"], *catalog)):
+            if formation.context.tasker.stopping:
+                return None
+            candidates = icons if code_id == item["id"] else _icons(formation, catalog[code_id])
+            result = match_icon(image, candidates, "selected")
+            if result is not None and result.score >= THRESHOLD:
+                current = code_id
+                mfaalog.info(f"[御主礼装] 装备中 ID={current} 大图得分={result.score:.4f}")
+                break
+        if current is not None and previous == current:
+            return current
+        previous = current
+    return None
+
+
+def _open_equipment(formation, name):
+    if not formation._run_pipeline("御主礼装-打开"):
+        return _error(formation, f"无法打开御主礼装界面：{name}，已停止进入战斗。")
+    if not formation._run_pipeline("御主礼装-确认选择界面"):
+        return _error(formation, "未能确认御主礼装选择界面，已停止并保留现场。")
+    return True
+
+
+def _return_to_team(formation):
+    if formation.context.tasker.stopping:
+        return False
+    if not formation._run_pipeline("御主礼装-返回编队"):
+        return _error(formation, "未能确认已返回编队页，已停止进入战斗。")
+    return True
+
+
+def _select_code(formation, icons, name):
+    for page in range(MAX_LIST_PAGES):
+        match = _stable_match(formation, icons, "list", name)
+        if formation.context.tasker.stopping:
+            return False
+        if match is not None:
+            formation.controller.post_click(*match.center).wait()
+            time.sleep(CLICK_SETTLE_SECONDS)
+            # 点击后“装备中”暂时消失，只确认选中大图。保留旧版八帧预算以覆盖资源加载。
+            if not _stable_match(formation, icons, "selected", name, max_checks=TRANSITION_CHECKS):
+                return _error(formation, f"御主礼装选择后复核失败：{name}，已停止并保留现场。")
+            return True
+        if page + 1 < MAX_LIST_PAGES and not formation._run_pipeline("御主礼装-列表左滑查找"):
+            return _error(formation, "御主礼装列表滑动失败，已停止并保留现场。")
+    return _error(formation, f"未找到御主礼装：{name}，请确认账号已持有该礼装。已停止进入战斗。")
+
+
 def ensure_mystic_code(formation, mystic_code_id, *, allow_change, confirmed_frame=None):
-    """只读校验，或在不匹配时更换；任何失败均原地停止并保留现场。"""
+    """小图仅用于快速通过。手动模式可打开、关闭装备页，绝不选择或滑动。"""
     if mystic_code_id is None:
         return True
     if formation.context.tasker.stopping:
@@ -280,54 +363,37 @@ def ensure_mystic_code(formation, mystic_code_id, *, allow_change, confirmed_fra
             return _error(formation, f"御主礼装资源缺失：ID {mystic_code_id}，请更新资源后重试。")
         name = f"{item['name']} (ID {mystic_code_id})"
         icons = _icons(formation, item)
-        if confirmed_frame is not None and allow_change:
-            match = match_icon(confirmed_frame, icons, "team")
-            if formation.context.tasker.stopping:
-                return False
-            if (match is not None and match.primary_score is None
-                    and match.score >= CONFIRMED_FRAME_THRESHOLD):
-                mfaalog.diagnostic(f"[御主礼装] 复用编队确认帧：{name} 最高分={match.score:.4f}")
-                mfaalog.info(f"[御主礼装] 编队已匹配：{name}")
-                return True
-            # 首帧未通过不代表需要换装，沿用原有流程从新截图开始复核。
-        if _stable_match(formation, icons, "team", name):
-            mfaalog.info(f"[御主礼装] 编队已匹配：{name}")
+        fast = _fast_match(formation, icons, name, confirmed_frame)
+        if formation.context.tasker.stopping:
+            return False
+        if fast:
             return True
+        if not _open_equipment(formation, name):
+            return False
+        equipped = _equipped_id(formation, item, icons)
         if formation.context.tasker.stopping:
             return False
+        if equipped is None:
+            if not _return_to_team(formation):
+                return False
+            return _error(formation, f"无法确认当前御主礼装的大图和装备中标识，已停止换装。需要{name}。")
+        if equipped == mystic_code_id:
+            return _return_to_team(formation)
         if not allow_change:
+            if not _return_to_team(formation):
+                return False
             return _error(formation, f"御主礼装不匹配：需要{name}。请手动更换，或选择自动编队。已停止进入战斗。")
-        if not formation._run_pipeline("御主礼装-打开"):
-            return _error(formation, f"无法打开御主礼装界面：{name}，已停止进入战斗。")
-        if not formation._run_pipeline("御主礼装-确认选择界面"):
-            return _error(formation, "未能确认御主礼装选择界面，已停止并保留现场。")
-        if not _stable_match(formation, icons, "selected", name):
-            found = False
-            for page in range(MAX_LIST_PAGES):
-                if formation.context.tasker.stopping:
-                    return False
-                match = _stable_match(formation, icons, "list", name)
-                if formation.context.tasker.stopping:
-                    return False
-                if match is not None:
-                    formation.controller.post_click(*match.center).wait()
-                    time.sleep(0.6)
-                    # 装备与返回后可能先收到上一页缓存帧；给资源加载留下有限余量。
-                    if not _stable_match(formation, icons, "selected", name, max_checks=8):
-                        return _error(formation, f"御主礼装选择后复核失败：{name}，已停止并保留现场。")
-                    found = True
-                    break
-                if page + 1 < MAX_LIST_PAGES and not formation._run_pipeline("御主礼装-列表左滑查找"):
-                    return _error(formation, "御主礼装列表滑动失败，已停止并保留现场。")
-            if not found:
-                return _error(formation, f"未找到御主礼装：{name}，请确认账号已持有该礼装。已停止进入战斗。")
-        if formation.context.tasker.stopping:
+        if not _select_code(formation, icons, name) or not _return_to_team(formation):
             return False
-        if not formation._run_pipeline("御主礼装-返回编队"):
-            return _error(formation, "御主礼装更换后返回编队失败，已停止并保留现场。")
-        if not _stable_match(formation, icons, "team", name, max_checks=8):
-            return _error(formation, f"编队御主礼装最终复核失败：{name}，已停止进入战斗。")
-        mfaalog.info(f"[御主礼装] 已更换并复核：{name}")
-        return True
+        # 换装后仅复开一次，避免小图不可靠时循环换装。
+        if not _fast_match(formation, icons, name):
+            if formation.context.tasker.stopping or not _open_equipment(formation, name):
+                return False
+            actual = _equipped_id(formation, item, icons)
+            if not _return_to_team(formation):
+                return False
+            if actual != mystic_code_id:
+                return _error(formation, f"御主礼装最终复核失败：需要{name}，装备中 ID={actual}。已停止进入战斗。")
+        return not formation.context.tasker.stopping
     except (ValueError, OSError, KeyError, cv2.error) as exc:
         return _error(formation, f"御主礼装校验失败：{exc}，已停止进入战斗。")
