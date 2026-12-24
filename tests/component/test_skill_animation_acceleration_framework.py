@@ -104,6 +104,9 @@ class AnimationAccelerationFrameworkTests(unittest.TestCase):
         nodes["swap_opening"] = {"action": {"type": "Custom", "param": {"custom_action": "swap_opening"}},
                                  "pre_delay": 0, "post_delay": 0}
         if entry == TARGET:
+            if keep_delays:
+                slot_node = f"{TARGET}_选从者2"
+                nodes[slot_node]["pre_delay"] = PIPELINE[slot_node]["pre_delay"]
             for slot in (1, 3):
                 nodes[f"{TARGET}_选从者{slot}"]["enabled"] = False
         with tempfile.TemporaryDirectory() as temp:
@@ -121,6 +124,7 @@ class AnimationAccelerationFrameworkTests(unittest.TestCase):
             tasker = Tasker()
             self.assertTrue(tasker.bind(resource, controller))
             started = time.monotonic()
+            state["started"] = started
             try:
                 if icon_only:
                     Executor(None, controller).cast_servant_skill(2, 3)
@@ -156,10 +160,13 @@ class AnimationAccelerationFrameworkTests(unittest.TestCase):
         events = state["events"]
         self.assertEqual([(event[0], event[1]) for event in events],
                          [((633, 386), "target"), *[(TOP_RIGHT_CLOSE, "animation")] * 2])
-        self.assertGreaterEqual(events[1][2] - events[0][2], .09)
+        # Both 50 ms waits precede the target tap. Check the zero delay
+        # directly to avoid an upper bound on scheduler latency in CI.
+        self.assertGreaterEqual(events[0][2] - state["started"], .09)
+        self.assertEqual(PIPELINE[f"{TARGET}_选从者2"]["post_delay"], 0)
         self.assertGreaterEqual(events[2][2] - events[1][2], .045)
         self.assertLess(events[2][2] - events[1][2], .5)
-        self.assertGreaterEqual(elapsed - (events[-1][2] - events[0][2]), .95)
+        self.assertGreaterEqual(elapsed - (events[-1][2] - state["started"]), .95)
 
     def test_intermediate_option_waits_600ms_without_clicking_the_wrong_target(self):
         group = next(group for group in SPECIAL_SKILL_GROUPS if "库库尔坎" in group.root)
