@@ -6,9 +6,10 @@ from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import Mock, patch
 
+import cv2
 import numpy as np
 
-from formation_test_support import battle_action, repeat_action
+from formation_test_support import battle_action, formation, repeat_action
 import bond_rotation_action as action
 import bond_rotation_planner as planner
 import bond_stop_action as guard
@@ -62,6 +63,44 @@ class RotationTests(unittest.TestCase):
         self.token = bond_stops.begin(self.root)
         bond_stops.battle_started(self.root, 1, another_battle_planned=True)
         return bond_stops.start_rotation(self.root, document(**settings))
+
+    def test_cn_grand_empty_slots_are_skipped_by_rotation_and_initial_reader(self):
+        edit = action._RotationEdit()
+        edit.context = self.ctx
+        edit.sx = edit.sy = 1.0
+        with patch.object(formation, "resolve_resource_package", return_value="cn"):
+            edit._init_paths()
+        reader = formation.FormationIdentityReader(edit.image_roots, defer_identity=True)
+        marker = edit._load_named_template("battle/可选冠位从者.png")
+        self.assertIsNotNone(marker)
+        h, w = marker.shape[:2]
+        frame = np.full((720, 1280, 3), (240, 190, 140), dtype=np.uint8)
+        # 第 4 格上方的冠位角标不能使已占用位置变为空位。第 5、6 格模拟实拍偏移。
+        for index, dx, dy in ((3, 20, 0), (4, 17, 104), (5, 24, 110)):
+            x, y, _, _ = formation.SLOT_ROIS[index]
+            frame[y + dy:y + dy + h, x + dx:x + dx + w] = marker
+        self.ctx.run_recognition.return_value = None
+        edit.support_marker = reader.support_marker
+        edit.local_templates = {}
+        layout = edit._detect_slots(frame)
+        self.assertEqual([row["kind"] for row in layout], ["OTHER"] * 4 + ["EMPTY"] * 2)
+        self.assertEqual([bool(reader._empty_slot_reason(frame, roi)) for roi in formation.SLOT_ROIS],
+                         [False, False, False, False, True, True])
+        # 隐藏从者仍优先于空位判断。
+        self.ctx.run_recognition.return_value = NS(hit=True, filtered_results=[NS(box=formation.SLOT_ROIS[5])])
+        self.assertTrue(edit._detect_slots(frame)[5]["hidden_servant"])
+
+        edit.sx = edit.sy = 0.5
+        small = cv2.resize(frame, (640, 360))
+        self.assertEqual([edit._is_empty_slot(small, roi) for roi in formation.SLOT_ROIS],
+                         [False, False, False, False, True, True])
+        edit.sx = edit.sy = 1.0
+
+        # 切换到不含国服模板的资源层时，不沿用上次的判空结果。
+        with patch.object(formation, "resolve_resource_package", return_value="base"):
+            edit._init_paths()
+        self.assertFalse(edit._is_empty_slot(frame, formation.SLOT_ROIS[4]))
+        self.assertTrue(edit._is_empty_slot(np.full_like(frame, 90), formation.SLOT_ROIS[4]))
 
     def test_saved_document_drives_triggered_round_only_and_then_reuses_updated_roster(self):
         store = BattleStorage(self.temp.name)
