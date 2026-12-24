@@ -64,6 +64,30 @@ class SupportSwipeBudgetTests(unittest.TestCase):
                     _max_swipes_before_refresh({"max_swipes_before_refresh": value})
 
 
+class SupportStarMapParsingTests(unittest.TestCase):
+    def test_complete_score_pair_accepts_one_trailing_dash(self):
+        for text, expected in (
+            ("+62/+16-", (62, 16)), ("56/+16-", (56, 16)),
+            (" +52/ 16- ", (52, 16)), ("+45/+16-", (45, 16)),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(SupportAction._parse_fen_text(text), expected)
+
+    def test_does_not_strip_other_noise_or_repair_incomplete_scores(self):
+        for text in ("+62-", "+62/", "+62/+-", "+62/+1O-", "+62/+16?", "+62/+16--",
+                     "+12345/+16-", "+62/+12345-"):
+            with self.subTest(text=text):
+                self.assertIsNone(SupportAction._parse_fen_text(text))
+
+    def test_existing_score_formats(self):
+        for text, expected in (
+            ("+60", (60, None)), ("+62/+16", (62, 16)),
+            ("10+58/+16", (58, 16)), ("58 7+16", (58, 16)),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(SupportAction._parse_fen_text(text), expected)
+
+
 class SupportFallbackTests(unittest.TestCase):
     def setUp(self):
         sessions.stop_owner("")
@@ -92,7 +116,7 @@ class SupportFallbackTests(unittest.TestCase):
             "_swipe": None, "_shot_base": object(), "_ref_shift": (0, 0),
             "_match_ce": True, "_check_active_skills": True,
             "_match_level": True, "_match_np": True,
-            "_match_bond": True, "_match_passive": True,
+            "_is_grand_row": True, "_match_bond": True, "_match_passive": True,
             "_restore_active_skill_view": True,
         }
         for name, result in mocks.items():
@@ -467,6 +491,23 @@ class SupportFallbackTests(unittest.TestCase):
                 else:
                     self.assertEqual(match_fen.call_count, 2)   # 两帧各判一次
                     self.assertEqual(match_fen.call_args.args[-2:], (plan_level, None))
+
+    def test_chaldea_grand_star_map_trailing_dash_in_both_frames(self):
+        share = self.chaldea_share(grand=True)
+        share["team"]["onFieldSvts"][0].update(starMapLevel=52, grandStarMapLevel=16)
+        for text, swipes in (("+62/+16-", 0), ("+52/+16-", 0), ("+45/+16-", 1), ("+62/+15-", 1)):
+            with self.subTest(text=text):
+                ctx = self.chaldea_context(enabled=False)
+                # 首屏两帧均有尾部横杠，只有分值未达标才应滑到下一屏。
+                scores = [text, text, "+62/+16", "+62/+16"]
+                with patch("support_action.fetch_share_data", return_value=(share, None, None)), \
+                     patch("support_action._roi"), \
+                     patch.object(SupportAction, "_ocr_fen_text", side_effect=scores) as ocr:
+                    result, action = self.search(ctx, lambda *args: True, chaldea=True)
+                self.assertTrue(result.success)
+                self.assertEqual(action._swipe.call_count, swipes)
+                self.assertEqual(ocr.call_count, 2 * (swipes + 1))
+                self.assertEqual(ctx.refreshes, 0)
 
     def test_custom_support_uses_maa_star_map_levels(self):
         for grand, cap in ((False, "16"), (False, "0"), (False, "旧输入"), (True, "16"), (True, "0")):

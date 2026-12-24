@@ -225,6 +225,7 @@ class ChaldeaCandidateExecutionTests(unittest.TestCase):
             '_get_servant_map': SERVANTS,
             '_get_detector': NS(detect=Mock(return_value=[(0, 0, 100, 100, .99)])),
             '_init_scale': None, '_tap': None, '_shot_base': object(), '_ref_shift': (0, 0),
+            '_is_grand_row': True,
             '_match_ce': False, '_match_bond': True, '_match_level': True, '_match_np': True,
         }.items():
             setattr(self.action, name, Mock(return_value=result))

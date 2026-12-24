@@ -9,9 +9,8 @@
 
 流程:
   1. 截图 -> YOLO 检测助战条目框(按 y 排序, 即条目顺序); 检测完成后等 0.5 秒
-     再检测一帧: 两次结果相同只判定一次, 不同则两帧都判定, 任一一帧命中即算匹配,
-     排除动画/滚动未稳造成的漏识别
-  2. 对每个框判定(全屏坐标 = 框左上角 + 框内锚点):
+     再检测一帧。两帧分别判定，任一帧可提供候选，提前刷新则必须两帧都确认。
+  2. 对每个框判定(全屏坐标 = 框左上角 + 框内锚点)，冠位模式先核对本行「概念礼装」标题:
      a. 英灵   : attach.servant(servantId) -> servant_list.json.images(f_xxx);
                  attach.class_name(中文职介名) 由 英灵选择 职介 case 固定注入;
                  any=不要求英灵, 保留当前职介页签并跳过英灵及其技能/宝具/等级要求
@@ -21,7 +20,7 @@
      d. 助战星图等级: 普通或冠位星图分值 >= 期望(空值跳过)
      e. 宝具等级: nplevel 模板匹配, 识别等级 >= 期望(目录按资源包选择)
   3. 有符合以上条件的条目时才确认技能视图，先读持有技能，再在同一帧检查候选的追加技能
-  4. 点击首个符合全部条件的条目；本页无匹配时继续查找
+  4. 点击首个符合全部条件的条目；冠位模式连续两帧确认整屏普通时提前刷新
 
 素材路径约定(相对 MaaFgo 根目录):
   pkg   = 实际加载资源层的 loaded_resource_package；旧资源无标记时兼容 resource_package
@@ -42,6 +41,7 @@ import sys
 import time
 import unicodedata
 from dataclasses import dataclass
+from enum import Enum, auto
 from functools import lru_cache
 
 import numpy as np
@@ -121,6 +121,15 @@ VIEW_ROI = (782, 102, 138, 39)     # 视图判断: 技能卡 x782-920 y102-141 (
 REF_BASE = (1051, 26)   # 参照物左上角在标定坐标系中的位置(上面锚点常量即在该坐标系下量的)
 REF_PAD = 40            # 参照物搜索范围: 以期望位置为中心向外扩 px
 TH_REF = 0.80           # 低分参照物不能用于平移头像/技能等所有识别区域
+
+# 按编入确认按钮校准后，「概念礼装」左上角国服约 (181,14)，日服约 (184,18)。
+# 普通行的「从者 / サーヴァント」在头像右侧，好友留言会使它下移 14px。
+GRAND_HEADER_ROI = (176, 9, 99, 36)
+NORMAL_LABEL_ROI = (205, 90, 120, 56)
+GRAND_HEADER_THRESHOLD = 0.80
+GRAND_HEADER_COLUMN = (210, 315)  # 720p 列表中标题可能出现的横向范围
+GRAND_REFRESH_VETO = 0.70
+NORMAL_LABEL_MAX_DIFF = 0.08
 
 # ---------------- 职介筛选 tab(全屏坐标, 助战选择界面顶部职介栏) ----------------
 CLASS_TABS = {
@@ -203,6 +212,12 @@ SUPPORT_LIST_Y = (165, 710)
 NPC_MARKERS = (("助战选择-NPC侧标", 0), ("助战选择-NPC旗标", -57))
 # 空礼装标记(选此项则不进行礼装匹配；保留旧名称兼容已有配置)
 EMPTY_CE = ("0_空.png", "空.png")
+
+
+class _PageResult(Enum):
+    SELECTED = auto()
+    NO_MATCH = auto()
+    NORMAL_ONLY = auto()
 
 
 # ---------------- 通用工具 ----------------
@@ -664,6 +679,50 @@ class SupportAction(CustomAction):
                 dx, dy = shift
                 yield bx + dx, by + dy, bx2 + dx, by2 + dy
 
+    def _grand_header_score(self, roi):
+        import cv2
+        if self._grand_header is None:
+            raise ValueError("未能加载冠位助战的「概念礼装」识别图片，无法判断助战是否为冠位。"
+                             "请更新或重新安装完整的 MaaFGO 资源包后重试。")
+        h, w = self._grand_header.shape[:2]
+        if roi is None or roi.shape[0] < h or roi.shape[1] < w:
+            return 0.0
+        return float(cv2.matchTemplate(roi, self._grand_header, cv2.TM_CCOEFF_NORMED).max())
+
+    def _is_grand_row(self, image, bx, by):
+        score = self._grand_header_score(_roi(image, bx, by, *GRAND_HEADER_ROI))
+        mfaalog.diagnostic(f"[SupportAction] 冠位概念礼装标记 ({bx},{by}) score={score:.3f}/{GRAND_HEADER_THRESHOLD:.2f}")
+        return score >= GRAND_HEADER_THRESHOLD
+
+    def _confirmed_normal_only(self, pages):
+        """两帧都须有位置一致的普通行。空帧、未校准的条目及不明布局均不能触发提前刷新。"""
+        import cv2
+        if len(pages) != 2:
+            return False
+        (_, first), (_, second) = pages
+        if not first or len(first) != len(second) or any(
+                abs(a[0] - b[0]) > 3 or abs(a[1] - b[1]) > 3 for a, b in zip(first, second)):
+            return False
+        label = _imread(os.path.join(self._ref_dir, "普通助战从者.png"))
+        if label is None:
+            return False  # 缺少提前刷新的依据，仍可按原滑动上限查找。
+        h, w = label.shape[:2]
+        for image, rows in pages:
+            for bx, by, *_ in rows:
+                roi = _roi(image, bx, by, *NORMAL_LABEL_ROI)
+                if roi is None or roi.shape[0] < h or roi.shape[1] < w:
+                    return False
+                # 保留亮度差，避免加载、弹窗遮罩下的普通行触发刷新。
+                diff = cv2.matchTemplate(roi, label, cv2.TM_SQDIFF_NORMED).min()
+                if not np.isfinite(diff) or diff > NORMAL_LABEL_MAX_DIFF:
+                    return False
+            # 覆盖 YOLO 漏框及底部半行。较弱的标题也能阻止刷新，但不能凭它选人。
+            top, bottom = SUPPORT_LIST_Y
+            left, right = GRAND_HEADER_COLUMN
+            if self._grand_header_score(image[top:bottom, left:right]) >= GRAND_REFRESH_VETO:
+                return False
+        return True
+
     # ---------- 英灵匹配 ----------
     def _face_crop(self, image, bx, by):
         """保留原始头像像素；边缘残缺的头像不能套用完整多边形。"""
@@ -1059,6 +1118,9 @@ class SupportAction(CustomAction):
         t = str(text).strip()
         m = None
         if "/" in t:
+            # OCR 偶尔会在完整的双项分值末尾多读一个横杠（如 "+62/+16-"）。
+            if re.fullmatch(r"\+?\d{1,4}/\s*\+?\d{1,4}-", t):
+                t = t[:-1]
             m = re.search(r"\+?(\d{1,4})(?:/\s*\+?(\d{1,4}))?\s*$", t)
         else:
             # 斜杠整段丢失/被读成 7 时: "58716" 或 "58 7+16" -> (58, 16)
@@ -1590,6 +1652,8 @@ class SupportAction(CustomAction):
             # 参照物: {资源包}/image/support/助战编入确认.png, 复用已有资源做框内坐标重新定位
             self._ref_dir = _image_dir(pkg, "support")
             self._ref_name = "助战编入确认.png"
+            if support_type == "grand":
+                self._grand_header = _imread(os.path.join(_image_dir("base", "support"), "冠位概念礼装.png"))
 
             srv = None
             if not skip_servant:
@@ -1624,17 +1688,17 @@ class SupportAction(CustomAction):
                     tab_name = "ALL" if tab == CLASS_TABS["ALL"] else class_name
                     mfaalog.info(f"[SupportAction] 点击职介筛选: {tab_name} @ {tab}")
 
-            # 识别一次: 截图->YOLO检测->逐个框判定; 命中点击条目并返回 True(未命中 False)
-            def try_match():
+            # 首屏、下滑后和刷新后均先判定整页，再决定是否继续滑动。
+            def try_match() -> _PageResult:
                 nonlocal original_tab
                 if context.tasker.stopping:
-                    return False
+                    return _PageResult.NO_MATCH
                 frames = self._shot_frames(controller, detector)
                 if not frames:
                     if npc_scan is not None:
                         npc_scan.observe(None)
                     mfaalog.error("[SupportAction] 截图失败")
-                    return False
+                    return _PageResult.NO_MATCH
 
                 # NPC 列表判定只做一次: 两帧重复观察会提前得出「已经到底」的结论。
                 primary_img, primary_boxes = frames[0]
@@ -1646,6 +1710,18 @@ class SupportAction(CustomAction):
                         original_tab = _active_support_tab(primary_img)
 
                 top, bottom = SUPPORT_LIST_Y
+                possible_normal_pages = []
+
+                def candidate_rows(image, boxes):
+                    aligned = self._aligned_rows(image, boxes)
+                    if support_type != "grand":
+                        return list(aligned) if skill_boxes else aligned
+                    # 不限从者、礼装、羁绊和星图时也必须验证本行，不能借用相邻行的标题。
+                    rows = list(aligned)
+                    grand_rows = [row for row in rows if self._is_grand_row(image, row[0], row[1])]
+                    if not grand_rows and rows and len(rows) == len(boxes):
+                        possible_normal_pages.append((image, rows))
+                    return grand_rows
 
                 def title_origins(rows):
                     return [(bx, by) for bx, by, *_ in rows
@@ -1683,14 +1759,15 @@ class SupportAction(CustomAction):
                     mfaalog.diagnostic(f"[SupportAction] 判定帧: {len(frame_boxes)} 个助战条目")
                     if not frame_boxes:
                         continue
-                    rows = list(self._aligned_rows(frame_image, frame_boxes)) if skill_boxes \
-                        else self._aligned_rows(frame_image, frame_boxes)
+                    rows = candidate_rows(frame_image, frame_boxes)
                     candidates.extend((row, evidence, frame_image, rows)
                                       for row, evidence in eligible_rows(frame_image, rows))
                 if not candidates:
+                    if possible_normal_pages and npc_page is None and self._confirmed_normal_only(possible_normal_pages):
+                        return _PageResult.NORMAL_ONLY
                     if not npc_page and not any(boxes for _, boxes in frames):
                         mfaalog.error("[SupportAction] 未检测到助战条目")
-                    return False
+                    return _PageResult.NO_MATCH
                 # 两帧的行位置可能有轻微抖动, 仍按列表从上到下取第一个符合全部条件的条目。
                 candidates.sort(key=lambda item: (item[0][1], item[0][0]))
                 img = candidates[0][2]
@@ -1698,12 +1775,12 @@ class SupportAction(CustomAction):
                 if skill_boxes:
                     origins = title_origins(candidates[0][3])
                     if not origins:
-                        return False
+                        return _PageResult.NO_MATCH
                     active_img = self._ensure_skill_view(context, controller, skill_dir, origins, "active", img)
                     if active_img is None:
-                        return False
+                        return _PageResult.NO_MATCH
                     if active_img is not img:
-                        rows = list(self._aligned_rows(active_img, detector.detect(active_img)))
+                        rows = candidate_rows(active_img, detector.detect(active_img))
                         origins = title_origins(rows)
                         candidates = [(row, evidence, active_img, rows)
                                       for row, evidence in eligible_rows(active_img, rows)]
@@ -1727,19 +1804,21 @@ class SupportAction(CustomAction):
 
                 if passive_candidates:
                     if not origins:
-                        return False
+                        return _PageResult.NO_MATCH
                     # 本页候选共用同一张已识别为「追加技能」的截图，保持原来的列表顺序。
                     mfaalog.diagnostic(f"[SupportAction] 批量检查本页 {len(passive_candidates)} 个候选的追加技能")
                     passive_img = self._ensure_skill_view(
                         context, controller, skill_dir, origins, "passive", img)
                     if passive_img is None:
-                        return False
+                        return _PageResult.NO_MATCH
                     for row, face_evidence in passive_candidates:
                         bx, by, *_ = row
                         shift = self._ref_shift(passive_img, bx, by)
                         if shift is None:
                             continue
                         px, py = bx + shift[0], by + shift[1]
+                        if support_type == "grand" and not self._is_grand_row(passive_img, px, py):
+                            continue
                         if all(top <= py + offset_y and py + offset_y + height <= bottom
                                for _, offset_y, _, height in passive_boxes) and self._match_passive(passive_img, px, py, passive):
                             selected = (row, face_evidence, passive_img)
@@ -1747,7 +1826,7 @@ class SupportAction(CustomAction):
 
                     # 回切后用已筛中的持有视图行坐标点击，下一页重新识别技能标题。
                     if not self._restore_active_skill_view(context):
-                        return False
+                        return _PageResult.NO_MATCH
 
                 if selected is not None and not context.tasker.stopping:
                     row, face_evidence, selected_img = selected
@@ -1759,31 +1838,19 @@ class SupportAction(CustomAction):
                     self._record_selected_support(root, token, servant_id if not skip_servant else None,
                                                   image=selected_img, face_dir=face_dir, bx=bx, by=by)
                     mfaalog.info(f"[SupportAction] 点击条目 ({cx},{cy})")
-                    return True
+                    return _PageResult.SELECTED
 
-                return False
+                return _PageResult.NO_MATCH
 
-            # 先查列表首屏，后续页面共用相同的筛选顺序。
-            if try_match():
-                return CustomAction.RunResult(success=True)
-
-            # 每轮先查顶部再滑动查完整列表；达到兜底刷新上限后的列表也完整查找后才兜底。
-            mfaalog.info("[SupportAction] 首次识别无匹配, 进入滑动/刷新循环")
             swipe_count = 0
             refresh_count = 0
             while True:
-                # 监听停止信号: MXU 点停止后立即中断查找流程
+                page = try_match()
+                if page is _PageResult.SELECTED:
+                    return CustomAction.RunResult(success=True)
                 if context.tasker.stopping:
                     mfaalog.info("[SupportAction] 检测到任务停止信号, 中断助战查找")
                     return CustomAction.RunResult(success=False)
-                swipe_ok = self._swipe(controller, *SWIPE_START, *SWIPE_END, SWIPE_DURATION)
-                if npc_scan is not None and swipe_ok is False:
-                    npc_scan.observe(None)
-                swipe_count += 1
-                time.sleep(SWIPE_SETTLE)   # 等列表惯性滚动结束, 画面稳定后再识别
-                mfaalog.info(f"[SupportAction] 第 {swipe_count} 次滑动, 重新识别")
-                if try_match():
-                    return CustomAction.RunResult(success=True)
                 if npc_scan is not None and npc_scan.at_bottom and original_tab is not None:
                     if original_tab == CLASS_TABS["MIX"]:
                         confirmed = self._rewind_npc_support(context, controller, detector, npc_scan, swipe_count)
@@ -1800,11 +1867,15 @@ class SupportAction(CustomAction):
                     if confirmed:
                         return self._select_first_npc_support(context, root, token)
                     npc_scan.observe(None)
-                if swipe_count >= max_swipes_before_refresh:
-                    swipe_count = 0
+                if context.tasker.stopping:
+                    return CustomAction.RunResult(success=False)
+                if page is _PageResult.NORMAL_ONLY or swipe_count >= max_swipes_before_refresh:
                     if fallback_enabled and refresh_count >= FALLBACK_REFRESH_LIMIT:
                         return self._select_fallback(context, controller, root, token)
-                    mfaalog.info(f"[SupportAction] 连续{max_swipes_before_refresh}次滑动未匹配, 执行{REFRESH_TASK}")
+                    if page is _PageResult.NORMAL_ONLY:
+                        mfaalog.info("[SupportAction] 连续两帧确认当前页只有普通助战，提前刷新助战列表")
+                    else:
+                        mfaalog.info(f"[SupportAction] 连续{max_swipes_before_refresh}次滑动未匹配, 执行{REFRESH_TASK}")
                     detail = context.run_task(REFRESH_TASK)
                     if context.tasker.stopping:
                         return CustomAction.RunResult(success=False)
@@ -1813,12 +1884,19 @@ class SupportAction(CustomAction):
                                       "请检查游戏「助战选择」界面的刷新提示，"
                                       "等确认框关闭且「技能显示切换」按钮出现后再运行。")
                         return CustomAction.RunResult(success=False)
+                    swipe_count = 0
                     refresh_count += 1
                     mfaalog.info("[SupportAction] 已重新识别到「技能显示切换」按钮，继续查找助战")
                     if check_npc_only:
                         npc_scan = _NpcSupportScan()
-                    if try_match():
-                        return CustomAction.RunResult(success=True)
+                    continue
+
+                swipe_ok = self._swipe(controller, *SWIPE_START, *SWIPE_END, SWIPE_DURATION)
+                if npc_scan is not None and swipe_ok is False:
+                    npc_scan.observe(None)
+                swipe_count += 1
+                time.sleep(SWIPE_SETTLE)   # 等列表惯性滚动结束, 画面稳定后再识别
+                mfaalog.info(f"[SupportAction] 第 {swipe_count} 次滑动, 重新识别")
         except ValueError as e:
             mfaalog.error(f"[SupportAction] {e}")
             return CustomAction.RunResult(success=False)

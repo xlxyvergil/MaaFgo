@@ -74,6 +74,16 @@
     "focus": {"Node.Action.Starting": "终章伐木建议先自己通关一场确认无误后再开始全自动。"},
     "next": ["通用战斗调度"]
   },
+  "终章-编队确认": {
+    "doc": "国服 Lostbelt-No.7 第六关的队伍确认页顶部会显示「受限」，右下角「开始任务」仍可由「进本-队伍确认」识别，实测框 [1101,649,134,49]。只复用识别，和「终章-助战确认」一样返回通用战斗调度，由所选战斗方式处理编队和出击。",
+    "recognition": {"type": "And", "param": {"all_of": ["进本-队伍确认"]}},
+    "focus": {"Node.Action.Succeeded": "已在编队界面，直接从当前副本开始连续战斗。"}
+  },
+  "终章-转地图导航": {
+    "doc": "主界面或其他章节地图立即导航。黑屏或淡入时继续等待启动界面，超时后沿用原有回主界面导航流程。",
+    "recognition": {"type": "Or", "param": {"any_of": ["主界面判断-main-ui", "地图导航-主线确认地图"]}},
+    "next": ["地图导航"]
+  },
   "终章-说明前进": {
     "recognition": {"type": "And", "param": {"all_of": [
       {"recognition": {"type": "TemplateMatch", "param": {"template": "CitLostbelt/终章-空想树弱化.png", "roi": [546, 25, 149, 74], "threshold": 0.92}}},
@@ -263,7 +273,7 @@
     "enabled": false,
     "recognition": {"type": "And", "param": {"all_of": ["主线-列表后退"]}},
     "action": {"type": "Swipe", "param": {"begin": [975, 535, 1, 1], "end": [975, 136, 1, 1], "duration": 300}},
-    "repeat": 3,
+    "repeat": 5,
     "repeat_delay": 350,
     "post_delay": 2000,
     "next": ["终章-第六关底部确认"],

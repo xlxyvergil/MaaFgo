@@ -15,7 +15,7 @@ from current_bond_completion_action import CompleteCurrentBondFormation
 IMAGE_FIELDS = (
     "_tpl_scale_cache", "local_templates", "support_templates",
     "identity_templates", "equip_team_templates", "equip_list_templates", "equip_database",
-    "support_marker", "edit_marker", "config_marker", "select_page_markers",
+    "support_marker", "grand_empty_marker", "edit_marker", "config_marker", "select_page_markers",
     "formation_confirm_marker", "equip_confirm_marker", "grand_equip_popup_marker",
 )
 

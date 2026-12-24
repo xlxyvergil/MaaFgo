@@ -844,6 +844,7 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
+                "roi": [442, 470, 390, 240],
                 "template": [
                     "整理礼物盒/变还关闭按钮.png"
                 ],
@@ -865,9 +866,13 @@
     },
     "整理礼物盒-贩卖确认完成": {},
     "整理礼物盒-贩处理QP满": {
+        "doc": "确认一次后只等本批奖励。使用 JumpBack 会在关闭奖励后再次等待已关闭的弹窗。",
+        "timeout": 60000,
+        "on_error": [],
         "recognition": {
             "type": "TemplateMatch",
             "param": {
+                "roi": [705, 475, 312, 165],
                 "template": "整理礼物盒/QP已满提示.png",
                 "threshold": 0.65
             }
@@ -888,13 +893,15 @@
             "Node.Recognition.Succeeded": "<span style=\"color: #FF0000;\">QP 已满，自动点掉继续</span>"
         },
         "next": [
-            "[JumpBack]整理礼物盒-贩等结果"
+            "整理礼物盒-贩关奖励"
         ]
     },
     "整理礼物盒-贩点贩卖": {
+        "on_error": [],
         "recognition": {
             "type": "TemplateMatch",
             "param": {
+                "roi": [698, 584, 282, 88],
                 "template": "整理礼物盒/销毁按钮.png",
                 "threshold": [
                     0.8
@@ -913,6 +920,8 @@
         ]
     },
     "整理礼物盒-贩等结果": {
+        "timeout": 60000,
+        "on_error": [],
         "next": [
             "整理礼物盒-贩处理QP满",
             "整理礼物盒-贩关奖励"

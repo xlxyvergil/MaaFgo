@@ -226,6 +226,7 @@ SERVANT_LIST_FEATURE_MARGIN = 0.12
 SELECT_PAGE_ENTER_TIMEOUT_SECONDS = platform_timeout(8.0, 20.0)
 EMPTY_SLOT_STD_THRESHOLD = 25.0
 EMPTY_SLOT_CHANNEL_DELTA_THRESHOLD = 6.0
+GRAND_EMPTY_SLOT_THRESHOLD = 0.92
 LOCKED_SLOT_THRESHOLD = 0.90
 LOCKED_SLOT_SEARCH_HEIGHT = 165
 # 固定成员横幅遮挡头像下部。仅已确认有多个助战时，用无遮挡的上部复核助战身份。
@@ -473,6 +474,8 @@ def _wait_for_formation_load(context, entered_at, session=None):
 class AutoFormationFromChaldea(CustomAction):
     """将 Chaldea 队伍编入当前游戏编队。"""
 
+    grand_empty_marker = None
+
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
         entered_at = time.monotonic()
         self._release_run_images()
@@ -660,7 +663,7 @@ class AutoFormationFromChaldea(CustomAction):
         for name in (
             "_tpl_scale_cache", "local_templates", "support_templates",
             "identity_templates", "equip_team_templates", "equip_list_templates", "equip_database",
-            "support_marker", "edit_marker", "config_marker", "select_page_markers",
+            "support_marker", "grand_empty_marker", "edit_marker", "config_marker", "select_page_markers",
             "formation_confirm_marker", "equip_confirm_marker", "grand_equip_popup_marker",
             "context", "controller",
         ):
@@ -828,6 +831,7 @@ class AutoFormationFromChaldea(CustomAction):
                 if os.path.isdir(packaged_root) and packaged_root not in roots:
                     roots.append(packaged_root)
         self.image_roots = roots
+        self.grand_empty_marker = self._load_named_template("battle/可选冠位从者.png")
         mfaalog.diagnostic(f"[编队资源] 素材层={layer}，搜索目录={roots}")
         self.narrow_dirs = [os.path.join(root, "NarrowFigures") for root in roots]
         self.face_dirs = [os.path.join(root, "servant_face") for root in roots]
@@ -1355,7 +1359,21 @@ class AutoFormationFromChaldea(CustomAction):
         return best
 
     def _is_empty_slot(self, image, roi):
-        return _is_gray_formation_slot(image, self._scale_roi(roi))
+        if _is_gray_formation_slot(image, self._scale_roi(roi)):
+            return True
+        if self.grand_empty_marker is None:
+            return False
+        # 国服蓝色空位只匹配卡片中部的两行文字，避开已选从者右上角的冠位角标。
+        x, y, w, _ = roi
+        left, top, width, height = self._scale_roi((x + 6, y + 89, w - 12, 121))
+        region = image[top:top + height, left:left + width]
+        if not region.size or region.shape[:2] != (height, width):
+            return False
+        # 按实际比例还原文字区域，避免低分辨率下缩小奇数宽的模板导致笔画错位。
+        if self.sx != 1 or self.sy != 1:
+            region = cv2.resize(region, None, fx=1 / self.sx, fy=1 / self.sy, interpolation=cv2.INTER_CUBIC)
+        scores = cv2.matchTemplate(region, self.grand_empty_marker, cv2.TM_CCOEFF_NORMED)
+        return cv2.minMaxLoc(scores)[1] >= GRAND_EMPTY_SLOT_THRESHOLD
 
     def _matches(self, expected, current):
         if expected["kind"] == "LOCAL":
@@ -3109,6 +3127,7 @@ class FormationIdentityReader(AutoFormationFromChaldea):
         ):
             raise ValueError("formation_page_resource_missing")
         self.locked_slot_marker = self._load_named_template("battle/编队锁定空位.png")
+        self.grand_empty_marker = self._load_named_template("battle/可选冠位从者.png")
         self.class_templates = {}
         for name, paths in self.calibration.class_templates:
             values = [(p, self._load_named_template(p)) for p in paths]
