@@ -184,7 +184,7 @@ class FinaleBattleTests(FrameworkResources, unittest.TestCase):
         self.assertEqual(len(self.recognize(target, anchors, panel=True)[1]), 1)
         self.assertEqual(len(self.recognize(target, anchors[:1])[1]), 1)
 
-    def run_task(self, controller, mode, overrides):
+    def run_task(self, controller, mode, overrides, *, start_timeout=250):
         task = read("tasks/终章.json")["task"][0]
         override = task["pipeline_override"]
         modes = read("options/战斗方式.json")["option"]["battle_mode"]["cases"]
@@ -198,6 +198,7 @@ class FinaleBattleTests(FrameworkResources, unittest.TestCase):
         for key in [*read("resource/base/pipeline/终章.json"), "通用战斗调度",
                     "执行章节导航", "执行bbc战斗", "原生自动战斗_多次入口", "战斗完成信息", "bbc弹窗信息输出"]:
             override.setdefault(key, {}).update(pre_delay=0, post_delay=0, rate_limit=10, timeout=250)
+        override["执行章节导航"]["timeout"] = start_timeout
 
         events = []
 
@@ -234,6 +235,48 @@ class FinaleBattleTests(FrameworkResources, unittest.TestCase):
             "终章-列表地名确认": {"recognition": {"type": "DirectHit"}},
             **({"终章-重进上次执行": {"enabled": True}} if resume else {}),
         })
+
+    def test_start_on_support_or_formation_hands_off_once_without_navigation(self):
+        class LoadingScreen(ScreenController):
+            def __init__(self, frame, delay):
+                super().__init__(frame)
+                self.remaining = delay
+
+            def screencap(self):
+                if self.remaining:
+                    self.remaining -= 1
+                    return np.zeros_like(self.image)
+                return super().screencap()
+
+        for mode, engine in (("native", "原生自动战斗_多次入口"), ("bbc", "执行bbc战斗")):
+            for node, name, x, y, delay in (
+                ("终章-助战确认", "助战选择界面标记.png", 970, 9, 0),
+                ("终章-助战确认", "助战选择界面标记.png", 974, 11, 5),
+                ("终章-编队确认", "battle/开始任务.png", 1101, 649, 0),
+                ("终章-编队确认", "battle/战斗开始.png", 1097, 653, 5),
+            ):
+                with self.subTest(mode=mode, page=node, delay=delay):
+                    frame = np.zeros((720, 1280, 3), np.uint8)
+                    place(frame, name, x, y)
+                    screen = LoadingScreen(frame, delay)
+                    events = self.run_task(screen, mode, {
+                        "地图导航": {"action": {"type": "StopTask"}},
+                    }, start_timeout=4000)
+                    self.assertLess(events.index(node), events.index(engine), events)
+                    self.assertEqual([e for e in events if e in ("原生自动战斗_多次入口", "执行bbc战斗")], [engine])
+                    self.assertFalse({"地图导航", "回主界面", "终章-查找地点", "终章-进入副本"} & set(events), events)
+                    self.assertFalse(screen.clicks or screen.swipes)
+
+    def test_unconfirmed_start_falls_back_to_navigation_without_battle(self):
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        # 单个 NPC 标记和详情弹窗中的开始按钮均不足以确认当前页面。
+        place(frame, "support/助战NPC.png", 1060, 205)
+        place(frame, "battle/开始任务.png", 650, 530)
+        screen = ScreenController(frame)
+        events = self.run_task(screen, "native", {"地图导航": {"action": {"type": "StopTask"}}})
+        self.assertEqual(events[-1], "地图导航", events)
+        self.assertFalse({"终章-转地图导航", "终章-编队确认", "终章-助战确认", "原生自动战斗_多次入口"} & set(events))
+        self.assertFalse(screen.clicks or screen.swipes)
 
     def test_start_on_finale_map_skips_navigation_otherwise_navigates(self):
         home = synthetic_home()
