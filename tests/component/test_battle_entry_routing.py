@@ -22,7 +22,7 @@ from test_formation_framework import MemoryController
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "agent/custom"))
-from auto_battle_repeat_action import _DEFAULT_RESET_HIT_NODES, _continuous_entry_override
+from auto_battle_repeat_action import _DEFAULT_RESET_HIT_NODES, _build_battle_override, _continuous_entry_override
 from auto_battle_action import ConfirmContinuousFirstSupport
 from main_story_action import _BATTLE_RESET
 
@@ -45,6 +45,27 @@ POPUP = "进本-关闭告知弹窗"
 STRATEGY_HINT = "进本-攻略提示关闭"
 SUPPORT_UNAVAILABLE = "全局-支援不存在"
 SUPPORT_UNAVAILABLE_FAILURE = "全局-支援不存在-失败出口"
+
+
+class BattleEntryDelayTests(unittest.TestCase):
+    def test_chaldea_repeat_preserves_action_and_waits_50ms_per_node(self):
+        params = {"chaldea_import_source": "plan.json", "max_turns": 20}
+        override = _build_battle_override(params, same_quest=True)
+        for node in (MAIN, "执行原生自动战斗"):
+            self.assertEqual(override[node], {"pre_delay": 0, "post_delay": 50})
+        entry = override["原生自动战斗入口"]
+        self.assertEqual(entry["pre_delay"], 50)
+        self.assertNotIn("post_delay", entry)
+        self.assertEqual(entry["action"]["param"]["custom_action_param"], params)
+
+    def test_default_policy_and_other_tasks_keep_original_delays(self):
+        self.assertEqual(_build_battle_override({}, same_quest=True), {})
+        for params, same in (({"max_turns": 20}, True), ({"chaldea_import_source": "  "}, True),
+                             ({"chaldea_import_source": "trial.json"}, False)):
+            with self.subTest(params=params):
+                override = _build_battle_override(params, same_quest=same)
+                self.assertEqual(set(override), {"原生自动战斗入口"})
+                self.assertEqual(set(override["原生自动战斗入口"]), {"action"})
 
 
 class EntryRoutingTests(unittest.TestCase):

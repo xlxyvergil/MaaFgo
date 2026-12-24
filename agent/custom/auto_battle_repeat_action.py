@@ -162,7 +162,7 @@ class AutoBattleRepeatAction(CustomAction):
         # 只透传内层战斗参数，次数、入口和命中预算由外层循环消费。
         inner_param = {k: v for k, v in param.items()
                        if k not in ("battle_count", "reset_hit_nodes", "battle_entry_node")}
-        battle_override = _build_battle_override(inner_param)
+        battle_override = _build_battle_override(inner_param, same_quest=same_quest)
 
         mfaalog.info(
             f"[auto_battle_repeat] start battle_count={battle_count} "
@@ -622,7 +622,7 @@ def _trial_presets(names, battle_count):
     return paths
 
 
-def _build_battle_override(inner_param: dict) -> dict:
+def _build_battle_override(inner_param: dict, *, same_quest: bool = False) -> dict:
     """构建 pipeline_override，将内层参数注入到战斗入口节点。
 
     三个调度节点（第一场/下一场/最后一场）的 next 都指向「原生自动战斗入口」，
@@ -634,7 +634,7 @@ def _build_battle_override(inner_param: dict) -> dict:
     if not inner_param:
         return {}
 
-    return {
+    override = {
         "原生自动战斗入口": {
             "action": {
                 "type": "Custom",
@@ -645,3 +645,11 @@ def _build_battle_override(inner_param: dict) -> dict:
             },
         },
     }
+    source = inner_param.get("chaldea_import_source")
+    if same_quest and isinstance(source, str) and source.strip():
+        # 三个节点在主界面命中后原有五段默认等待共 1s。每节点保留 50ms，
+        # 不改变战斗入口执行后的延时，主界面稳定检查仍由运行器负责。
+        override[_BATTLE_READY_NODE] = {"pre_delay": 0, "post_delay": 50}
+        override["执行原生自动战斗"] = {"pre_delay": 0, "post_delay": 50}
+        override["原生自动战斗入口"]["pre_delay"] = 50
+    return override
