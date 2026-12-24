@@ -20,9 +20,77 @@ from maa.tasker import Tasker
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tests/component"))
 from test_formation_framework import MemoryController
+from test_interlude_reentry_framework import read_image
+from test_main_story_framework import FrameworkResources, ScreenController
 
 with patch.object(AgentServer, "custom_action", lambda *args: lambda cls: cls):
     import servant_up_action as runtime
+
+
+class ServantEntryTests(FrameworkResources, unittest.TestCase):
+    def test_open_list_waits_for_its_own_page_and_retries_only_the_same_button(self):
+        folder = ROOT / "assets/resource/base/pipeline"
+        graph = json.loads((folder / "搓丸子从者.json").read_text("utf8"))
+        # 保留实际模板、跳转和命中上限，压缩回放耗时。标题单独模拟，排除礼装页。
+        overrides = {key: dict(pre_delay=0, post_delay=0, rate_limit=5, timeout=500) for key in graph}
+        for key in ("搓丸子网络-重试", "搓丸子网络-重试耗尽"):
+            overrides[key] = {"enabled": False}
+
+        class Screen(ScreenController):
+            def screencap(self):
+                if not self.clicks:
+                    return self.image.copy()
+                if len(self.clicks) == 1 and frames:
+                    return frames.pop(0).copy()
+                return end.copy()
+
+        for region in ("cn", "jp"):
+            resource = self.resource(region)
+            black = np.zeros((720, 1280, 3), np.uint8)
+
+            def place(img, name, x, y):
+                layer = "cn" if region == "cn" else "base"
+                tpl = read_image(ROOT / "assets/resource" / layer / "image/强化从者" / (name + ".png"))
+                h, w = tpl.shape[:2]
+                img[y:y+h, x:x+w] = tpl
+
+            empty, selected, listing = (black.copy() for _ in range(3))
+            for img in (empty, selected, listing):
+                img[5:81, 10:174] = 220
+            for img in (empty, selected):
+                place(img, "强化完成界面", 399, 672)
+            place(empty, "强化界面标志", 90, 300)
+            place(selected, "重新选择从者", 204, 18)
+            place(listing, "强化界面判定", 50, 105)
+            for title, start, frames, end, taps, success in (
+                (True, listing, [], listing, 0, True),
+                (True, empty, [black] * 5, listing, 1, True),
+                (True, empty, [empty // 4] * 5, listing, 1, True),
+                (True, selected, [selected, black, selected], listing, 1, True),
+                (True, empty, [empty] * 5, listing, 2, True),
+                (True, selected, [selected] * 5, listing, 2, True),
+                (True, selected, [], selected, 2, False),
+                (True, empty, [], selected, 1, False),
+                (False, empty, [], listing, 0, False),
+            ):
+                with self.subTest(region=region, title=title, taps=taps, success=success):
+                    screen = Screen(start)
+                    self.assertTrue(screen.post_connection().wait().succeeded)
+                    tasker = Tasker()
+                    self.assertTrue(tasker.bind(resource, screen))
+                    overrides["搓丸子-从者强化标题"] = {"recognition": {"type": "DirectHit"}} if title else {}
+                    try:
+                        job = tasker.post_task("搓丸子-进入从者选择", overrides).wait()
+                        steps = [n.name for n in tasker.get_task_detail(job.job_id).nodes if n.completed]
+                        self.assertEqual("搓丸子-从者选择列表已到" in steps, success, steps)
+                        self.assertEqual(len(screen.clicks), taps, steps)
+                        for x, y in screen.clicks:
+                            if start is empty:
+                                self.assertTrue(160 <= x < 232 and 370 <= y < 435, screen.clicks)
+                            else:
+                                self.assertTrue(220 <= x < 275 and 24 <= y < 60, screen.clicks)
+                    finally:
+                        tasker.post_stop().wait()
 
 
 class ServantQueueTests(unittest.TestCase):

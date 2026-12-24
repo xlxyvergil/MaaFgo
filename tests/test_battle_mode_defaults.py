@@ -35,6 +35,41 @@ class BattleModeDefaultTests(unittest.TestCase):
                 routes = {c["name"]: c["pipeline_override"] for c in cases}
                 self.assertEqual(routes, {c["name"]: c["pipeline_override"] for c in trial["cases"]})
 
+    def test_periodic_refresh_is_available_for_all_five_repeat_support_choices(self):
+        options = read("assets/options/原生自动战斗助战方式.json")["option"]
+        switch = "连续X场战斗后刷新助战"
+        off, on = "原生自动战斗-未启用方案助战方式", "原生自动战斗-启用方案助战方式"
+        self.assertCountEqual(
+            [(key, case["name"]) for key, option in options.items() for case in option.get("cases", [])
+             if switch in case.get("option", [])],
+            [(off, "自定义助战"), (off, "首个助战"), (on, "自定义助战"), (on, "首个助战"), (on, "使用Chaldea配置")],
+        )
+
+    def test_periodic_refresh_is_opt_in_and_passes_the_interval_to_repeat(self):
+        options = read("assets/options/原生自动战斗助战方式.json")["option"]
+        switch = options["连续X场战斗后刷新助战"]
+        self.assertEqual(switch["type"], "switch")
+        self.assertEqual(switch["default_case"], "No")
+        branches = {case["name"]: case for case in switch["cases"]}
+        self.assertFalse(branches["No"].get("option"))
+        entry = "原生自动战斗_多次入口"
+        for name, case in branches.items():
+            attach = case["pipeline_override"][entry]["attach"]
+            self.assertIs(attach["support_refresh_enabled"], name == "Yes")
+        child, = branches["Yes"]["option"]
+        interval = options[child]
+        self.assertEqual(interval["type"], "input")
+        field, = interval["inputs"]
+        self.assertEqual(field["name"], "support_refresh_interval")
+        self.assertEqual(field["default"], "5")
+        self.assertEqual(field["pipeline_type"], "int")
+        for value in ("1", "5", "999"):
+            self.assertRegex(value, field["verify"])
+        for value in ("", "0", "-1", "1.5", "1000"):
+            self.assertNotRegex(value, field["verify"])
+        attach = interval["pipeline_override"][entry]["attach"]
+        self.assertEqual(attach["support_refresh_interval"], "{support_refresh_interval}")
+
     def test_all_backend_selectors_default_to_native_with_recommendation(self):
         found = set()
         for path in (ROOT / "assets/options").rglob("*.json"):

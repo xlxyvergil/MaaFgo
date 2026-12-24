@@ -113,6 +113,18 @@ def _np_glare_slots(state: BattleState) -> tuple[int, ...]:
     return tuple(slot for slot in FRONTLINE_SLOTS if f"np[{slot}].presence:glare" in unknown_fields)
 
 
+def _confirmed_face_during_np_glare(card: CommandCard, profile: StrategyProfile) -> bool:
+    if not card.can_attack or card.color is CardColor.UNKNOWN:
+        return False
+    # 合成识别已校验卡面得分和候选分差。归属明确时沿用正常出卡门槛，
+    # OCR 兜底或归属未确认的面卡仍需通过更严格的检查。
+    threshold = profile.min_card_confidence
+    if not (card.confidence.source == "composed_card" and card.owner_reason == "identified"
+            and is_slot(card.owner_slot, 1, 3) and card.owner_servant_id):
+        threshold = max(MIN_CARD_CONFIDENCE, threshold)
+    return card.confidence.passes(threshold)
+
+
 @dataclass(frozen=True)
 class BattleResult:
     ok: bool
@@ -550,12 +562,10 @@ class AutoBattleRuntime:
                 glare_slots = _np_glare_slots(state)
                 selection_state = state
                 if glare_slots:
-                    min_face_confidence = max(MIN_CARD_CONFIDENCE, self.profile.min_card_confidence)
                     selection_state = replace(
                         state,
                         cards=tuple(card for card in state.cards
-                                    if card.can_attack and card.color is not CardColor.UNKNOWN
-                                    and card.confidence.passes(min_face_confidence)),
+                                    if _confirmed_face_during_np_glare(card, self.profile)),
                         np_cards=tuple(card for card in state.np_cards
                                        if card.available and card.servant_slot not in glare_slots
                                        and card.confidence.passes(MIN_NP_CONFIDENCE)),

@@ -140,6 +140,24 @@ class ServantUpFaceCacheTests(unittest.TestCase):
         self.assertEqual((x, y), (157, 279))
         self.assertIsNone(self.action._best_portrait(np.zeros_like(page), [(path.name, face)]))
 
+    def test_remove_button_does_not_hide_selected_tomoe_at_different_scales(self):
+        path = ROOT / "assets/resource/base/image/servant_face/f_2021003.png"
+        face = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+        for scale in (1.0, 0.5):
+            with self.subTest(scale=scale):
+                self.action.sx = self.action.sy = scale
+                size = int(158 * scale)
+                template = cv2.resize(face, (size, size))
+                page = np.zeros((int(720 * scale), int(1280 * scale), 3), dtype=np.uint8)
+                x, y = int(828 * scale), int(200 * scale)
+                card = page[y:y + size, x:x + size]
+                card[:] = template
+                # 实拍「卸除」横跨头像底部，左下角也会被覆盖。
+                card[int(120 * scale):] = 255
+                score, cx, cy, _ = self.action._best_portrait(page, [(path.name, template)])
+                self.assertAlmostEqual(score, 1.0, places=4)
+                self.assertEqual((cx, cy), (x + size // 2, y + size // 2))
+
     def test_default_lookup_ignores_header_and_sidebars_in_both_passes(self):
         for height in (20, 16):  # 方形走遮罩，局部图走整图回退
             template = self.page[120:120 + height, 220:240].copy()

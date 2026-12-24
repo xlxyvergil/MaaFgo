@@ -2725,7 +2725,7 @@ class ExpballRuntimeTests(unittest.TestCase):
                     action._controller.post_swipe.assert_not_called()
                     action._verify_selected.assert_called_once_with(servant)
 
-    def test_servant_pipeline_ready_replaces_missing_legacy_marker_and_keeps_missing_page_bounded(self):
+    def test_servant_pipeline_ready_hook_keeps_missing_page_bounded(self):
         import servant_up_action as servant_runtime
 
         for ready in (True, False):
@@ -2742,8 +2742,6 @@ class ExpballRuntimeTests(unittest.TestCase):
                 action._candidate_locator = Mock(return_value=(.96, 120, 248, "Pipeline:候选"))
                 action._face_threshold, action._max_find_rounds = .90, 1
                 action._match = Mock(return_value=None)
-                self.assertIs(action._in_levelup(), False)
-                action._match.reset_mock()
                 action._network_check = runner.wait_network
                 action._in_levelup = runner.selected_servant_page_ready
                 action._verify_selected = Mock()
@@ -2819,9 +2817,10 @@ class ExpballRuntimeTests(unittest.TestCase):
         self.assertEqual(local._in_levelup, runner.selected_servant_page_ready)
         self.assertIs(legacy._in_levelup.__func__, servant_runtime.ExecuteServantUp._in_levelup)
         self.assertNotIn("_in_levelup", legacy.__dict__)
-        legacy._match = Mock(return_value=None)
+        legacy._context = NS(tasker=NS(stopping=False), run_recognition=Mock(return_value=NS(hit=False)))
+        legacy._shot = Mock(return_value="empty-card")
         self.assertIs(legacy._in_levelup(), False)
-        legacy._match.assert_called_once_with(servant_runtime.TPL_LEVELUP, roi=servant_runtime.LEVELUP_ROI)
+        legacy._context.run_recognition.assert_called_once_with("搓丸子-从者再选择入口", "empty-card")
 
     def test_servant_face_settings_are_instance_scoped_and_legacy_hook_is_optional(self):
         import servant_up_action as servant_runtime
