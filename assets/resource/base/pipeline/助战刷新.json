@@ -1,5 +1,15 @@
 {
     "刷新按钮": {
+        "doc": "国日服「列表更新」共用循环箭头。冷却倒计时期间「助战刷新-技能显示按钮」已可见，仍须等箭头重新亮起才能点击。沿用按钮内原落点。",
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "roi": [900, 113, 62, 52],
+                "template": "support/列表更新箭头.png",
+                "method": 1,
+                "threshold": 0.08
+            }
+        },
         "action": {
             "type": "Click",
             "param": {
@@ -13,6 +23,7 @@
         },
         "next": ["确定刷新"],
         "rate_limit": 300,
+        "timeout": 15000,
         "on_error": []
     },
     "确定刷新": {
@@ -63,6 +74,8 @@
     },
     "助战刷新": {
         "next": ["刷新按钮"],
+        "rate_limit": 300,
+        "timeout": 30000,
         "on_error": []
     }
 }

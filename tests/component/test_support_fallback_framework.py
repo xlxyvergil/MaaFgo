@@ -33,16 +33,22 @@ class FallbackFrameworkTests(unittest.TestCase):
         Tasker.set_log_dir("")
         Tasker.set_stdout_level(LoggingLevelEnum.Off)
 
-    def test_refresh_waits_for_confirmation_to_disappear_and_button_to_return(self):
+    def test_refresh_waits_for_ready_arrow_then_confirmation_exit_and_skill_button(self):
         base = ROOT / "assets/resource/base"
         pipeline = base / "pipeline/助战刷新.json"
         yes_path = base / "image/battle/是.png"
         skill_path = base / "image/support/技能显示切换.png"
+        arrow_path = base / "image/support/列表更新箭头.png"
         loading = np.zeros((720, 1280, 3), dtype=np.uint8)
-        ready = loading.copy()
+        cooldown = loading.copy()
         skill = cv2.imdecode(np.fromfile(skill_path, dtype=np.uint8), cv2.IMREAD_COLOR)
         h, w = skill.shape[:2]
-        ready[103:103 + h, 817:817 + w] = skill
+        cooldown[103:103 + h, 817:817 + w] = skill
+        arrow = cv2.imdecode(np.fromfile(arrow_path, dtype=np.uint8), cv2.IMREAD_COLOR)
+        h, w = arrow.shape[:2]
+        cooldown[129:129 + h, 913:913 + w] = arrow // 3
+        ready = cooldown.copy()
+        ready[129:129 + h, 913:913 + w] = arrow
         # Even a fully visible background button cannot bypass a detected confirmation.
         modal = ready.copy()
         yes = cv2.imdecode(np.fromfile(yes_path, dtype=np.uint8), cv2.IMREAD_COLOR)
@@ -50,20 +56,23 @@ class FallbackFrameworkTests(unittest.TestCase):
         modal[540:540 + h, 790:790 + w] = yes
 
         class RefreshController(MemoryController):
-            def __init__(self, after_confirm):
-                super().__init__(ready)
+            def __init__(self, before_refresh, after_confirm):
+                super().__init__(loading)
+                self.before_refresh = iter(before_refresh)
                 self.after_confirm = iter(after_confirm)
                 self.clicks = []
                 self.observed = []
 
             def click(self, x, y):
-                self.clicks.append((x, y))
+                self.clicks.append((x, y, self.image))
                 if len(self.clicks) == 1:
                     self.image = modal
                 return True
 
             def screencap(self):
-                if len(self.clicks) == 2:
+                if not self.clicks:
+                    self.image = next(self.before_refresh, self.image)
+                elif len(self.clicks) == 2:
                     self.image = next(self.after_confirm, self.image)
                     self.observed.append(self.image)
                 return super().screencap()
@@ -72,17 +81,19 @@ class FallbackFrameworkTests(unittest.TestCase):
             bundle = Path(temp)
             (bundle / "pipeline").mkdir()
             shutil.copy2(pipeline, bundle / "pipeline")
-            for image_path in (yes_path, skill_path):
+            for image_path in (yes_path, skill_path, arrow_path):
                 target = bundle / image_path.relative_to(base)
-                target.parent.mkdir(parents=True)
+                target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(image_path, target)
-            for name, sequence, success in (
-                ("modal still open", (modal,), False),
-                ("button still absent", (loading,), False),
-                ("new list ready", (modal, loading, ready), True),
+            for name, before, sequence, success in (
+                ("immediate", (ready,), (cooldown, cooldown), True),
+                ("cooldown then ready", (loading, cooldown, cooldown, ready), (modal, loading, cooldown), True),
+                ("cooldown persists", (cooldown,), (), False),
+                ("modal still open", (ready,), (modal,), False),
+                ("skill button still absent", (ready,), (loading,), False),
             ):
                 with self.subTest(state=name):
-                    controller = RefreshController(sequence)
+                    controller = RefreshController(before, sequence)
                     resource = Resource()
                     self.assertTrue(resource.post_bundle(bundle).wait().succeeded)
                     self.assertTrue(controller.post_connection().wait().succeeded)
@@ -93,7 +104,12 @@ class FallbackFrameworkTests(unittest.TestCase):
                     self.assertEqual(tasker.post_task("助战刷新", {
                         node: timing for node in nodes
                     }).wait().succeeded, success)
-                    self.assertEqual(len(controller.clicks), 2)
+                    self.assertEqual(len(controller.clicks), 2 if sequence else 0)
+                    if controller.clicks:
+                        x, y, frame = controller.clicks[0]
+                        self.assertIs(frame, ready)
+                        self.assertTrue(912 <= x < 952 and 116 <= y < 145, (x, y))
+                        self.assertIs(controller.clicks[1][2], modal)
                     self.assertTrue(all(
                         actual is expected for actual, expected in zip(controller.observed, sequence)
                     ))
