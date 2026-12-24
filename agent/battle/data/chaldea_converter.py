@@ -150,7 +150,10 @@ def convert_chaldea_actions_to_battle_plan(
     occupied = (tuple(sid is not None for sid in initial_servant_ids)
                 if initial_servant_ids is not None and len(initial_servant_ids) == 6 else (True,) * 6)
     turns = _convert_actions(actions, delegate, mystic_code_id, occupied, laplace_slots)
-    return BattlePlan(turns=turns, special_choices=parse_special_skill_choices(delegate)) if turns else None
+    return BattlePlan(
+        turns=turns, special_choices=parse_special_skill_choices(delegate),
+        mystic_code_id=mystic_code_id if type(mystic_code_id) is int and mystic_code_id > 0 else None,
+    ) if turns else None
 
 
 def _convert_actions(actions, delegate, mystic_code_id, occupied, laplace_slots,

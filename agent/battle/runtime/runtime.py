@@ -36,7 +36,7 @@ from ..core.validator import (
     validate_main_action,
 )
 from ..execution.executor import Executor
-from ..data.servant_identity import canonical_servant_id, servant_name, servant_skill_has_no_target
+from ..data.servant_identity import ally_target_skills, canonical_servant_id, servant_name, servant_skill_has_no_target
 from ..perception import card_ready, perception
 from ..perception.config import (FRONTLINE_SLOTS, MIN_CARD_CONFIDENCE, MIN_NP_CONFIDENCE,
                                  SERVANT_SKILL_CD_NODE, card_region)
@@ -218,6 +218,7 @@ class AutoBattleRuntime:
         self._retired_instances = set()
         # 固定回合只依赖本场核验过的前排。排除特殊技能则必须掌握整队身份。
         self._verified_frontline = self._formation_issue(3) is None
+        self._continuous_ally_frontline = self._continuous_ally_snapshot_matches(formation_battle)
         self._special_skill_servant_ids, self._special_skill_scope_reason = self._special_skill_roster()
         self.servant_recognizer = None
         self._startup_frontline_pending = True
@@ -1987,6 +1988,61 @@ class AutoBattleRuntime:
                 return direct, node
         return direct, None
 
+    def _continuous_ally_snapshot_matches(self, battle: int) -> bool:
+        """只为提前等待选人框核对续战快照，不扩大整队身份或特殊技能的可信范围。"""
+        initial = self.initial_formation
+        if (initial is None or initial.source != CONTINUOUS_FORMATION_SOURCE
+                or initial.captured_battle != battle or initial.calibration_id in ("", "unverified")):
+            return False
+        supports = [slot for slot in initial.slots if slot.is_support]
+        if (len(supports) != 1 or supports[0].reason != "continuous_support_selected"
+                or supports[0].status != "identified"):
+            return False
+        for slot in initial.slots[:3]:
+            sid = canonical_servant_id(slot.servant_id)
+            if (slot.status != "identified" or sid is None or slot.is_support is None
+                    or sid != canonical_servant_id(self._initial_servant_ids[slot.slot - 1])):
+                return False
+        return True
+
+    def _can_reuse_ally_frontline(self) -> bool:
+        if not (self._continuous_ally_frontline and self._uses_fixed_skill_plan()
+                and self._opening_roster_unchanged()):
+            return False
+        expected = tuple(canonical_servant_id(sid) for sid in self._initial_servant_ids[:3])
+        for seen, sid in zip(self._last_seen_frontline_ids, expected):
+            if seen and canonical_servant_id(seen) != sid:
+                return False
+        state, _ = self._skill_frontline_observation
+        return state is None or all(
+            not member.servant_id or (is_slot(member.slot, 1, 3)
+                                      and canonical_servant_id(member.servant_id) == expected[member.slot - 1])
+            for member in state.servants
+        )
+
+    def _can_wait_for_ally(self, skill, target_ally, return_scenes) -> bool:
+        if is_android() or not is_slot(target_ally, 1, 3) or return_scenes != (Scene.MAIN_BATTLE,):
+            return False
+        try:
+            if isinstance(skill, MasterSkillAction):
+                code = getattr(self.decider.plan, "mystic_code_id", None)
+                return type(code) is int and (code, skill.skill_index) in ally_target_skills()[1]
+            if not isinstance(skill, ServantSkillAction):
+                return False
+            sid = canonical_servant_id(self.roster_servant_ids[skill.servant_slot - 1])
+            if sid is None or any(skill.skill_index in group.skills and sid in group.servant_ids
+                                  for group in SPECIAL_SKILL_GROUPS):
+                return False
+            if (sid, skill.skill_index) not in ally_target_skills()[0]:
+                return False
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            mfaalog.warning(f"[自动战斗] 无法核对技能目标类型，保留常规弹窗流程：{exc}")
+            return False
+        if self._can_reuse_ally_frontline():
+            mfaalog.diagnostic(f"[AutoBattle] 续战选人沿用本场站位 slot={skill.servant_slot}")
+            return True
+        return self._uses_planned_frontline() or self._matches_skill_actor(skill.servant_slot, sid)
+
     def _execute_skill_cast(self, label, cast_callable, target_ally, return_scenes, return_timeout,
                             default_target: int = 1, *, skill=None):
         """Click once, then confirm return or process any remaining skill UI."""
@@ -1995,6 +2051,7 @@ class AutoBattleRuntime:
                          if planned else (False, None))
         if self.ctx.tasker.stopping:
             return False
+        early_target = planned and self._can_wait_for_ally(skill, target_ally, return_scenes)
         self._mark_action(label)
         if cast_callable() is False or self.ctx.tasker.stopping:
             return False
@@ -2015,7 +2072,7 @@ class AutoBattleRuntime:
             self._skill_frontline_observation = observation
             self._count_wait("recoveries")
             mfaalog.info("[自动战斗] 加速后未确认返回战斗主界面，补查技能弹窗和选项。")
-        else:
+        elif not early_target:
             time.sleep(0.6)
         if self.ctx.tasker.stopping:
             return False
@@ -2029,6 +2086,12 @@ class AutoBattleRuntime:
             )
             for slot in (1, 2, 3)
         }
+        if early_target:
+            # 复用原弹窗优先级和目标 OCR。未展开时不可命中无覆盖层的 DirectHit。
+            # 国服增强截图和目标识别约 53ms，100ms 周期给慢帧留余量，沿用目标超时。
+            override[self._SPECIAL_SKILL_PIPELINE] = {
+                "pre_delay": 0, "rate_limit": 100, "timeout": int(_SKILL_TARGET_TIMEOUT_S * 1000),
+            }
         waiting_for_swap = Scene.ORDER_CHANGE in return_scenes
         quick_return = planned and not fast and return_scenes == (Scene.MAIN_BATTLE,)
         if quick_return:
@@ -2041,6 +2104,8 @@ class AutoBattleRuntime:
                 "repeat": 1,
                 "post_delay": 600 if waiting_for_swap else 0,
             }
+        if early_target:
+            override.setdefault(self._SKILL_NO_OVERLAY_BRANCH, {})["enabled"] = False
         try:
             entry = (self._run_special_skill_pipeline(override, skill=skill) if skill is not None
                      else self._run_special_skill_pipeline(override))
@@ -2049,6 +2114,9 @@ class AutoBattleRuntime:
             return False
         finally:
             self._skill_frontline_observation = (None, None)
+        if early_target and entry in (None, self._SKILL_NO_OVERLAY_BRANCH):
+            mfaalog.warning("[自动战斗] 未确认方案指定的技能目标，停止后续技能。")
+            return False
         if fast and entry is None:
             mfaalog.warning("[自动战斗] 加速后补查技能弹窗失败，停止后续技能。")
             return False
@@ -2097,7 +2165,8 @@ class AutoBattleRuntime:
         use_default = bool(default_group and not (use_choices and choices.td_type_changes))
         try:
             override = self._special_skill_pipeline_override(skill, caster_id=sid)
-            override.update(pipeline_override or {})
+            for name, fields in (pipeline_override or {}).items():
+                override.setdefault(name, {}).update(fields)
             if isinstance(skill, ServantSkillAction):
                 branches = override.get(self._SPECIAL_SKILL_PIPELINE, {}).get("next")
                 if branches is None:

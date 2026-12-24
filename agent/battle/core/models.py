@@ -293,6 +293,7 @@ class BattlePlan:
     """
     turns: Tuple[TurnPlan, ...] = ()
     special_choices: SpecialSkillChoices = SpecialSkillChoices()
+    mystic_code_id: Optional[int] = None
 
     def active_turn(self, index: int) -> TurnPlan | None:
         """仅返回实际配置的回合；空回合与没有计划分别用对象和 None 表示。"""
