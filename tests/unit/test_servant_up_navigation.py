@@ -76,12 +76,15 @@ class ServantUpNavigationTests(unittest.TestCase):
         self.assertEqual(a._levelup_loop(80), "failed")
         a._context.run_task.assert_not_called()
 
-    def test_next_task_only_closes_leftover_picker_once(self):
+    @patch("servant_up_action.time.sleep")
+    @patch("servant_up_action.time.monotonic", side_effect=[0, 0, 1, 2, 16])
+    def test_next_task_only_closes_leftover_picker_once(self, clock, sleep):
         a = self.action
-        a._material_picker.side_effect = [True, True]
+        a._entry_page = Mock(side_effect=["materials", None, "materials"])
         a._tap = Mock()
         self.assertEqual(a._levelup_specified_servant(self.servant, 90), "failed")
-        a._tap.assert_called_once_with(90, 40, delay=1.0)
+        a._tap.assert_called_once_with(90, 40, delay=0)
+        self.assertTrue(a._skip_handoff)
         a._levelup_loop.assert_not_called()
         a._return_to_main.assert_not_called()
 
@@ -111,7 +114,7 @@ class ServantUpNavigationTests(unittest.TestCase):
         a._controller.post_click.assert_called_once_with(42, 39)
         a._run_selection_step.assert_called_once_with(
             "搓丸子-进入从者选择", "搓丸子-从者选择列表已到",
-            ("搓丸子-点击从者再选择", "搓丸子-点击空从者卡"))
+            ("搓丸子-点击从者再选择", "搓丸子-点击空从者卡", "搓丸子-复核再选择", "搓丸子-复核空卡"))
         a._levelup_loop.assert_not_called()
         a._return_to_main.assert_not_called()
 
@@ -161,12 +164,63 @@ class ServantUpNavigationTests(unittest.TestCase):
             self.assertEqual(len(events), 1)
             self.assertEqual(self.action._prepare_next_servant.call_count, int(result == "failed"))
 
-    def test_unknown_entry_uses_main_navigation(self):
-        self.action._context.run_recognition.return_value = NS(hit=False)
+    @patch("servant_up_action.time.sleep")
+    def test_navigation_waits_for_confirmed_home(self, sleep):
+        self.action._entry_page = Mock(side_effect=[None, None, "home"])
 
         self.assertEqual(self.action._levelup_specified_servant(self.servant, 90), "target_reached")
         self.action._return_to_main.assert_called_once_with()
         self.action._levelup_servant.assert_called_once_with(self.servant, 90)
+        self.assertEqual(self.action._shot.call_count, 3)
+
+    @patch("servant_up_action.time.sleep")
+    def test_delayed_entry_and_material_return_never_back_out(self, sleep):
+        for pages in ([None, None, "list"], ["materials", "materials", None, "empty"]):
+            with self.subTest(pages=pages):
+                a = self.action
+                a._entry_page = Mock(side_effect=pages)
+                a._tap = Mock()
+                a._levelup_from_enhancement = Mock(return_value="target_reached")
+                self.assertEqual(a._levelup_specified_servant(self.servant, 90), "target_reached")
+                self.assertEqual(a._tap.call_count, int("materials" in pages))
+                a._return_to_main.assert_not_called()
+                a._levelup_from_enhancement.assert_called_once_with(self.servant, 90, at_list=pages[-1] == "list")
+
+    @patch("servant_up_action.time.sleep")
+    @patch("servant_up_action.time.monotonic", side_effect=[0, 0, 10, 15])
+    def test_unknown_entry_times_out_without_taps_or_handoff(self, clock, sleep):
+        a = self.action
+        a._entry_page = Mock(return_value=None)
+        a._tap = Mock()
+        self.assertEqual(a._levelup_specified_servant(self.servant, 90), "failed")
+        self.assertTrue(a._skip_handoff)
+        a._return_to_main.assert_not_called()
+        a._levelup_servant.assert_not_called()
+        a._tap.assert_not_called()
+
+    def test_stop_during_recognition_prevents_picker_close(self):
+        a = self.action
+        def stop(image):
+            a._context.tasker.stopping = True
+            return "materials"
+        a._entry_page = stop
+        a._tap = Mock()
+        self.assertEqual(a._levelup_specified_servant(self.servant, 90), "stopped")
+        a._tap.assert_not_called()
+
+    def test_navigation_uses_list_terminal_without_help_recheck_or_default_taps(self):
+        for arrived in (False, True):
+            with self.subTest(arrived=arrived):
+                a = self.action
+                a._run_selection_step = Mock(side_effect=[True, arrived])
+                a._select_servant = Mock(return_value=True)
+                a._tap = Mock()
+                result = ExecuteServantUp._levelup_servant(a, self.servant, 90)
+                self.assertEqual(result, "target_reached" if arrived else "failed")
+                self.assertEqual(a._run_selection_step.call_args.args[1], "搓丸子-从者选择列表已到")
+                self.assertEqual(a._select_servant.call_count, int(arrived))
+                a._shot.assert_not_called()
+                a._tap.assert_not_called()
 
     def run_with_bag(self, outcomes, receipts, *, enabled=True, direct=False, progress=True):
         events = []
@@ -178,7 +232,7 @@ class ServantUpNavigationTests(unittest.TestCase):
         ctx.clear_hit_count = Mock()
         rounds = 0
         ctx.get_hit_count = lambda node: rounds if node == "强化从者-强化一次完成" else 0
-        ctx.run_recognition.return_value = NS(hit=direct)
+        self.action._entry_page = Mock(return_value="list" if direct else "home")
         ctx.get_node_data = lambda name: {"attach": (
             {"one_key5": True, "sell5": True} if name == "执行整理礼物盒" else
             {"servant_id": self.servant["id"], "target_level": 90, "tidy_giftbox": enabled}
@@ -260,7 +314,7 @@ class ServantUpNavigationTests(unittest.TestCase):
     def test_failed_direct_navigation_or_uncleared_materials_never_feed(self):
         for at_list, chosen in ((False, False), (True, False), (True, True)):
             with self.subTest(at_list=at_list, chosen=chosen):
-                self.action._context.run_recognition.return_value = NS(hit=True)
+                self.action._entry_page = Mock(return_value="empty")
                 self.action._run_selection_step = Mock(side_effect=[at_list, False])
                 self.action._select_servant = Mock(return_value=chosen)
 
@@ -285,7 +339,7 @@ class ServantUpNavigationTests(unittest.TestCase):
         for selected, cleared, result in ((False, False, "failed"), (True, False, "failed"),
                                           (True, True, "target_reached")):
             with self.subTest(selected=selected, cleared=cleared):
-                self.action._context.run_recognition.return_value = NS(hit=selected)
+                self.action._entry_page = Mock(return_value="selected" if selected else "empty")
                 self.action._run_selection_step = Mock(return_value=cleared)
                 self.action._levelup_loop.reset_mock()
 
@@ -301,6 +355,24 @@ class ServantUpNavigationTests(unittest.TestCase):
                     self.action._levelup_loop.assert_called_once_with(80)
                 else:
                     self.action._levelup_loop.assert_not_called()
+
+    def test_current_mode_does_not_open_list_on_failure_or_try_to_choose_a_servant(self):
+        a = self.action
+        ctx = a._context
+        ctx.clone = Mock(return_value=ctx)
+        ctx.tasker.controller = Mock()
+        ctx.override_pipeline = Mock(return_value=True)
+        ctx.clear_hit_count = Mock()
+        ctx.get_node_data = Mock(return_value={"attach": {"use_current_servant": True, "target_level": 90}})
+        a._init_dirs = a._init_scale = Mock()
+        a._entry_page = Mock()
+        a._prepare_next_servant = a._select_servant = a._tap = a._run_selection_step = Mock()
+        for page in ("empty", "list", "materials", "home"):
+            with self.subTest(page=page):
+                a._entry_page.return_value = page
+                self.assertFalse(a.run(ctx, NS(node_name="执行强化从者")).success)
+                a._prepare_next_servant.assert_not_called()
+                a._levelup_loop.assert_not_called()
 
     def test_servant_name_tolerates_ocr_symbols_but_keeps_identity_and_titles(self):
         # 国服剑阶 234 号在卡面写「剪舌麻雀红阎魔」，资料页只写「红阎魔」。

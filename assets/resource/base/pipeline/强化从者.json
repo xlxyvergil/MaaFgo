@@ -118,9 +118,23 @@
         "next": [
             "强化从者-已在强化界面",
             "强化从者-已在强化列表",
+            "强化从者-点从者强化条",
             "强化从者-强化快速跳转",
             "强化从者-回菜单导航"
         ]
+    },
+    "强化从者-入口亮起": {
+        "doc": "归一化模板在淡入时也会命中。国日服实拍左上按钮亮底约 6000～8000 像素，仅用于排除黑屏和暗化，页面仍由各自特征确认。",
+        "recognition": {"type": "ColorMatch", "param": {
+            "roi": [10, 5, 164, 76], "method": 4,
+            "lower": [190, 190, 190], "upper": [255, 255, 255], "count": 3000
+        }}
+    },
+    "强化从者-重新选择从者": {
+        "doc": "国日服已选从者页左上蓝色按钮的两行文字。空卡页也有标题和帮助，不能靠这两项判断已选。",
+        "recognition": {"type": "TemplateMatch", "param": {
+            "template": "强化从者/重新选择从者.png", "roi": [179, 0, 140, 89], "threshold": 0.87
+        }}
     },
     "强化从者-当前入口": {
         "recognition": {
@@ -168,6 +182,7 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
+                "roi": [16, 84, 285, 96],
                 "template": [
                     "强化从者/强化界面判定.png"
                 ],
@@ -423,6 +438,7 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
+                "roi": [660, 85, 600, 200],
                 "template": [
                     "强化从者/从者强化条.png"
                 ],
@@ -526,6 +542,7 @@
         "recognition": {
             "type": "TemplateMatch",
             "param": {
+                "roi": [1070, 590, 210, 130],
                 "template": [
                     "菜单2.png",
                     "菜单.png"
