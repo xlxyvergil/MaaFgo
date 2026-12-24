@@ -1,6 +1,8 @@
 import re
 import unicodedata
 
+import numpy as np
+
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 
@@ -23,6 +25,31 @@ class RefillUnconfirmed(Exception):
     pass
 
 
+def apple_row_disabled(image, y, tolerance):
+    """国服 1280×720 列表，按图标顶边定位两块无字背景。"""
+    # 两套色板最近的通道差为 65，容差不能让两组区间重叠。
+    if type(tolerance) is not int or not 0 <= tolerance <= 32:
+        raise RefillUnconfirmed("苹果行色差容限应为 0 至 32 的整数")
+    if image.shape != (720, 1280, 3) or not 110 <= y <= 566 - 101:
+        raise RefillUnconfirmed("苹果列表行不完整")
+    # 翻底时银、蓝、铜图标顶边分别为 148、296、442。采样名称右侧和回复量右侧。
+    # 国服 PNG/JPEG 实测中位数跨帧偏差不超过 2，灰显约为正常亮度的 40%。
+    # 容差可通过执行节点 attach.row_color_tolerance 调整。用底栏排除整屏变暗，
+    # 即使所有苹果都灰显，也不需要依赖另一个可用行。
+    def matches(patch, bgr):
+        return np.max(np.abs(np.median(patch, axis=(0, 1)) - bgr)) <= tolerance
+
+    if not matches(image[582:617, 490:520], [110, 86, 55]):
+        raise RefillUnconfirmed("苹果列表底栏颜色异常")
+    upper = image[y + 8:y + 36, 620:760]
+    lower = image[y + 58:y + 90, 850:945]
+    if matches(upper, [218, 234, 241]) and matches(lower, [162, 143, 109]):
+        return False
+    if matches(upper, [87, 94, 96]) and matches(lower, [65, 58, 44]):
+        return True
+    raise RefillUnconfirmed("苹果列表行未匹配可用或灰显底色")
+
+
 def priority_order(settings):
     order = []
     for index in range(1, 5):
@@ -37,7 +64,9 @@ def priority_order(settings):
 
 
 class AppleRefill:
-    def __init__(self, context):
+    def __init__(self, context, row_color_tolerance):
+        self.row_color_tolerance = row_color_tolerance
+        self.cn = False
         self.context = context
         self.controller = context.tasker.controller
 
@@ -56,24 +85,36 @@ class AppleRefill:
 
     def list_frame(self):
         image = self.controller.post_screencap().wait().get()
-        if image is None or not self.recognize("列表", image):
+        title = self.recognize("列表", image) if image is not None else None
+        if not title or not title.best_result:
             raise RefillUnconfirmed("未识别到体力回复道具列表")
+        self.cn = title.best_result.text.strip().startswith("行")
         return image
 
-    def stock(self, apple, image):
+    def stock(self, apple, image, *, maximize=False):
+        """未定位返回 None。定位后返回 (库存, 点击框)，未读库存或灰显无点击框时对应项为 None。"""
         template = "apple_stone.png" if apple == "colorful" else f"apple_{apple}.png"
         icon = self.recognize("道具图标", image, template=template)
         if icon is None:
             return None
         x, y, w, h = icon.box
+        if self.cn and apple in ORDINARY_APPLES:
+            if apple_row_disabled(image, y, self.row_color_tolerance):
+                return None, None  # 暂不可用，不推断库存为零
+            if apple != "copper" or not maximize:
+                return None, [x, y, w, h]
+            # 仅铜果拉满需要具体库存，用于核对固定数量弹窗。
         count = self.recognize("持有数量", image, roi=[775, max(112, y - 3), 200, 45])
         text = count.best_result.text if count and count.best_result else ""
         parsed = STOCK.fullmatch(unicodedata.normalize("NFKC", text).strip())
         if parsed is None:
             raise RefillUnconfirmed(f"未确认 {apple} 的持有数量，识别到 {text!r}")
-        return int(parsed[1].replace(",", "")), [x, y, w, h]
+        owned = int(parsed[1].replace(",", ""))
+        if self.cn and apple == "copper" and not owned:
+            raise RefillUnconfirmed("赤铜果实可用行与零库存读数冲突")
+        return owned, [x, y, w, h]
 
-    def consume(self, apple, box, maximize=False):
+    def consume(self, apple, box, maximize=False, stock=None):
         name = APPLE_NAMES[apple]
         verb = "消[費费耗]|使用"
         expected = f"(?:{verb}).{{0,18}}(?:{name})|(?:{name}).{{0,18}}(?:{verb})"
@@ -81,10 +122,16 @@ class AppleRefill:
         select = {"action": {"param": {"target": box}}}
         if maximize and apple == "copper":
             select["next"] = [PREFIX + "拉满铜苹果"]
-        self.task("选择道具", {
+        override = {
             PREFIX + "选择道具": select,
             PREFIX + "确认文字": {"recognition": {"param": {"expected": expected}}},
-        })
+        }
+        if maximize and apple == "copper" and stock:
+            # 国服库存恰好够用时，最大值也是最小值，菱形不会移动。
+            select["next"].insert(0, PREFIX + "核对固定数量并确认")
+            pattern = rf"赤铜果实的消耗数\s*[:：]?\s*{stock}\s*个"
+            override[PREFIX + "消耗全部库存"] = {"recognition": {"param": {"expected": pattern}}}
+        self.task("选择道具", override)
 
     def refill(self, preferred, *, order=None, maximize=False, depleted=None):
         custom = order is not None
@@ -106,7 +153,7 @@ class AppleRefill:
                     self.task(page)
                     position = page
                     frames[page] = self.list_frame()
-                row = self.stock(apple, frames[page])
+                row = self.stock(apple, frames[page], maximize=maximize)
                 if row is not None:
                     break
             if row is None:
@@ -118,11 +165,14 @@ class AppleRefill:
                 continue
             if position != page:
                 self.task(page)
-                row = self.stock(apple, self.list_frame())
-                if not row or not row[0]:
+                row = self.stock(apple, self.list_frame(), maximize=maximize)
+                if not row or row[0] == 0:
                     raise RefillUnconfirmed(f"重新定位 {apple} 时库存未获确认")
+            if row[1] is None:
+                mfaalog.info(f"[苹果接续] {apple} 列表行灰显，本次跳过")
+                continue
             if maximize and apple == "copper" and row[0] > 1:
-                self.consume(apple, row[1], maximize=True)
+                self.consume(apple, row[1], maximize=True, stock=row[0])
             else:
                 self.consume(apple, row[1])
             return
@@ -138,7 +188,7 @@ class RefillWithOtherApples(CustomAction):
         if not isinstance(preferred, str) or preferred not in (*APPLE_NAMES, "custom"):
             return CustomAction.RunResult(success=False)
         try:
-            refill = AppleRefill(context)
+            refill = AppleRefill(context, settings.get("row_color_tolerance", 8))
             if preferred == "custom":
                 order = priority_order(settings)
                 # 只保留当前刷本任务里 OCR 明确读到零的道具。
