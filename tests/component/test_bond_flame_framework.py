@@ -51,16 +51,26 @@ def screens(region="jp"):
 
 class Pages(MemoryController):
     # 只接受已知页面内的预期落点。若程序意外多点一次，保留所有输入供断言。
-    def __init__(self, frames, route):
+    def __init__(self, frames, route, transitions=None):
         super().__init__(frames["team"])
         self.frames_by_name = frames
         self.route = route
         self.presses = []
+        self.transitions = transitions or {}
+        self.early_presses = []
+
+    def screencap(self):
+        pending = self.transitions.get(len(self.presses))
+        if pending:
+            return pending.pop(0).copy()
+        return super().screencap()
 
     def get_features(self):
         return MaaControllerFeatureEnum.UseMouseDownAndUpInsteadOfClick
 
     def touch_down(self, contact, x, y, pressure):
+        if self.transitions.get(len(self.presses)):
+            self.early_presses.append((x, y))
         self.presses.append((x, y))
         return True
 
@@ -92,8 +102,8 @@ class FlameReplayTests(unittest.TestCase):
         Tasker.set_log_dir("")
         Tasker.set_stdout_level(LoggingLevelEnum.Off)
 
-    def replay(self, frames, route, expected, *, region="jp", level=11, stop_before_submit=False):
-        controller = Pages(frames, route)
+    def replay(self, frames, route, expected, *, region="jp", level=11, stop_before_submit=False, transitions=None):
+        controller = Pages(frames, route, transitions)
         observed = []
         finished = Event()
 
@@ -133,6 +143,7 @@ class FlameReplayTests(unittest.TestCase):
                     stop.assert_called_once()
             else:
                 self.assertTrue(tasker.post_task("flame_probe", override).wait().succeeded, (observed, controller.presses))
+            self.assertFalse(controller.early_presses)
             self.assertEqual(len(controller.presses), len(route), (observed, controller.presses))
             self.assertIs(controller.image, frames[route[-1][1]])
             self.assertEqual(controller.inputs, 0)
@@ -215,3 +226,38 @@ class FlameReplayTests(unittest.TestCase):
 
     def test_missing_return_button_after_success_never_resubmits(self):
         self.replay(screens(), [DETAIL, OPEN, ASK, SUBMIT, (DISMISS[0], "raised")], "已开放")
+
+    def test_return_waits_through_black_and_dim_frames_on_both_pages(self):
+        for region in ("cn", "jp"):
+            with self.subTest(region=region):
+                frames = screens(region)
+                black = np.zeros_like(frames["team"])
+                # 刻意插入单帧亮按钮，模拟切页前旧画面短暂重现。弱光下归一化模板仍会命中。
+                transitions = {
+                    5: [black] * 20 + [frames["disabled"]] + [frames["disabled"] // 4] * 6,
+                    6: [frames["disabled"]] * 3 + [black] * 16 + [frames["after"] // 4] * 4,
+                }
+                self.replay(frames, [DETAIL, OPEN, ASK, SUBMIT, DISMISS, BACK, CLOSE], True,
+                            region=region, level=None, transitions=transitions)
+
+    def test_ignored_first_back_retries_only_return(self):
+        for region in ("cn", "jp"):
+            with self.subTest(region=region):
+                self.replay(screens(region), [DETAIL, OPEN, ASK, SUBMIT, DISMISS,
+                            (BACK[0], "disabled"), BACK, CLOSE], True, region=region)
+
+    def test_disabled_page_retries_ignored_back(self):
+        frames = screens()
+        frames["open"] = frames["disabled"]
+        self.replay(frames, [DETAIL, OPEN, (BACK[0], "disabled"), (BACK[0], "before"), CLOSE], False)
+
+    def test_stuck_open_page_limits_return_clicks(self):
+        self.replay(screens(), [DETAIL, OPEN, ASK, SUBMIT, DISMISS] + [(BACK[0], "open")] * 3,
+                    "未能确认已返回从者详情")
+
+    def test_unknown_page_after_back_does_not_retry_or_close(self):
+        self.replay(screens(), [DETAIL, OPEN, ASK, SUBMIT, DISMISS, (BACK[0], "team")],
+                    "未能确认已返回从者详情")
+
+    def test_detail_already_visible_after_success_skips_back(self):
+        self.replay(screens(), [DETAIL, OPEN, ASK, SUBMIT, (DISMISS[0], "after"), CLOSE], True)

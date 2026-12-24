@@ -12,10 +12,8 @@ def _hit(context, image, name):
     return bool(result and result.hit)
 
 
-def _wait(context, controller, probe, error, *, twice=False, animation=False):
-    """按钮亮度可能随过渡变化，连续两次确认。其余页面按专属模板放行。"""
-    previous = None
-    for attempt in range(70 if animation else 16):
+def _probe_frames(context, controller, probe, error, attempts, *, animation=False):
+    for attempt in range(attempts):
         if attempt:
             _step(context, "梦火-等待演出" if animation else "羁绊换人-等待下一次读数", error)
         if context.tasker.stopping:
@@ -25,10 +23,49 @@ def _wait(context, controller, probe, error, *, twice=False, animation=False):
             value = probe(image) if image is not None else None
         except Exception as exc:
             raise RuntimeError(error) from exc
-        if value and (not twice or value == previous) and not context.tasker.stopping:
+        if context.tasker.stopping:
+            raise RuntimeError(error)
+        yield value
+    raise RuntimeError(error)
+
+
+def _wait(context, controller, probe, error, *, twice=False, animation=False):
+    """按钮亮度可能随过渡变化，连续两次确认。其余页面按专属模板放行。"""
+    previous = None
+    for value in _probe_frames(context, controller, probe, error, 70 if animation else 16, animation=animation):
+        if value and (not twice or value == previous):
             return value
         previous = value
-    raise RuntimeError(error)
+
+
+def _return_page(context, image):
+    # 归一化模板在淡入时也能命中。国日服 720p 实拍左上按钮亮底 75 分位约 214～223。
+    if np.percentile(image[20:60, 15:65, :3].mean(axis=2), 75) < 190:
+        return None
+    if _hit(context, image, "返回详情"):
+        return "open"
+    # 只识别，不执行该节点的关闭动作。详情页需同时有等级标签和左上关闭按钮。
+    detail = context.run_recognition("羁绊换人-详情左上关闭", image)
+    return "detail" if detail and detail.hit else None
+
+
+def _return_to_detail(context, controller, error):
+    """只允许点击左上返回。切页、黑屏和其他未知画面均中断连续确认。"""
+    previous = None
+    consecutive = clicks = 0
+    # 每次间隔 250 ms，最多观察约 15 秒，另计截图、识别和点击耗时。
+    for page in _probe_frames(context, controller, lambda im: _return_page(context, im), error, 60):
+        consecutive = consecutive + 1 if page == previous else 1
+        previous = page
+        if page == "detail" and consecutive >= 2:
+            return
+        # 点击后先给游戏留出切页时间，再连续确认仍在开放页。达到上限后只等详情出现。
+        if page == "open" and clicks < 3 and consecutive >= (6 if clicks else 2):
+            if clicks:
+                mfaalog.info("[喂梦火] 仍在羁绊上限开放页，仅重试左上角的返回按钮。")
+            _step(context, "梦火-回到详情", error)
+            clicks += 1
+            consecutive = 0
 
 
 def _button_state(context, image):
@@ -70,11 +107,11 @@ def use_flame(context, controller, slot, level: int | None) -> bool | None:
         _step(context, "梦火-提交一次", error)
         _wait(context, controller, lambda im: _hit(context, im, "上限开放成功") and _hit(context, im, "提升箭头"),
               error, animation=True)
-        error = f"{slot}号位羁绊上限已开放，未能返回从者详情。请手动返回队伍确认页后继续。"
+        error = (f"{slot}号位羁绊上限已开放，但未能确认已返回从者详情。"
+                 "请等待画面加载完成，手动返回队伍确认页后继续。")
         _step(context, "梦火-关闭成功提示", error)
-        _wait(context, controller, lambda im: _hit(context, im, "返回详情"), error)
     else:
-        error = f"{slot}号位的「开放」按钮已置灰，未能返回从者详情。请手动返回队伍确认页后重试。"
-    _step(context, "梦火-回到详情", error)
+        error = f"{slot}号位的「开放」按钮已置灰，未使用梦火，未能确认已返回从者详情。请手动返回队伍确认页后重试。"
+    _return_to_detail(context, controller, error)
     close_flame_detail(context, slot)
     return ready
