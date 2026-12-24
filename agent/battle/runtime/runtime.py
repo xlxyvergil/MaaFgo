@@ -66,6 +66,13 @@ _OPEN_CARDS_TIMEOUT_S = 15.0        # 手机单轮 OCR 可耗时 5～6 秒，允
 _OPEN_CARDS_RETRY = 6               # 攻击点击被覆盖层吞掉时的重试次数
 _SKILL_TARGET_TIMEOUT_S = 5.0       # 技能目标子屏出现
 _SKILL_ANIM_TIMEOUT_S = 60.0        # 施放技能后动画结束回到主界面
+# 枪柱 767 次技能中 764 次在加速后约 1.54s 内识别到主界面。
+# 将首帧提前到 800ms，前 2s 以 100ms 为周期，超过后沿用普通轮询间隔。
+_SKILL_SETTLE_MS = 800
+_SKILL_POLL_S = 0.1
+# 国服实战曾在攻击按钮命中 50ms 后误开状态页。确认回场后再留半个轮询周期给技能栏。
+_SKILL_RETURN_GUARD_S = 0.05
+_SKILL_POLL_WINDOW_S = 2.0 - _SKILL_SETTLE_MS / 1000
 _PLANNED_SKILL_RETURN_TIMEOUT_S = platform_timeout(4.0, 8.0)
 _MASTER_SKILL_RETURN_TIMEOUT_S = platform_timeout(10.0, 20.0)  # 御主技能后回主界面或进换人界面
 _ORDER_CHANGE_OPEN_TIMEOUT_S = platform_timeout(10.0, 20.0)    # 换人界面出现
@@ -1993,12 +2000,15 @@ class AutoBattleRuntime:
             return False
         if fast:
             observation = self._skill_frontline_observation
-            detail = self.ctx.run_task(self._SKILL_FINAL_ACCELERATION)
+            detail = self.ctx.run_task(
+                self._SKILL_FINAL_ACCELERATION,
+                pipeline_override={self._SKILL_FINAL_ACCELERATION: {"post_delay": _SKILL_SETTLE_MS}},
+            )
             if not detail or not detail.status.succeeded or self.ctx.tasker.stopping:
                 return False
             self._count_wait("fast_casts")
             if self._wait_until(return_scenes, min(return_timeout, _PLANNED_SKILL_RETURN_TIMEOUT_S),
-                                skill_wait=True, check_skill_overlays=True, skill_cd_node=cd_node):
+                                skill_wait=True, check_skill_overlays=True, quick_return=True, skill_cd_node=cd_node):
                 return True
             if self.ctx.tasker.stopping:
                 return False
@@ -2020,6 +2030,10 @@ class AutoBattleRuntime:
             for slot in (1, 2, 3)
         }
         waiting_for_swap = Scene.ORDER_CHANGE in return_scenes
+        quick_return = planned and not fast and return_scenes == (Scene.MAIN_BATTLE,)
+        if quick_return:
+            for node in (self._SKILL_FINAL_ACCELERATION, self._SKILL_NO_OVERLAY_BRANCH):
+                override[node] = {"post_delay": _SKILL_SETTLE_MS}
         if waiting_for_swap or fast:
             # Leave the swap menu open, or avoid accelerating twice after a fast attempt.
             override[self._SKILL_NO_OVERLAY_BRANCH] = {
@@ -2055,6 +2069,7 @@ class AutoBattleRuntime:
         # 只有处理到末步才使用冷却证据，加速失败后的补查保留完整检查。
         returned = self._wait_until(
             return_scenes, return_timeout, skill_wait=True, check_skill_overlays=planned,
+            quick_return=quick_return and entry in (self._SKILL_FINAL_ACCELERATION, self._SKILL_NO_OVERLAY_BRANCH),
             skill_cd_node=cd_node if not fast and entry == self._SKILL_FINAL_ACCELERATION else None,
         )
         if not returned and planned and not self.ctx.tasker.stopping:
@@ -2213,6 +2228,7 @@ class AutoBattleRuntime:
                     local_victory: bool = False,
                     command_selection_timeout_s: float | None = None,
                     check_skill_overlays: bool = False,
+                    quick_return: bool = False,
                     skill_cd_node: str | None = None,
                     skill_wait: bool = False) -> bool:
         mfaalog.diagnostic(f"[AutoBattle] _wait_until() scenes={[s.name for s in scenes]} timeout={timeout_s}s")
@@ -2304,6 +2320,11 @@ class AutoBattleRuntime:
                 if scene in (Scene.MAIN_BATTLE, Scene.COMMAND_SELECTION) or scenes == _SWAP_SKILL_RETURN_SCENES:
                     self._scene_confirmation = (scene, time.monotonic())
                 if scene is Scene.MAIN_BATTLE:
+                    if quick_return:
+                        mfaalog.diagnostic(f"[AutoBattle] skill return guard={_SKILL_RETURN_GUARD_S:.3f}s")
+                        time.sleep(_SKILL_RETURN_GUARD_S)
+                        if self.ctx.tasker.stopping:
+                            return False
                     self._skill_frontline_observation = (None, img)
                 mfaalog.diagnostic(f"[AutoBattle] _wait_until() matched scene={scene.name}")
                 return True
@@ -2368,7 +2389,13 @@ class AutoBattleRuntime:
             # 仅查过局部时暂不盲点，避免漏过异位的「下一步」。剧情由前面的分支处理。
             if tap_close and not story_seen and not local_only:
                 self.executor.tap_top_right_close()
-            time.sleep(0.5)
+            if quick_return and now - started_at < _SKILL_POLL_WINDOW_S:
+                # 截图和识别计入周期；慢截图结束后直接复查停止状态和原超时。
+                remaining = _SKILL_POLL_S - (time.monotonic() - now)
+                if remaining > 0:
+                    time.sleep(remaining)
+            else:
+                time.sleep(0.5)
         mfaalog.info(f"[AutoBattle] _wait_until() timed out")
         # 只在出卡等待自然超时时补查。停止、截图失败、剧情处理失败等提前返回不走这里。
         if handle_story and self._check_story_return_on_timeout():
