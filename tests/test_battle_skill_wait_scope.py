@@ -28,6 +28,29 @@ class SkillWaitScopeTests(unittest.TestCase):
         self.assertEqual(sleep.call_args_list[1].args[0], .5)
         self.assertEqual(runtime.controller.post_screencap.call_count, 3)
 
+    def test_return_guard_only_after_clear_quick_return(self):
+        for quick, covered, stopping in (
+            (True, False, False), (True, True, False), (False, False, False), (True, False, True),
+        ):
+            with self.subTest(quick=quick, covered=covered, stopping=stopping):
+                runtime, _ = make_runtime()
+                runtime.ctx.run_recognition.side_effect = lambda name, image: NS(
+                    hit=name == ATTACK or (name == runtime._SKILL_RETURN_OVERLAY and covered),
+                    best_result=NS(score=.97))
+
+                def during_guard(seconds):
+                    self.assertEqual(runtime.ctx.run_recognition.call_args.args[0], runtime._SKILL_RETURN_OVERLAY)
+                    runtime.ctx.tasker.stopping = stopping
+
+                with patch.object(battle_runtime.time, "sleep", side_effect=during_guard) as sleep:
+                    result = runtime._wait_until((Scene.MAIN_BATTLE,), 4, skill_wait=True,
+                                                 check_skill_overlays=True, quick_return=quick)
+                self.assertEqual(result, not covered and not stopping)
+                if quick and not covered:
+                    sleep.assert_called_once_with(.05)
+                else:
+                    sleep.assert_not_called()
+
     def test_acceleration_delay_only_for_planned_main_returns(self):
         for fixed, scenes, quick in (
             (True, (Scene.MAIN_BATTLE,), True),

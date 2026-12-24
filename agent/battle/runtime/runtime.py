@@ -70,6 +70,8 @@ _SKILL_ANIM_TIMEOUT_S = 60.0        # 施放技能后动画结束回到主界面
 # 将首帧提前到 800ms，前 2s 以 100ms 为周期，超过后沿用普通轮询间隔。
 _SKILL_SETTLE_MS = 800
 _SKILL_POLL_S = 0.1
+# 国服实战曾在攻击按钮命中 50ms 后误开状态页。确认回场后再留半个轮询周期给技能栏。
+_SKILL_RETURN_GUARD_S = 0.05
 _SKILL_POLL_WINDOW_S = 2.0 - _SKILL_SETTLE_MS / 1000
 _PLANNED_SKILL_RETURN_TIMEOUT_S = platform_timeout(4.0, 8.0)
 _MASTER_SKILL_RETURN_TIMEOUT_S = platform_timeout(10.0, 20.0)  # 御主技能后回主界面或进换人界面
@@ -2303,6 +2305,11 @@ class AutoBattleRuntime:
                 if scene in (Scene.MAIN_BATTLE, Scene.COMMAND_SELECTION) or scenes == _SWAP_SKILL_RETURN_SCENES:
                     self._scene_confirmation = (scene, time.monotonic())
                 if scene is Scene.MAIN_BATTLE:
+                    if quick_return:
+                        mfaalog.diagnostic(f"[AutoBattle] skill return guard={_SKILL_RETURN_GUARD_S:.3f}s")
+                        time.sleep(_SKILL_RETURN_GUARD_S)
+                        if self.ctx.tasker.stopping:
+                            return False
                     self._skill_frontline_observation = (None, img)
                 mfaalog.diagnostic(f"[AutoBattle] _wait_until() matched scene={scene.name}")
                 return True
