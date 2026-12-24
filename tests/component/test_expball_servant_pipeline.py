@@ -207,7 +207,7 @@ class ExpballServantPipelineTests(unittest.TestCase):
 
     def scenario(self, *, clear=False, scene="selected", name="大卫", missing_tabs=(),
                  empty=False, empty_slots=None, cost="0", popup_after=None, retries=2,
-                 clear_works=True):
+                 clear_works=True, has_reselect=True):
         nodes = deepcopy(self.production)
         state = {"scene": scene, "popup": 0, "empty": empty, "cost": cost, "auto_on": True}
         slots = list(empty_slots) if empty_slots is not None else [empty] * 20
@@ -234,6 +234,8 @@ class ExpballServantPipelineTests(unittest.TestCase):
                     # production network-first routing must still win.
                     pass
                 template = param.get("template")
+                if template == "强化从者/重新选择从者.png":
+                    return (204, 18, 88, 52) if state["scene"] == "selected" and has_reselect else None
                 if template == "强化从者/强化完成界面.png":
                     return (399, 672, 98, 31) if state["scene"] == "selected" else None
                 if template == "友情召唤/详情关闭按钮.png":
@@ -366,6 +368,13 @@ class ExpballServantPipelineTests(unittest.TestCase):
             self.assertEqual(actions.count((N + "重试", "Click")), 3)
             self.assertLessEqual(actions.count((P + "长按当前从者资料", "LongPress")), 1)
             self.assertLessEqual(actions.count((P + "执行关闭从者资料", "Click")), 1)
+
+    def test_empty_card_has_title_and_help_but_cannot_open_profile_or_confirm_empty_materials(self):
+        for clear in (False, True):
+            with self.subTest(clear=clear):
+                _, _, seen, actions, _ = self.scenario(clear=clear, empty=True, has_reselect=False)
+                self.assertEqual(actions, [])
+                self.assertNotIn(P + "测试从者素材已清空", seen)
 
     def test_clear_requires_all_twenty_empty_slots_and_zero_cost_and_preserves_auto_on(self):
         ok, state, seen, actions, boxes = self.scenario(clear=True, cost="62,800")

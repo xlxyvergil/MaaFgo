@@ -60,6 +60,8 @@ _FIRST_SUPPORT_NODE = "进本-选择助战"
 _BATTLE_READY_NODE = "进本-战斗主界面已出现"
 _CONTINUOUS_FIRST_SUPPORT_READY_NODE = "连续出击-首个助战后进入战斗"
 _SUPPORT_NODES = {_FIRST_SUPPORT_NODE, "助战action", "Chaldea助战action"}
+_REFRESH_BEFORE_SUPPORT = "连续出击-先刷新助战"
+_REFRESH_COMPLETE = "助战刷新-技能显示按钮"
 
 # 安全上限
 _MAX_BATTLE_COUNT = 999
@@ -150,6 +152,7 @@ class AutoBattleRepeatAction(CustomAction):
                 mfaalog.warning(f"[auto_battle_repeat] 读取节点 attach 失败: {e}")
 
         battle_count = _parse_battle_count(param)
+        refresh_interval = _support_refresh_interval(attach) if same_quest else 0
         presets = []
         if entry_node == _NODE_TRIAL and "trial_presets" in attach:
             presets = _trial_presets(attach["trial_presets"], battle_count)
@@ -196,6 +199,7 @@ class AutoBattleRepeatAction(CustomAction):
             })
 
         success_count = 0
+        last_refresh_at = 0
         last_error = ""
 
         resumed = False
@@ -256,16 +260,19 @@ class AutoBattleRepeatAction(CustomAction):
                 )
             try:
                 rotation = bond_stops.rotation(root)
+                support_entry = _NODE_CONTINUOUS_ENTRY
                 if rotation is not None and not is_last:
                     round_override.update(_rotation_settlement_override())
                 if rotation is not None and rotation.pending:
+                    support_entry = "羁绊换人-等待助战"
                     round_override.update(_rotation_entry_override(context))
                     if resumed:
-                        round_override["执行进本"]["next"] = ["羁绊换人-等待助战"]
+                        round_override["执行进本"]["next"] = [support_entry]
                 elif entry in (_NODE_NEXT_BATTLE, _NODE_LAST_BATTLE):
                     if resumed:
                         # 从主界面返回后已在助战页，选好助战还要经过编队确认。
-                        round_override["执行进本"] = {"next": ["进本流程"]}
+                        support_entry = "进本流程"
+                        round_override["执行进本"] = {"next": [support_entry]}
                     else:
                         round_override.update(_continuous_entry_override(context, check_inventory=check_inventory))
                     if rotation is not None and rotation.completed:
@@ -275,7 +282,11 @@ class AutoBattleRepeatAction(CustomAction):
                 # 仅覆盖本场的 next，保留连续出击和羁绊换人按场次设置的助战锚点。
                 for name, following in inventory_routes.items():
                     round_override[name] = {**round_override.get(name, {}), "next": following}
+                refresh_due = 0 < refresh_interval <= success_count - last_refresh_at
+                if refresh_due:
+                    _schedule_support_refresh(context, round_override, support_entry)
                 continued = context.get_hit_count("连续出击_继续")
+                refreshes_before = context.get_hit_count(_REFRESH_COMPLETE) if refresh_interval else 0
                 detail = context.run_task(entry, pipeline_override=round_override)
             except Exception as e:
                 last_error = f"异常: {e}"
@@ -302,6 +313,18 @@ class AutoBattleRepeatAction(CustomAction):
                 last_error = "run_task 返回 None（入口节点不存在或启动失败）"
                 mfaalog.error(f"[auto_battle_repeat] Battle {current} {last_error}")
                 break
+
+            if refresh_interval:
+                # 主动刷新和查找未命中后的刷新共用成功出口。刷新发生在开战前，
+                # 因此本场成功结算后才算刷新后的第一场，进本重试不增加场数。
+                if context.get_hit_count(_REFRESH_COMPLETE) > refreshes_before:
+                    last_refresh_at = success_count
+                    mfaalog.info(f"[auto_battle_repeat] 第{current}场助战列表已更新，重新累计场数")
+                elif refresh_due and context.get_hit_count(_REFRESH_BEFORE_SUPPORT):
+                    last_error = ("未能确认助战列表已更新，已停止周回。请检查「助战选择」页的提示，"
+                                  "等「列表更新」按钮可用后重新运行任务。")
+                    mfaalog.error(last_error)
+                    break
 
             full = cleanup and context.get_hit_count(finale_inventory.HANDOFF) == 1
             if detail.status.failed and not full:
@@ -443,6 +466,30 @@ def _support_node(context):
     entry = context.get_node_data("进本流程") or {}
     names = (edge if isinstance(edge, str) else edge["name"] for edge in entry.get("next", []))
     return next((name for name in names if name in _SUPPORT_NODES), None)
+
+
+def _support_refresh_interval(attach):
+    if attach.get("support_refresh_enabled") is not True:
+        return 0
+    value = attach.get("support_refresh_interval", 5)
+    if isinstance(value, str) and value.isdecimal() and len(value) <= 3:
+        value = int(value)
+    if type(value) is not int or not 1 <= value <= _MAX_BATTLE_COUNT:
+        raise ValueError("无法确定每隔几场刷新助战。请在「连续X场战斗后刷新助战」的「场次数」中填写 1 到 999 的整数。")
+    return value
+
+
+def _schedule_support_refresh(context, override, entry):
+    """在本轮实际助战入口前插入一次刷新，保留仓满、吃苹果和关卡弹窗的优先级。"""
+    route = override.setdefault(entry, {})
+    following = route.get("next") or (context.get_node_data(entry) or {}).get("next", [])
+    for index, edge in enumerate(following):
+        name = edge.removeprefix("[Anchor]") if isinstance(edge, str) else edge["name"]
+        if name in _SUPPORT_NODES or name in ("连续出击助战", "羁绊换人助战"):
+            context.clear_hit_count(_REFRESH_BEFORE_SUPPORT)
+            route["next"] = [*following[:index], f"[JumpBack]{_REFRESH_BEFORE_SUPPORT}", *following[index:]]
+            return
+    raise ValueError("找不到本场的助战选择入口，无法先刷新列表。请重新选择「助战方式」后重试。")
 
 
 def _rotation_entry_override(context):

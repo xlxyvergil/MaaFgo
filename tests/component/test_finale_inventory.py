@@ -183,7 +183,8 @@ class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
         self.assertEqual([t["name"] for t in tasks[:5]],
                          ["终章", "返回主界面", "强化从者", "整理礼物盒", "返回主界面"])
         self.assertEqual([t.get("enabled", True) for t in tasks[:5]], [True, True, False, False, True])
-        self.assertEqual(tasks[0]["option"]["原生自动战斗次数"], {"battle_count": "2"})
+        self.assertEqual(tasks[0]["option"]["原生自动战斗次数"], {"battle_count": "999"})
+        self.assertIn("每轮默认最多打 999 场", labels[raid["description"][1:]])
         self.assertEqual(tasks[0]["option"]["吃苹果"], "none")
         self.assertEqual(tasks[2]["option"]["强化从者-整理礼物盒循环"], "off")
         sale = tasks[3]["option"]

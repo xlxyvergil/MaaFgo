@@ -86,7 +86,8 @@
                     "option": [
                         "助战类型",
                         "原生自动战斗星图等级",
-                        "多次查找失败随机选择助战"
+                        "多次查找失败随机选择助战",
+                        "连续X场战斗后刷新助战"
                     ],
                     "pipeline_override": {
                         "进本流程": {
@@ -108,6 +109,7 @@
                 {
                     "name": "首个助战",
                     "label": "首个助战",
+                    "option": ["连续X场战斗后刷新助战"],
                     "pipeline_override": {
                         "进本流程": {
                             "next": [
@@ -138,7 +140,8 @@
                     "option": [
                         "助战类型",
                         "原生自动战斗星图等级",
-                        "多次查找失败随机选择助战"
+                        "多次查找失败随机选择助战",
+                        "连续X场战斗后刷新助战"
                     ],
                     "pipeline_override": {
                         "进本流程": {
@@ -160,6 +163,7 @@
                 {
                     "name": "首个助战",
                     "label": "首个助战",
+                    "option": ["连续X场战斗后刷新助战"],
                     "pipeline_override": {
                         "进本流程": {
                             "next": [
@@ -181,7 +185,8 @@
                     "name": "使用Chaldea配置",
                     "label": "使用编辑器/chaldea配置",
                     "option": [
-                        "多次查找失败随机选择助战"
+                        "多次查找失败随机选择助战",
+                        "连续X场战斗后刷新助战"
                     ],
                     "pipeline_override": {
                         "进本流程": {
@@ -201,6 +206,46 @@
                     }
                 }
             ]
+        },
+        "连续X场战斗后刷新助战": {
+            "type": "switch",
+            "label": "连续X场战斗后刷新助战",
+            "description": "同一关卡连续出击时，每完成指定场数，下一场先刷新一次列表再选择助战。查找助战时如果刷新了列表，场数也会从这次刷新后重新计算。",
+            "default_case": "No",
+            "cases": [
+                {
+                    "name": "No",
+                    "label": "关闭",
+                    "pipeline_override": {
+                        "原生自动战斗_多次入口": {"attach": {"support_refresh_enabled": false}}
+                    }
+                },
+                {
+                    "name": "Yes",
+                    "label": "开启",
+                    "option": ["连续出击刷新助战场次数"],
+                    "pipeline_override": {
+                        "原生自动战斗_多次入口": {"attach": {"support_refresh_enabled": true}}
+                    }
+                }
+            ]
+        },
+        "连续出击刷新助战场次数": {
+            "type": "input",
+            "label": "场次数",
+            "description": "填写 1 到 999 的整数。例如填 5，前 5 场都没刷新过，就在第 6 场选择助战前刷新。",
+            "inputs": [
+                {
+                    "name": "support_refresh_interval",
+                    "label": "场次数",
+                    "default": "5",
+                    "pipeline_type": "int",
+                    "verify": "^[1-9][0-9]{0,2}$"
+                }
+            ],
+            "pipeline_override": {
+                "原生自动战斗_多次入口": {"attach": {"support_refresh_interval": "{support_refresh_interval}"}}
+            }
         },
         "多次查找失败随机选择助战": {
             "type": "switch",

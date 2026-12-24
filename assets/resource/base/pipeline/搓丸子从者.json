@@ -114,119 +114,81 @@
     "timeout": 15000,
     "doc": "Android返回键111会在从者选择列表与强化页间往返；搓丸子退出应先复用强化从者-狗粮消耗完毕的模板后退流程，再进入通用回主界面，且两阶段都核验业务终点。"
   },
+  "搓丸子-从者再选择入口": {
+    "recognition": {"type": "And", "param": {"all_of": ["强化从者-入口亮起", "搓丸子-从者强化已选页面"]}}
+  },
   "搓丸子-点击从者再选择": {
-    "recognition": {
-      "type": "And",
-      "param": {
-        "all_of": [
-          {
-            "sub_name": "base/搓丸子从者/搓丸子-点击从者再选择/OCR1",
-            "recognition": {
-              "type": "OCR",
-              "param": {
-                "roi": [
-                  700,
-                  0,
-                  580,
-                  100
-                ],
-                "expected": [
-                  "サーヴァント強化|从者强化|從者強化"
-                ],
-                "threshold": 0.8
-              }
-            }
-          },
-          {
-            "sub_name": "base/搓丸子从者/搓丸子-点击从者再选择/OCR2",
-            "recognition": {
-              "type": "OCR",
-              "param": {
-                "roi": [
-                  185,
-                  0,
-                  130,
-                  85
-                ],
-                "expected": [
-                  "サーヴァント|再選択|選択|从者|從者"
-                ],
-                "threshold": 0.8
-              }
-            }
-          }
-        ]
-      }
-    },
-    "action": {
-      "type": "Click",
-      "param": {
-        "target": [
-          195,
-          12,
-          105,
-          55
-        ]
-      }
-    },
-    "next": [
-      "搓丸子-从者选择列表等待"
-    ],
-    "post_delay": 800,
-    "max_hit": 1,
-    "on_error": [],
-    "timeout": 5000,
-    "doc": "强化页选择/再选择从者按钮，避免复用脚本连续点击卡片坐标；已在列表时由前一分支直接结束。"
+    "recognition": {"type": "And", "param": {"all_of": ["搓丸子-从者再选择入口"]}},
+    "action": {"type": "Click", "param": {"target": [220, 24, 55, 36]}},
+    "post_delay": 500, "max_hit": 1,
+    "next": ["[JumpBack]搓丸子网络-重试", "搓丸子网络-重试耗尽", "搓丸子-从者选择列表已到",
+             "搓丸子-复核再选择", "搓丸子-从者选择列表等待"],
+    "on_error": []
+  },
+  "搓丸子-复核再选择": {
+    "recognition": {"type": "And", "param": {"all_of": ["搓丸子-从者再选择入口"]}},
+    "max_hit": 3, "post_delay": 500,
+    "next": ["[JumpBack]搓丸子网络-重试", "搓丸子网络-重试耗尽", "搓丸子-从者选择列表已到",
+             "搓丸子-复核再选择", "搓丸子-补点再选择", "搓丸子-等待选人切页"],
+    "on_error": []
+  },
+  "搓丸子-补点再选择": {
+    "recognition": {"type": "And", "param": {"all_of": ["搓丸子-从者再选择入口"]}},
+    "action": {"type": "Click", "param": {"target": [220, 24, 55, 36]}},
+    "post_delay": 0, "next": ["搓丸子-等待选人切页"], "on_error": []
   },
   "搓丸子-从者选择列表等待": {
+    "doc": "首次点击后 0.5 秒未确认原页时只等列表，不在黑屏、切页或其他画面补点。",
+    "post_delay": 0,
     "next": [
       "[JumpBack]搓丸子网络-重试",
       "搓丸子网络-重试耗尽",
       "搓丸子-从者选择列表已到"
     ],
     "on_error": [],
-    "timeout": 15000
+    "timeout": 14500
+  },
+  "搓丸子-等待选人切页": {
+    "doc": "三次复核仍为原页，下一帧仍命中同一入口才补点一次。中途未确认原页时也转到这里，仅等待列表。",
+    "next": ["[JumpBack]搓丸子网络-重试", "搓丸子网络-重试耗尽", "搓丸子-从者选择列表已到"],
+    "post_delay": 0, "timeout": 13000, "on_error": []
   },
   "搓丸子-从者选择列表已到": {
     "recognition": {
       "type": "And",
       "param": {
         "all_of": [
-          "强化从者-已在强化列表"
+          "强化从者-入口亮起",
+          "强化从者-已在强化列表",
+          "搓丸子-从者强化标题"
         ]
       }
     },
     "on_error": [],
     "timeout": 0
   },
+  "搓丸子-从者空卡页": {
+    "recognition": {"type": "And", "param": {"all_of": ["强化从者-入口亮起", "强化从者-已在强化界面", "搓丸子-从者强化标题"]}}
+  },
   "搓丸子-点击空从者卡": {
-    "recognition": {
-      "type": "And",
-      "param": {
-        "all_of": [
-          "强化从者-已在强化界面"
-        ]
-      }
-    },
-    "action": {
-      "type": "Click",
-      "param": {
-        "target": [
-          100,
-          280,
-          180,
-          180
-        ]
-      }
-    },
-    "next": [
-      "搓丸子-从者选择列表等待"
-    ],
-    "post_delay": 800,
-    "max_hit": 1,
-    "on_error": [],
-    "timeout": 3000,
-    "doc": "未选对象时没有顶栏再选择按钮；复用强化从者-已在强化界面的空卡识别，再点空卡。"
+    "recognition": {"type": "And", "param": {"all_of": ["搓丸子-从者空卡页"]}},
+    "action": {"type": "Click", "param": {"target": [160, 370, 72, 65]}},
+    "post_delay": 500, "max_hit": 1,
+    "next": ["[JumpBack]搓丸子网络-重试", "搓丸子网络-重试耗尽", "搓丸子-从者选择列表已到",
+             "搓丸子-复核空卡", "搓丸子-从者选择列表等待"],
+    "on_error": []
+  },
+  "搓丸子-复核空卡": {
+    "recognition": {"type": "And", "param": {"all_of": ["搓丸子-从者空卡页"]}},
+    "max_hit": 3, "post_delay": 500,
+    "next": ["[JumpBack]搓丸子网络-重试", "搓丸子网络-重试耗尽", "搓丸子-从者选择列表已到",
+             "搓丸子-复核空卡", "搓丸子-补点空卡", "搓丸子-等待选人切页"],
+    "on_error": []
+  },
+  "搓丸子-补点空卡": {
+    "recognition": {"type": "And", "param": {"all_of": ["搓丸子-从者空卡页"]}},
+    "action": {"type": "Click", "param": {"target": [160, 370, 72, 65]}},
+    "post_delay": 0, "next": ["搓丸子-等待选人切页"], "on_error": []
   },
   "搓丸子-候选已是当前从者": {
     "recognition": {
@@ -344,6 +306,7 @@
       "type": "And",
       "param": {
         "all_of": [
+          "强化从者-重新选择从者",
           "搓丸子-从者强化标题",
           {
             "recognition": {
@@ -362,7 +325,7 @@
             }
           }
         ],
-        "box_index": 0
+        "box_index": 1
       }
     }
   },

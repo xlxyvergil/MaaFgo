@@ -65,8 +65,9 @@ class SkillWaitScopeTests(unittest.TestCase):
                 override = runtime._run_special_skill_pipeline.call_args.args[0]
                 self.assertEqual(runtime._wait_until.call_args.kwargs["quick_return"], quick)
                 if quick:
-                    for node in (ACCELERATION, NO_OVERLAY):
-                        self.assertEqual(override[node], {"post_delay": 800})
+                    self.assertEqual(override[ACCELERATION], {"post_delay": 800})
+                    # 哈贝特洛特一技能需要选队友，选人框出现前不能走无覆盖层加速。
+                    self.assertEqual(override[NO_OVERLAY], {"post_delay": 800, "enabled": False})
                 else:
                     self.assertNotIn(ACCELERATION, override)
 
