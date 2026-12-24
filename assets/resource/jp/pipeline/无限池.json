@@ -1,0 +1,238 @@
+{
+    "无限池-切换袜子兑换": {"enabled": true},
+    "无限池-选择最终物资补给作战": {"enabled": false},
+    "无限池-等待确认活动": {"enabled": false},
+    "无限池-活动报酬入口": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {"roi": [1100, 6, 167, 70], "template": "无限池/reward_jp.png", "threshold": 0.9}
+        }
+    },
+    "无限池-奖池关闭按钮": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {"roi": [45, 8, 125, 68], "template": "无限池/close_pool_jp.png", "threshold": 0.9}
+        }
+    },
+    "无限池-关闭奖池": {
+        "next": ["无限池-主界面识别", "无限池-关闭活动关卡", "无限池-关闭活动列表"]
+    },
+    "无限池-关闭活动关卡": {
+        "doc": "从活动关卡列表右上进入时，「无限池-关闭奖池」会返回列表。仅在左上仍为「閉じる」、右上活动报酬可见且无弹窗时再关闭一次，主界面左上是「お知らせ」。",
+        "on_error": [],
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["无限池-奖池关闭按钮", "无限池-活动报酬入口", "无限池-活动报酬前景亮字", "无弹窗"],
+                "box_index": 0
+            }
+        },
+        "action": {"type": "Click"},
+        "post_delay": 500,
+        "timeout": 28000,
+        "next": ["无限池-主界面识别"]
+    },
+    "无限池-抽奖详情": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {"roi": [409, 655, 151, 65], "template": "无限池/draw_detail_jp.png", "threshold": 0.88}
+        }
+    },
+    "无限池-剩余数量标签": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {"roi": [571, 212, 169, 64], "template": "无限池/remaining_jp.png", "threshold": 0.9}
+        }
+    },
+    "无限池-抽奖券读数": {
+        "doc": "右上角轮播显示多种兑换道具，蛋糕为 0 时仍可抽奖。「无限池-抽奖券不足」也只读取左下所持数。",
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [268, 545, 130, 32], "expected": ["^[0-9][0-9,，]*$"], "threshold": 0.9}
+        }
+    },
+    "无限池-抽奖券不足": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": [
+                "无限池-结算后奖池已恢复",
+                {"sub_name": "jp/无限池/无限池-抽奖券不足/OCR1", "recognition": {"type": "OCR", "param": {
+                    "roi": [268, 545, 130, 32], "expected": ["^[01]$"], "only_rec": true, "threshold": 0.9
+                }}}
+            ]}
+        }
+    },
+    "无限池-单抽数量": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {"roi": [88, 389, 137, 76], "template": "无限池/draw_one_jp.png", "threshold": 0.9}
+        }
+    },
+    "无限池-十抽数量": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {"roi": [347, 391, 166, 73], "template": "无限池/draw_ten_jp.png", "threshold": 0.9}
+        }
+    },
+    "无限池-百抽数量": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {"roi": [342, 391, 178, 73], "template": "无限池/draw100_jp.png", "threshold": 0.9}
+        }
+    },
+    "无限池-连续兑换提示": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {"roi": [320, 357, 220, 57], "template": "无限池/draw_hold_jp.png", "threshold": 0.88}
+        }
+    },
+    "无限池-生成按钮文字": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {"roi": [306, 441, 171, 61], "template": "无限池/get_present_jp.png", "threshold": 0.9}
+        }
+    },
+    "无限池-剩余批量数量": {
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [347, 399, 159, 55], "expected": ["^(?:[2-9]|[1-9][0-9])\\s*個?$"]}
+        }
+    },
+    "无限池-当前抽取结果": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {"roi": [681, 0, 317, 42], "template": "无限池/result_title_jp.png", "threshold": 0.88}
+        }
+    },
+    "无限池-抽取中提示": {
+        "doc": "日服十连刚好抽空一箱时也可能出现「ラインナップの更新」。第十箱的大奖预告出现在结果页，须先关闭预告才能继续演出。",
+        "recognition": {
+            "type": "Or",
+            "param": {"any_of": [
+                "无限池-清单更新提示标题", "无限池-大奖预告", "无限池-圣杯获得",
+                "无限池-百抽解锁说明", "无限池-奖券不足提示"
+            ]}
+        },
+        "next": [
+            "无限池-关闭清单更新提示", "无限池-关闭大奖预告", "无限池-关闭圣杯获得",
+            "无限池-关闭百抽解锁说明", "无限池-奖券不足提示", "无限池-结算后奖池已恢复", "无限池-结果页返回可用"
+        ]
+    },
+    "无限池-超时处理换箱提示": {
+        "next": ["无限池-关闭清单更新提示", "无限池-关闭百抽解锁说明", "无限池-关闭圣杯获得"]
+    },
+    "无限池-大奖预告": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {"roi": [414, 264, 393, 97], "template": "无限池/jackpot_hint_jp.png", "threshold": 0.9}
+        }
+    },
+    "无限池-关闭大奖预告": {
+        "on_error": [],
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "无限池-当前抽取结果", "无限池-大奖预告",
+                    {"recognition": {"type": "TemplateMatch", "param": {
+                        "roi": [525, 512, 230, 99], "template": "无限池/close_notice_jp.png", "threshold": 0.9
+                    }}}
+                ],
+                "box_index": 2
+            }
+        },
+        "action": {"type": "Click"},
+        "post_delay": 550,
+        "timeout": 45000,
+        "next": [
+            "无限池-礼物盒已满", "无限池-关闭圣杯获得", "无限池-关闭清单更新提示",
+            "无限池-结果页返回可用", "无限池-推进结算对话", "无限池-结算后奖池已恢复"
+        ]
+    },
+    "无限池-圣杯获得": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {"roi": [390, 470, 315, 110], "template": "无限池/grail_get_jp.png", "threshold": 0.9}
+        }
+    },
+    "无限池-关闭圣杯获得": {
+        "doc": "仅在圣杯奖励出现后查找底部点击提示。提示底色随演出变化，等待日文完整出现后再点一次。",
+        "on_error": [],
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    "无限池-圣杯获得",
+                    {"sub_name": "jp/无限池/无限池-关闭圣杯获得/OCR1", "recognition": {"type": "OCR", "param": {
+                        "roi": [393, 609, 490, 78], "expected": ["画面をタッチしてください"]
+                    }}}
+                ],
+                "box_index": 1
+            }
+        },
+        "action": {"type": "Click"},
+        "post_delay": 550,
+        "timeout": 30000,
+        "next": [
+            "无限池-礼物盒已满", "无限池-关闭清单更新提示", "无限池-结果页返回可用",
+            "无限池-推进结算对话", "无限池-结算后奖池已恢复"
+        ]
+    },
+    "无限池-清单更新提示标题": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {"roi": [580, 139, 265, 100], "template": "无限池/lineup_update_jp.png", "threshold": 0.9}
+        }
+    },
+    "无限池-百抽说明文字": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {"roi": [172, 584, 338, 82], "template": "无限池/draw100_help_jp.png", "threshold": 0.9}
+        }
+    },
+    "无限池-清单更新提示关闭文字": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {"roi": [517, 480, 256, 94], "template": "无限池/tap_close_jp.png", "threshold": 0.9}
+        }
+    },
+    "无限池-奖券不足提示": {
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [279, 197, 722, 213], "expected": ["(くつした|抽選券|交換アイテム).{0,10}(不足|足りません)"]}
+        }
+    },
+    "无限池-结果页返回可用": {
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": ["无限池-抽取结果返回文字", "无限池-抽取结果返回按钮可用", "无限池-当前抽取结果"],
+                "box_index": 0
+            }
+        }
+    },
+    "无限池-礼物盒已满": {
+        "doc": "日服礼物数 391/400 时已提示容量不足，左上「戻る」仍然亮着。优先识别右下「プレゼントボックスへ」，供「无限池-点击移至礼物盒」定位。",
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {"roi": [767, 522, 233, 78], "template": "无限池/giftbox_move_jp.png", "threshold": 0.9}
+        }
+    },
+    "无限池-奖品剩余为零": {
+        "recognition": {
+            "type": "OCR",
+            "param": {"roi": [795, 223, 145, 42], "expected": ["^0\\s*個$"], "threshold": 0.9}
+        }
+    },
+    "无限池-重置后恢复抽奖": {
+        "recognition": {
+            "type": "And",
+            "param": {"all_of": [
+                "无限池-奖池页面",
+                {"sub_name": "jp/无限池/无限池-重置后恢复抽奖/OCR1", "recognition": {"type": "OCR", "param": {
+                    "roi": [795, 223, 145, 42], "expected": ["^[1-9][0-9]*\\s*個$"]
+                }}}
+            ]}
+        }
+    }
+}

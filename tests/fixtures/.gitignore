@@ -12,6 +12,8 @@
 !teapot/*.png
 # Anonymous servant level / attack-value crops for support filtering regressions.
 !support_level/*.png
+# Anonymous CN support NP level crops, including post-scroll digits.
+!support_np/*.png
 # Anonymous JP bond-effect icon crops (original / NP50) for masked matching.
 !support_bond/*.png
 # Anonymous support portrait crops for polygon masking and level-text occlusion.

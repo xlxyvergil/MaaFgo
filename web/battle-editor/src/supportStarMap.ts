@@ -8,6 +8,10 @@ export const supportStarMapFields = [
 export type SupportStarMapField = typeof supportStarMapFields[number]['key'];
 export type SupportStarMapLevels = Partial<Record<SupportStarMapField,number>> & {grandSvt?:boolean};
 
+export function validStarMap(value:unknown):value is number {
+ return typeof value==='number'&&Number.isInteger(value)&&value>=0&&value<=9999;
+}
+
 export function starMapFieldEnabled(member:Json,key:SupportStarMapField):boolean {
  return key!=='grandStarMapLevel'||member.grandSvt===true;
 }

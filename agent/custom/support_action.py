@@ -350,17 +350,30 @@ def _bond_template_cached(path, mtime_ns, size):
 @lru_cache(maxsize=16)
 def _np_templates_cached(path, mtime_ns, size):
     import cv2
-    tpl = _imread_cached(path, True, mtime_ns, size)
-    th, tw = tpl.shape
+    color = _imread_cached(path, False, mtime_ns, size)
+    th, tw = color.shape[:2]
     prepared = []
     for sc in NP_SCALES:
         sw, sh = round(tw * sc), round(th * sc)
         if sw <= 0 or sh <= 0:
             continue
-        resized = cv2.resize(tpl, (sw, sh), interpolation=cv2.INTER_CUBIC)
+        resized = cv2.resize(color, (sw, sh), interpolation=cv2.INTER_CUBIC)
+        gray = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
         resized.setflags(write=False)
-        prepared.append(resized)
+        gray.setflags(write=False)
+        prepared.append((gray, resized))
     return tuple(prepared)
+
+
+def _np_digit_score(roi, x, y, template):
+    """单独核对易混淆的 3 和 5，避免共用的“级”或“Lv.”掩盖数字差异。"""
+    import cv2
+    h, w = template.shape[:2]
+    # 两服的数字均在模板最右约 18px（原高 24～26px），长宝具名压缩后允许偏移 1px。
+    left = max(0, w - round(h * 0.7))
+    digit = template[:, left:]
+    area = roi[max(0, y - 1):y + h + 1, max(0, x + left - 1):x + w + 1]
+    return float(cv2.matchTemplate(area, digit, cv2.TM_CCOEFF_NORMED).max())
 
 
 @lru_cache(maxsize=1)
@@ -643,6 +656,14 @@ class SupportAction(CustomAction):
                      f"期望=({ex},{ey}) score={score:.3f} -> 框顶点平移=({dx},{dy})")
         return dx, dy
 
+    def _aligned_rows(self, image, detections):
+        for bx, by, bx2, by2, conf in detections:
+            mfaalog.diagnostic(f"[SupportAction] === 判定条目 框=({bx},{by})-({bx2},{by2}) conf={conf:.2f} ===")
+            shift = self._ref_shift(image, bx, by)
+            if shift is not None:
+                dx, dy = shift
+                yield bx + dx, by + dy, bx2 + dx, by2 + dy
+
     # ---------- 英灵匹配 ----------
     def _face_crop(self, image, bx, by):
         """保留原始头像像素；边缘残缺的头像不能套用完整多边形。"""
@@ -859,7 +880,7 @@ class SupportAction(CustomAction):
         if roi is None:
             return False
         roi_gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
-        best = (TH_NP, None, None)   # (score, 等级, 文件名)
+        best = (TH_NP, None, None, None)
         for f in sorted(os.listdir(np_dir)):
             if not f.endswith(".png"):
                 continue
@@ -873,18 +894,32 @@ class SupportAction(CustomAction):
                 templates = _np_templates_cached(path, st.st_mtime_ns, st.st_size)
             except OSError:
                 continue
-            for t in templates:
-                if t.shape[1] > roi_gray.shape[1] or t.shape[0] > roi_gray.shape[0]:
+            for gray, color in templates:
+                h, w = gray.shape
+                if w > roi_gray.shape[1] or h > roi_gray.shape[0]:
                     continue
-                score = float(cv2.matchTemplate(roi_gray, t, cv2.TM_CCOEFF_NORMED).max())
+                # 国服黄字“级5”滚动后，灰度相关度有时略低于白字“级3”。
+                # 沿用灰度定位和阈值，只在命中窗口按彩色模板重新比较各等级。
+                _, gray_score, _, (x, y) = cv2.minMaxLoc(
+                    cv2.matchTemplate(roi_gray, gray, cv2.TM_CCOEFF_NORMED))
+                if gray_score <= TH_NP:
+                    continue
+                patch = roi[y:y + h, x:x + w]
+                score = float(cv2.matchTemplate(patch, color, cv2.TM_CCOEFF_NORMED).item())
                 if score > best[0]:
-                    best = (score, lv, f)
-        if best[1] is None:
+                    digit_score = _np_digit_score(roi, x, y, color) if lv in (3, 5) else None
+                    best = (score, lv, f, digit_score)
+        score, level, filename, digit_score = best
+        if level is None:
             mfaalog.diagnostic("[SupportAction] 宝具等级无命中")
             return False
-        ok = best[1] >= expect
-        mfaalog.diagnostic(f"[SupportAction] 宝具 期望>={expect} 识别=lv{best[1]}({best[2]}) "
-                     f"score={best[0]:.3f} -> {'OK' if ok else 'NO'}")
+        # 只有胜出的等级可以接受复核。数字不符时不退回次高分，以免把宝5认成宝3。
+        if digit_score is not None and (not np.isfinite(digit_score) or digit_score <= TH_NP):
+            mfaalog.diagnostic(f"[SupportAction] 宝具等级疑似{level}，数字得分={digit_score:.3f}，无法确认")
+            return False
+        ok = level >= expect
+        mfaalog.diagnostic(f"[SupportAction] 宝具 期望>={expect} 识别=lv{level}({filename}) "
+                     f"score={score:.3f} -> {'OK' if ok else 'NO'}")
         return ok
 
     # ---------- OCR 识别英灵等级(懒加载) ----------
@@ -1610,14 +1645,6 @@ class SupportAction(CustomAction):
                     if npc_scan.at_bottom:
                         original_tab = _active_support_tab(primary_img)
 
-                def aligned_rows(image, detections):
-                    for bx, by, bx2, by2, conf in detections:
-                        mfaalog.diagnostic(f"[SupportAction] === 判定条目 框=({bx},{by})-({bx2},{by2}) conf={conf:.2f} ===")
-                        shift = self._ref_shift(image, bx, by)
-                        if shift is not None:
-                            dx, dy = shift
-                            yield bx + dx, by + dy, bx2 + dx, by2 + dy
-
                 top, bottom = SUPPORT_LIST_Y
 
                 def title_origins(rows):
@@ -1656,8 +1683,8 @@ class SupportAction(CustomAction):
                     mfaalog.diagnostic(f"[SupportAction] 判定帧: {len(frame_boxes)} 个助战条目")
                     if not frame_boxes:
                         continue
-                    rows = list(aligned_rows(frame_image, frame_boxes)) if skill_boxes \
-                        else aligned_rows(frame_image, frame_boxes)
+                    rows = list(self._aligned_rows(frame_image, frame_boxes)) if skill_boxes \
+                        else self._aligned_rows(frame_image, frame_boxes)
                     candidates.extend((row, evidence, frame_image, rows)
                                       for row, evidence in eligible_rows(frame_image, rows))
                 if not candidates:
@@ -1676,7 +1703,7 @@ class SupportAction(CustomAction):
                     if active_img is None:
                         return False
                     if active_img is not img:
-                        rows = list(aligned_rows(active_img, detector.detect(active_img)))
+                        rows = list(self._aligned_rows(active_img, detector.detect(active_img)))
                         origins = title_origins(rows)
                         candidates = [(row, evidence, active_img, rows)
                                       for row, evidence in eligible_rows(active_img, rows)]

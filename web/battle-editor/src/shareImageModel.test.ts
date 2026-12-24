@@ -151,6 +151,23 @@ test('unspecified support and legacy CE restrictions are readable without invent
  assert.equal(view.members[1].name,'不要求此位置');assert.equal(member.details,'Lv.— · 宝具 —');
 });
 
+test('share formation shows only active star map thresholds on the support slot, including zero',()=>{
+ const data=team();
+ const details=(member:Json)=>{
+  data.team.onFieldSvts[0]=member;
+  const before=structuredClone(data),view=shareImageModel(data,catalog);
+  assert.deepEqual(data,before);
+  return view.members[0].details.split('\n');
+ };
+ const support={svtId:100,supportType:'friend',grandSvt:true,lv:108,tdLv:5,starMapLevel:56,grandStarMapLevel:16};
+ assert.deepEqual(details(support),['Lv.108 · 宝具 5','星图等级 ≥ 56','冠位星图等级 ≥ 16']);
+ assert.deepEqual(details({...support,grandSvt:false}),['Lv.108 · 宝具 5','星图等级 ≥ 56']);
+ assert.deepEqual(details({...support,supportType:'none'}),['Lv.108 · 宝具 5']);
+ assert.deepEqual(details({...support,starMapLevel:null,grandStarMapLevel:undefined}),['Lv.108 · 宝具 5']);
+ assert.deepEqual(details({supportType:'friend',grandSvt:true,grandStarMapLevel:0}),['Lv.— · 宝具 —','冠位星图等级 ≥ 0']);
+ assert.deepEqual(details({supportType:'friend',starMapLevel:0}),['Lv.— · 宝具 —','星图等级 ≥ 0']);
+});
+
 test('missing attack tails are displayed as defaults without writing new actions or cards',()=>{
  const data=team();data.actions=[{type:'skill',svt:0,skill:0}];
  const view=shareImageModel(data,catalog);assert.equal(view.turns[0].implicitEnd,true);assert.equal(view.turns[0].actions.length,1);

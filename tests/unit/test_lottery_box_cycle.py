@@ -586,9 +586,124 @@ class GiftboxFilterTests(unittest.TestCase):
             get_hit_count=Mock(side_effect=lambda node: hits.get(node, 0)),
         )
         action._controller = Mock()
-        action._pick_color = Mock(side_effect=itertools.cycle((1, 0, 0)))
-        action._match = Mock(return_value=(0.99, 1054, 636))
+        action.sx = action.sy = 1.0
+        action.tpl_dir = action.tpl_base_dir = str(ROOT / "assets/resource/base/image/整理礼物盒")
+        action._shot = Mock(return_value=self.filter_screen([1, 0, 0]))
         return action
+
+    @staticmethod
+    def filter_screen(stars, *, decide=True):
+        image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        if decide:
+            button = box._read_tpl(str(ROOT / "assets/resource/base/image/整理礼物盒" / box.TPL_DECIDE))
+            h, w = button.shape[:2]
+            image[614:614+h, 1013:1013+w] = button
+        for selected, (x, y, w, h) in zip(stars, box.STAR_ROI):
+            if selected is not None:
+                image[y:y+h, x:x+w] = (box.RGB_SELECTED if selected else box.RGB_UNSELECTED)[::-1]
+        return image
+
+    def test_failed_or_stopped_navigation_and_preparation_never_tap_stars(self):
+        for stage in ("整理礼物盒-导航到礼物盒", "整理礼物盒-筛选准备"):
+            for reason in ("exception", "failed", "missing", "stopped"):
+                with self.subTest(stage=stage, reason=reason):
+                    def run_task(node):
+                        if node == stage:
+                            if reason == "exception":
+                                raise RuntimeError("interrupted")
+                            if reason == "missing":
+                                return None
+                            action._context.tasker.stopping = reason == "stopped"
+                            return NS(status=NS(succeeded=reason == "stopped"))
+                        return NS(status=NS(succeeded=True))
+
+                    action = self.make_filter_action({}, run_task)
+                    action._in_giftbox = Mock(return_value=True)
+                    with patch.object(box, "mfaalog"):
+                        result = action._tidy_giftbox(False, False, False, False, True, True, 0, 20, 20)
+                    self.assertEqual(result, (False, False))
+                    self.assertEqual(action._context.run_task.call_args, call(stage))
+                    action._shot.assert_not_called()
+                    action._controller.post_click.assert_not_called()
+
+    def test_waits_for_panel_and_rechecks_each_star_before_deciding(self):
+        success = NS(status=NS(succeeded=True))
+        action = self.make_filter_action({}, lambda _: success)
+        action._in_giftbox = Mock(side_effect=[False, True])
+        action._filter_get = Mock(return_value=True)
+        blank = self.filter_screen([0, 0, 0], decide=False)
+        action._shot.side_effect = [
+            None, blank, self.filter_screen([0, None, None]),
+            self.filter_screen([0, 0, 0]), self.filter_screen([0, 0, 0]),
+            blank, self.filter_screen([0, 1, 0]), self.filter_screen([0, 1, 1]),
+        ]
+        with patch.object(box.time, "sleep"), patch.object(box, "mfaalog"):
+            result = action._tidy_giftbox(False, False, False, False, True, True, 0, 20, 20)
+        self.assertEqual(result, (True, True))
+        self.assertEqual(action._context.run_task.call_args_list, [
+            call("整理礼物盒-导航到礼物盒"), call("整理礼物盒-筛选准备"), call("整理礼物盒-礼物盒排序检测"),
+        ])
+        self.assertEqual(action._controller.post_click.call_args_list,
+                         [call(*box.STAR_TAP[1]), call(*box.STAR_TAP[2]), call(1054, 635)])
+        action._filter_get.assert_called_once_with([False, True, True], [0, 20, 20])
+
+    def test_missing_giftbox_after_navigation_does_not_open_filter(self):
+        action = self.make_filter_action({}, lambda _: NS(status=NS(succeeded=True)))
+        action._in_giftbox = Mock(return_value=False)
+        with patch.object(box, "time") as clock, patch.object(box, "mfaalog"):
+            clock.monotonic.side_effect = itertools.count()
+            result = action._tidy_giftbox(False, False, False, False, True, True, 0, 20, 20)
+        self.assertEqual(result, (False, False))
+        self.assertGreater(action._in_giftbox.call_count, 1)
+        action._context.run_task.assert_called_once_with("整理礼物盒-导航到礼物盒")
+        action._controller.post_click.assert_not_called()
+
+    def test_failed_first_stage_does_not_prepare_another_filter(self):
+        for failed in ("整理礼物盒-礼物盒排序检测", "整理礼物盒-一键领取循环"):
+            with self.subTest(failed=failed):
+                hits = {}
+
+                def run_task(node):
+                    if node == failed:
+                        hits[box._FILTER_EMPTY_NODE] = 1
+                        raise RuntimeError("interrupted")
+                    return NS(status=NS(succeeded=True))
+
+                action = self.make_filter_action(hits, run_task)
+                action._in_giftbox = Mock(return_value=True)
+                with patch.object(box.time, "sleep"), patch.object(box, "mfaalog"):
+                    result = action._tidy_giftbox(True, False, False, False, True, True, 0, 20, 20)
+                self.assertEqual(result, (False, False))
+                self.assertEqual(action._context.run_task.call_args, call(failed))
+                action._controller.post_click.assert_called_once_with(1054, 635)
+
+    def test_missing_panel_or_unchanged_star_times_out_without_submitting(self):
+        for decide in (False, True):
+            with self.subTest(decide=decide):
+                action = self.make_filter_action({}, lambda _: NS(status=NS(succeeded=True)))
+                action._shot.return_value = self.filter_screen([0, 0, 0], decide=decide)
+                with patch.object(box, "time") as clock, patch.object(box, "mfaalog") as log:
+                    clock.monotonic.side_effect = itertools.count()
+                    result = action._filter_giftbox([0, 1, 1])
+                self.assertIs(result, box.GiftboxFilterResult.FAILED)
+                self.assertGreater(action._shot.call_count, 1)
+                self.assertEqual(action._controller.post_click.call_args_list,
+                                 [call(*box.STAR_TAP[1])] if decide else [])
+                action._context.run_task.assert_called_once_with("整理礼物盒-筛选准备")
+                self.assertIn("星级" if decide else "决定", log.error.call_args.args[0])
+
+    def test_stop_during_screencap_prevents_clicking_the_panel(self):
+        action = self.make_filter_action({}, lambda _: NS(status=NS(succeeded=True)))
+
+        def stop():
+            action._context.tasker.stopping = True
+            return self.filter_screen([0, 0, 0])
+
+        action._shot.side_effect = stop
+        with patch.object(box, "mfaalog") as log:
+            self.assertIs(action._filter_giftbox([0, 1, 1]), box.GiftboxFilterResult.FAILED)
+        action._controller.post_click.assert_not_called()
+        log.error.assert_not_called()
 
     def test_empty_and_sort_click_counts_are_reset_before_every_filter(self):
         empty_node = "整理礼物盒-筛选无结果"

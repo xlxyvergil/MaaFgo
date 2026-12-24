@@ -18,13 +18,11 @@ class AppleRefillTests(unittest.TestCase):
     @staticmethod
     def inventory(top, bottom):
         frames = {"列表归顶": top, "列表翻底": bottom}
-        task = Mock()
-        return SimpleNamespace(
-            list_frame=lambda: frames[task.call_args.args[0]] if task.called else top,
-            task=task,
-            stock=lambda apple, frame, **kwargs: (frame[apple], [apple]) if apple in frame else None,
-            consume=Mock(),
-        )
+        refill = AppleRefill(Mock(), 8)
+        refill.task, refill.consume, refill.wait_before_rescan = Mock(), Mock(), Mock()
+        refill.list_frame = lambda: frames[refill.task.call_args.args[0]] if refill.task.called else top
+        refill.stock = lambda apple, frame, **kwargs: (frame[apple], [apple]) if apple in frame else None
+        return refill
 
     def test_configured_apple_has_priority_until_depleted(self):
         inventory = self.inventory({"gold": 3}, {"copper": 1})
@@ -78,9 +76,79 @@ class AppleRefillTests(unittest.TestCase):
             image[y+48:y+101, 440:960] = lower
         return image
 
+    def test_rescan_after_swiping_only_when_the_list_cannot_be_read(self):
+        image = self.cn_list()
+        partial = image // 2
+        for first_frame, second_frame, should_consume, expected_wait in (
+            (image, None, True, 0),
+            (None, image, True, 3),
+            (partial, image, True, 3),
+            (partial, partial, False, 3),
+        ):
+            with self.subTest(first=first_frame is image, partial=first_frame is partial,
+                              recovered=should_consume):
+                refill = AppleRefill(Mock(), 8)
+                refill.context.tasker.stopping = False
+                capture = refill.controller.post_screencap
+                capture.return_value.wait.return_value.get.side_effect = [image, first_frame, second_frame]
+                capture.reset_mock()
+                refill.task, refill.consume = Mock(), Mock()
+                box = [320, 148, 107, 101]
+                title = SimpleNamespace(best_result=SimpleNamespace(text="行动力回复"))
+                refill.recognize = lambda name, frame, **params: title if name == "列表" else SimpleNamespace(box=box)
+
+                waits = []
+                with patch("apple_refill_action.monotonic", side_effect=lambda: sum(waits)), \
+                     patch("apple_refill_action.sleep", side_effect=waits.append):
+                    if should_consume:
+                        refill.refill("custom", order=("silver",))
+                        refill.consume.assert_called_once_with("silver", box)
+                    else:
+                        with self.assertRaisesRegex(RefillUnconfirmed, "苹果列表底栏颜色异常"):
+                            refill.refill("custom", order=("silver",))
+                        refill.consume.assert_not_called()
+
+                self.assertEqual(sum(waits), expected_wait)
+                self.assertEqual(capture.call_count, 3 if expected_wait else 2)
+                refill.task.assert_called_once_with("列表归顶")
+
+    def test_stop_during_rescan_wait_does_not_capture_again(self):
+        refill = AppleRefill(Mock(), 8)
+        refill.context.tasker.stopping = False
+        capture = refill.controller.post_screencap
+        capture.return_value.wait.return_value.get.return_value = None
+        capture.reset_mock()
+
+        def stop(_):
+            refill.context.tasker.stopping = True
+
+        with patch("apple_refill_action.sleep", side_effect=stop) as wait:
+            with self.assertRaisesRegex(RefillUnconfirmed, "任务已停止"):
+                refill.refill("custom", order=("silver",))
+        wait.assert_called_once_with(0.1)
+        capture.assert_called_once_with()
+
+    def test_rescan_current_page_once_when_apple_is_missing_on_both_pages(self):
+        for last_frame in ({"silver": 2}, {}):
+            with self.subTest(last_frame=last_frame):
+                refill = self.inventory({}, {})
+                refill.list_frame = Mock(side_effect=[{}, {}, {}, last_frame])
+                if last_frame:
+                    refill.refill("custom", order=("silver",))
+                    refill.consume.assert_called_once_with("silver", ["silver"])
+                else:
+                    with self.assertRaisesRegex(RefillUnconfirmed, "未定位到 silver"):
+                        refill.refill("custom", order=("silver",))
+                    refill.consume.assert_not_called()
+                self.assertEqual(refill.list_frame.call_count, 4)
+                self.assertEqual([call.args for call in refill.task.call_args_list],
+                                 [("列表归顶",), ("列表翻底",)])
+                refill.wait_before_rescan.assert_called_once_with()
+
     def test_disabled_copper_and_blue_fall_through_without_stock_ocr(self):
         image = self.cn_list()
         inv = AppleRefill(Mock(), 8)
+        inv.context.tasker.stopping = False
         inv.controller.post_screencap().wait().get.return_value = image
         inv.task, inv.consume = Mock(), Mock()
         positions = {"apple_copper.png": 442, "apple_blue.png": 296, "apple_silver.png": 148}
