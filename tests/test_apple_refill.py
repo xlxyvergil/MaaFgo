@@ -105,11 +105,24 @@ class AppleRefillTests(unittest.TestCase):
         with self.assertRaises(RefillUnconfirmed):
             priority_order(settings)
 
+    def test_fixed_quantity_requires_exact_copper_stock(self):
+        refill = SimpleNamespace(task=Mock())
+        AppleRefill.consume(refill, "copper", [320, 420, 107, 101], maximize=True, stock=2)
+        override = refill.task.call_args.args[1]
+        self.assertEqual(override[PREFIX + "选择道具"]["next"],
+                         [PREFIX + "核对固定数量并确认", PREFIX + "拉满铜苹果"])
+        pattern = override[PREFIX + "消耗全部库存"]["recognition"]["param"]["expected"]
+        self.assertRegex("赤铜果实的消耗数：2个", pattern)
+        for text in ("赤铜果实的消耗数：12个", "赤铜果实的消耗数：1个", "青铜果实的消耗数：2个", "2个持有"):
+            self.assertNotRegex(text, pattern)
+
     def test_custom_stock_and_slider(self):
         order = ("copper", "blue", "silver", "gold")
         for count, enabled in [(1, True), (5, False), (5, True)]:
             inv = self.inventory({}, {"copper": count})
             AppleRefill.refill(inv, "custom", order=order, maximize=enabled)
+            if enabled and count > 1:
+                self.assertEqual(inv.consume.call_args.kwargs["stock"], count)
             self.assertEqual(inv.consume.call_args.kwargs.get("maximize", False), enabled and count > 1)
         depleted = set()
         inv = self.inventory({"gold": 1}, {"copper": 0, "blue": 1})
