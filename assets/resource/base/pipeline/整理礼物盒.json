@@ -506,6 +506,14 @@
         ]
     },
     "整理礼物盒-筛上划": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "roi": [940, 594, 235, 85],
+                "template": "整理礼物盒/筛选面板决定按钮.png",
+                "threshold": 0.85
+            }
+        },
         "action": {
             "type": "Swipe",
             "param": {
@@ -791,6 +799,8 @@
         ]
     },
     "整理礼物盒-筛点筛选按钮": {
+        "on_error": [],
+        "timeout": 12000,
         "action": {
             "type": "Click",
             "param": {

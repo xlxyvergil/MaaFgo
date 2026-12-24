@@ -3,7 +3,7 @@
         "整理礼物盒-无限池": {
             "type": "switch",
             "label": "无限池",
-            "description": "从主界面或活动无限池页面开始。可重置的奖池抽空后会自动重置并继续抽奖。",
+            "description": "从主界面、活动报酬或无限池页面开始。按「活动名」进入奖池，抽空后继续下一箱。",
             "default_case": "No",
             "cases": [
                 {
@@ -13,12 +13,45 @@
                 {
                     "name": "Yes",
                     "label": "开启",
+                    "option": [
+                        "整理礼物盒-无限池活动名"
+                    ],
                     "pipeline_override": {
                         "执行整理礼物盒": {
                             "attach": {
                                 "lottery": true
                             }
                         }
+                    }
+                }
+            ]
+        },
+        "整理礼物盒-无限池活动名": {
+            "type": "select",
+            "label": "活动名",
+            "description": "自动选择时，国服在活动列表中查找「最终物资补给作战」，日服进入活动报酬后点击左侧「わるい子くつした交換」。",
+            "default_case": "Auto",
+            "cases": [
+                {
+                    "name": "Auto",
+                    "label": "自动（按服务器）"
+                },
+                {
+                    "name": "FinalSupply",
+                    "label": "最终物资补给作战（国服）",
+                    "pipeline_override": {
+                        "无限池-切换袜子兑换": {"enabled": false},
+                        "无限池-选择最终物资补给作战": {"enabled": true},
+                        "无限池-等待确认活动": {"enabled": false}
+                    }
+                },
+                {
+                    "name": "Christmas2026",
+                    "label": "圣诞 2026（清麗の夜は仄かな淡雪のようで，日服）",
+                    "pipeline_override": {
+                        "无限池-切换袜子兑换": {"enabled": true},
+                        "无限池-选择最终物资补给作战": {"enabled": false},
+                        "无限池-等待确认活动": {"enabled": false}
                     }
                 }
             ]

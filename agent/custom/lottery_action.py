@@ -136,8 +136,8 @@ def run_lottery(context, controller):
     if not entered:
         if not context.tasker.stopping:
             mfaalog.error(
-                "[无限池] 未能打开无限池，无法开始抽奖。"
-                "请手动打开有抽取按钮的无限池页面，再运行任务。"
+                "[无限池] 未能确认已进入奖池，无法开始抽奖。"
+                "请核对「无限池」下的「活动名」，或手动打开有抽取按钮的奖池页面后重试。"
             )
         return LotteryResult.FAILED
     if context.get_hit_count(_BOX_FULL):

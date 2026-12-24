@@ -505,16 +505,29 @@ class ExecuteBoxTask(CustomAction):
         # 提交后可能只有部分狗粮入包。遇到持有上限时交给后续强化或贩卖处理。
         self._selected_received_count = 0
         self._giftbox_full = False
-        mfaalog.info("[整理礼物盒] 导航到礼物盒...")
-        try:
-            self._context.run_task("整理礼物盒-导航到礼物盒")
-        except Exception as e:
-            mfaalog.warning(f"[整理礼物盒] 导航 pipeline 异常: {e}")
         if self._context.tasker.stopping:
             return False, False
-        if not self._in_giftbox():
+        mfaalog.info("[整理礼物盒] 导航到礼物盒...")
+        try:
+            detail = self._context.run_task("整理礼物盒-导航到礼物盒")
+        except Exception as e:
+            mfaalog.debug(f"[整理礼物盒] 导航异常：{e}")
+            detail = None
+        if self._context.tasker.stopping:
+            return False, False
+        if detail is None or not detail.status.succeeded:
             mfaalog.error("[整理礼物盒] 未能确认已打开礼物盒，无法领取经验卡。"
                          "请点游戏内的返回按钮回到主界面，确认礼物盒可以打开后重试。")
+            return False, False
+        # 筛选准备从固定坐标开始，必须确认导航结束后礼物盒仍在前台。
+        deadline = time.monotonic() + platform_timeout(6.0, 12.0)
+        while not self._context.tasker.stopping and time.monotonic() < deadline:
+            if self._in_giftbox():
+                break
+            time.sleep(0.2)
+        else:
+            if not self._context.tasker.stopping:
+                mfaalog.error("[整理礼物盒] 未能确认礼物盒列表仍在显示，无法开始筛选。请回到礼物盒列表后重试。")
             return False, False
 
         # 一键领取：筛选勾选的星级 -> pipeline 循环领空
@@ -526,7 +539,16 @@ class ExecuteBoxTask(CustomAction):
                 return False, False
             giftbox_exhausted = outcome is GiftboxFilterResult.EMPTY
             if outcome is GiftboxFilterResult.READY:
-                self._context.run_task("整理礼物盒-一键领取循环")
+                try:
+                    detail = self._context.run_task("整理礼物盒-一键领取循环")
+                except Exception as e:
+                    mfaalog.debug(f"[整理礼物盒] 一键领取异常：{e}")
+                    detail = None
+                if self._context.tasker.stopping:
+                    return False, False
+                if detail is None or not detail.status.succeeded:
+                    mfaalog.error("[整理礼物盒] 未能确认一键领取已完成，已停止整理。请检查礼物盒中的提示后重试。")
+                    return False, False
                 if self._match(TPL_GIFT_FULL) is not None:
                     self._giftbox_full = True
                     mfaalog.warning("[整理礼物盒] 背包空间不足，已停止一键领取。腾出背包空间后可继续整理礼物盒。")
@@ -663,11 +685,8 @@ class ExecuteBoxTask(CustomAction):
                           (0, 0, 0), -1)
         return out
 
-    def _pick_color(self, roi, rgb_list):
-        """取 ROI 平均色，返回与 rgb_list 中最接近的下标"""
-        img = self._shot()
-        if img is None:
-            return 0
+    def _pick_color(self, img, roi, rgb_list):
+        """在确认筛选面板的同一帧取色，无法辨认按钮状态时返回 None。"""
         x, y, w, h = roi
         x, y = self._px(x), self._py(y)
         w, h = self._px(w), self._py(h)
@@ -675,11 +694,12 @@ class ExecuteBoxTask(CustomAction):
         w = min(w, img.shape[1] - x)
         h = min(h, img.shape[0] - y)
         if w <= 0 or h <= 0:
-            return 0
+            return None
         region = img[y:y + h, x:x + w]
-        b, g, r = (float(np.average(region[:, :, i])) for i in range(3))
+        b, g, r = cv2.mean(region)[:3]
         dists = [(b - rb) ** 2 + (g - rg) ** 2 + (r - rr) ** 2 for (rr, rg, rb) in rgb_list]
-        return int(np.argmin(dists))
+        # 下滑尚未到位时同一坐标可能是文字或背景，不能当成未选中。
+        return int(np.argmin(dists)) if min(dists) <= 45 ** 2 else None
 
     def _in_giftbox(self):
         """判断当前是否在礼物盒界面"""
@@ -691,32 +711,59 @@ class ExecuteBoxTask(CustomAction):
         """设置三星、四星、五星筛选，确认列表为空或可按排序继续领取。"""
         if self._context.tasker.stopping:
             return GiftboxFilterResult.FAILED
-        mfaalog.info(f"[整理礼物盒] 筛选星级 {star_lst}")
-        # pipeline 做固定动作：点筛选按钮、等决定、重置 3 次、点从者经验值、下滑
+        target = "、".join(f"{i}星" for i, selected in enumerate(star_lst, 3) if selected)
+        mfaalog.info(f"[整理礼物盒] 筛选{target}狗粮")
+        # 筛选准备包含打开面板、重置、选择从者经验值和下滑，等待时不能重做。
         try:
-            self._context.run_task("整理礼物盒-筛选准备")
+            detail = self._context.run_task("整理礼物盒-筛选准备")
         except Exception as e:
-            mfaalog.warning(f"[整理礼物盒] 筛选准备 pipeline 异常: {e}")
-        time.sleep(0.5)
-        # 稀有度 3/4/5 星：取色判断选中态，点未选中的（XOR 逻辑需 cv2，保留在脚本）
-        # _pick_color 返回下标：0=蓝(未选中)、1=灰(选中)
-        for _ in range(3):
-            states = [self._pick_color(STAR_ROI[i], [RGB_UNSELECTED, RGB_SELECTED]) == 1
-                      for i in range(3)]
-            mfaalog.info(f"[整理礼物盒] 星级选中态 {states} 期望 {[bool(s) for s in star_lst]}")
-            if all((states[i] == bool(star_lst[i])) for i in range(3)):
-                break
-            for i in range(3):
-                if states[i] != bool(star_lst[i]):
-                    self._tap(*STAR_TAP[i], delay=0.5)
-            time.sleep(0.5)
-        # 点决定
-        m = self._match(TPL_DECIDE)
-        if m is None:
-            mfaalog.error("[整理礼物盒] 未找到筛选面板的「决定」，无法应用本次筛选。请打开礼物盒后重试。")
+            mfaalog.debug(f"[整理礼物盒] 筛选准备异常：{e}")
+            detail = None
+        if self._context.tasker.stopping:
             return GiftboxFilterResult.FAILED
-        self._controller.post_click(m[1], m[2]).wait()
+        if detail is None or not detail.status.succeeded:
+            mfaalog.error("[整理礼物盒] 礼物盒筛选准备未完成，无法选择狗粮星级。请回到礼物盒列表后重试。")
+            return GiftboxFilterResult.FAILED
+
+        # 「决定」在滚动前就可见。每次只改一个星级，等待新画面确认后再进行下一步。
+        deadline = time.monotonic() + platform_timeout(8.0, 16.0)
+        tapped = set()
+        panel_seen = False
+        while not self._context.tasker.stopping and time.monotonic() < deadline:
+            img = self._shot()
+            if self._context.tasker.stopping:
+                return GiftboxFilterResult.FAILED
+            decide = None if img is None else self._match(
+                TPL_DECIDE, roi=(940, 594, 235, 85), threshold=0.8, img=img,
+            )
+            if decide is None:
+                time.sleep(0.2)
+                continue
+            panel_seen = True
+            states = [self._pick_color(img, roi, (RGB_UNSELECTED, RGB_SELECTED)) for roi in STAR_ROI]
+            if self._context.tasker.stopping:
+                return GiftboxFilterResult.FAILED
+            if states == star_lst:
+                self._controller.post_click(decide[1], decide[2]).wait()
+                break
+            if None in states or any(states[i] != star_lst[i] for i in tapped):
+                time.sleep(0.2)
+                continue
+            index = next(i for i, state in enumerate(states) if state != star_lst[i])
+            self._tap(*STAR_TAP[index], delay=0.2)
+            tapped.add(index)
+        else:
+            if not self._context.tasker.stopping:
+                if panel_seen:
+                    mfaalog.error(f"[整理礼物盒] 未能确认星级筛选已设为{target}，已停止领取。"
+                                  "请关闭筛选面板，回到礼物盒列表后重试。")
+                else:
+                    mfaalog.error("[整理礼物盒] 未找到筛选面板的「决定」按钮，无法选择狗粮星级。"
+                                  "请回到礼物盒列表后重试。")
+            return GiftboxFilterResult.FAILED
         time.sleep(1.0)
+        if self._context.tasker.stopping:
+            return GiftboxFilterResult.FAILED
 
         # 空列表仍显示排序箭头。先确认筛选结果，只有可领取的列表才检查排序。
         self._context.clear_hit_count(_FILTER_EMPTY_NODE)
@@ -728,9 +775,9 @@ class ExecuteBoxTask(CustomAction):
             detail = None
         if self._context.tasker.stopping:
             return GiftboxFilterResult.FAILED
-        if self._context.get_hit_count(_FILTER_EMPTY_NODE):
-            return GiftboxFilterResult.EMPTY
         if detail is not None and detail.status.succeeded:
+            if self._context.get_hit_count(_FILTER_EMPTY_NODE):
+                return GiftboxFilterResult.EMPTY
             return GiftboxFilterResult.READY
         sort_clicks = self._context.get_hit_count(_GIFTBOX_SORT_CLICK_NODE)
         if sort_clicks:
