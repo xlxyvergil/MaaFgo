@@ -121,12 +121,6 @@ VIEW_ROI = (782, 102, 138, 39)     # 视图判断: 技能卡 x782-920 y102-141 (
 REF_BASE = (1051, 26)   # 参照物左上角在标定坐标系中的位置(上面锚点常量即在该坐标系下量的)
 REF_PAD = 40            # 参照物搜索范围: 以期望位置为中心向外扩 px
 TH_REF = 0.80           # 低分参照物不能用于平移头像/技能等所有识别区域
-# 国日服 720p 列表相邻行的按钮相距 200px。仅补顶边漏检的首行：
-# 等级 ROI 必须完整露出（页签遮罩至 y174），列表顶端正常行原点在 y184～188。
-SUPPORT_ROW_PITCH = 200
-TOP_ROW_Y = (175 - LEVEL_ROI[1], 190)
-TOP_REF_PAD = 2
-TOP_REF_MAX_DIFF = 0.03  # TM_SQDIFF_NORMED，保留亮度差以排除弹窗遮罩
 
 # ---------------- 职介筛选 tab(全屏坐标, 助战选择界面顶部职介栏) ----------------
 CLASS_TABS = {
@@ -662,50 +656,13 @@ class SupportAction(CustomAction):
                      f"期望=({ex},{ey}) score={score:.3f} -> 框顶点平移=({dx},{dy})")
         return dx, dy
 
-    def _recover_top_row(self, image, row):
-        """从已校准的下一行估算窄搜索区，只有首行自己的完整按钮命中才补行。"""
-        import cv2
-        bx, by, bx2, by2 = row
-        y = by - SUPPORT_ROW_PITCH
-        if not TOP_ROW_Y[0] - TOP_REF_PAD <= y <= TOP_ROW_Y[1] + TOP_REF_PAD:
-            return None
-        # 只沿用正常整行的宽高，避免异常检测框把补行的点击中心带到相邻行或按钮上。
-        if not (0 <= bx <= 80 and 1100 <= bx2 - bx <= BASE_W and 160 <= by2 - by <= 220):
-            return None
-        tpl = _imread(os.path.join(self._ref_dir, self._ref_name), gray=True)
-        if tpl is None:
-            return None
-        h, w = tpl.shape
-        left, top = bx + REF_BASE[0] - TOP_REF_PAD, y + REF_BASE[1] - TOP_REF_PAD
-        roi = image[top:top + h + 2 * TOP_REF_PAD, left:left + w + 2 * TOP_REF_PAD]
-        if roi.shape[:2] != (h + 2 * TOP_REF_PAD, w + 2 * TOP_REF_PAD):
-            return None
-        scores = cv2.matchTemplate(cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY), tpl, cv2.TM_SQDIFF_NORMED)
-        diff, _, (mx, my), _ = cv2.minMaxLoc(scores)
-        if not np.isfinite(diff) or diff > TOP_REF_MAX_DIFF:
-            return None
-        x, y = bx + mx - TOP_REF_PAD, y + my - TOP_REF_PAD
-        if not TOP_ROW_Y[0] <= y <= TOP_ROW_Y[1]:
-            return None
-        mfaalog.diagnostic(f"[SupportAction] 根据编入确认按钮补充顶部条目 ({x},{y}) 差异={diff:.4f}")
-        return x, y, x + (bx2 - bx), y + (by2 - by)
-
     def _aligned_rows(self, image, detections):
-        first = True
         for bx, by, bx2, by2, conf in detections:
             mfaalog.diagnostic(f"[SupportAction] === 判定条目 框=({bx},{by})-({bx2},{by2}) conf={conf:.2f} ===")
             shift = self._ref_shift(image, bx, by)
-            if shift is None:
-                continue
-            dx, dy = shift
-            row = bx + dx, by + dy, bx2 + dx, by2 + dy
-            # 检测框已自上而下排序。只在首个可信框之前补一次，已有首行时不会重复。
-            if first:
-                first = False
-                recovered = self._recover_top_row(image, row)
-                if recovered is not None:
-                    yield recovered
-            yield row
+            if shift is not None:
+                dx, dy = shift
+                yield bx + dx, by + dy, bx2 + dx, by2 + dy
 
     # ---------- 英灵匹配 ----------
     def _face_crop(self, image, bx, by):
