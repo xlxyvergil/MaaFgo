@@ -79,6 +79,42 @@ class MysticCodeDataTests(unittest.TestCase):
             })
 
 
+class EquippedMarkerTests(unittest.TestCase):
+    def setUp(self):
+        self.item = {"id": 110}
+        self.formation = NS(_shot=Mock(), context=NS(tasker=NS(stopping=False), run_recognition=Mock()))
+        self.icons = [("110.png", object())]
+        for target, value in (("time.sleep", None), ("_catalog", {110: self.item}),
+                              ("match_icon", m.IconMatch(0.98, (671, 237), "110.png"))):
+            patcher = patch("mystic_code." + target, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_preview_without_badge_is_never_equipped(self):
+        self.formation.context.run_recognition.return_value = NS(hit=False)
+        self.assertIsNone(m._equipped_id(self.formation, self.item, self.icons))
+        m.match_icon.assert_not_called()
+        self.assertEqual(self.formation._shot.call_count, m.TRANSITION_CHECKS)
+
+    def test_empty_cache_and_interrupted_badge_need_two_matching_frames(self):
+        frames = [object() for _ in range(4)]
+        self.formation._shot.side_effect = [None, None, *frames]
+        marker = self.formation.context.run_recognition
+        marker.side_effect = [NS(hit=True), None, NS(hit=True), NS(hit=True)]
+        self.assertEqual(m._equipped_id(self.formation, self.item, self.icons), 110)
+        self.assertEqual([c.args[1] for c in marker.call_args_list], frames)
+        self.assertEqual([c.args[0] for c in m.match_icon.call_args_list], [frames[0], *frames[2:]])
+
+    def test_different_equipped_ids_do_not_form_a_stable_pair(self):
+        self.formation.context.run_recognition.return_value = NS(hit=True)
+        hit = m.IconMatch(0.98, (671, 237), "fixture.png")
+        m._catalog.return_value[130] = {"id": 130}
+        m.match_icon.side_effect = [hit, None, hit, hit, hit]
+        with patch.object(m, "_icons", return_value=[("130.png", object())]):
+            self.assertEqual(m._equipped_id(self.formation, self.item, self.icons), 110)
+        self.assertEqual(self.formation._shot.call_count, 4)
+
+
 class MysticCodeSelectionTests(unittest.TestCase):
     def setUp(self):
         self.item = {"id": 210, "name": "决战用迦勒底制服", "maleImageId": 211,
@@ -92,7 +128,9 @@ class MysticCodeSelectionTests(unittest.TestCase):
         )
         self.catalog = self.patcher("_catalog", return_value={210: self.item})
         self.icons = self.patcher("_icons", return_value=[("fixture.png", object())])
-        self.real_stable = m._stable_match
+        self.formation._shot = Mock(return_value=object())
+        self.quick = self.patcher("match_icon", return_value=None)
+        self.equipped = self.patcher("_equipped_id", return_value=110)
         self.stable = self.patcher("_stable_match")
         self.patcher("time.sleep")
         for name in ("info", "warning", "error", "diagnostic"):
@@ -128,7 +166,7 @@ class MysticCodeSelectionTests(unittest.TestCase):
     def test_already_matching_code_does_not_open_equipment(self):
         for auto in (False, True):
             with self.subTest(auto=auto):
-                self.stable.return_value = self.match
+                self.quick.return_value = self.match
                 self.assertTrue(self.ensure(auto=auto))
         self.formation._run_pipeline.assert_not_called()
         self.formation.controller.post_click.assert_not_called()
@@ -136,26 +174,28 @@ class MysticCodeSelectionTests(unittest.TestCase):
 
     def test_high_confidence_confirmation_frame_needs_no_new_screenshot(self):
         frame = object()
-        match = self.patcher("match_icon", return_value=self.match)
+        match = self.quick
+        match.return_value = self.match
         self.assertTrue(m.ensure_mystic_code(
             self.formation, 210, allow_change=True, confirmed_frame=frame))
-        match.assert_called_once_with(frame, self.icons.return_value, "team")
+        match.assert_called_once_with(frame, self.icons.return_value, "quick")
         self.stable.assert_not_called()
         self.formation._run_pipeline.assert_not_called()
 
-    def test_uncertain_confirmation_frame_does_not_count_towards_two_fresh_matches(self):
-        self.stable.side_effect = self.real_stable
-        first, second, third = object(), object(), object()
-        for candidate in (None, m.IconMatch(0.72, (50, 680), "wrong.png"),
-                          m.IconMatch(0.93, self.match.center, "borderline.png"),
-                          m.IconMatch(0.98, self.match.center, "inner.png", primary_score=0.89)):
-            with self.subTest(candidate=candidate):
-                self.formation._shot = Mock(side_effect=[second, third])
-                with patch.object(m, "match_icon", side_effect=[candidate, self.match, self.match]) as match:
+    def test_weak_or_inner_match_opens_equipment_and_never_vetoes_verified_equipment(self):
+        self.equipped.return_value = 210
+        for auto in (False, True):
+            for candidate in (None, m.IconMatch(0.93, (57, 679), "borderline.png"),
+                              m.IconMatch(0.98, (57, 679), "inner.png", primary_score=0.89)):
+                with self.subTest(auto=auto, candidate=candidate):
+                    self.formation._run_pipeline.reset_mock()
+                    self.quick.return_value = candidate
                     self.assertTrue(m.ensure_mystic_code(
-                        self.formation, 210, allow_change=True, confirmed_frame=first))
-                self.assertEqual([c.args[0] for c in match.call_args_list], [first, second, third])
-                self.formation._run_pipeline.assert_not_called()
+                        self.formation, 210, allow_change=auto, confirmed_frame=object()))
+                    self.assertEqual(self.pipeline_names(), [
+                        "御主礼装-打开", "御主礼装-确认选择界面", "御主礼装-返回编队"])
+                    self.stable.assert_not_called()
+                    self.formation.controller.post_click.assert_not_called()
 
     def test_stop_during_confirmation_frame_match_does_not_accept_or_change_code(self):
         def stop(*args):
@@ -168,48 +208,56 @@ class MysticCodeSelectionTests(unittest.TestCase):
         self.stable.assert_not_called()
         self.formation._run_pipeline.assert_not_called()
 
-    def test_manual_mismatch_prompts_without_clicking_or_changing(self):
-        self.stable.return_value = None
+    def test_manual_mismatch_returns_without_selecting_or_swiping(self):
         self.assertFalse(self.ensure(auto=False))
-        self.formation._run_pipeline.assert_not_called()
-        self.formation.controller.post_click.assert_not_called()
-        self.assertEqual([call.args[2] for call in self.stable.call_args_list], ["team"])
-        self.assert_failure_prompt("请手动更换")
-        self.assertIn("决战用迦勒底制服", self.formation._fail.call_args.args[0])
-        self.assertIn("210", self.formation._fail.call_args.args[0])
-
-    def test_selected_code_already_correct_returns_and_rechecks_team(self):
-        self.stable.side_effect = [None, self.match, self.match]
-        self.assertTrue(self.ensure())
         self.assertEqual(self.pipeline_names(), [
-            "御主礼装-打开", "御主礼装-确认选择界面", "御主礼装-返回编队",
-        ])
+            "御主礼装-打开", "御主礼装-确认选择界面", "御主礼装-返回编队"])
         self.formation.controller.post_click.assert_not_called()
-        self.assertEqual([call.args[2] for call in self.stable.call_args_list],
-                         ["team", "selected", "team"])
+        self.assert_failure_prompt("请手动更换")
 
-    def test_automatic_selection_verifies_both_large_and_team_icons(self):
-        self.stable.side_effect = [None, None, self.match, self.match, self.match]
+    def test_unknown_equipment_never_triggers_change(self):
+        self.equipped.return_value = None
+        self.assertFalse(self.ensure())
+        self.stable.assert_not_called()
+        self.formation.controller.post_click.assert_not_called()
+        self.assert_failure_prompt("无法确认")
+
+    def test_return_must_reach_team_before_success(self):
+        self.equipped.return_value = 210
+        self.formation._run_pipeline.side_effect = [True, True, False]
+        self.assertFalse(self.ensure())
+        self.assert_failure_prompt("返回编队")
+
+    def test_automatic_selection_can_use_high_confidence_team_after_return(self):
+        self.quick.side_effect = [None, self.match]
+        self.stable.return_value = self.match
         self.assertTrue(self.ensure())
         self.formation.controller.post_click.assert_called_once_with(880, 650)
-        self.assertEqual([call.args[2] for call in self.stable.call_args_list],
-                         ["team", "selected", "list", "selected", "team"])
-        self.assertEqual(self.pipeline_names()[-1], "御主礼装-返回编队")
-        self.formation._fail.assert_not_called()
+        self.assertEqual([call.args[2] for call in self.stable.call_args_list], ["list", "selected"])
+        self.assertEqual(self.pipeline_names().count("御主礼装-打开"), 1)
+
+    def test_automatic_selection_reopens_once_after_weak_team(self):
+        self.equipped.side_effect = [110, 210]
+        self.stable.return_value = self.match
+        self.assertTrue(self.ensure())
+        self.formation.controller.post_click.assert_called_once()
+        self.assertEqual(self.pipeline_names(), [
+            "御主礼装-打开", "御主礼装-确认选择界面", "御主礼装-返回编队"] * 2)
 
     def test_wrong_large_icon_after_selection_stops_on_equipment_screen(self):
-        self.stable.side_effect = [None, None, self.match, None]
+        self.stable.side_effect = [self.match, None]
         self.assertFalse(self.ensure())
         self.formation.controller.post_click.assert_called_once()
         self.assertNotIn("御主礼装-返回编队", self.pipeline_names())
         self.assertNotIn("御主礼装-列表左滑查找", self.pipeline_names())
         self.assert_failure_prompt("选择后复核失败")
 
-    def test_wrong_team_icon_after_return_fails(self):
-        self.stable.side_effect = [None, self.match, None]
+    def test_uncommitted_change_stops_without_selecting_again(self):
+        self.stable.return_value = self.match
         self.assertFalse(self.ensure())
         self.assertEqual(self.pipeline_names()[-1], "御主礼装-返回编队")
         self.assert_failure_prompt("最终复核失败")
+        self.formation.controller.post_click.assert_called_once()
 
     def test_unowned_code_search_has_page_limit(self):
         self.stable.return_value = None
@@ -275,14 +323,16 @@ class MysticCodeSelectionTests(unittest.TestCase):
         self.assertNotIn("御主礼装-返回编队", self.pipeline_names())
 
     def test_stop_after_large_icon_matches_prevents_return_navigation(self):
-        def match_scene(_formation, _icons, scene, _name):
+        def match_scene(_formation, _icons, scene, _name, **kwargs):
+            if scene == "list":
+                return self.match
             if scene == "selected":
                 self.formation.context.tasker.stopping = True
                 return self.match
             return None
         self.stable.side_effect = match_scene
         self.assertFalse(self.ensure())
-        self.formation.controller.post_click.assert_not_called()
+        self.formation.controller.post_click.assert_called_once()
         self.assertNotIn("御主礼装-返回编队", self.pipeline_names())
 
     def test_prompt_escapes_html_and_logging_survives_prompt_failure(self):
