@@ -263,7 +263,7 @@
     "enabled": false,
     "recognition": {"type": "And", "param": {"all_of": ["主线-列表后退"]}},
     "action": {"type": "Swipe", "param": {"begin": [975, 535, 1, 1], "end": [975, 136, 1, 1], "duration": 300}},
-    "repeat": 3,
+    "repeat": 5,
     "repeat_delay": 350,
     "post_delay": 2000,
     "next": ["终章-第六关底部确认"],

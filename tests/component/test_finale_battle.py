@@ -387,7 +387,7 @@ class FinaleBattleTests(FrameworkResources, unittest.TestCase):
                 self.assertEqual(screen.selected, [position], events)
                 self.assertTrue(880 <= screen.clicks[0][0] <= 940)
                 self.assertEqual(events.count("终章-列表复位"), int(position != 6))
-                self.assertEqual(len(screen.swipes), 3 if position == 6 else 1 + 2 * max(0, position - 2))
+                self.assertEqual(len(screen.swipes), 5 if position == 6 else 1 + 2 * max(0, position - 2))
                 for key, engine in (("原生自动战斗_多次入口", "native"), ("执行bbc战斗", "bbc")):
                     self.assertEqual(events.count(key), int(mode == engine), events)
                     if engine == mode:
@@ -412,7 +412,7 @@ class FinaleBattleTests(FrameworkResources, unittest.TestCase):
                 self.assertNotIn("终章-重进上次执行", events)
                 self.assertEqual(screen.selected, [position])
                 if position == 6:
-                    self.assertEqual(screen.swipes, [(975, 535, 975, 136)] * 3)
+                    self.assertEqual(screen.swipes, [(975, 535, 975, 136)] * 5)
                 else:
                     self.assertEqual(screen.swipes[0], (1257, 126, 1257, 94))
 
