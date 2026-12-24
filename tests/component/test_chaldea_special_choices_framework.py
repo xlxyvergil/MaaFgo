@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import Mock
 
 import maa
 import numpy as np
@@ -44,6 +45,9 @@ class SpecialChoicesFrameworkTests(unittest.TestCase):
                 group = state["group"]
                 hit = bool(group and name in (group.root, *group.options) and name not in state["unavailable"])
                 if name == "战斗_技能目标子屏":
+                    if "prompt_after" in state:
+                        state["observations"] += 1
+                        state["target"] = state["observations"] >= state["prompt_after"]
                     hit = state["target"]
                 if name == UNKNOWN_MENU:
                     hit = state.get("unknown_menu", False)
@@ -120,6 +124,25 @@ class SpecialChoicesFrameworkTests(unittest.TestCase):
     @staticmethod
     def choices(group, values):
         return SpecialSkillChoices(tuple(values)) if group.field == TD else SpecialSkillChoices((), tuple(values))
+
+    def test_planned_target_can_appear_after_two_empty_frames(self):
+        sys.path.insert(0, str(ROOT / "tests"))
+        try:
+            from test_battle_planned_skill_execution import make_runtime, execute
+        finally:
+            sys.path.pop(0)
+
+        def check(ctx, state):
+            for slot in (1, 2, 3):
+                runtime, skill = make_runtime(sid="604200", target_ally=slot)
+                runtime.ctx = ctx.context
+                runtime._wait_until = Mock(return_value=True)
+                state.update(target=False, clicks=[], prompt_after=3, observations=0)
+                self.assertTrue(execute(runtime, skill, Mock()))
+                self.assertEqual(state["observations"], 3)
+                self.assertEqual(state["clicks"], [f"战斗_技能目标子屏_选从者{slot}"])
+
+        self.run_case(check)
 
     def test_every_registered_option_and_following_ally_target(self):
         def check(context, state):

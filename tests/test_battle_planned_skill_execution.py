@@ -66,6 +66,50 @@ def execute(runtime, skill, cast, *, scenes=(Scene.MAIN_BATTLE,)):
     )
 
 
+class PlannedAllyWaitTests(unittest.TestCase):
+    def test_confirmed_target_waits_for_prompt_without_direct_fallback(self):
+        for slot in (1, 2, 3):
+            with self.subTest(slot=slot):
+                rt, skill = make_runtime(sid="604200", target_ally=slot)
+                rt._run_special_skill_pipeline = Mock(return_value=ACCELERATION)
+                rt._wait_until = Mock(return_value=True)
+                with patch("battle.runtime.runtime.time.sleep") as sleep:
+                    self.assertTrue(execute(rt, skill, Mock()))
+                sleep.assert_not_called()
+                override = rt._run_special_skill_pipeline.call_args.args[0]
+                self.assertEqual(override[rt._SPECIAL_SKILL_PIPELINE],
+                                 {"pre_delay": 0, "rate_limit": 100, "timeout": 5000})
+                self.assertFalse(override[NO_OVERLAY]["enabled"])
+                for index in (1, 2, 3):
+                    key = f"战斗_技能目标子屏_选从者{index}"
+                    self.assertEqual(override[key].get("enabled", True), slot == index)
+
+    def test_no_target_prompt_never_recasts_or_continues(self):
+        for result in (None, NO_OVERLAY):
+            rt, skill = make_runtime(sid="604200", target_ally=1)
+            rt._run_special_skill_pipeline = Mock(return_value=result)
+            rt._wait_until = Mock()
+            cast = Mock()
+            self.assertFalse(execute(rt, skill, cast))
+            cast.assert_called_once_with()
+            rt._wait_until.assert_not_called()
+
+    def test_other_casts_keep_normal_entry(self):
+        for options in ({"fixed": False}, {"visible": False}, {"master": True},
+                        {"sid": "99999999"}, {"sid": "404200", "skill_index": 2},
+                        {"sid": "2501100", "skill_index": 1}):
+            with self.subTest(options=options):
+                rt, skill = make_runtime(**{"sid": "604200", "target_ally": 1, **options})
+                rt._run_special_skill_pipeline = Mock(return_value=ACCELERATION)
+                rt._wait_until = Mock(return_value=True)
+                with patch("battle.runtime.runtime.time.sleep") as sleep:
+                    self.assertTrue(execute(rt, skill, Mock()))
+                sleep.assert_called_once_with(.6)
+                override = rt._run_special_skill_pipeline.call_args.args[0]
+                self.assertNotIn(rt._SPECIAL_SKILL_PIPELINE, override)
+                self.assertNotIn("enabled", override.get(NO_OVERLAY, {}))
+
+
 def partial_formation(source=VERIFIED_FORMATION_SOURCE):
     roster = ("704700", "1100300", "504500", "500800", None, None)
     return InitialFormation(
