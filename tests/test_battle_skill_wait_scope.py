@@ -15,6 +15,38 @@ class SkillWaitScopeTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch("battle.runtime.runtime.time.sleep"))
 
+    def test_quick_return_counts_capture_and_resumes_normal_polling(self):
+        runtime, _ = make_runtime()
+        runtime.ctx.run_recognition.return_value = NS(hit=False)
+        # First frame takes 25ms, second takes 150ms. After 800+1200ms poll normally.
+        with patch.object(battle_runtime.time, "monotonic", side_effect=[0, 0, .025, .1, .25, 1.2, 4]), \
+                patch.object(battle_runtime.time, "sleep") as sleep:
+            self.assertFalse(runtime._wait_until(
+                (Scene.MAIN_BATTLE,), 4, skill_wait=True, quick_return=True))
+        self.assertEqual(sleep.call_count, 2)
+        self.assertAlmostEqual(sleep.call_args_list[0].args[0], .075)
+        self.assertEqual(sleep.call_args_list[1].args[0], .5)
+        self.assertEqual(runtime.controller.post_screencap.call_count, 3)
+
+    def test_acceleration_delay_only_for_planned_main_returns(self):
+        for fixed, scenes, quick in (
+            (True, (Scene.MAIN_BATTLE,), True),
+            (False, (Scene.MAIN_BATTLE,), False),
+            (True, (Scene.ORDER_CHANGE, Scene.MAIN_BATTLE), False),
+        ):
+            with self.subTest(fixed=fixed, scenes=scenes):
+                runtime, skill = make_runtime(sid="404200", target_ally=2, fixed=fixed)
+                runtime._run_special_skill_pipeline = Mock(return_value=ACCELERATION)
+                runtime._wait_until = Mock(return_value=True)
+                self.assertTrue(execute(runtime, skill, Mock(), scenes=scenes))
+                override = runtime._run_special_skill_pipeline.call_args.args[0]
+                self.assertEqual(runtime._wait_until.call_args.kwargs["quick_return"], quick)
+                if quick:
+                    for node in (ACCELERATION, NO_OVERLAY):
+                        self.assertEqual(override[node], {"post_delay": 800})
+                else:
+                    self.assertNotIn(ACCELERATION, override)
+
     def test_animation_then_main_only_checks_skill_return(self):
         animation, main = object(), object()
         for options, branch in (
