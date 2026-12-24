@@ -1,4 +1,5 @@
-import {actionMemberAt,allPlanActions,assertEditable,hasServantIdentity,isSwap,memberLabel,members,retirementInfoAt,servantFor,skillAt} from './model';
+import {actionMemberAt,allPlanActions,assertEditable,hasServantIdentity,isSupportMember,isSwap,memberLabel,members,retirementInfoAt,servantFor,skillAt} from './model';
+import {starMapFieldEnabled,supportStarMapFields,validStarMap} from './supportStarMap';
 import {summaryRows} from './turnSummary';
 import {actionRosterAt,battleSlotNumber,isRetire,resolveActionActor,resolveAllyTarget} from './actionRoster';
 import type {Catalog,Json} from './model';
@@ -31,6 +32,17 @@ export interface ShareImageModel {title:string;members:ShareMember[];mystic:{nam
 const front=(value:unknown):value is number=>typeof value==='number'&&Number.isInteger(value)&&value>=0&&value<3;
 const validSlot=(value:unknown):value is number=>typeof value==='number'&&Number.isInteger(value)&&value>=0&&value<6;
 const level=(value:unknown):string=>typeof value==='number'&&Number.isInteger(value)&&value>0?String(value):'—';
+function memberDetails(member:Json|null):string {
+ if(!member)return '';
+ const lines=[`Lv.${level(member.lv)} · 宝具 ${level(member.tdLv)}`];
+ if(isSupportMember(member)){
+  for(const {key,label} of supportStarMapFields){
+   const value=member[key];
+   if(starMapFieldEnabled(member,key)&&validStarMap(value))lines.push(`${label} ≥ ${value}`);
+  }
+ }
+ return lines.join('\n');
+}
 const cardLabel=(isNP:boolean,color:ReturnType<typeof artworkColor>):string=>isNP?'宝具 NP':color==='buster'?'Buster · 红卡':color==='arts'?'Arts · 蓝卡':color==='quick'?'Quick · 绿卡':'未知普通卡';
 function person(member:Json|null,slot:number|null,catalog:Catalog):SharePerson {
  const servant=hasServantIdentity(member)?servantFor(catalog,member.svtId,member):undefined;
@@ -129,7 +141,7 @@ export function shareImageModel(data:Json,catalog:Catalog,options:{region?:strin
      return {label:candidates.length>1?`${candidateIndex?'或':label} · 候选 ${candidateIndex+1}/${candidates.length}`:label,name:item?.name??(requirement.id?`礼装 #${requirement.id}`:'未指定候选'),image:item?.image,details:`Lv.${level(requirement.lv)} · ${requirement.limitBreak===true?'满破':requirement.limitBreak===false?'非满破':'不要求满破'}`,...(candidates.length>1?{candidateIndex,candidateCount:candidates.length}:{})};
     });
    });
-   return {...person(member,slot,catalog),className:servant?.className??(member?'职介未指定':''),rarity:servant?.rarity==null?'':servant.rarity===0?'☆ · 0星':'★'.repeat(Math.max(0,Math.min(5,servant.rarity))),details:member?`Lv.${level(member.lv)} · 宝具 ${level(member.tdLv)}`:'',skills:hasServantIdentity(member)?[0,1,2].map(i=>({name:skillAt(member,servant,i)?.name??`技能 ${i+1}`,icon:skillAt(member,servant,i)?.icon,level:level(member.skillLvs?.[i])})):[],append:Array.isArray(member?.appendLvs)&&member.appendLvs.length?`追加 ${member.appendLvs.map(level).join('/')}`:'',grand,equips};
+   return {...person(member,slot,catalog),className:servant?.className??(member?'职介未指定':''),rarity:servant?.rarity==null?'':servant.rarity===0?'☆ · 0星':'★'.repeat(Math.max(0,Math.min(5,servant.rarity))),details:memberDetails(member),skills:hasServantIdentity(member)?[0,1,2].map(i=>({name:skillAt(member,servant,i)?.name??`技能 ${i+1}`,icon:skillAt(member,servant,i)?.icon,level:level(member.skillLvs?.[i])})):[],append:Array.isArray(member?.appendLvs)&&member.appendLvs.length?`追加 ${member.appendLvs.map(level).join('/')}`:'',grand,equips};
   }),
   mystic:{name:mystic?.name??(data.team?.mysticCode?.mysticCodeId?`御主礼装 #${data.team.mysticCode.mysticCodeId}`:'未指定御主礼装'),image:mystic?.image,level:`Lv.${level(data.team?.mysticCode?.level)}`,skills:(mystic?.skills??[]).map((skill,index)=>({name:isSwap(data,{type:'skill',svt:null,skill:(skill.num??index+1)-1})?'换人':skill.name??`技能 ${index+1}`,icon:skill.icon,number:skill.num??index+1}))},
   turns,actions:actions.length,cost:`${cost.complete?'':'≥'}${cost.knownTotal} / ${limit}${cost.complete?'':'（部分未知）'}`,
