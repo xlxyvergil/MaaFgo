@@ -1,4 +1,4 @@
-"""仅战后结算调用的羁绊停止守卫；不接入战斗运行时。"""
+"""战后羁绊检查与结算截图。普通出卡等待仅观察已有帧，不触发停止或重进。"""
 from __future__ import annotations
 
 import hashlib
@@ -24,6 +24,7 @@ from maa.tasker import TaskerEventSink
 import mfaalog
 from battle.data.chaldea_roster import rotation_enabled
 from battle.perception.bond_result import (read_bond_page, read_bond_max, read_any_bond_max, read_bond_upgrade,
+                                         read_max_on_bond_page,
                                          read_bond_nine, short_result_columns,
                                          result_formation_order, result_slot_for_formation)
 from battle.runtime.bond_stop_state import BOND_PAGE_MISS_LIMIT, BondStop, bond_stops
@@ -145,9 +146,45 @@ def _latch_error(context, token, image, exc, *, latest_image=None) -> BondStop |
                             image=image, latest_image=latest_image)
 
 
-def _read_maxima(context, image, mode, target_column, order):
+def _save_max_snapshot(context, token, image, positions=()):
+    if context.tasker.stopping:
+        return
+    snapshot = bond_stops.claim_max_snapshot(_root(context), token, positions)
+    if snapshot is not None:
+        # 同步保存识别帧，不重新截图，也不让任务状态持有整张图片。
+        snapshot.image = image
+        try:
+            _save_evidence(context, snapshot)
+        finally:
+            snapshot.image = None
+
+
+def _snapshot_max_row(context, token, image):
+    """已确认本帧为羁绊页。仅为截图检查未覆盖的号位，不改变操作范围。"""
+    if bond_stops.max_snapshot(_root(context)) is not None:
+        return
+    try:
+        if read_max_on_bond_page(context, image):
+            _save_max_snapshot(context, token, image)
+    except ValueError as exc:
+        mfaalog.diagnostic(f"[满羁绊截图] 未能确认满羁绊标记：{exc}")
+
+
+def save_visible_bond_max(context, image):
+    """复用当前画面留图，不参与羁绊守卫的停止、轮询和号位判断。"""
+    if context.tasker.stopping:
+        return
+    try:
+        if read_bond_page(context, image) and not context.tasker.stopping:
+            _snapshot_max_row(context, bond_stops.ensure(_root(context)), image)
+    except ValueError as exc:
+        mfaalog.diagnostic(f"[满羁绊截图] 未能确认结算画面：{exc}")
+
+
+def _read_maxima(context, token, image, mode, target_column, order):
     """未命中返回 None，整栏命中但号位未确认返回两个空元组。"""
     if mode == "off":
+        _snapshot_max_row(context, token, image)
         return None
     if mode == "all":
         return ((), ()) if read_any_bond_max(context, image) else None
@@ -164,6 +201,8 @@ def _read_maxima(context, image, mode, target_column, order):
         if not maxima:
             return (), ()
         selected = tuple(col for col in maxima if slots[col] in target_column)
+        if not selected:
+            _save_max_snapshot(context, token, image)
         return (selected, tuple(slots[col] for col in selected)) if selected else None
     columns = (target_column,) if type(target_column) is int else target_column
     if _active_rotation(_root(context)) is not None:
@@ -173,8 +212,13 @@ def _read_maxima(context, image, mode, target_column, order):
         selected = read_bond_max(context, image, columns=5, selected=columns)
         if len(columns) == 5 and not selected:
             return (), ()
+        if not selected:
+            _snapshot_max_row(context, token, image)
     else:
-        selected = tuple(c for c in read_bond_max(context, image, columns=5) if c in columns)
+        maxima = read_bond_max(context, image, columns=5)
+        selected = tuple(c for c in maxima if c in columns)
+        if maxima and not selected:
+            _save_max_snapshot(context, token, image)
     return (selected, tuple(order[c - 1] for c in selected)) if selected else None
 
 
@@ -188,7 +232,7 @@ def _stop(context, token, image, reason, label, *, positions=(), columns=()):
 
 
 def _inspect_max(context, token, image, mode, target_column, order):
-    maxima = _read_maxima(context, image, mode, target_column, order)
+    maxima = _read_maxima(context, token, image, mode, target_column, order)
     root = _root(context)
     if not maxima or context.tasker.stopping or not bond_stops.valid(root, token):
         return None
@@ -203,8 +247,10 @@ def _inspect_max(context, token, image, mode, target_column, order):
                      else stop_only.issuperset(_formation_order(root) or ALL_SLOTS))
         if not must_stop:
             previous = rotation.max_slots
-            if bond_stops.request_rotation(root, token, "bond_max", slots=positions) and previous != rotation.max_slots:
-                mfaalog.progress(f"第{bond_stops.battle_number(root)}场发现羁绊已满，结算后将重新进入本关核对编队。")
+            if bond_stops.request_rotation(root, token, "bond_max", slots=positions):
+                _save_max_snapshot(context, token, image, positions)
+                if previous != rotation.max_slots:
+                    mfaalog.progress(f"第{bond_stops.battle_number(root)}场发现羁绊已满，结算后将重新进入本关核对编队。")
             return None
         selected = tuple(c for c, slot in zip(selected, positions) if slot in stop_only)
         positions = tuple(slot for slot in positions if slot in stop_only)
@@ -317,6 +363,7 @@ def inspect_bond_stop(context, image, *, controller=None) -> BondStop | None:
     if context.tasker.stopping:
         return None
     if bond_stops.check_skipped(root):
+        save_visible_bond_max(context, image)
         return None
     token = bond_stops.ensure(root)
     evidence_image, current_image = image, None
@@ -324,10 +371,13 @@ def inspect_bond_stop(context, image, *, controller=None) -> BondStop | None:
         rules = _settings(context)
         mode, target, nine = rules
         if mode == "off" and not nine:
+            save_visible_bond_max(context, image)
             return None
         if bond_stops.upgrade_continuation(root) is not None or bond_stops.observation_complete(root):
             # 同场可先出现升级再露出 MAX，也可先见 MAX 再出现升级。仅复用回调帧，不重开观察窗口。
-            if mode != "off" and _active_rotation(root) is not None and read_bond_page(context, image):
+            if mode == "off" or _active_rotation(root) is None:
+                save_visible_bond_max(context, image)
+            elif read_bond_page(context, image):
                 order, columns = _slot_mapping(context, target) if mode == "slots" else ((), target)
                 stopped = _inspect_max(context, token, image, mode, columns, order)
                 if stopped:
@@ -415,7 +465,8 @@ def _save_evidence(context, result: BondStop | None) -> BondStop | None:
         directory.mkdir(parents=True, exist_ok=True)
         slots = "-".join(map(str, result.formation_slots)) or "unconfirmed"
         timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S_%fZ")
-        prefix = "bond_deferred" if result.reason == "bond_upgrade_deferred" else "bond_stop"
+        prefix = {"bond_upgrade_deferred": "bond_deferred", "bond_max_snapshot": "bond_max"}.get(
+            result.reason, "bond_stop")
         target = directory / f"{prefix}_{timestamp}_task{_root(context)}_battle{result.battle}_slot{slots}.png"
         ok, encoded = cv2.imencode(".png", result.image)
         if not ok:
@@ -431,13 +482,29 @@ def _save_evidence(context, result: BondStop | None) -> BondStop | None:
             result.latest_screenshot_path = str(latest_target.resolve())
     except Exception as exc:
         result.screenshot_error = str(exc)
+    if result.reason == "bond_max_snapshot":
+        if result.screenshot_error:
+            mfaalog.warning(f"[满羁绊截图] {result.display()}。请检查可用空间和目录写入权限。本场仍按原设置处理。")
+        else:
+            mfaalog.info(f"[满羁绊截图] {result.display()}")
+        return result
     label = "羁绊待复核" if result.reason == "bond_upgrade_deferred" else "羁绊停止"
     mfaalog.warning(f"[{label}] {result.display()}")
     return result
 
 
 def save_bond_stop(context) -> BondStop | None:
-    return _save_evidence(context, bond_stops.get(_root(context)))
+    root = _root(context)
+    result = bond_stops.get(root)
+    if result and result.reason == "bond_max" and not result.evidence_attempted:
+        # 同场稍后才发现另一个号位需要停止，复用已经写入的 MAX 结算图。
+        snapshot = bond_stops.max_snapshot(root)
+        if snapshot and snapshot.screenshot_path:
+            result.screenshot_path = snapshot.screenshot_path
+            result.evidence_attempted = True
+            mfaalog.warning(f"[羁绊停止] {result.display()}")
+            return result
+    return _save_evidence(context, result)
 
 
 def check_settlement_bond_stop(context, image, *, controller=None) -> None:

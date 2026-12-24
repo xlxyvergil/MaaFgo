@@ -146,6 +146,8 @@ class _ExtraTurns:
 
 
 class AutoBattleRuntime:
+    # 普通结算在出现「下一步」前还由出卡等待循环取图。观察器只复用这段已有的帧。
+    bond_result_observer = None
     # 没有编队证据时保留通用选卡；每次更新都替换元组，不共享可变阵容。
     roster_servant_ids: tuple[str | None, ...] = (None,) * 6
     candidate_servant_ids: tuple[str | None, ...] = ()
@@ -2258,6 +2260,9 @@ class AutoBattleRuntime:
                 scene = (perception.detect_scene(self.ctx, img) if Scene.ORDER_CHANGE in scenes
                          else perception.detect_scene(self.ctx, img, check_order_change=False))
             local_misses = local_misses + 1 if local_only and scene is Scene.UNKNOWN else 0
+            if (handle_story and tap_close and scene in (Scene.UNKNOWN, Scene.VICTORY)
+                    and self.bond_result_observer is not None):
+                self.bond_result_observer(self.ctx, img)
             if reopen_cards and scene is Scene.MAIN_BATTLE:
                 # 教程可能挡住第一次攻击点击，前进后在战斗主界面重新点攻击。
                 if self.ctx.tasker.stopping or not self._open_command_cards(img):

@@ -41,6 +41,7 @@ class RotationTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
+        self.enterContext(patch.object(guard, "Path", side_effect=lambda value: Path(self.temp.name) / value))
         inventory = patch.object(planner, "_INVENTORY", Path(self.temp.name) / "unused.json")
         inventory.start()
         self.addCleanup(inventory.stop)
@@ -189,17 +190,18 @@ class RotationTests(unittest.TestCase):
                                             for i in range(1, 7)])
         self.assertEqual(guard._settings(self.ctx), ("slots", (2, 5), False))
         bond_stops.defer(self.root, self.token, message="升级展示", image=self.frame)
-        hits = {"羁绊结算-页面", "羁绊结算-第1栏MAX"}
+        hits = {"羁绊结算-页面", "羁绊结算-第1栏MAX", "羁绊结算-任意MAX"}
         self.ctx.run_recognition.side_effect = lambda name, img: NS(hit=name in hits)
         with patch.object(guard, "read_any_bond_max") as whole:
             self.assertIsNone(guard.inspect_bond_stop(self.ctx, self.frame))
             self.assertEqual(rotation.pending, "")
+            self.assertTrue(Path(bond_stops.max_snapshot(self.root).screenshot_path).is_file())
             hits.add("羁绊结算-第4栏MAX")
             self.assertIsNone(guard.inspect_bond_stop(self.ctx, self.frame))
             self.assertEqual(rotation.pending, "bond_max")
             whole.assert_not_called()
         checked = [c.args[0] for c in self.ctx.run_recognition.call_args_list if "MAX" in c.args[0]]
-        self.assertEqual(checked, ["羁绊结算-第4栏MAX"] * 2)
+        self.assertEqual(checked, ["羁绊结算-第4栏MAX", "羁绊结算-任意MAX", "羁绊结算-第4栏MAX"])
 
     def test_short_party_only_checks_confirmed_selected_cards(self):
         rotation = self.begin(slots=[2, 5])
@@ -225,7 +227,7 @@ class RotationTests(unittest.TestCase):
             for i in range(1, 7)])
         self.assertEqual(guard._settings(self.ctx), ("off", 0, False))
         self.assertIsNone(guard.inspect_bond_stop(self.ctx, self.frame))
-        self.ctx.run_recognition.assert_not_called()
+        self.ctx.run_recognition.assert_called_once_with("羁绊结算-页面", self.frame)
         with patch.object(action, "inspect_bonds") as read:
             self.assertEqual(action._RotationEdit()._replace(rotation.plan, rotation)[2], [])
             read.assert_not_called()

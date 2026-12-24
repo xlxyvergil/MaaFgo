@@ -132,6 +132,19 @@ class CardSubmissionTests(unittest.TestCase):
                 self.assertTrue(ok)
                 self.assertEqual(runtime.executor.tap_top_right_close.call_count, 0 if enabled else 1)
 
+    def test_ordinary_result_observer_sees_existing_frame_before_blind_click(self):
+        for enabled in (True, False):
+            runtime = self.runtime()
+            runtime.ctx.get_node_data = {"结算-羁绊满停止": {"enabled": enabled}}.get
+            runtime.bond_result_observer = Mock()
+            events = Mock()
+            events.attach_mock(runtime.bond_result_observer, "observe")
+            events.attach_mock(runtime.executor.tap_top_right_close, "tap")
+            with patch("battle.runtime.runtime.perception.detect_scene", side_effect=[Scene.UNKNOWN, Scene.VICTORY]), \
+                 patch("battle.runtime.runtime.time.sleep"):
+                self.assertTrue(runtime._wait_turn_settled())
+            self.assertEqual([c[0] for c in events.mock_calls], [] if enabled else ["observe", "tap", "observe"])
+
     def test_stable_selection_fails_quickly_without_touching_existing_choices(self):
         ok, runtime, elapsed, observations = self.wait([(Scene.COMMAND_SELECTION, 0)])
         self.assertFalse(ok)

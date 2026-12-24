@@ -75,6 +75,7 @@ class _Run:
     formation_ids: dict[int, int] = field(default_factory=dict)
     checked_images: tuple[str, ...] = ()
     stopped: BondStop | None = None
+    max_snapshot: BondStop | None = None
     another_battle_planned: bool | None = None
     deferred: BondStop | None = None
     final_upgrade: BondStop | None = None
@@ -175,6 +176,7 @@ class BondStopStates:
             if run.stopped:
                 raise ValueError("bond-stop already latched")
             run.battle = battle
+            run.max_snapshot = None
             run.another_battle_planned = another_battle_planned
             run.deferred = None
             run.final_upgrade = None
@@ -202,6 +204,21 @@ class BondStopStates:
         with self._lock:
             run = self._runs.get(root)
             return run.battle if run else 1
+
+    def max_snapshot(self, root: int) -> BondStop | None:
+        with self._lock:
+            run = self._runs.get(root)
+            return run.max_snapshot if run else None
+
+    def claim_max_snapshot(self, root: int, token: str, slots=()) -> BondStop | None:
+        """同一场只写一次 MAX 结算图。截图记录不参与停止、重进或编队判断。"""
+        with self._lock:
+            run = self._runs.get(root)
+            if not run or run.token != token or run.stopped or run.max_snapshot:
+                return None
+            run.max_snapshot = BondStop("bond_max_snapshot", f"第{run.battle}场有从者羁绊已满",
+                                        run.battle, tuple(slots))
+            return run.max_snapshot
 
     def set_formation(self, root: int, slots) -> None:
         """栏位映射与喂梦火前的身份复核分开存放。绝不使用未确认的候选 ID。"""
