@@ -231,8 +231,25 @@ def _stop(context, token, image, reason, label, *, positions=(), columns=()):
                             formation_slots=positions, result_columns=columns)
 
 
-def _inspect_max(context, token, image, mode, target_column, order):
-    maxima = _read_maxima(context, token, image, mode, target_column, order)
+def _same_bond_portraits(first, current):
+    """国服升级横幅遮挡标题时，用同次观察已确认的头像区验证页面连续性。"""
+    if first.shape != current.shape or first.shape[:2] != (720, 1280):
+        return False
+    # 避开上方横幅和下方等级文字。国服两场首个 MAX 帧相关度 >= .98，
+    # 立绘遮挡后 <= .75，取 .90 偏向保留完整头像的帧。纯色模板无判别力。
+    strip = first[260:360]
+    if not cv2.meanStdDev(strip)[1].any():
+        return False
+    return cv2.matchTemplate(current[260:360], strip, cv2.TM_CCOEFF_NORMED)[0, 0] >= 0.90
+
+
+def _inspect_max(context, token, image, mode, target_column, order, *, portraits_only=False):
+    if portraits_only:
+        if mode != "all" or not read_max_on_bond_page(context, image):
+            return None
+        maxima = ((), ())
+    else:
+        maxima = _read_maxima(context, token, image, mode, target_column, order)
     root = _root(context)
     if not maxima or context.tasker.stopping or not bond_stops.valid(root, token):
         return None
@@ -427,8 +444,9 @@ def inspect_bond_stop(context, image, *, controller=None) -> BondStop | None:
                 raise ValueError("羁绊观察截图失败，无法确认当前结算画面。请保留日志反馈后重试。")
             current_image = captured
             page_visible = read_bond_page(context, current_image)
-            if page_visible:
-                stopped = _inspect_max(context, token, current_image, mode, target_column, order)
+            if page_visible or (mode == "all" and _same_bond_portraits(evidence_image, current_image)):
+                stopped = _inspect_max(context, token, current_image, mode, target_column, order,
+                                       portraits_only=not page_visible)
                 if stopped or bond_stops.check_skipped(root):
                     return stopped
             recognized, stopped = _inspect_upgrade(context, token, current_image, rules,
