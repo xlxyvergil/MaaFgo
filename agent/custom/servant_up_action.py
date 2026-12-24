@@ -71,8 +71,7 @@ LEVEL_NUMBERS_ROI = (442, 451, 152, 46)
 
 TH_TEMPLATE = 0.65
 FACE_THRESHOLD = 0.55         # 从者头像匹配阈值（列表头像缩放/变形，比通用模板更宽松）
-# 同星同职阶合成负样本最高 0.8033，国服大图标实测阿瓦隆女士 0.824。
-# 取两者间的分界，未过线时仍用原整图分数和 FACE_THRESHOLD。
+# 大图标遮罩匹配未过线时，仍用原整图分数和 FACE_THRESHOLD。
 MASKED_FACE_THRESHOLD = 0.815
 EXP_BONUS_THRESHOLD = 0.90
 SERVANT_LIST_ROI = (60, 171, 935, 549)  # 大小图标共用列表，不含两侧按钮、滚动条或材料统计
@@ -178,8 +177,8 @@ def _portrait_mask(width, height):
         (58, 0, 104, 13),    # 新！
         (82, 6, 156, 30),    # 消耗
         (0, 52, 15, 96),     # 锁
-        (62, 105, 158, 131),  # 再临标记
-        (64, 131, 158, 158),  # 等级
+        (62, 105, 158, 120),  # 再临标记
+        (0, 120, 158, 158),   # 已选时「卸除」横跨底部，未选时右侧显示星级
     ):
         mask[round(top * height / 158):round(bottom * height / 158),
              round(left * width / 158):round(right * width / 158)] = 0
