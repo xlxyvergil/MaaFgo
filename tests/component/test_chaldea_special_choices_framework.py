@@ -133,8 +133,11 @@ class SpecialChoicesFrameworkTests(unittest.TestCase):
             sys.path.pop(0)
 
         def check(ctx, state):
-            for slot in (1, 2, 3):
-                runtime, skill = make_runtime(sid="604200", target_ally=slot)
+            from dataclasses import replace
+            for slot, master in ((1, False), (2, False), (3, False), (1, True)):
+                runtime, skill = make_runtime(sid="604200", target_ally=slot, master=master)
+                if master:
+                    runtime.decider.plan = replace(runtime.decider.plan, mystic_code_id=1)
                 runtime.ctx = ctx.context
                 runtime._wait_until = Mock(return_value=True)
                 state.update(target=False, clicks=[], prompt_after=3, observations=0)

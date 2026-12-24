@@ -59,13 +59,21 @@ def collect_untargeted_servant_skills(catalog, lookup) -> frozenset[tuple[str, i
 
 
 @lru_cache(maxsize=1)
-def ally_target_skills() -> frozenset[tuple[str, int]]:
+def ally_target_skills() -> tuple[frozenset[tuple[str, int]], frozenset[tuple[int, int]]]:
     """只有所有已知形态和强化版本均要求选队友时才提前等待目标。"""
     path = Path(__file__).resolve().parents[2] / "battle_editor" / "data" / "catalog.json"
     if not path.is_file():
-        return frozenset()
+        return frozenset(), frozenset()
     with path.open(encoding="utf-8-sig") as stream:
-        return _skills_with_target(json.load(stream), _servant_lookup(), "ally")
+        catalog = json.load(stream)
+    # 同一技能序号在不同御主礼装上目标类型不同，不能只按序号判断。
+    targets = {}
+    for code in catalog.get("mysticCodes", ()):
+        for skill in code.get("skills", ()):
+            key = (code.get("id"), skill.get("num"))
+            targets.setdefault(key, set()).add(skill.get("target"))
+    master = frozenset(key for key, values in targets.items() if values == {"ally"})
+    return _skills_with_target(catalog, _servant_lookup(), "ally"), master
 
 
 @lru_cache(maxsize=1)

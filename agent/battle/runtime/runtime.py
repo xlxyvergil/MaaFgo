@@ -1969,15 +1969,19 @@ class AutoBattleRuntime:
         return direct, None
 
     def _can_wait_for_ally(self, skill, target_ally, return_scenes) -> bool:
-        if (is_android() or not isinstance(skill, ServantSkillAction) or not is_slot(target_ally, 1, 3)
-                or return_scenes != (Scene.MAIN_BATTLE,)):
-            return False
-        sid = canonical_servant_id(self.roster_servant_ids[skill.servant_slot - 1])
-        if sid is None or any(skill.skill_index in group.skills and sid in group.servant_ids
-                              for group in SPECIAL_SKILL_GROUPS):
+        if is_android() or not is_slot(target_ally, 1, 3) or return_scenes != (Scene.MAIN_BATTLE,):
             return False
         try:
-            if (sid, skill.skill_index) not in ally_target_skills():
+            if isinstance(skill, MasterSkillAction):
+                code = getattr(self.decider.plan, "mystic_code_id", None)
+                return type(code) is int and (code, skill.skill_index) in ally_target_skills()[1]
+            if not isinstance(skill, ServantSkillAction):
+                return False
+            sid = canonical_servant_id(self.roster_servant_ids[skill.servant_slot - 1])
+            if sid is None or any(skill.skill_index in group.skills and sid in group.servant_ids
+                                  for group in SPECIAL_SKILL_GROUPS):
+                return False
+            if (sid, skill.skill_index) not in ally_target_skills()[0]:
                 return False
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             mfaalog.warning(f"[自动战斗] 无法核对技能目标类型，保留常规弹窗流程：{exc}")

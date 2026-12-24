@@ -94,6 +94,29 @@ class PlannedAllyWaitTests(unittest.TestCase):
             cast.assert_called_once_with()
             rt._wait_until.assert_not_called()
 
+    def test_master_target_uses_both_mystic_code_and_skill_number(self):
+        from battle.data.chaldea_converter import convert_chaldea_actions_to_battle_plan
+        for code, index, expected in (
+            (1, 2, True), (1, 3, True), (20, 2, False),
+            (30, 2, True), (30, 1, False), (None, 2, False), (99999, 2, False),
+        ):
+            with self.subTest(code=code, index=index):
+                rt, _ = make_runtime(master=True, target_ally=1)
+                rt.decider.plan = convert_chaldea_actions_to_battle_plan(
+                    [{"type": "skill", "skill": index - 1, "options": {"playerTarget": 0}}],
+                    mystic_code_id=code,
+                )
+                skill = rt.decider.plan.turns[0].master_skills[0]
+                rt._run_special_skill_pipeline = Mock(return_value=ACCELERATION)
+                rt._wait_until = Mock(return_value=True)
+                with patch("battle.runtime.runtime.time.sleep") as sleep:
+                    self.assertTrue(execute(rt, skill, Mock()))
+                self.assertEqual(sleep.called, not expected)
+                override = rt._run_special_skill_pipeline.call_args.args[0]
+                self.assertEqual(rt._SPECIAL_SKILL_PIPELINE in override, expected)
+                self.assertFalse(rt._can_wait_for_ally(skill, None, (Scene.MAIN_BATTLE,)))
+                self.assertFalse(rt._can_wait_for_ally(skill, 1, (Scene.ORDER_CHANGE, Scene.MAIN_BATTLE)))
+
     def test_other_casts_keep_normal_entry(self):
         for options in ({"fixed": False}, {"visible": False}, {"master": True},
                         {"sid": "99999999"}, {"sid": "404200", "skill_index": 2},
