@@ -18,6 +18,17 @@ class SpecialSkillOptionPipelineTest(unittest.TestCase):
         cn_path = ROOT / "assets/resource/cn/pipeline" / PIPELINE_PATH.name
         cls.cn = json.loads(cn_path.read_text(encoding="utf-8"))
 
+    def test_target_waits_before_routing_and_click_then_accelerates_immediately(self):
+        router = self.pipeline["战斗_技能目标子屏"]
+        self.assertNotIn("action", router)
+        self.assertEqual((router["pre_delay"], router["post_delay"]), (0, 50))
+        for slot in range(1, 4):
+            click = self.pipeline[f"战斗_技能目标子屏_选从者{slot}"]
+            self.assertEqual(click["pre_delay"], 50)
+            self.assertEqual(click["post_delay"], 0)
+            self.assertEqual(click["next"], ["战斗_技能末步加速"])
+        self.assertEqual(self.pipeline["战斗_技能末步加速"]["pre_delay"], 0)
+
     def test_bb_dubai_checks_both_cards_and_title_before_choice(self) -> None:
         prefix = "战斗_BB迪拜3技能_"
         options = [prefix + label + "宝具选择" for label in ("攻击", "防御")]
