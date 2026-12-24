@@ -87,6 +87,7 @@ class AppleRefill:
         }
         if maximize and apple == "copper" and stock:
             # 国服库存恰好够用时，最大值也是最小值，菱形不会移动。
+            select["next"].insert(0, PREFIX + "核对固定数量并确认")
             pattern = rf"赤铜果实的消耗数\s*[:：]?\s*{stock}\s*个"
             override[PREFIX + "消耗全部库存"] = {"recognition": {"param": {"expected": pattern}}}
         self.task("选择道具", override)

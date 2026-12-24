@@ -109,6 +109,8 @@ class AppleRefillTests(unittest.TestCase):
         refill = SimpleNamespace(task=Mock())
         AppleRefill.consume(refill, "copper", [320, 420, 107, 101], maximize=True, stock=2)
         override = refill.task.call_args.args[1]
+        self.assertEqual(override[PREFIX + "选择道具"]["next"],
+                         [PREFIX + "核对固定数量并确认", PREFIX + "拉满铜苹果"])
         pattern = override[PREFIX + "消耗全部库存"]["recognition"]["param"]["expected"]
         self.assertRegex("赤铜果实的消耗数：2个", pattern)
         for text in ("赤铜果实的消耗数：12个", "赤铜果实的消耗数：1个", "青铜果实的消耗数：2个", "2个持有"):

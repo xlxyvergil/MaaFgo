@@ -49,33 +49,33 @@ class AppleRefillFrameworkTests(FrameworkResources, unittest.TestCase):
                 self.assertEqual(screen.swipes, [])
                 self.assertEqual(screen.clicks, [plus] * 15 + ([confirm] if limit == 12 else []))
 
-    def test_fixed_quantity_requires_stock_match_and_left_endpoint(self):
+    def test_fixed_quantity_before_plus_with_grey_slider(self):
         prefix = "全局-苹果接续-"
+        fixed = prefix + "核对固定数量并确认"
         resource = self.resource("cn")
-        for left, matches in ((True, True), (True, False), (False, True)):
-            with self.subTest(left=left, matches=matches):
+        self.assertFalse(self.resource("jp").get_node_data(fixed)["enabled"])
+        for missing in (None, "确认文字", "决定按钮", "消耗全部库存"):
+            with self.subTest(missing=missing):
                 frame = np.zeros((720, 1280, 3), np.uint8)
-                if left:
-                    frame[295:307, 415:427] = 255
+                frame[295:307, 415:427] = (123, 120, 111)
                 screen = ScreenController(frame)
                 self.assertTrue(screen.post_connection().wait().succeeded)
                 tasker = Tasker()
                 self.assertTrue(tasker.bind(resource, screen))
-                hit = {"recognition": {"type": "DirectHit"}}
-                entry = prefix + "拉满铜苹果"
+                entry = prefix + "选择道具"
                 override = {
-                    entry: dict(hit, repeat=1, post_delay=0, timeout=0),
-                    prefix + "确认文字": hit,
-                    prefix + "决定按钮": hit,
-                    prefix + "核对固定数量并确认": {
+                    entry: {"action": {"type": "DoNothing"}, "post_delay": 0,
+                            "timeout": 0, "next": [fixed, prefix + "拉满铜苹果"]},
+                    fixed: {
                         "action": {"type": "Click", "param": {"target": [840, 582, 1, 1]}},
                         "post_delay": 0,
                     },
                 }
-                if matches:
-                    override[prefix + "消耗全部库存"] = hit
+                for name in ("确认文字", "决定按钮", "消耗全部库存"):
+                    if name != missing:
+                        override[prefix + name] = {"recognition": {"type": "DirectHit"}}
                 tasker.post_task(entry, override).wait()
-                self.assertEqual(screen.clicks, [(909, 302)] + ([(840, 582)] if left and matches else []))
+                self.assertEqual(screen.clicks, [] if missing else [(840, 582)])
 
     def test_apple_stop_does_not_start_empty_rounds(self):
         for stop, settled in (("全局-苹果接续-无法确认", True), ("全局-苹果接续-普通苹果耗尽", False)):
