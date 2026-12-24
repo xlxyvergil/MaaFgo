@@ -174,6 +174,8 @@ class AutoBattleRuntime:
     _startup_frontline_pending = False
     _startup_frontline_failure = ""
     _use_positional_skills = False
+    _verified_frontline = False
+    _continuous_frontline = False
     _last_seen_frontline_ids: tuple[str | None, ...] = (None,) * 3
     _unidentified_frontline: frozenset[int] = frozenset()
     _card_reference: np.ndarray | None = None
@@ -216,9 +218,9 @@ class AutoBattleRuntime:
         self._initial_servant_ids = self.roster_servant_ids
         self._member_order = list(range(6))
         self._retired_instances = set()
-        # 固定回合只依赖本场核验过的前排。排除特殊技能则必须掌握整队身份。
+        # 续战只沿用开局前排，不作为本场完整编队核验的依据。
         self._verified_frontline = self._formation_issue(3) is None
-        self._continuous_ally_frontline = self._continuous_ally_snapshot_matches(formation_battle)
+        self._continuous_frontline = self._continuous_ally_snapshot_matches(formation_battle)
         self._special_skill_servant_ids, self._special_skill_scope_reason = self._special_skill_roster()
         self.servant_recognizer = None
         self._startup_frontline_pending = True
@@ -275,7 +277,8 @@ class AutoBattleRuntime:
                 and not self._should_read_skill_cooldowns())
 
     def _tracks_planned_frontline(self) -> bool:
-        return getattr(self, "_verified_frontline", False) and self._uses_fixed_skill_plan()
+        return ((self._verified_frontline or self._can_reuse_continuous_frontline())
+                and self._uses_fixed_skill_plan())
 
     def _uses_planned_frontline(self) -> bool:
         """换人和退场按已确认的顺序跟踪。现场证据缺失或冲突时，恢复头像识别。"""
@@ -286,7 +289,7 @@ class AutoBattleRuntime:
         """只把本场已核验的一借一自有映射到当前前排，不从方案猜助战位置。"""
         initial = getattr(self, "initial_formation", None)
         front = self.roster_servant_ids[:3]
-        if (initial is None or not getattr(self, "_verified_frontline", False) or not all(front)
+        if (initial is None or not self._verified_frontline or not all(front)
                 or len(set(front)) != 2 or front != self._semantic_roster()[:3]):
             return None
         # 换入的候补可能只有方案身份，没有现场核验记录。
@@ -963,7 +966,10 @@ class AutoBattleRuntime:
         self._observation_image = img
         if result.scene is Scene.MAIN_BATTLE and use_planned_frontline:
             if self._startup_frontline_pending:
-                mfaalog.info("[AutoBattle] 固定回合沿用本场已核验的前排站位")
+                if self._continuous_frontline:
+                    mfaalog.info("[AutoBattle] 固定回合沿用连续出击的自有前排和本场已确认的助战")
+                else:
+                    mfaalog.info("[AutoBattle] 固定回合沿用本场已核验的前排站位")
                 self._startup_frontline_pending = False
             self._last_seen_frontline_ids = frontline
         elif result.scene is Scene.MAIN_BATTLE:
@@ -1978,7 +1984,7 @@ class AutoBattleRuntime:
                   and image is not None and self._uses_fixed_skill_plan())
         if not direct and not (use_cd and target_ally is not None):
             return False, None
-        # 跨场复用的编队仍需由当前帧确认施法者，不能仅凭计划里的从者 ID 放行。
+        # 无法沿用已核验的前排时，仍需由当前帧确认施法者。
         if not (self._uses_planned_frontline() or self._matches_skill_actor(slot, sid)):
             return False, None
         if use_cd:
@@ -1989,7 +1995,7 @@ class AutoBattleRuntime:
         return direct, None
 
     def _continuous_ally_snapshot_matches(self, battle: int) -> bool:
-        """只为提前等待选人框核对续战快照，不扩大整队身份或特殊技能的可信范围。"""
+        """核对本场选中的唯一助战和继承的前排，供固定回合施法及选人共用。"""
         initial = self.initial_formation
         if (initial is None or initial.source != CONTINUOUS_FORMATION_SOURCE
                 or initial.captured_battle != battle or initial.calibration_id in ("", "unverified")):
@@ -2005,9 +2011,8 @@ class AutoBattleRuntime:
                 return False
         return True
 
-    def _can_reuse_ally_frontline(self) -> bool:
-        if not (self._continuous_ally_frontline and self._uses_fixed_skill_plan()
-                and self._opening_roster_unchanged()):
+    def _can_reuse_continuous_frontline(self) -> bool:
+        if not self._continuous_frontline or not self._opening_roster_unchanged():
             return False
         expected = tuple(canonical_servant_id(sid) for sid in self._initial_servant_ids[:3])
         for seen, sid in zip(self._last_seen_frontline_ids, expected):
@@ -2038,9 +2043,6 @@ class AutoBattleRuntime:
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             mfaalog.warning(f"[自动战斗] 无法核对技能目标类型，保留常规弹窗流程：{exc}")
             return False
-        if self._can_reuse_ally_frontline():
-            mfaalog.diagnostic(f"[AutoBattle] 续战选人沿用本场站位 slot={skill.servant_slot}")
-            return True
         return self._uses_planned_frontline() or self._matches_skill_actor(skill.servant_slot, sid)
 
     def _execute_skill_cast(self, label, cast_callable, target_ally, return_scenes, return_timeout,
