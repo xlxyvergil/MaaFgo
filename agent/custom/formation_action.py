@@ -201,9 +201,14 @@ STATUS_OVERLAY_IDENTITY_THRESHOLD = 0.80
 STATUS_OVERLAY_IDENTITY_MARGIN = 0.15
 # 编队礼装资源与编队头像区域一一对应，直接用原始模板复核。真机装入
 # “来自NFF的爱”后仓库列表稳定命中 0.9430，编队页连续复核为 0.8297；
-# team 阈值使用 0.82，仓库列表仍保持 0.90，避免扩大选卡误匹配范围。
+# team 阈值使用 0.82，独立于列表选卡。
 EQUIP_TEAM_THRESHOLD = 0.82
-EQUIP_LIST_THRESHOLD = 0.90
+# 大图标礼装列表限定在六列卡片内，避开上方已装备礼装、决定按钮和两侧控件。
+# 147×56 模板顶部靠近等级文字，实拍偏差大。按原框裁去两行，保留原中心和缩放比例。
+EQUIP_LIST_ROI = (72, 350, 1140, 368)
+EQUIP_LIST_CROP = (0, 2 / 56, 1, 1)
+# 日服「迦勒底之晨」裁边后实拍最低约 0.909，压缩回放可降至 0.896。
+EQUIP_LIST_THRESHOLD = 0.89
 SUPPORT_THRESHOLD = 0.75
 SWAP_DRAG_DURATION = 1200  # ms；长按并拖至目标槽中心
 SWAP_VERIFY_TIMEOUT_SECONDS = platform_timeout(6.0, 30.0)
@@ -2486,6 +2491,8 @@ class AutoFormationFromChaldea(CustomAction):
             if self.context.tasker.stopping:
                 return "failed"
             result = self._find_equip_in_still_list(template, equip["name"], round_index)
+            if self.context.tasker.stopping:
+                return "failed"
             # 高分目标仍随列表移动时，保持当前列表位置并继续取静止截图；绝不在
             # 此时执行下一次滑动，否则刚出现的目标会在点击前离开原坐标。
             if result == "moving":
@@ -2493,14 +2500,14 @@ class AutoFormationFromChaldea(CustomAction):
             if result is not None:
                 mfaalog.diagnostic(
                     f"[自动编队] 查找礼装 {equip['name']} 第{round_index + 1}轮，"
-                    f"最高分={result[0]:.3f} 模板={name}"
+                    f"最高分={result[0]:.6f}/{EQUIP_LIST_THRESHOLD:.2f} 模板={name}"
                 )
             if result is not None and result[0] >= EQUIP_LIST_THRESHOLD:
                 # 命中后立即停止该轮滑动；先选中当前卡片，再尝试一次且仅一次
                 # “礼装决定”。
                 mfaalog.diagnostic(
                     f"[自动编队] 礼装 {equip['name']} 静止命中，点击卡片中心="
-                    f"{result[1]}，{result[0]:.4f}/{EQUIP_LIST_THRESHOLD:.2f}"
+                    f"{result[1]}，{result[0]:.6f}/{EQUIP_LIST_THRESHOLD:.2f}"
                 )
                 self.controller.post_click(*result[1]).wait()
                 time.sleep(EQUIP_CARD_SELECT_SETTLE_SECONDS)
@@ -2540,23 +2547,33 @@ class AutoFormationFromChaldea(CustomAction):
                 return "failed"
         return "not_found"
 
-    def _find_equip_in_still_list(self, template, equip_name, round_index):
+    def _match_equip_list(self, image, template):
+        # 切页时的黑屏不能作为“本页没有礼装”的依据。
+        if image is None or not image.any():
+            return None
+        return self._match_template(image, template, EQUIP_LIST_ROI, crop=EQUIP_LIST_CROP)
+
+    def _find_equip_in_still_list(
+        self, template, equip_name, round_index, *, interval=EQUIP_MATCH_STABILITY_INTERVAL_SECONDS
+    ):
         """仅在礼装列表停止滚动后返回可点击的匹配结果。
 
         连续两张截图都必须命中同一位置；若卡片位置仍变化，说明滑动惯性尚未
         结束，只等待而不执行点击或下一次滑动。
         """
-        moving = False
         for check_index in range(EQUIP_MATCH_STABILITY_MAX_CHECKS):
-            first = self._match_template(self._shot(), template)
-            time.sleep(EQUIP_MATCH_STABILITY_INTERVAL_SECONDS)
-            second = self._match_template(self._shot(), template)
+            if self.context.tasker.stopping:
+                return None
+            first = self._match_equip_list(self._shot(), template)
+            time.sleep(interval)
+            if self.context.tasker.stopping:
+                return None
+            second = self._match_equip_list(self._shot(), template)
             first_hit = first is not None and first[0] >= EQUIP_LIST_THRESHOLD
             second_hit = second is not None and second[0] >= EQUIP_LIST_THRESHOLD
-            if not first_hit and not second_hit:
+            if first is not None and second is not None and not first_hit and not second_hit:
                 return second
             if not first_hit or not second_hit:
-                moving = True
                 mfaalog.diagnostic(
                     f"[自动编队] 礼装 {equip_name} 第{round_index + 1}轮匹配画面未稳定，"
                     f"第{check_index + 1}/{EQUIP_MATCH_STABILITY_MAX_CHECKS}次等待"
@@ -2571,9 +2588,8 @@ class AutoFormationFromChaldea(CustomAction):
                 f"中心位移={delta}px，停止滑动并继续等待"
             )
             time.sleep(EQUIP_SWIPE_SETTLE_SECONDS)
-        # 高分卡片在三次确认中仍在移动，宁可不点也不继续滑；外层会保持当前
-        # 位置重新截图，直到列表真正停住后才允许点击。
-        return "moving" if moving else None
+        # 缺帧、单帧命中或位置仍变化时，外层保持当前位置重新截图。
+        return "moving"
 
     def _wait_for_equip_replace_verify(self, slot_index, equip_id):
         deadline = time.monotonic() + SERVANT_REPLACE_VERIFY_TIMEOUT_SECONDS
