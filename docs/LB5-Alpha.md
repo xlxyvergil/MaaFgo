@@ -8,7 +8,7 @@ Windows MXU 的独立入口使用运行包自带的 Python、MaaFramework、OCR 
 2. 在游戏里预设下表队伍，选择决战用迦勒底制服，关闭自动消耗道具。助战页设为主动技能显示、等级降序。回到 No.5 难度列表。
 3. 将下方示例保存为 `config/lb5.json`，换成自己的 ADB、设备序列号、两个后排 ID 和羁绊参数。先执行 `No5-Alpha.cmd --check` 核对本地配置与库存。
 4. 双击 `No5-Alpha.cmd`。双击 `No5-Stop.cmd` 请求停止，已开战时等本场结算。下一次启动会清除旧停止标志。运行情况见控制台和 `debug/recognition-*.log`。
-5. 在命令行可用 `No5-Alpha.cmd --runs 5 --gold` 临时指定场次和金苹果，`--no-gold` 会在 AP 不足时停止。每场默认最多刷新 20 次助战，可用 `--refreshes` 调整。
+5. 在命令行可用 `No5-Alpha.cmd --runs 5 --gold` 临时指定场次和金苹果，`--no-gold` 会在 AP 不足时停止。每场默认最多刷新 60 次助战，可用 `--refreshes` 调整。
 
 在已有 v2.0.66 Windows MXU 目录试用源码分支时，将两个 cmd、本文档、`agent/lb5_raid.py`、`agent/custom/` 下的 `lb5.py`、`raid_score.py`、`inventory_scan_action.py`、`support_action.py` 按相对路径复制到运行包。先备份本地改动。
 

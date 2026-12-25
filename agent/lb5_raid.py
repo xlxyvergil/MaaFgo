@@ -189,7 +189,9 @@ def rows(image):
             break
         scores[max(0, y-30):y+31] = 0
         bx, by = x + 1060 - s.REF_BASE[0], y - s.REF_BASE[1]
-        if by < 165 or by + 180 > 710 or abs(bx - 39) > 5:
+        # The row can settle a few pixels under the header. Require the
+        # level crop and the bottom of the skill icons to remain visible.
+        if by + s.LEVEL_ROI[1] < 174 or by + 180 > 710 or abs(bx - 39) > 5:
             continue
         if not reader._is_grand_row(image, bx, by):
             continue
@@ -304,7 +306,7 @@ def search(tasker, device, party, history, refreshes):
                 break
             previous = marker
             if page < 5:
-                if not device.post_swipe(731, 633, 731, 317, 610).wait().succeeded:
+                if not device.post_swipe(731, 633, 731, 321, 610).wait().succeeded:
                     raise RuntimeError("助战翻页失败")
                 time.sleep(0.62)
     raise RuntimeError("刷新上限内未找到能按计划开宝具的高宝冠位恩奇都")
@@ -625,7 +627,7 @@ def main():
     parser.add_argument("--address", help="指定模拟器序列号")
     parser.add_argument("--gold", action=argparse.BooleanOptionalAction, help="AP 不足时只用一枚黄金果实")
     parser.add_argument("--runs", type=int, help="本次场次上限，默认 1 场")
-    parser.add_argument("--refreshes", type=int, default=20, help="每场助战刷新次数上限")
+    parser.add_argument("--refreshes", type=int, default=60, help="每场助战刷新次数上限")
     parser.add_argument("--stop", action="store_true", help="本场打完后停止")
     parser.add_argument("--check", action="store_true", help="仅检查配置与本地库存")
     args = parser.parse_args()
