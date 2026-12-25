@@ -338,6 +338,22 @@ class RaidTests(unittest.TestCase):
             self.assertIn("累计羁绊 30，其中估算 1 场 10 点", last)
             self.assertIn("实测 1T 羁绊 5，50 羁绊/时", last)
 
+    def test_flash_needs_three_matching_frames_and_distinct_colour_regions(self):
+        white = np.full((720, 1280, 3), 225, dtype=np.uint8)
+        flash = white.copy()
+        flash[:64, :64] = flash[:64, -64:] = (225, 249, 130)
+        self.assertIsNone(raid.opening_transition(white))
+        self.assertIsNone(raid.opening_transition(flash))
+        flash[24:88, 596:684] = (210, 117, 154)
+        self.assertEqual(raid.opening_transition(flash), "flash")
+        black = np.zeros_like(white)
+        frames = [black, black, flash, white, flash, flash, flash] + [white] * 3
+        labels = ["", ""] + ["麦哲伦·星路", "5,401,192", "回合数1回合"] * 3
+        with patch.object(raid, "screenshot", side_effect=frames), patch.object(raid.time, "sleep"), \
+                patch.object(raid, "label", side_effect=labels), patch.object(raid, "click") as click:
+            raid.skip_intro(None)
+            self.assertEqual([c.args[3] for c in click.call_args_list], [0.5, 0.25, 0.25, 0.25])
+
     def test_stable_dark_frames_only_and_partial_title(self):
         black = np.zeros((720, 1280, 3), dtype=np.uint8)
         blue = np.full_like(black, (60, 1, 0))

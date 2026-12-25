@@ -337,6 +337,23 @@ def verify_party(image, config):
         raise RuntimeError(f"队伍与配置不一致 {actual}")
 
 
+def opening_transition(image):
+    """Identify MuMu's blank frames and the cyan/violet flash before the title."""
+    if image.max() <= 3:
+        return "black"
+    if cv2.countNonZero(cv2.inRange(image, (0, 180, 0), (5, 255, 5))) == 1280 * 720:
+        return "green"
+    # The flash is bright across the middle, cyan in both upper corners
+    # and violet above the centre. A white screen alone is ambiguous.
+    if (image[320:400:8, 240:1040:8].mean() > 202
+            and image[::16, ::16, 0].mean() > 195):
+        corners = image[:64:4, (32, 1248)].mean(axis=0)
+        blue, green, _ = image[24:88, 596:684].mean(axis=(0, 1))
+        if (np.all(corners[:, 1] > corners[:, 2] + 55) and blue > green + 45):
+            return "flash"
+    return None
+
+
 def skip_intro(device):
     """Only tap the opening of No.5 before the battle executor takes over."""
     deadline = time.monotonic() + 100
@@ -344,18 +361,18 @@ def skip_intro(device):
     entry_taps = 0
     dim_frames = 0
     transition_frames = 0
-    transition_taps = 0
+    previous = None
+    transition_taps = {"black": 0, "green": 0, "flash": 0}
     while time.monotonic() < deadline:
         image = screenshot(device)
-        # MuMu may hold a solid green or black frame between the loading tip and
-        # the opening. Never act on a single bad capture.
-        if (image.max() <= 3
-                or cv2.countNonZero(cv2.inRange(image, (0, 180, 0), (5, 255, 5))) == 1280 * 720):
+        transition = opening_transition(image)
+        if transition:
             dim_frames = 0
-            transition_frames += 1
-            if transition_frames >= 3 and transition_taps < 2:
+            transition_frames = transition_frames + 1 if transition == previous else 1
+            previous = transition
+            if transition_frames >= 3 and transition_taps[transition] < 2:
                 click(device, 1240, 20, 0.5)
-                transition_taps += 1
+                transition_taps[transition] += 1
                 transition_frames = 0
             time.sleep(0.35)
             continue
@@ -382,7 +399,8 @@ def skip_intro(device):
         if entry_taps:
             break
         time.sleep(0.32)
-    print(f"进场动画点击 标题 {title_taps}，转场 {transition_taps}，首回合 {entry_taps}", flush=True)
+    print(f"进场动画点击 标题 {title_taps}，转场 {sum(transition_taps.values())}，"
+          f"首回合 {entry_taps}", flush=True)
 
 
 def run_battle(tasker, resource, selected, config):
