@@ -3,7 +3,7 @@ from itertools import combinations
 import time
 
 from bond_matcher import bond_equip_effects, equip_is_permanent_bond
-from lb5 import ALPHA, BONUS_TARGETS, effective_bond, support_bonus
+from lb5 import ALPHA, BONUS_TARGETS, MASH, effective_bond, quest_bonus, support_bonus
 
 
 def equip_catalog(root, settings, read):
@@ -92,7 +92,7 @@ def best_layout(config, inventory, row, catalog, current, cost):
     old = [eid for eid in current.values() if eid]
     if len(set(old)) != len(old):
         raise ValueError("检测到重复礼装，无法确认每张的满破状态")
-    support = support_bonus(row, config["party"], inventory)
+    support = quest_bonus(row, config["party"], inventory)
     own = [dict(m) for m in config["own"]]
     trial = {"party": config["party"], "rotation": {}, "own": own}
     best = None
@@ -288,7 +288,9 @@ def optimize(editor, config, inventory, row, catalog, servant_costs, check_stop)
     current = read_layout(editor, config, check_stop)
     used, limit = editor._cost()
     print("识别羁绊礼装", current, f"COST {used}/{limit}", flush=True)
-    base = sum(servant_costs[sid] for sid in config["party"] if sid != "support")
+    # This raid locks Mash to Paladin. The shared Shielder catalog entry costs 0.
+    base = sum(16 if sid == MASH else servant_costs[sid]
+               for sid in config["party"] if sid != "support")
     if base + main_cost(current, catalog) != used:
         raise RuntimeError("从者与通常礼装 COST 之和与实机不符，请检查未识别的礼装")
     plan = best_layout(config, inventory, row, catalog, current, (used, limit))

@@ -9,7 +9,8 @@ else:
 MORGAN = "704000"
 WAVER = "501900"
 DARK_KOYAN = "2500900"
-FRONT_RELIEFS = (WAVER, DARK_KOYAN)
+MASH = "800100"
+FRONT_RELIEFS = (WAVER, MASH, DARK_KOYAN)
 TYPHON = "2801100"
 NIGHTINGALE = "701400"
 SANTA = "203900"
@@ -40,7 +41,7 @@ def inventory_tags(servant):
     tags.discard("low_star")
     rarity = servant.get("rarity")
     tags.discard("already_ten")
-    if type(rarity) is int and 1 <= rarity <= 3 and servant["id"] != "800100":
+    if type(rarity) is int and 1 <= rarity <= 3 and servant["id"] != MASH:
         tags.add("low_star")
         level = servant.get("bond_level")
         if type(level) is int and level >= 10:
@@ -77,6 +78,14 @@ def support_bonus(row, party, inventory):
     return result
 
 
+def quest_bonus(row, party, inventory):
+    """LB5 is a Part 2 story quest. Keep Mash's passive out of persisted CE rates."""
+    rates = support_bonus(row, party, inventory)
+    if MASH in party:
+        return [rate + 20 for rate in rates]
+    return rates
+
+
 def calibrate_bonus(config, inventory, row, gains):
     """Infer a team-wide CE change only from five exact, uncapped rewards."""
     if config.get("calibrate_bonus") is not True or not row.get("known_ce"):
@@ -87,7 +96,7 @@ def calibrate_bonus(config, inventory, row, gains):
     # Called *after* debiting the run. Do not clip the comparison to the
     # balance for the next run, even if less than a single run remains.
     members = [dict(can_gain=True, bonus=m.get("bonus", 0), flat=m.get("flat", 0)) for m in own]
-    support = support_bonus(row, config["party"], inventory)
+    support = quest_bonus(row, config["party"], inventory)
     expected = effective_bond(ALPHA, members, support)
     if expected == gains:
         return 0
@@ -173,7 +182,7 @@ def valid_party(config, inventory):
     for member in config["own"]:
         if not valid_member(member) or (member.get("to_cap") == 0 and "rotation" not in config):
             return False
-    # Both front replacements supply at least 20 NP even at skill level one.
+    # All front replacements supply at least 20 NP even at skill level one.
     # Their level and unlocked skills are checked on the party screen.
     return (valid_skills(config, CASTORIA) and valid_skills(config, buffer_id(config))
             and (front != MORGAN or valid_skills(config, MORGAN)))
@@ -193,13 +202,15 @@ def check_rotation(config, inventory):
     current = buffer_id(config)
     index = own_index(config, current)
     allowed = rotation.get("flame_ids", [])
-    if not isinstance(allowed, list) or any(sid not in (CASTORIA, MORGAN, current) for sid in allowed):
+    if not isinstance(allowed, list) or any(sid not in (CASTORIA, MORGAN, MASH, current) for sid in allowed):
         raise ValueError("梦火只能用于当前自有辅助，请核对 rotation.flame_ids")
     order = rotation.get("front_order", [])
     if (not isinstance(order, list) or any(sid not in FRONT_RELIEFS or sid not in inventory
                                            or sid in config["party"] for sid in order)
             or len(set(order)) != len(order)):
-        raise ValueError("前排替补只支持库存中未在队的孔明、暗之高扬斯卡娅")
+        raise ValueError("前排替补只支持库存中未在队的孔明、五星玛修、暗之高扬斯卡娅")
+    if MASH in allowed and config["party"][2] != MASH and MASH not in order:
+        raise ValueError("玛修梦火仅支持第 3 位或待换入的前排玛修")
     if order and (config["party"][2] not in (MORGAN, *FRONT_RELIEFS)
                   or current not in CHARGER_BUFFERS or MORGAN in allowed):
         raise ValueError("第 3 位轮换需要狂南丁、仇阶伊丽莎白或裁定者贞德，且摩根不能同时续用梦火")
@@ -356,9 +367,17 @@ def projected_bench(config, inventory, row):
 def pending_flames(config):
     rotation = config.get("rotation", {})
     allowed = rotation.get("flame_ids", [])
-    slots = [slot for slot, sid in enumerate(config["party"], 1)
-             if sid in allowed and sid in (CASTORIA, MORGAN, buffer_id(config))
-             and config["own"][own_index(config, sid)].get("to_cap") == 0]
+    slots = []
+    for slot, sid in enumerate(config["party"], 1):
+        if sid not in allowed:
+            continue
+        if sid == MASH and slot == 3:
+            member = config["own"][1]
+            if member.get("to_cap") == 0 or member.get("check_level"):
+                slots.append(slot)
+        elif sid in (CASTORIA, MORGAN, buffer_id(config)):
+            if config["own"][own_index(config, sid)].get("to_cap") == 0:
+                slots.append(slot)
     once = rotation.get("pending_bench_flame")
     if once:
         slots.insert(0, once["slot"])
@@ -373,6 +392,7 @@ def front_proposal(config):
     rotation["last_slot"] = 3
     rotation["front_first"] = True
     member = proposal["own"][1]
+    member.pop("check_level", None)
     member.pop("to_cap", None)
     member["can_gain"] = True
     return proposal
@@ -401,7 +421,8 @@ def replacements(config, inventory):
     index = own_index(config, current)
     if current == JEANNE and (rotation.get("jeanne_failed") or config["own"][index].get("to_cap") == 0):
         return [return_to_elizabeth(config)]
-    if rotation.get("front_order") and config["own"][1].get("to_cap") == 0:
+    if (rotation.get("front_order") and config["own"][1].get("to_cap") == 0
+            and 3 not in pending_flames(config)):
         return [front_proposal(config)]
     bench = rotation.get("bench")
     if bench and config["own"][bench["slot"] - 2].get("to_cap") == 0:
@@ -469,7 +490,18 @@ def strategies(row, config, inventory, *, misses=0):
         if (rotation.get("jeanne_failed") or row["level"] != 120 or row["np"] != 5
                 or not row["grail"] or row["class_score"] < 50 or row.get("grand_score", 0) < 16):
             return
-    if rotation.get("front_first"):
+    # A newly rotated Mash has no Waver ATK buff. After five misses only
+    # try a fully charged, high-score NP5 Black Grail below 120.
+    strong_grail = (config.get("allow_113_grail") is True and buffer == ELIZABETH
+                    and 113 <= row["level"] < 120 and row["np"] == 5
+                    and row["grail"] and row["battery"] and row["class_score"] >= 62
+                    and row.get("grand_score", 0) >= 16)
+    if rotation.get("front_first") and front == MASH:
+        fallback = strong_grail and misses >= 5 and config.get("allow_110_after_5") is True
+        if not fallback and (row["level"] != 120 or row["np"] != 5 or not row["grail"]
+                             or row["class_score"] < 50 or row.get("grand_score", 0) < 16):
+            return
+    elif rotation.get("front_first"):
         if row["level"] != 120 or row["np"] != 5:
             return
         if not row["grail"] and not (
@@ -483,10 +515,8 @@ def strategies(row, config, inventory, *, misses=0):
                 and 118 <= row["level"] <= 120 and 3 <= row["np"] <= 5
                 and row["class_score"] >= 50 and row.get("grand_score", 0) >= 16)
     trial = not (standard or extended)
-    proven_grail = (config.get("allow_113_grail") is True and buffer == ELIZABETH
-                    and front == WAVER and 113 <= row["level"] < 118 and row["np"] == 5
-                    and row["grail"] and row["battery"] and row["class_score"] >= 62
-                    and row.get("grand_score", 0) >= 16)
+    proven_grail = strong_grail and row["level"] < 118 and (
+        front == WAVER or (front == MASH and rotation.get("mash_1t_level") == row["level"]))
     fallback = (config.get("allow_110_after_5") is True and misses >= 5
                 and buffer in (NIGHTINGALE, ELIZABETH) and row["grail"]
                 and 110 <= row["level"] <= 120 and 2 <= row["np"] <= 5)
@@ -499,6 +529,9 @@ def strategies(row, config, inventory, *, misses=0):
     target = dps if buffer == TYPHON else caster
     if front == WAVER:
         moves = [(charger, 1, dps), (charger, 3)]
+    elif front == MASH:
+        # Paladin starts with the targeted 20–30% battery, before sword loading.
+        moves = [(charger, 2, dps)]
     else:
         # Morgan targets her charge. Dark Koyanskaya targets overcharge.
         moves = [(charger, 1), (charger, 2, dps)]
@@ -530,12 +563,14 @@ def strategies(row, config, inventory, *, misses=0):
     key += f"/score-{row['class_score']}-{row.get('grand_score', 0)}"
     # Cold-start estimate including loading and the results screens.
     seconds = 151 + 2.5 * len(moves)
-    bonus = support_bonus(row, party, inventory)
+    bonus = quest_bonus(row, party, inventory)
     plan = dict(key=key, seconds=seconds, switch_s=0, np=row["np"], misses=misses,
                 bond=effective_bond(ALPHA, config["own"], bonus),
                 row=row, moves=moves, nps=nps, trial=trial,
-                accept_2t=not trial and buffer != JEANNE and front != MORGAN
+                accept_2t=not trial and buffer != JEANNE and front not in (MORGAN, MASH)
                 and rotation.get("allow_2t") is True)
+    if front == MASH and strong_grail and row["level"] < 118:
+        plan["mash_trial_level"] = row["level"]
     # An NP3 without Black Grail failed to one-shot alpha in a live run.
     if (front == MORGAN and not trial and config.get("single_np") is True and buffer == NIGHTINGALE
             and row["np"] == 5 and row["grail"] and row["class_score"] >= 50

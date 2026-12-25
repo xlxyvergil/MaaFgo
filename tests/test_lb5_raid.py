@@ -11,7 +11,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 import lb5_raid as raid
 import lb5_equips as equips
-from lb5 import (CASTORIA, DARK_KOYAN, ELIZABETH, ENKIDU, JEANNE, MORGAN, NIGHTINGALE, SANTA,
+from lb5 import (CASTORIA, DARK_KOYAN, ELIZABETH, ENKIDU, JEANNE, MASH, MORGAN, NIGHTINGALE, SANTA,
                  TYPHON, WAVER, check_rotation, effective_bond, replacements, strategies)
 from raid_score import choose, record
 
@@ -251,7 +251,7 @@ class RaidTests(unittest.TestCase):
         self.box["reserve1"] = {"lawful", "good"}
         self.box[NIGHTINGALE].add("good")
         row = dict(self.row, report=20, costume=0)
-        self.assertEqual(raid.support_bonus(row, config["party"], self.box), [0, 20, 20, 40, 20])
+        self.assertEqual(raid.quest_bonus(row, config["party"], self.box), [0, 20, 20, 40, 20])
 
     def test_calibrate_both_starters_and_three_reserves_after_change(self):
         config = self.rotation()
@@ -889,6 +889,92 @@ class RaidTests(unittest.TestCase):
         self.row.update(class_score=62, grand_score=16)
         return liz
 
+    def mash_team(self):
+        liz = self.liz_team()
+        self.box[MASH] = {"lawful", "good", "female", "has_sprite"}
+        liz["rotation"]["front_order"].insert(0, MASH)
+        check_rotation(liz, self.box)
+        liz["own"][1]["to_cap"] = 0
+        mash, = replacements(liz, self.box)
+        check_rotation(mash, self.box)
+        return mash
+
+    def test_paladin_charge_and_quest_bonus_are_scoped_to_mash(self):
+        team = self.mash_team()
+        for member in team["own"]:
+            member.update(bonus=25, flat=50)
+        self.row.update(bonus=15, known_ce=True, battery=False, bride=0, costume=0)
+        plan, = strategies(self.row, team, self.box)
+        self.assertEqual(plan["moves"][:2], [(3, 2, 2), ("swap", 3, 5)])
+        self.assertIn((2, 3), plan["moves"])
+        self.assertEqual(plan["nps"], (1, 2))
+        self.assertFalse(plan["accept_2t"])
+        self.assertEqual(plan["bond"], [10834, 10834, 9094, 9094, 9094])
+        team["calibrate_bonus"] = True
+        self.assertEqual(raid.calibrate_bonus(team, self.box, self.row, plan["bond"]), 0)
+        self.assertTrue(raid.equip_pending(team))
+        team["own"][1]["to_cap"] = 0
+        koyan, = replacements(team, self.box)
+        self.assertEqual(koyan["party"][2], DARK_KOYAN)
+        after, = strategies(self.row, koyan, self.box)
+        self.assertEqual(after["bond"], [9486, 9486, 7964, 7964, 7964])
+
+    def test_mash_first_run_gate_and_jeanne_preserve_strict_one_turn(self):
+        team = self.mash_team()
+        row = dict(self.row, level=113, battery=True)
+        self.assertFalse(list(strategies(row, team, self.box, misses=4)))
+        plan, = strategies(row, team, self.box, misses=5)
+        self.assertNotIn((2, 3), plan["moves"])
+        self.assertTrue(plan["trial"])
+        self.assertEqual(plan["mash_trial_level"], 113)
+        for change in (dict(np=4), dict(battery=False), dict(level=112), dict(class_score=61)):
+            self.assertFalse(list(strategies({**row, **change}, team, self.box, misses=5)))
+        team["own"][3]["to_cap"] = 0
+        jeanne, = replacements(team, self.box)
+        self.assertFalse(list(strategies(row, jeanne, self.box, misses=5)))
+        plan, = strategies(self.row, jeanne, self.box)
+        self.assertFalse(plan["accept_2t"])
+        self.assertIn((3, 2), plan["moves"])
+
+    def test_mash_flame_takes_priority_at_entry_and_after_an_obscured_cap(self):
+        import bond_flame
+        import bond_rotation_inspect
+        old = self.liz_team()
+        self.box[MASH] = {"lawful", "good", "female"}
+        old["rotation"].update(front_order=[MASH, DARK_KOYAN], flame_ids=[CASTORIA, MASH])
+        check_rotation(old, self.box)
+        old["own"][1]["to_cap"] = 1
+        self.assertFalse(replacements(old, self.box))
+        old["own"][1]["to_cap"] = 0
+        self.assertFalse(raid.pending_flames(old))
+        team, = replacements(old, self.box)
+        editor = Mock()
+        editor._cost.return_value = (110, 112)
+        with patch.object(raid, "check_prebattle_stop"), patch.object(raid, "reserve_capped", return_value=True):
+            raid.edit_reserve(editor, None, lambda c: c, old, team, 3, (), self.box, False)
+        self.assertEqual(team["party"][2], MASH)
+        self.assertEqual(raid.pending_flames(team), [3])
+        self.assertFalse(replacements(team, self.box))
+        with patch.object(raid, "check_prebattle_stop"), patch.object(raid, "wait_for"), \
+                patch.object(raid, "verify_party"), patch.object(raid, "read", return_value=team), \
+                patch.object(raid, "save_json"), patch.object(bond_rotation_inspect, "_close"), \
+                patch.object(bond_rotation_inspect, "_observe"), \
+                patch.object(raid, "open_bond", side_effect=[(10, 10), (10, 11), (10, 11), (15, 15)]), \
+                patch.object(bond_flame, "use_flame_from_detail", return_value=True) as spend:
+            raid.unlock_bonds(Mock(), team)
+            self.assertFalse(raid.pending_flames(team))
+            raid.mark_low_check(team)
+            self.assertEqual(raid.pending_flames(team), [3])
+            raid.unlock_bonds(Mock(), team)
+            self.assertFalse(raid.pending_flames(team))
+            team["own"][1]["to_cap"] = 0
+            raid.unlock_bonds(Mock(), team)
+            spend.assert_called_once()
+            self.assertEqual(spend.call_args.args[2], 3)
+        next_team, = replacements(team, self.box)
+        self.assertEqual(next_team["party"][2], DARK_KOYAN)
+        check_rotation(next_team, self.box)
+
     def test_113_early_grail_gate_requires_proven_charger_and_score(self):
         liz = self.liz_team()
         row = dict(self.row, level=113)
@@ -1400,7 +1486,7 @@ class RaidEquipTests(unittest.TestCase):
 
     def gains(self, layout):
         equips.apply_bonuses(self.config, self.tags, layout.values(), self.catalog)
-        bonus = raid.support_bonus(self.row, self.config["party"], self.tags)
+        bonus = raid.quest_bonus(self.row, self.config["party"], self.tags)
         return effective_bond("α", self.config["own"], bonus)
 
     def test_prefer_three_target_bonus_with_support_and_keep_flat(self):
@@ -1448,6 +1534,23 @@ class RaidEquipTests(unittest.TestCase):
                 equips, "match_card", side_effect=["lunch", "lunch", "p1", "p1"]):
             self.assertEqual(equips.read_mains(editor, [0], expected=expected), expected)
         self.assertEqual(editor._shot.call_count, 4)
+
+    def test_paladin_cost_and_passive_are_independent_of_equipment(self):
+        self.config["party"][2] = MASH
+        self.tags[MASH] = {"lawful", "female", "good"}
+        costs = {"a": 16, MASH: 0, "c": 16, "d": 16, "e": 12}
+        editor = Mock()
+        editor._cost.return_value = (111, 112)
+        with patch.object(equips, "prepare_templates"), patch.object(
+                equips, "read_layout", return_value=self.current), patch.object(
+                equips, "best_layout", return_value=self.current):
+            equips.optimize(editor, self.config, self.tags, self.row, self.catalog, costs, Mock())
+            editor._cost.return_value = (95, 112)
+            with self.assertRaisesRegex(RuntimeError, "COST"):
+                equips.optimize(editor, self.config, self.tags, self.row, self.catalog, costs, Mock())
+        self.gains(self.current)
+        self.assertEqual(self.config["rotation"]["low_bonus"], {"bonus": 25})
+        self.assertEqual(raid.quest_bonus(self.row, self.config["party"], self.tags)[1], 60)
 
     def test_pale_unrecognized_card_cannot_pass_as_an_empty_slot(self):
         editor = Mock()

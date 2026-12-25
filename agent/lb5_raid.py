@@ -21,10 +21,10 @@ from maa.toolkit import Toolkit
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 from inventory_lock import inventory_lock
-from lb5 import (ALPHA, ELIZABETH, ENKIDU, FRONT_RELIEFS, JEANNE, QUESTS, SANTA, TYPHON, buffer_id,
+from lb5 import (ALPHA, ELIZABETH, ENKIDU, FRONT_RELIEFS, JEANNE, MASH, QUESTS, SANTA, TYPHON, buffer_id,
                  calibrate_bonus, check_rotation, effective_bond, front_proposal, inventory_tags,
                  low_options, low_proposal, low_slots, own_index, pending_flames, projected_bench,
-                 replacements, return_to_elizabeth, strategies, support_bonus, valid_party)
+                 quest_bonus, replacements, return_to_elizabeth, strategies, valid_party)
 from raid_score import choose, record
 from lb5_equips import apply_bonuses, equip_catalog, optimize
 
@@ -771,6 +771,10 @@ def edit_reserve(editor, context, team, old, new, slot, ranked, inventory, allow
         if not reserve_capped(context, slot, at_ten=bool(ranked)) or allow_capped:
             return
         if slot == 3 and new["rotation"].get("front_first"):
+            if sid == MASH and MASH in new["rotation"].get("flame_ids", []):
+                # Confirm the edit first. The unlock runs only on the verified party screen.
+                new["own"][1]["to_cap"] = 0
+                return
             remaining = new["rotation"]["front_order"]
             if not remaining:
                 new["own"][1]["to_cap"] = 0
@@ -961,15 +965,17 @@ def unlock_bonds(context, config):
             if full:
                 raise RuntimeError("后排替补的羁绊上限未开放，保留待处理目标，出击前请核对梦火与 QP")
             config["rotation"].pop("pending_bench_flame")
+        member = config["own"][own_index(config, sid)]
+        member.pop("check_level", None)
         if full:
+            member["to_cap"] = 0
             # Disabled or level 15. Avoid reopening the same dialog next run.
             allowed = config["rotation"].get("flame_ids", [])
             config["rotation"]["flame_ids"] = [v for v in allowed if v != sid]
             print(f"第 {slot} 位未能开放上限，按满绊处理", flush=True)
         else:
             # Also covers recovery after a successful submit and interrupted save.
-            member = config["own"][own_index(config, sid)]
-            member.pop("to_cap")
+            member.pop("to_cap", None)
             member["can_gain"] = True
         save_json(CONFIG, config)
 
@@ -1116,7 +1122,7 @@ def equip_party(tasker, resource, selection, inventory, config):
     apply_bonuses(updated, inventory, edit.plan.values(), catalog)
     updated["rotation"]["equipment"]["applied"] = updated["party"][:]
     check_rotation(updated, inventory)
-    bonus = support_bonus(selection["row"], updated["party"], inventory)
+    bonus = quest_bonus(selection["row"], updated["party"], inventory)
     gains = effective_bond(ALPHA, updated["own"], bonus)
     check()
     save_json(CONFIG, updated)
@@ -1143,7 +1149,7 @@ def confirm_team(device, config, row, *, change=None, flame=None, low=None):
             change_buffer(tasker, resource, config, config)
             rotation = config["rotation"]
             capped_front = (rotation.get("last_slot") == 3 and rotation.get("front_order")
-                            and config["own"][1].get("to_cap") == 0)
+                            and config["own"][1].get("to_cap") == 0 and 3 not in pending_flames(config))
             capped_jeanne = (buffer_id(config) == JEANNE and rotation.get("last_slot") == rotation["slot"]
                              and config["own"][rotation["slot"] - 2].get("to_cap") == 0)
             if capped_front or capped_jeanne:
@@ -1191,6 +1197,8 @@ def confirm_team(device, config, row, *, change=None, flame=None, low=None):
         save_json(CONFIG, config)
         index = config["rotation"].get("last_slot", config["rotation"]["slot"]) - 1
         print("已核对换人", old["party"][index], "→", config["party"][index], flush=True)
+        if pending_flames(config):
+            flame = tasker, resource
     if flame:
         handle_flames(*flame, config)
         verify_party(wait_for(device, party_page), config)
@@ -1335,7 +1343,8 @@ def settlement(device, config, bond_frame=None, estimate=None):
         if cached:
             continue
         if page == "loot":
-            if (recheck or estimated) and config.get("rotation", {}).get("low_star"):
+            rotation = config.get("rotation", {})
+            if (recheck or estimated) and (rotation.get("low_star") or MASH in rotation.get("flame_ids", [])):
                 mark_low_check(config)
             click(device, 1085, 640, 0.7)
             break
@@ -1398,7 +1407,11 @@ def mark_low_check(config):
     # retire a member whose remaining bond was unknown.
     if read(CONFIG) != config:
         raise RuntimeError("检查羁绊升级时配置已变动")
-    for key, sid in config["rotation"]["low_star"].items():
+    rotation = config["rotation"]
+    if (MASH in rotation.get("flame_ids", []) and config["party"][2] == MASH
+            and "to_cap" not in config["own"][1]):
+        config["own"][1]["check_level"] = True
+    for key, sid in rotation.get("low_star", {}).items():
         member = config["own"][int(key) - 2]
         if config["party"][int(key) - 1] == sid and "to_cap" not in member:
             member["check_level"] = True
@@ -1466,7 +1479,7 @@ def farm(args, party):
                 low = tasker, resource, selection, history, inventory
             confirm_team(device, next_party, selection["row"], change=change, flame=flame, low=low)
             if flame:
-                bonus = support_bonus(selection["row"], next_party["party"], inventory)
+                bonus = quest_bonus(selection["row"], next_party["party"], inventory)
                 selection["bond"] = effective_bond(ALPHA, next_party["own"], bonus)
         config = next_party
         skip_intro(device)
@@ -1498,6 +1511,12 @@ def farm(args, party):
                 else:
                     print("礼装收益与预期有差异，预计", selection["bond"], "实收", gains, flush=True)
             rotation = config.get("rotation", {})
+            mash_level = selection.get("mash_trial_level")
+            if mash_level and result.turns == 1 and rotation.get("mash_1t_level") != mash_level:
+                if read(CONFIG) != config:
+                    raise RuntimeError("记录玛修助战档位时配置已变动")
+                rotation["mash_1t_level"] = mash_level
+                save_json(CONFIG, config)
             if rotation.get("front_first") and result.turns <= (2 if selection.get("accept_2t") else 1):
                 if read(CONFIG) != config:
                     raise RuntimeError("前排替补首场结算时配置已变动")
