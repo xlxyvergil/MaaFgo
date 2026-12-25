@@ -549,6 +549,13 @@ def opening_transition(image):
         if not edges and min(cyan) > 0.12 and max(cyan) > 0.30:
             lower = image[645:715:4, (28, 1240)].mean(axis=0) / peak
             edges = np.all(lower[:, 1] > lower[:, 2] + 0.30)
+        # Later in the zoom only the top-left and bottom-right retain cyan.
+        # Require the opposite corners to be washed out and both arcs violet.
+        if not edges and cyan[0] > 0.40 and corners[1].min() > 0.82:
+            left, right = image[645:715:4, (28, 1240)].mean(axis=0) / peak
+            arc = image[585:650:4, 720:825:4].mean(axis=(0, 1)) / peak
+            edges = (left.min() > 0.80 and right[1] - right[2] > 0.35
+                     and arc[0] > arc[2] + 0.12 and arc[2] > arc[1] + 0.04)
         if (edges and blue > green + 0.22
                 and min(middle) > 0.76 and np.ptp(middle) < 0.06):
             return "flash"

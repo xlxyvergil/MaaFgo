@@ -1271,6 +1271,18 @@ class RaidTests(unittest.TestCase):
         image[640:, -70:] = (106, 120, 53)
         self.assertEqual(raid.opening_transition(image), "flash")
 
+    def test_diagonal_flash_requires_lower_arc_and_opposite_cyan_corner(self):
+        image = np.full((720, 1280, 3), 254, dtype=np.uint8)
+        image[:64, :64] = (246, 241, 112)
+        image[24:88, 650:684] = (230, 136, 177)
+        image[645:715, :64] = (242, 247, 222)
+        image[645:715, -64:] = (154, 188, 80)
+        self.assertIsNone(raid.opening_transition(image))
+        image[585:650, 720:825] = (221, 146, 169)
+        self.assertEqual(raid.opening_transition(image), "flash")
+        image[645:715, -64:] = 254
+        self.assertIsNone(raid.opening_transition(image))
+
     def test_flash_needs_three_matching_frames_and_distinct_colour_regions(self):
         white = np.full((720, 1280, 3), 225, dtype=np.uint8)
         flash = white.copy()
