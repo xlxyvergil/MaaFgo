@@ -704,6 +704,19 @@ class RaidTests(unittest.TestCase):
         image[:50, :550] = (12, 79, 230)
         self.assertIsNone(raid.opening_transition(image))
 
+    def test_silhouetted_title_requires_both_edges_and_dark_middle(self):
+        image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        image[:, :388] = image[:, -388:] = (121, 1, 0)
+        self.assertEqual(raid.opening_transition(image), "sky")
+        image[285:435, 425:810] = (65, 15, 10)
+        self.assertIsNone(raid.opening_transition(image))
+        image[285:435, 425:810] = 0
+        image[:, -90:] = 0
+        self.assertIsNone(raid.opening_transition(image))
+        image[:, -90:] = (121, 1, 0)
+        image[:48, :520] = (20, 32, 220)
+        self.assertIsNone(raid.opening_transition(image))
+
     def test_dark_vortex_requires_black_middle_and_green_edges(self):
         image = np.zeros((720, 1280, 3), dtype=np.uint8)
         image[75:210, 540:740] = (63, 0, 3)

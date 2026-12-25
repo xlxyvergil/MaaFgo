@@ -490,8 +490,15 @@ def opening_transition(image):
     blue, green, red = image[::12, ::12].astype(np.int16).transpose(2, 0, 1)
     blue_sky = (blue > red + 18) & (blue > green)
     warm = (red > blue + 12) | (green > blue + 12)
-    if blue_sky.mean() > 0.70 and warm.mean() < 0.01 and blue.std() > 15:
-        return "sky"
+    if warm.mean() < 0.01 and blue.std() > 15:
+        if blue_sky.mean() > 0.70:
+            return "sky"
+        # The silhouetted title can hide more than a third of the sky.
+        edges = image[30:200:4, (40, 1240)].mean(axis=0)
+        centre = image[285:435:6, 425:810:6]
+        if (blue_sky.mean() > 0.45 and np.all(edges[:, 0] > 85)
+                and edges[:, 1:].max() < 12 and centre.mean() < 5):
+            return "sky"
     return None
 
 
