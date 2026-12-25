@@ -475,7 +475,10 @@ def opening_transition(image):
         corners = image[624::4, (60, 1220)].mean(axis=0)
         if blue > 35 and max(green, red) < 10 and np.all(corners[:, 1] > 8):
             return "vortex"
-    if cv2.countNonZero(cv2.inRange(image, (0, 180, 0), (5, 255, 5))) == 1280 * 720:
+    # MuMu can freeze on a uniformly dimmed green frame as well as bright green.
+    # Below the bright range require the whole frame to be within 2 of the peak.
+    green_floor = min(180, max(8, int(peak) - 2))
+    if cv2.countNonZero(cv2.inRange(image, (0, green_floor, 0), (5, 255, 5))) == 1280 * 720:
         return "green"
     # The flash is bright across the middle, cyan in both upper corners
     # and violet above the centre. A white screen alone is ambiguous.

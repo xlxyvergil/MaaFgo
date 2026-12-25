@@ -671,6 +671,16 @@ class RaidTests(unittest.TestCase):
             start.assert_called_once()
             confirm.assert_called_once()
 
+    def test_uniform_dim_green_transition_rejects_overlays(self):
+        image = np.full((720, 1280, 3), (0, 135, 0), np.uint8)
+        self.assertEqual(raid.opening_transition(image), "green")
+        image[:30] = (0, 110, 0)
+        self.assertIsNone(raid.opening_transition(image))
+        image[:] = (0, 255, 0)
+        self.assertEqual(raid.opening_transition(image), "green")
+        image[300:420, 480:800] = (255, 255, 255)
+        self.assertIsNone(raid.opening_transition(image))
+
     def test_dim_flash_requires_coloured_edges_and_a_neutral_centre(self):
         image = np.full((720, 1280, 3), 26, np.uint8)
         self.assertIsNone(raid.opening_transition(image))
