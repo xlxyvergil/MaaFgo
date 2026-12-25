@@ -304,8 +304,14 @@ export function makeCard(svt:number|'any',type:number|'np',roster:any[],catalog:
   if(used.some(u=>u?.svt===svt&&!u?.isTD&&u?.card===explicitIndex))throw new Error('这张牌组卡已在当前出卡顺序中使用，请选择不同的牌组卡。');
   return {svt,isTD:false,card:explicitIndex,cardType:type};
  }
- const card=cards?.length===5?cards.findIndex((c,i)=>colorOf(c)===type&&!used.some(u=>u?.svt===svt&&!u?.isTD&&u?.card===i)):-1;
- if(card<0)throw new Error('该从者缺少所选颜色的完整牌组元数据，或该颜色可用面卡已全部使用。请改选其他卡色或宝具。');
+ if(cards?.length!==5)throw new Error(`缺少${memberLabel(roster[svt],catalog)}的完整牌组资料，无法自动选择指令卡。请改选其他从者或宝具。`);
+ const card=cards.findIndex((c,i)=>colorOf(c)===type&&!used.some(u=>u?.svt===svt&&!u?.isTD&&u?.card===i));
+ if(card<0){
+  const name=memberLabel(roster[svt],catalog),color=['','蓝卡','红卡','绿卡'][type];
+  if(!color)throw new Error('请选择红卡、蓝卡、绿卡或宝具。');
+  const reason=cards.some(c=>colorOf(c)===type)?`${name}本回合的${color}已全部使用。`:`${name}的牌组中没有${color}。`;
+  throw new Error(`${reason}\n请改选其他颜色的指令卡或宝具。`);
+ }
  return {svt,isTD:false,card,cardType:type};
 }
 export function move<T>(array:T[],from:number,to:number):T[] {const a=[...array];if(to<0||to>=a.length)return a;const [v]=a.splice(from,1);a.splice(to,0,v);return a;}
