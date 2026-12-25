@@ -1,5 +1,6 @@
 """Headless launcher for a calibrated CN Lostbelt-No.5 raid on a 1280x720 device."""
 import argparse
+from copy import deepcopy
 import json
 import os
 import re
@@ -21,7 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 from inventory_lock import inventory_lock
 from lb5 import (ALPHA, ENKIDU, QUESTS, SANTA, TYPHON, buffer_id, check_rotation,
-                 effective_bond, own_index, pending_flames, replacements, strategies,
+                 effective_bond, inventory_tags, low_options, low_proposal, low_slots,
+                 own_index, pending_flames, projected_bench, replacements, strategies,
                  support_bonus, valid_party)
 from raid_score import choose, record
 
@@ -196,6 +198,33 @@ def sale_preview(image, count):
             and len(list(ember_icons(image, preview=True))) == count)
 
 
+def sale_columns(image):
+    """Read the white 2×2, 3×3 or 4×4 grid glyph in the sale view."""
+    mask = (image[650:702, 5:54].min(axis=2) > 170).astype(np.uint8)
+    _, _, stats, _ = cv2.connectedComponentsWithStats(mask)
+    blocks = [area for *_, area in stats[1:] if area >= 15]
+    for columns, count, minimum, maximum in ((5, 4, 290, 390), (6, 9, 85, 130), (7, 16, 36, 65)):
+        if len(blocks) == count and all(minimum <= area <= maximum for area in blocks):
+            return columns
+    return None
+
+
+def sale_targets(device, image, capacity):
+    for attempt in range(3):
+        if sale_count(image) != capacity or label(image, 800, 104, 120, 51) != "0/999":
+            raise RuntimeError("变还页或已选数量改变")
+        columns = sale_columns(image)
+        if columns == 5:
+            targets = list(ember_icons(image))
+            return targets[:-1]
+        if columns not in (6, 7) or attempt == 2:
+            break
+        check_prebattle_stop()
+        click(device, 30, 674, 0.7)
+        image = wait_for(device, sale_count)
+    raise RuntimeError("未确认五星经验卡变还页的大图布局")
+
+
 def sell_embers(tasker, device, config):
     if config.get("sell_5star_exp") is not True or not servant_full(screenshot(device)):
         raise RuntimeError("从者仓满，未启用或未能复核五星经验卡变还")
@@ -210,9 +239,9 @@ def sell_embers(tasker, device, config):
     if not tasker.post_task("整理礼物盒-筛卖准备", filters).wait().succeeded:
         raise RuntimeError("五星经验卡筛选失败")
     image = wait_for(device, sale_count)
-    targets = list(ember_icons(image))
-    if not targets or label(image, 800, 104, 120, 51) != "0/999":
-        raise RuntimeError("未能确认未选中的五星经验卡")
+    targets = sale_targets(device, image, (used, capacity))
+    if not targets:
+        raise RuntimeError("保留指定数量后没有可确认的五星经验卡")
     for i, (x, y) in enumerate(targets):
         check_prebattle_stop()
         image = screenshot(device)
@@ -380,7 +409,7 @@ def wait_for(device, check, seconds=12):
 def load_party():
     config = read(CONFIG)
     box = read(ROOT / "config/Inventory/player_servants.json")
-    inventory = {v["id"]: set(v.get("bond", {}).get("tags", [])) for v in box["servants"]}
+    inventory = {v["id"]: inventory_tags(v) for v in box["servants"]}
     if not valid_party(config, inventory):
         raise ValueError("请检查 α 编队、技能、五名自有从者的羁绊余量和本地库存")
     check_rotation(config, inventory)
@@ -404,15 +433,26 @@ def search(tasker, device, party, history, refreshes):
         for page in range(6):
             image = wait_for(device, support_page)
             candidates = []
+            trials = []
             # Keep the higher level first when score, speed and NP are tied.
             for row in sorted(rows(image), key=lambda item: item["level"], reverse=True):
                 print(f"枪阶 {attempt+1}/{page+1}", row, flush=True)
                 for option in options:
-                    for plan in strategies(row, option, inventory):
+                    projected = projected_bench(option, inventory, row)
+                    for plan in strategies(row, projected, inventory, misses=attempt):
                         plan["config"] = option
-                        candidates.append(plan)
+                        if plan["trial"]:
+                            trials.append(plan)
+                        else:
+                            candidates.append(plan)
             selected = choose(candidates, history, time.monotonic() - start,
                               bond_first=config.get("bond_first") is True)
+            if not selected and trials:
+                for high_level in (True, False):
+                    group = [p for p in trials if (p["row"]["level"] >= 118) == high_level]
+                    selected = choose(group, history, time.monotonic() - start, bond_first=True)
+                    if selected:
+                        break
             if selected:
                 target = selected["row"]
                 confirmed = rows(screenshot(device))
@@ -467,7 +507,14 @@ def opening_transition(image):
         corners = image[:64:4, (8, 1260)].mean(axis=0) / peak
         blue, green, _ = image[24:88:4, 650:684:4].mean(axis=(0, 1)) / peak
         middle = image[360:440:4, 520:760:4].mean(axis=(0, 1)) / peak
-        if (np.all(corners[:, 1] > corners[:, 2] + 0.20) and blue > green + 0.22
+        cyan = corners[:, 1] - corners[:, 2]
+        # An uneven flash can wash out one upper corner; require both
+        # lower corners to remain strongly cyan in that case.
+        edges = np.all(cyan > 0.20)
+        if not edges and min(cyan) > 0.12 and max(cyan) > 0.30:
+            lower = image[645:715:4, (28, 1240)].mean(axis=0) / peak
+            edges = np.all(lower[:, 1] > lower[:, 2] + 0.30)
+        if (edges and blue > green + 0.22
                 and min(middle) > 0.76 and np.ptp(middle) < 0.06):
             return "flash"
     if peak < 135 and image[320:400:8, ::8].mean() < 3:
@@ -566,6 +613,9 @@ def run_battle(tasker, resource, selected, config):
             # before control returns. Keep just its latest readable frame.
             if bond_page(image) and (bond_max(image) or bond_gains(image)):
                 self.bond_frame = image.copy()
+            elif bond_ce_detail(image) and not context.tasker.stopping:
+                # The native top-right click cannot close a level-10 CE.
+                click(context.tasker.controller, 40, 42, 0.65)
 
         def run(self, context, argv):
             sequence = []
@@ -631,14 +681,53 @@ def open_bond(context, slot, *, confirm):
     return level, limit
 
 
-def reserve_capped(context, slot, *, confirm=False):
+def reserve_capped(context, slot, *, confirm=False, at_ten=False):
     from bond_rotation_inspect import _close
     level, limit = open_bond(context, slot, confirm=confirm)
     _close(context, slot, confirm=confirm)
-    return level == limit
+    return level == limit or (at_ten and level >= 10)
 
 
-def change_buffer(tasker, resource, old, new):
+def edit_reserve(editor, context, team, old, new, slot, ranked, inventory, allow_capped):
+    skipped = []
+    for sid in ranked or [new["party"][slot - 1]]:
+        if ranked:
+            new.update(low_proposal(old, slot, sid, skipped, inventory))
+        editor._set_targets(team(new))
+        check_prebattle_stop()
+        if not editor._replace_local_servants(indices=[slot - 1]):
+            raise RuntimeError("未确认候选从者")
+        editor._layout()
+        used, limit = editor._cost()
+        if used > limit:
+            raise RuntimeError(f"换人后 COST 超限 {used}/{limit}")
+        if not reserve_capped(context, slot, at_ten=bool(ranked)) or allow_capped:
+            return
+        if not ranked:
+            raise RuntimeError("替补已满绊")
+        skipped.append(sid)
+        print(f"第 {slot} 位候选 {sid} 已达到 10 绊，跳过", flush=True)
+    # All candidates were checked. Keep the final observed capped occupant
+    # and count zero rather than selecting it again on every subsequent run.
+    new["own"][slot - 2]["to_cap"] = 0
+    print("低星候选已耗尽", flush=True)
+
+
+def remember_low_edit(old, new, slot):
+    if read(CONFIG) != old:
+        raise RuntimeError("检查低星替补期间配置已变动")
+    # The original's cap and the new occupant have both been read in the
+    # editor. A manual substitution alone is not evidence of a completed edit.
+    used = len(old["rotation"].get("used", []))
+    record = dict(party=old["party"][:], slot=slot, target=new["party"][slot - 1],
+                  skipped=new["rotation"]["used"][used + 1:])
+    pending = deepcopy(old)
+    pending["rotation"]["low_edit"] = record
+    save_json(CONFIG, pending)
+    old.update(pending)
+
+
+def change_buffer(tasker, resource, old, new, *, ranked=(), inventory=None):
     """Use the existing formation editor for just the calibrated reserve slot."""
     from bond_rotation_action import _RotationEdit
     from maa.custom_action import CustomAction
@@ -669,23 +758,22 @@ def change_buffer(tasker, resource, old, new):
                     raise RuntimeError("未确认队伍页")
                 editor._layout()
                 if old["party"] != new["party"]:
-                    if not reserve_capped(context, slot, confirm=True):
+                    at_ten = bool(ranked) and "low_star" in inventory[old["party"][slot - 1]]
+                    if not reserve_capped(context, slot, confirm=True, at_ten=at_ten):
+                        if ranked and old["own"][slot - 2].get("check_level"):
+                            new.update(deepcopy(old))
+                            new["own"][slot - 2].pop("check_level")
+                            return CustomAction.RunResult(success=True)
                         raise RuntimeError("游戏中仍有羁绊余量，请校准 to_cap")
                     check_prebattle_stop()
                     if editor._open_initial_configuration() != "edit":
                         raise RuntimeError("无法进入编队编辑")
                     editor._layout()
-                    editor._set_targets(team(new))
+                    edit_reserve(editor, context, team, old, new, slot, ranked, inventory, allow_capped)
                     check_prebattle_stop()
-                    if not editor._replace_local_servants(indices=[slot - 1]):
-                        raise RuntimeError("未确认候选从者")
-                    editor._layout()
-                    used, limit = editor._cost()
-                    if used > limit:
-                        raise RuntimeError(f"换人后 COST 超限 {used}/{limit}")
-                    if reserve_capped(context, slot) and not allow_capped:
-                        raise RuntimeError("替补已满绊")
-                    check_prebattle_stop()
+                    if ranked:
+                        remember_low_edit(old, new, slot)
+                        check_prebattle_stop()
                     if not editor._confirmed_now(editor._in_formation_edit) or not editor._run_pipeline(
                             "自动编队-编队决定"):
                         raise RuntimeError("换人后未确认编辑页")
@@ -693,8 +781,10 @@ def change_buffer(tasker, resource, old, new):
                     if editor._wait_for_formation_page() != "confirm":
                         raise RuntimeError("换人后未回到队伍页")
                     editor._layout()
-                elif reserve_capped(context, slot, confirm=True) and not allow_capped:
-                    raise RuntimeError("恢复换人时发现替补已满绊")
+                elif reserve_capped(context, slot, confirm=True, at_ten=bool(ranked)) and not allow_capped:
+                    if not ranked:
+                        raise RuntimeError("恢复换人时发现替补已满绊")
+                    new["own"][slot - 2]["to_cap"] = 0
             except Exception as error:
                 self.error = error
                 return CustomAction.RunResult(success=False)
@@ -809,7 +899,52 @@ def verify_relief(image, config):
     return level.isdecimal() and int(level) >= minimum and skills == expected
 
 
-def confirm_team(device, config, row, *, change=None, flame=None):
+def rotate_low(tasker, resource, selection, history, inventory, config):
+    if not low_slots(config, inventory):
+        return
+    device = tasker.controller
+    row = selection["row"]
+    while slots := low_slots(config, inventory):
+        slot = slots[0]
+        ranked = low_options(config, inventory, slot, row)
+        if not ranked:
+            break
+        previous = config["party"][slot - 1]
+        image = wait_for(device, party_page)
+        actual = formation(image)
+        sid = actual[slot - 1][0] if actual and len(actual) == 6 else None
+        pending = config["rotation"].get("low_edit", {})
+        if sid in ranked:
+            # Recovery after committing an edit but before saving locally.
+            if (pending.get("party") != config["party"] or pending.get("slot") != slot
+                    or pending.get("target") != sid):
+                raise RuntimeError("低星羁绊位与已核对的换人记录不符")
+            updated = low_proposal(config, slot, sid, pending["skipped"], inventory)
+            verify_party(image, updated)
+            change_buffer(tasker, resource, updated, updated, ranked=ranked)
+        else:
+            verify_party(image, config)
+            updated = low_proposal(config, slot, ranked[0], [], inventory)
+            change_buffer(tasker, resource, config, updated, ranked=ranked, inventory=inventory)
+        updated["rotation"].pop("low_edit", None)
+        verify_party(wait_for(device, party_page), updated)
+        check_rotation(updated, inventory)
+        check_prebattle_stop()
+        if read(CONFIG) != config:
+            raise RuntimeError("核对低星替补时配置已变动")
+        save_json(CONFIG, updated)
+        config.update(updated)
+        print("已核对羁绊位", slot, previous, "→", config["party"][slot - 1], flush=True)
+    # A skipped candidate must not receive another member's history or gains.
+    trial = selection.get("trial", False)
+    current = choose(list(strategies(row, config, inventory, misses=5 if trial else 0)), history,
+                     bond_first=trial or config.get("bond_first") is True)
+    if not current:
+        raise RuntimeError("换人后的实际阵容没有符合历史战绩要求的打法")
+    selection.update(current)
+
+
+def confirm_team(device, config, row, *, change=None, flame=None, low=None):
     image = wait_for(device, party_page, 18)
     check_prebattle_stop()
     if ("6骑冠位" in label(image, 330, 353, 620, 53)
@@ -828,6 +963,8 @@ def confirm_team(device, config, row, *, change=None, flame=None):
         else:
             verify_party(image, old)
             change_buffer(tasker, resource, old, config)
+    if low and not (change or flame):
+        rotate_low(*low, config)
     for attempt in range(3):
         image = wait_for(device, party_page)
         try:
@@ -857,6 +994,9 @@ def confirm_team(device, config, row, *, change=None, flame=None):
     if flame:
         handle_flames(*flame, config)
         verify_party(wait_for(device, party_page), config)
+        wait_for(device, active_np, 10)
+    if low and (change or flame):
+        rotate_low(*low, config)
         wait_for(device, active_np, 10)
     check_prebattle_stop()
     click(device, 1155, 671, 1)
@@ -899,6 +1039,12 @@ def max_slots(image):
         image, "battle/bond/羁绊MAX.png", (86 + 222 * i, 487, 219, 37), 0.8)}
 
 
+def bond_ce_detail(image):
+    return (template(image, "友情召唤/详情关闭按钮.png", (0, 0, 95, 90), 0.9)
+            and label(image, 1077, 57, 177, 42) == "概念礼装"
+            and label(image, 505, 461, 120, 37) == "持有技能")
+
+
 def result_page(image):
     if bond_page(image):
         return "bond"
@@ -912,9 +1058,7 @@ def result_page(image):
     if (label(image, 550, 600, 180, 39) == "概念礼装"
             and label(image, 446, 649, 384, 70) == "请点击游戏界面"):
         return "bond_ce"
-    if (label(image, 1077, 57, 177, 42) == "概念礼装"
-            and template(image, "友情召唤/详情关闭按钮.png", (0, 0, 95, 90), 0.9)
-            and label(image, 509, 467, 159, 48) == "持有技能"):
+    if bond_ce_detail(image):
         return "bond_ce_detail"
     if (label(image, 520, 22, 255, 70) == "战斗结果"
             and label(image, 540, 78, 620, 146) == "等级提升"):
@@ -928,6 +1072,7 @@ def settlement(device, config, bond_frame=None, estimate=None):
     gains = None
     capped = False
     estimated = False
+    recheck = False
     full = set()
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
@@ -938,6 +1083,8 @@ def settlement(device, config, bond_frame=None, estimate=None):
         if not page:
             time.sleep(0.22)
             continue
+        if page in ("upgrade", "bond_ce", "bond_ce_detail"):
+            recheck = True
         if page == "bond" and bond_max(image):
             if "rotation" not in config:
                 raise RuntimeError("检测到羁绊已满，请调整编队")
@@ -968,6 +1115,8 @@ def settlement(device, config, bond_frame=None, estimate=None):
         if cached:
             continue
         if page == "loot":
+            if (recheck or estimated) and config.get("rotation", {}).get("low_star"):
+                mark_low_check(config)
             click(device, 1085, 640, 0.7)
             break
         if page == "bond_ce_detail":
@@ -1022,6 +1171,18 @@ def save_json(path, data):
     temp = path.with_suffix(".tmp")
     temp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     temp.replace(path)
+
+
+def mark_low_check(config):
+    # An upgrade overlay can hide MAX. Only an actual detail reading may
+    # retire a member whose remaining bond was unknown.
+    if read(CONFIG) != config:
+        raise RuntimeError("检查羁绊升级时配置已变动")
+    for key, sid in config["rotation"]["low_star"].items():
+        member = config["own"][int(key) - 2]
+        if config["party"][int(key) - 1] == sid and "to_cap" not in member:
+            member["check_level"] = True
+    save_json(CONFIG, config)
 
 
 def consume_bond(config, gains, full=()):
@@ -1079,7 +1240,10 @@ def farm(args, party):
         change = (tasker, resource, config) if next_party is not config else None
         if not repeating:
             flame = (tasker, resource) if pending_flames(next_party) else None
-            confirm_team(device, next_party, selection["row"], change=change, flame=flame)
+            low = None
+            if next_party.get("rotation", {}).get("low_star"):
+                low = tasker, resource, selection, history, inventory
+            confirm_team(device, next_party, selection["row"], change=change, flame=flame, low=low)
             if flame:
                 bonus = support_bonus(selection["row"], next_party["party"], inventory)
                 selection["bond"] = effective_bond(ALPHA, next_party["own"], bonus)
@@ -1088,6 +1252,12 @@ def farm(args, party):
         result, bond_frame = run_battle(tasker, resource, selection, config)
         won = result.ok and result.reason == "victory"
         print(time.strftime("%H:%M:%S"), result, flush=True)
+        rejected = selection.get("trial") and (not won or result.turns != 1)
+        if rejected:
+            # Persist before reward dialogs, which can interrupt settlement.
+            record(history, selection["key"], time.monotonic() - begin, won, max(1, result.turns))
+            save_json(stats, history)
+            print("淘汰未能 1T 的试用助战", selection["key"], flush=True)
         if won:
             before = [member.get("to_cap") for member in config["own"]]
             gains, capped, estimated = settlement(device, config, bond_frame, selection["bond"])
@@ -1104,11 +1274,13 @@ def farm(args, party):
             allow_repeat = (config.get("repeat") is True and more and result.turns == 1
                             and not (capped and "rotation" not in config)
                             and not pending_flames(config) and not replacements(config, inventory)
+                            and not low_slots(config, inventory)
                             and read(CONFIG) == config)
             repeating = finish_result(device, allow_repeat)
         elapsed = time.monotonic() - begin
-        record(history, selection["key"], elapsed, won, result.turns)
-        save_json(stats, history)
+        if not rejected:
+            record(history, selection["key"], elapsed, won, result.turns)
+            save_json(stats, history)
         tasker.clear_cache()
         if not won:
             raise RuntimeError("战斗未获胜")

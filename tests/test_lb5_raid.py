@@ -110,11 +110,24 @@ class RaidTests(unittest.TestCase):
 
     def test_mystic_code_level_up_requires_battle_result_header(self):
         with patch.object(raid, "template", return_value=False), \
-                patch.object(raid, "label", side_effect=["", "", "", "", "战斗结果", "等级提升"]):
+                patch.object(raid, "label", side_effect=["", "", "", "战斗结果", "等级提升"]):
             self.assertEqual(raid.result_page(None), "upgrade")
         with patch.object(raid, "template", return_value=False), \
-                patch.object(raid, "label", side_effect=["", "", "", "", "战斗结果", ""]):
+                patch.object(raid, "label", side_effect=["", "", "", "战斗结果", ""]):
             self.assertIsNone(raid.result_page(None))
+
+    def test_bond_ce_detail_checks_close_header_and_skill(self):
+        def recognize(im, x, y, w, h):
+            return im.get((x, y, w, h), "")
+
+        screen = {(1077, 57, 177, 42): "概念礼装", (505, 461, 120, 37): "持有技能"}
+        with patch.object(raid, "template", return_value=True) as button, \
+                patch.object(raid, "label", side_effect=recognize):
+            self.assertTrue(raid.bond_ce_detail(screen))
+            for region in screen:
+                self.assertFalse(raid.bond_ce_detail({region: screen[region]}))
+            button.return_value = False
+            self.assertFalse(raid.bond_ce_detail(screen))
 
     def test_two_upgrades_keep_observed_max_through_ce_reward(self):
         self.rotation()
@@ -289,6 +302,56 @@ class RaidTests(unittest.TestCase):
             low["alien"] = 20
             self.assertEqual(raid.search(None, None, party, {}, 0)["row"], low)
 
+    def test_grail_trial_requires_opt_in_and_five_full_misses(self):
+        config = self.rotation()
+        row = dict(self.row, level=110, grail=True, np=2, class_score=0)
+        self.assertFalse(list(strategies(row, config, self.box, misses=5)))
+        config.update(allow_110_after_5=True, single_np=True)
+        self.assertFalse(list(strategies(row, config, self.box, misses=4)))
+        for change in (dict(level=109), dict(np=1), dict(grail=False),
+                       dict(np_ready=False), dict(grand=False), dict(upgraded_charge=False),
+                       dict(skills=[9, 10, 10]), dict(skills=[10, 10, 9])):
+            with self.subTest(change=change):
+                self.assertFalse(list(strategies(dict(row, **change), config, self.box, misses=5)))
+        trial, = strategies(row, config, self.box, misses=5)
+        self.assertTrue(trial["trial"])
+        self.assertEqual(trial["nps"], (1, 2))
+        stronger = dict(row, level=116, np=5, class_score=55, grand_score=16)
+        other, = strategies(stronger, config, self.box, misses=6)
+        self.assertEqual(other["nps"], (1, 2))
+
+    def test_grail_trial_rejection_survives_bench_change(self):
+        config = self.rotation()
+        config["allow_110_after_5"] = True
+        row = dict(self.row, level=116, grail=True, np=3)
+        trial, = strategies(row, config, self.box, misses=5)
+        history = {}
+        record(history, trial["key"], 120, True, 2)
+        config["party"][3] = "new"
+        self.box["new"] = set()
+        again, = strategies(row, config, self.box, misses=5)
+        better, = strategies(dict(row, np=4), config, self.box, misses=5)
+        self.assertIsNone(choose([again], history, bond_first=True))
+        self.assertEqual(choose([again, better], history, bond_first=True)["key"], better["key"])
+
+    def test_search_refreshes_five_times_and_prefers_normal_support(self):
+        config = self.rotation()
+        config.update(allow_110_after_5=True, allow_118=True, bond_first=True)
+        normal = dict(self.row, level=118, np=3, grand_score=16, y=385)
+        trial = dict(self.row, level=112, np=5, grail=True, bonus=30, y=185)
+        device, tasker = Mock(), Mock()
+        image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        for final, expected in (([trial], trial), ([trial, normal], normal)):
+            tasker.reset_mock()
+            with patch.object(raid, "STOP") as stop, patch.object(raid, "wait_for", return_value=image), \
+                    patch.object(raid, "read", return_value=config), patch.object(raid, "screenshot"), \
+                    patch.object(raid, "rows", side_effect=[[trial]] * 10 + [final, final]), \
+                    patch.object(raid, "click"), patch.object(raid.time, "sleep"), patch("builtins.print"):
+                stop.exists.return_value = False
+                selected = raid.search(tasker, device, (config, self.box), {}, 5)
+                self.assertEqual(selected["row"], expected)
+                self.assertEqual(tasker.post_task.call_count, 5)
+
     def test_flames_only_for_explicit_own_buffers_with_known_cap(self):
         new = self.rotation()
         for sid in ("support", "reserve2", TYPHON):
@@ -387,6 +450,151 @@ class RaidTests(unittest.TestCase):
         proposed["rotation"]["pending_bench_flame"]["id"] = NIGHTINGALE
         with self.assertRaises(ValueError):
             check_rotation(proposed, self.box)
+
+    def low_team(self):
+        team = self.rotation()
+        team["rotation"].update(low_star={"4": "reserve1", "6": "reserve2"},
+                                low_bonus={"bonus": 24, "bride": 4})
+        self.box.update({"a": {"evil", "has_sprite", "low_star"},
+                         "b": {"lawful", "female", "low_star"},
+                         "c": {"evil", "low_star"}})
+        team["own"][4]["to_cap"] = 0
+        return team
+
+    def test_low_pool_uses_rarity_and_skips_mash_and_known_ten(self):
+        for rarity, sid, level, allowed in ((0, "x", 0, False), (4, "x", 1, False),
+                                             (3, "800100", 2, False), (1, "x", 9, True),
+                                             (3, "x", 10, False), (2, "x", 0, True)):
+            team = self.low_team()
+            self.box[sid] = raid.inventory_tags(dict(id=sid, rarity=rarity, bond_level=level,
+                                                      bond={"tags": ["low_star"]}))
+            self.assertEqual(sid in raid.low_options(team, self.box, 6, self.row), allowed)
+
+    def test_low_slots_never_take_battle_or_pending_flame_slots(self):
+        team = self.low_team()
+        self.box["next"] = set()
+        team["rotation"]["bench"] = dict(slot=4, id="next", can_gain=True, flame_at=12)
+        with self.assertRaises(ValueError):
+            check_rotation(team, self.box)
+        team["rotation"]["low_star"]["4"] = "next"
+        check_rotation(team, self.box)
+        team["own"][2]["to_cap"] = 0
+        self.assertEqual(raid.low_slots(team, self.box), [6])
+        new, = replacements(team, self.box)
+        self.assertEqual(raid.low_slots(new, self.box), [])
+        self.assertEqual(raid.pending_flames(new), [4])
+        for key in ("1", "3", "5"):
+            new["rotation"]["low_star"][key] = new["party"][int(key) - 1]
+            with self.assertRaises(ValueError):
+                check_rotation(new, self.box)
+            del new["rotation"]["low_star"][key]
+        self.box["next"] = {"low_star"}
+        with self.assertRaises(ValueError):
+            check_rotation(new, self.box)
+
+    def test_low_support_projection_avoids_duplicate_and_preserves_buffer(self):
+        team = self.low_team()
+        team["own"][2]["to_cap"] = 0
+        self.assertEqual(raid.low_slots(team, self.box), [4, 6])
+        projected = raid.projected_bench(team, self.box, self.row)
+        self.assertEqual(projected["party"][3:], ["b", NIGHTINGALE, "a"])
+        self.assertEqual([projected["own"][i]["bonus"] for i in (2, 4)], [28, 24])
+        self.assertEqual(team["party"][3:], ["reserve1", NIGHTINGALE, "reserve2"])
+        other = dict(self.row, bride=0, costume=0, alien=20)
+        self.assertEqual(raid.projected_bench(team, self.box, other)["party"][3:], ["a", NIGHTINGALE, "c"])
+        self.assertEqual(raid.pending_flames(projected), [])
+        self.assertEqual(raid.low_slots(projected, self.box), [])
+        check_rotation(projected, self.box)
+
+    def test_low_detail_ten_or_above_even_when_limit_is_higher(self):
+        with patch.object(raid, "open_bond", return_value=(10, 11)), patch("bond_rotation_inspect._close"):
+            self.assertTrue(raid.reserve_capped(Mock(), 6, at_ten=True))
+            self.assertFalse(raid.reserve_capped(Mock(), 6))
+
+    def test_low_skip_full_and_retire_at_ten(self):
+        team = self.low_team()
+        editor = Mock()
+        editor._cost.return_value = (105, 112)
+        new = {}
+        with patch.object(raid, "reserve_capped", side_effect=[True, False]), \
+                patch.object(raid, "check_prebattle_stop"):
+            raid.edit_reserve(editor, None, lambda c: c, team, new, 6, ["a", "b", "c"], self.box, False)
+        self.assertEqual(new["party"][5], "b")
+        self.assertEqual(editor._replace_local_servants.call_count, 2)
+        self.assertNotIn("to_cap", new["own"][4])
+        new["own"][4]["to_cap"] = 0
+        self.assertEqual(raid.low_options(new, self.box, 6, self.row), ["c"])
+        with patch.object(raid, "reserve_capped", return_value=True), \
+                patch.object(raid, "check_prebattle_stop"):
+            last = {}
+            raid.edit_reserve(editor, None, lambda c: c, new, last, 6, ["c"], self.box, False)
+        self.assertEqual(raid.low_slots(last, self.box), [])
+        self.assertEqual(last["own"][4]["to_cap"], 0)
+
+    def test_low_upgrade_prompts_detail_without_premature_retirement(self):
+        team = self.low_team()
+        team["own"][4] = dict(can_gain=True)
+        with patch.object(raid, "read", return_value=team), patch.object(raid, "save_json"):
+            raid.mark_low_check(team)
+        self.assertIn(6, raid.low_slots(team, self.box))
+        self.assertIs(raid.projected_bench(team, self.box, self.row), team)
+
+    def test_low_rechecks_actual_history_after_skipping_a_capped_candidate(self):
+        team = self.low_team()
+        team["bond_first"] = True
+        planned = raid.projected_bench(team, self.box, self.row)
+        fallback = raid.low_proposal(team, 6, "a", ["b"], self.box)
+        actual = next(strategies(self.row, fallback, self.box))
+        selected = next(strategies(self.row, planned, self.box))
+        self.assertNotEqual(selected["key"], actual["key"])
+        old = [(ENKIDU if sid == "support" else sid, sid == "support") for sid in team["party"]]
+        history = {actual["key"]: [[90, True, 2]]}
+        def replace(tasker, resource, old, new, **kwargs):
+            new.update(fallback)
+        with patch.object(raid, "wait_for"), patch.object(raid, "formation", return_value=old), \
+                patch.object(raid, "verify_party"), patch.object(raid, "change_buffer", side_effect=replace), \
+                patch.object(raid, "check_prebattle_stop"), patch.object(raid, "read", return_value=team), \
+                patch.object(raid, "save_json") as save:
+            with self.assertRaisesRegex(RuntimeError, "历史战绩"):
+                raid.rotate_low(Mock(), None, selected, history, self.box, team)
+        save.assert_called_once()
+        self.assertEqual(team["party"][5], "a")
+
+    def test_low_capped_recovery_proceeds_to_next_available_candidate(self):
+        team = self.low_team()
+        new = raid.low_proposal(team, 6, "b", [], self.box)
+        with patch.object(raid, "read", return_value=team), patch.object(raid, "save_json"):
+            raid.remember_low_edit(team, new, 6)
+        selected = next(strategies(self.row, team, self.box))
+        def layout(name):
+            party = team["party"][:5] + [name]
+            return [(ENKIDU if sid == "support" else sid, sid == "support") for sid in party]
+        def replace(tasker, resource, old, new, **kwargs):
+            if old is new:
+                new["own"][4]["to_cap"] = 0
+        with patch.object(raid, "wait_for"), patch.object(raid, "formation", side_effect=[layout("b"), layout("b")]), \
+                patch.object(raid, "verify_party"), patch.object(raid, "change_buffer", side_effect=replace), \
+                patch.object(raid, "check_prebattle_stop"), patch.object(raid, "read", return_value=team), \
+                patch.object(raid, "save_json") as save:
+            raid.rotate_low(Mock(), None, selected, {}, self.box, team)
+        self.assertEqual(save.call_count, 2)
+        self.assertEqual(team["party"][5], "a")
+        self.assertIn("b", team["rotation"]["used"])
+        self.assertNotIn("low_edit", team["rotation"])
+        self.assertEqual(selected["key"], next(strategies(self.row, team, self.box))["key"])
+
+    def test_low_manual_substitution_never_retires_unverified_member(self):
+        team = self.low_team()
+        team["own"][4] = dict(can_gain=True, check_level=True)
+        selected = next(strategies(self.row, team, self.box))
+        layout = [(sid, False) for sid in team["party"][:5] + ["a"]]
+        with patch.object(raid, "wait_for"), patch.object(raid, "formation", return_value=layout), \
+                patch.object(raid, "change_buffer") as edit, patch.object(raid, "save_json") as save:
+            with self.assertRaisesRegex(RuntimeError, "换人记录"):
+                raid.rotate_low(Mock(), None, selected, {}, self.box, team)
+            edit.assert_not_called()
+            save.assert_not_called()
+        self.assertEqual(team["party"][5], "reserve2")
 
     def test_liz_requires_capped_nightingale_and_separate_consent_to_trial(self):
         new = self.rotation()
@@ -607,6 +815,18 @@ class RaidTests(unittest.TestCase):
             icons.return_value = range(9)
             self.assertFalse(raid.sale_preview(labels, 10))
 
+    def test_restore_large_sale_grid_and_keep_last_ember(self):
+        with patch.object(raid, "sale_columns", side_effect=[6, 7, 5, 5, None]), \
+                patch.object(raid, "sale_count", return_value=(1000, 1000)), \
+                patch.object(raid, "label", return_value="0/999"), patch.object(raid, "wait_for"), \
+                patch.object(raid, "check_prebattle_stop"), patch.object(raid, "click") as click, \
+                patch.object(raid, "ember_icons", side_effect=[[1, 2, 3], [1]]):
+            self.assertEqual(raid.sale_targets(None, None, (1000, 1000)), [1, 2])
+            self.assertEqual(raid.sale_targets(None, None, (1000, 1000)), [])
+            with self.assertRaises(RuntimeError):
+                raid.sale_targets(None, None, (1000, 1000))
+            self.assertEqual(click.call_count, 2)
+
     def test_no_sale_on_unconfirmed_preview_or_nonfull_inventory(self):
         cfg = {"sell_5star_exp": True}
         labels = {800: "0/999", 140: "经验", 1173: "1", 1099: "决定"}
@@ -620,7 +840,9 @@ class RaidTests(unittest.TestCase):
             with patch.object(raid, "servant_full", return_value=True), patch.object(raid, "STOP") as stop, \
                     patch.object(raid, "wait_for"), patch.object(raid, "screenshot"), \
                     patch.object(raid, "sale_count", return_value=(used, 1000)), \
-                    patch.object(raid, "label", side_effect=ocr), patch.object(raid, "ember_icons", return_value=[(161, 274)]), \
+                    patch.object(raid, "sale_columns", return_value=5), \
+                    patch.object(raid, "label", side_effect=ocr), \
+                    patch.object(raid, "ember_icons", return_value=[(161, 274), (349, 274)]), \
                     patch.object(raid, "sale_preview", side_effect=[True, False]) as preview, \
                     patch.object(raid, "click") as click:
                 stop.exists.return_value = False
@@ -690,6 +912,16 @@ class RaidTests(unittest.TestCase):
             self.assertEqual(raid.opening_transition((image * scale).astype(np.uint8)), "flash")
         image[360:440, 520:760] = (23, 11, 15)
         self.assertIsNone(raid.opening_transition(image))
+
+    def test_uneven_flash_requires_both_lower_corners(self):
+        image = np.full((720, 1280, 3), 136, np.uint8)
+        image[:64, :64] = (136, 151, 85)
+        image[:64, -64:] = (137, 143, 118)
+        image[24:88, 650:684] = (124, 65, 85)
+        image[640:, :70] = (123, 133, 73)
+        self.assertIsNone(raid.opening_transition(image))
+        image[640:, -70:] = (106, 120, 53)
+        self.assertEqual(raid.opening_transition(image), "flash")
 
     def test_flash_needs_three_matching_frames_and_distinct_colour_regions(self):
         white = np.full((720, 1280, 3), 225, dtype=np.uint8)

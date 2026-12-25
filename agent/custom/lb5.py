@@ -18,6 +18,19 @@ CASTORIA = "504500"
 ALPHA = "α"
 
 
+def inventory_tags(servant):
+    tags = set(servant.get("bond", {}).get("tags", []))
+    tags.discard("low_star")
+    rarity = servant.get("rarity")
+    tags.discard("already_ten")
+    if type(rarity) is int and 1 <= rarity <= 3 and servant["id"] != "800100":
+        tags.add("low_star")
+        level = servant.get("bond_level")
+        if type(level) is int and level >= 10:
+            tags.add("already_ten")
+    return tags
+
+
 def effective_bond(quest, own, bonus):
     """Five own members, in formation order. CN applies lineup boosts first."""
     base = QUESTS[quest][1]
@@ -162,6 +175,93 @@ def check_rotation(config, inventory):
         seen.add(sid)
     if current != TYPHON and current not in seen:
         raise ValueError("当前替补缺少 1T 验证记录")
+    low = rotation.get("low_star", {})
+    if not isinstance(low, dict):
+        raise ValueError("请按后排槽位设置 low_star")
+    modifiers = rotation.get("low_bonus", {})
+    if not isinstance(modifiers, dict) or any(
+            key not in ("bonus", "bride", "costume", "alien") or type(value) is not int or value < 0
+            for key, value in modifiers.items()):
+        raise ValueError("请核对低星轮换的礼装加成")
+    for key, sid in low.items():
+        if key not in ("4", "5", "6") or int(key) == rotation["slot"]:
+            raise ValueError("低星轮换只能设置在纯羁绊位")
+        expected = config["party"][int(key) - 1]
+        if bench and bench["slot"] == int(key):
+            expected = bench["id"]
+        if sid != expected or sid not in inventory:
+            raise ValueError("低星轮换须绑定当前队员或指定的后排替补")
+        if "low_star" in inventory[sid] and (
+                (bench and bench["id"] == sid and "flame_at" in bench)
+                or (once and once["id"] == sid)):
+            raise ValueError("低星羁绊位不可开放梦火")
+
+
+def low_pool(config, inventory):
+    rotation = config["rotation"]
+    blocked = set(config["party"]) | set(rotation.get("used", ()))
+    blocked.add(rotation.get("bench", {}).get("id"))
+    return [sid for sid, tags in inventory.items()
+            if sid not in blocked and "low_star" in tags and "already_ten" not in tags]
+
+
+def low_slots(config, inventory):
+    """Activate each bench independently, after its named predecessor and any unlock."""
+    rotation = config.get("rotation", {})
+    if not rotation.get("low_star") or rotation.get("pending_bench_flame"):
+        return []
+    slots = []
+    for key, sid in rotation["low_star"].items():
+        slot = int(key)
+        member = config["own"][slot - 2]
+        if config["party"][slot - 1] == sid and (member.get("to_cap") == 0 or member.get("check_level")):
+            slots.append(slot)
+    return slots if slots and low_pool(config, inventory) else []
+
+
+def low_options(config, inventory, slot, row):
+    """Sort by this support's yield, then by coverage for subsequent supports."""
+    if slot not in low_slots(config, inventory):
+        return []
+    modifiers = config["rotation"].get("low_bonus", {})
+
+    def rank(sid):
+        tags = inventory[sid]
+        coverage = int("has_sprite" in tags) + int(bool({"evil", "star_power"} & tags))
+        coverage += int({"lawful", "female"} <= tags)
+        local = support_bonus({"bonus": 0, **modifiers}, [sid], inventory)[0]
+        return local + support_bonus(row, [sid], inventory)[0], coverage
+
+    return sorted(low_pool(config, inventory), key=rank, reverse=True)
+
+
+def low_proposal(config, slot, sid, skipped, inventory):
+    proposal = deepcopy(config)
+    rotation = proposal["rotation"]
+    rotation["last_slot"] = slot
+    rotation.setdefault("used", []).extend([config["party"][slot - 1], *skipped])
+    rotation["low_star"][str(slot)] = sid
+    proposal["party"][slot - 1] = sid
+    member = proposal["own"][slot - 2]
+    member.pop("to_cap", None)
+    member.pop("check_level", None)
+    member["can_gain"] = True
+    if "low_bonus" in rotation:
+        modifiers = {"bonus": 0, **rotation["low_bonus"]}
+        member["bonus"] = support_bonus(modifiers, [sid], inventory)[0]
+    return proposal
+
+
+def projected_bench(config, inventory, row):
+    """Score the next lineup without assuming an upgrade equals a cap."""
+    projected = config
+    for slot in low_slots(config, inventory):
+        if config["own"][slot - 2].get("to_cap") != 0:
+            continue
+        ranked = low_options(projected, inventory, slot, row)
+        if ranked:
+            projected = low_proposal(projected, slot, ranked[0], [], inventory)
+    return projected
 
 
 def pending_flames(config):
@@ -228,7 +328,7 @@ def replacements(config, inventory):
     return sorted(options, key=lambda c: sum(effective_bond(ALPHA, c["own"], 0)), reverse=True)
 
 
-def strategies(row, config, inventory):
+def strategies(row, config, inventory, *, misses=0):
     """Plan for LB5 alpha with a Decisive Battle uniform and grand Castoria."""
     if not valid_party(config, inventory):
         return
@@ -240,11 +340,13 @@ def strategies(row, config, inventory):
     buffer = buffer_id(config)
     standard = (row["level"] == 120 and row["np"] == 5
                 and (row["grail"] or row["class_score"] >= 45))
-    # Lower-level supports must meet the calibrated 118 / NP3 profile.
     extended = (config.get("allow_118") is True and buffer in (NIGHTINGALE, ELIZABETH)
                 and 118 <= row["level"] <= 120 and 3 <= row["np"] <= 5
                 and row["class_score"] >= 50 and row.get("grand_score", 0) >= 16)
-    if not (standard or extended):
+    trial = not (standard or extended)
+    if trial and not (config.get("allow_110_after_5") is True and misses >= 5
+                      and buffer in (NIGHTINGALE, ELIZABETH) and row["grail"]
+                      and 110 <= row["level"] <= 120 and 2 <= row["np"] <= 5):
         return
     caster, dps, morgan, reserve = (party.index(sid) + 1
                                     for sid in (CASTORIA, "support", MORGAN, buffer))
@@ -268,7 +370,9 @@ def strategies(row, config, inventory):
     if not row["battery"]:
         moves.append((dps, 3))
     moves.append(("master", 1))
-    key = f"α/{','.join(party)}/{row['level']}/{row['np']}/{int(row['grail'])}/{int(row['battery'])}"
+    # A failed trial must stay excluded when only the bond passengers change.
+    lineup = f"trial-{buffer}" if trial else ",".join(party)
+    key = f"α/{lineup}/{row['level']}/{row['np']}/{int(row['grail'])}/{int(row['battery'])}"
     # Pre-score records stay in the bounded history. Their strength is unknown.
     key += f"/score-{row['class_score']}-{row.get('grand_score', 0)}"
     # Cold-start estimate including loading and the results screens.
@@ -276,9 +380,9 @@ def strategies(row, config, inventory):
     bonus = support_bonus(row, party, inventory)
     plan = dict(key=key, seconds=seconds, switch_s=0, np=row["np"],
                 bond=effective_bond(ALPHA, config["own"], bonus),
-                row=row, moves=moves, nps=nps)
+                row=row, moves=moves, nps=nps, trial=trial)
     # An NP3 without Black Grail failed to one-shot alpha in a live run.
-    if (config.get("single_np") is True and buffer == NIGHTINGALE
+    if (not trial and config.get("single_np") is True and buffer == NIGHTINGALE
             and row["np"] == 5 and row["grail"] and row["class_score"] >= 50
             and row.get("grand_score", 0) >= 16):
         # Only Castoria needs her targeted charge. Enkidu still gets 20+30+50.
