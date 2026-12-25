@@ -14,7 +14,9 @@ TYPHON = "2801100"
 NIGHTINGALE = "701400"
 SANTA = "203900"
 ELIZABETH = "1102200"  # Avenger
-RELIEFS = (NIGHTINGALE, SANTA, ELIZABETH)
+JEANNE = "900100"  # Ruler, strengthened second skill
+RELIEFS = (NIGHTINGALE, SANTA, ELIZABETH, JEANNE)
+CHARGER_BUFFERS = (NIGHTINGALE, ELIZABETH, JEANNE)
 
 # Display order is independent of the identifiers below.
 QUESTS = {
@@ -153,6 +155,9 @@ def valid_skills(config, sid):
         return levels[1:] == [10, 10]
     if sid == ELIZABETH:
         return levels[1] == 10
+    if sid == JEANNE:
+        return any(item["id"] == JEANNE and item.get("upgraded_s2") is True
+                   for item in config.get("rotation", {}).get("candidates", []))
     return levels == [10, 10, 10]
 
 
@@ -161,7 +166,7 @@ def valid_party(config, inventory):
     front = party[2] if len(party) >= 3 and party[2] in FRONT_RELIEFS else MORGAN
     if (len(party) != 6 or len(set(party)) != 6 or config["quest"] != ALPHA
             or set(party[:3]) != {CASTORIA, front, "support"}
-            or (front != MORGAN and buffer_id(config) not in (NIGHTINGALE, ELIZABETH))
+            or (front != MORGAN and buffer_id(config) not in CHARGER_BUFFERS)
             or buffer_id(config) not in (TYPHON, *RELIEFS) or len(config["own"]) != 5
             or not set(party).difference({"support"}).issubset(inventory)):
         return False
@@ -176,7 +181,7 @@ def valid_party(config, inventory):
 
 def eligible_relief(candidate):
     return (candidate.get("verified_1t") is True
-            or candidate["id"] == ELIZABETH and candidate.get("trial_after_cap") is True)
+            or candidate["id"] in (ELIZABETH, JEANNE) and candidate.get("trial_after_cap") is True)
 
 
 def check_rotation(config, inventory):
@@ -196,8 +201,8 @@ def check_rotation(config, inventory):
             or len(set(order)) != len(order)):
         raise ValueError("前排替补只支持库存中未在队的孔明、暗之高扬斯卡娅")
     if order and (config["party"][2] not in (MORGAN, *FRONT_RELIEFS)
-                  or current not in (NIGHTINGALE, ELIZABETH) or MORGAN in allowed):
-        raise ValueError("第 3 位轮换需要狂南丁或仇阶伊丽莎白，且摩根不能同时续用梦火")
+                  or current not in CHARGER_BUFFERS or MORGAN in allowed):
+        raise ValueError("第 3 位轮换需要狂南丁、仇阶伊丽莎白或裁定者贞德，且摩根不能同时续用梦火")
     if type(lost) is not int or not 0 <= lost <= 100:
         raise ValueError("换人时损失的全队加成无效")
     bench = rotation.get("bench")
@@ -236,6 +241,9 @@ def check_rotation(config, inventory):
         seen.add(sid)
     if current != TYPHON and current not in seen:
         raise ValueError("当前替补缺少 1T 验证记录")
+    if JEANNE in seen and (ELIZABETH not in seen or JEANNE in allowed or ELIZABETH in allowed
+                           or not rotation.get("equipment") or config.get("bond_first") is not True):
+        raise ValueError("尺贞需要仇阶伊丽莎白兜底、羁绊优先和自动礼装，两人均不可同时续梦火")
     low = rotation.get("low_star", {})
     if not isinstance(low, dict):
         raise ValueError("请按后排槽位设置 low_star")
@@ -370,11 +378,29 @@ def front_proposal(config):
     return proposal
 
 
+def return_to_elizabeth(config):
+    """Restore only the retired buffer. Preserve current passengers and their balances."""
+    proposal = deepcopy(config)
+    rotation = proposal["rotation"]
+    slot = rotation["slot"]
+    rotation["last_slot"] = slot
+    if JEANNE not in rotation.setdefault("used", []):
+        rotation["used"].append(JEANNE)
+    proposal["party"][slot - 1] = ELIZABETH
+    proposal["own"][slot - 2] = {"to_cap": 0}
+    rotation["equipment"].pop("applied", None)
+    return proposal
+
+
 def replacements(config, inventory):
     """Rank locally calibrated substitutes and account for any lost grand CE."""
     rotation = config.get("rotation")
     if not rotation or rotation.get("pending_bench_flame"):
         return []
+    current = buffer_id(config)
+    index = own_index(config, current)
+    if current == JEANNE and (rotation.get("jeanne_failed") or config["own"][index].get("to_cap") == 0):
+        return [return_to_elizabeth(config)]
     if rotation.get("front_order") and config["own"][1].get("to_cap") == 0:
         return [front_proposal(config)]
     bench = rotation.get("bench")
@@ -395,8 +421,6 @@ def replacements(config, inventory):
         if not valid_party(proposal, inventory):
             raise ValueError("更换后排后的队伍或羁绊加成无效")
         return [proposal]
-    current = buffer_id(config)
-    index = own_index(config, current)
     if config["own"][index].get("to_cap") != 0 or rotation["slot"] in pending_flames(config):
         return []
     lost = rotation.get("lost_bonus", 0) if current == TYPHON else 0
@@ -406,6 +430,7 @@ def replacements(config, inventory):
         if (sid not in RELIEFS or sid not in inventory or sid in config["party"]
                 or sid in rotation.get("used", ()) or not eligible_relief(candidate)
                 or sid == ELIZABETH and current != NIGHTINGALE
+                or sid == JEANNE and current != ELIZABETH
                 or candidate.get("to_cap") == 0):
             continue
         proposal = deepcopy(config)
@@ -416,8 +441,12 @@ def replacements(config, inventory):
             member["bonus"] = member.get("bonus", 0) - lost
         proposal["own"][index] = {key: candidate[key] for key in ("bonus", "flat", "to_cap", "can_gain")
                                   if key in candidate}
+        if sid == JEANNE and rotation.get("low_bonus"):
+            modifiers = {"bonus": 0, **rotation["low_bonus"]}
+            proposal["own"][index]["bonus"] = support_bonus(modifiers, [sid], inventory)[0]
+            proposal["own"][index]["flat"] = config["own"][index].get("flat", 0)
         if valid_party(proposal, inventory):
-            if sid == ELIZABETH:
+            if sid in (ELIZABETH, JEANNE):
                 # The explicitly configured successor takes priority over flex slots.
                 return [proposal]
             options.append(proposal)
@@ -436,6 +465,10 @@ def strategies(row, config, inventory, *, misses=0):
     buffer = buffer_id(config)
     rotation = config.get("rotation", {})
     front = party[2] if party[2] in FRONT_RELIEFS else MORGAN
+    if buffer == JEANNE:
+        if (rotation.get("jeanne_failed") or row["level"] != 120 or row["np"] != 5
+                or not row["grail"] or row["class_score"] < 50 or row.get("grand_score", 0) < 16):
+            return
     if rotation.get("front_first"):
         if row["level"] != 120 or row["np"] != 5:
             return
@@ -450,9 +483,14 @@ def strategies(row, config, inventory, *, misses=0):
                 and 118 <= row["level"] <= 120 and 3 <= row["np"] <= 5
                 and row["class_score"] >= 50 and row.get("grand_score", 0) >= 16)
     trial = not (standard or extended)
-    if trial and not (config.get("allow_110_after_5") is True and misses >= 5
-                      and buffer in (NIGHTINGALE, ELIZABETH) and row["grail"]
-                      and 110 <= row["level"] <= 120 and 2 <= row["np"] <= 5):
+    proven_grail = (config.get("allow_113_grail") is True and buffer == ELIZABETH
+                    and front == WAVER and 113 <= row["level"] < 118 and row["np"] == 5
+                    and row["grail"] and row["battery"] and row["class_score"] >= 62
+                    and row.get("grand_score", 0) >= 16)
+    fallback = (config.get("allow_110_after_5") is True and misses >= 5
+                and buffer in (NIGHTINGALE, ELIZABETH) and row["grail"]
+                and 110 <= row["level"] <= 120 and 2 <= row["np"] <= 5)
+    if trial and not (proven_grail or fallback):
         return
     caster, dps, charger, reserve = (party.index(sid) + 1
                                      for sid in (CASTORIA, "support", front, buffer))
@@ -473,6 +511,9 @@ def strategies(row, config, inventory, *, misses=0):
         moves.append((charger, 3, dps))
     elif buffer == ELIZABETH:
         moves.extend([(charger, 2), (charger, 3, dps)])
+    elif buffer == JEANNE:
+        # Sole enemy, no ally target. S1's Arts buff doesn't affect Enkidu's NP.
+        moves.append((charger, 2))
     else:
         moves.extend([(charger, 2, dps), (charger, 3)])
     moves.append((dps, 1))
@@ -493,7 +534,8 @@ def strategies(row, config, inventory, *, misses=0):
     plan = dict(key=key, seconds=seconds, switch_s=0, np=row["np"], misses=misses,
                 bond=effective_bond(ALPHA, config["own"], bonus),
                 row=row, moves=moves, nps=nps, trial=trial,
-                accept_2t=not trial and front != MORGAN and rotation.get("allow_2t") is True)
+                accept_2t=not trial and buffer != JEANNE and front != MORGAN
+                and rotation.get("allow_2t") is True)
     # An NP3 without Black Grail failed to one-shot alpha in a live run.
     if (front == MORGAN and not trial and config.get("single_np") is True and buffer == NIGHTINGALE
             and row["np"] == 5 and row["grail"] and row["class_score"] >= 50

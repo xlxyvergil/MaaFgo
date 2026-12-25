@@ -11,7 +11,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 import lb5_raid as raid
 import lb5_equips as equips
-from lb5 import (CASTORIA, DARK_KOYAN, ELIZABETH, ENKIDU, MORGAN, NIGHTINGALE, SANTA,
+from lb5 import (CASTORIA, DARK_KOYAN, ELIZABETH, ENKIDU, JEANNE, MORGAN, NIGHTINGALE, SANTA,
                  TYPHON, WAVER, check_rotation, effective_bond, replacements, strategies)
 from raid_score import choose, record
 
@@ -872,6 +872,104 @@ class RaidTests(unittest.TestCase):
         self.assertEqual(plan["moves"][6:8], [(3, 2), (3, 3, 2)])
         self.assertEqual(plan["nps"], (1, 2))
         self.assertEqual(plan["bond"][3], 8416)
+
+    def liz_team(self):
+        team, = replacements(self.front_rotation(), self.box)
+        team["rotation"].pop("front_first")
+        self.box.update({ELIZABETH: {"evil"}, JEANNE: {"lawful", "female", "good"}})
+        team["skills"].update({ELIZABETH: [10, 10, 1], JEANNE: [8, 5, 10]})
+        team["rotation"]["candidates"].extend([
+            dict(id=ELIZABETH, trial_after_cap=True, can_gain=True, flat=50),
+            dict(id=JEANNE, trial_after_cap=True, upgraded_s2=True, to_cap=50000)])
+        team.update(bond_first=True, allow_113_grail=True)
+        team["own"][3]["to_cap"] = 0
+        liz, = replacements(team, self.box)
+        liz["rotation"].update(equipment=dict(cards={}, grand=[], applied=liz["party"][:]),
+                               low_bonus=dict(bonus=24, bride=4))
+        self.row.update(class_score=62, grand_score=16)
+        return liz
+
+    def test_113_early_grail_gate_requires_proven_charger_and_score(self):
+        liz = self.liz_team()
+        row = dict(self.row, level=113)
+        plan, = strategies(row, liz, self.box)
+        self.assertTrue(plan["trial"])
+        self.assertFalse(plan["accept_2t"])
+        for changes in (dict(level=112), dict(np=4), dict(battery=False), dict(grail=False),
+                        dict(class_score=61), dict(grand_score=15), dict(np_ready=False)):
+            self.assertFalse(list(strategies({**row, **changes}, liz, self.box)))
+        liz["party"][2] = DARK_KOYAN
+        self.assertFalse(list(strategies(row, liz, self.box)))
+        self.assertTrue(list(strategies(row, liz, self.box, misses=5)))
+
+    def test_jeanne_requires_upgrade_consent_and_capped_liz(self):
+        liz = self.liz_team()
+        check_rotation(liz, self.box)
+        self.assertEqual(replacements(liz, self.box), [])
+        candidate = liz["rotation"]["candidates"][-1]
+        for flag in ("trial_after_cap", "upgraded_s2"):
+            candidate[flag] = False
+            with self.assertRaises(ValueError):
+                check_rotation(liz, self.box)
+            candidate[flag] = True
+        liz["own"][3]["to_cap"] = 0
+        team, = replacements(liz, self.box)
+        check_rotation(team, self.box)
+        self.assertEqual(team["party"][4], JEANNE)
+        self.assertEqual(team["own"][3], dict(to_cap=50000, bonus=28, flat=50))
+        self.assertTrue(raid.equip_pending(team))
+        for front in (WAVER, DARK_KOYAN):
+            team["party"][2] = front
+            plan, = strategies(self.row, team, self.box)
+            self.assertEqual(plan["moves"][6:], [(3, 2), (2, 1), ("master", 1)])
+            self.assertFalse(plan["accept_2t"])
+            self.assertEqual(plan["nps"], (1, 2))
+            for changes in (dict(level=113), dict(np=4), dict(grail=False),
+                            dict(class_score=49), dict(grand_score=15)):
+                self.assertFalse(list(strategies({**self.row, **changes}, team, self.box, misses=9)))
+
+    def test_jeanne_capped_or_over_cost_restores_liz_and_rescores_moves(self):
+        liz = self.liz_team()
+        liz["own"][3]["to_cap"] = 0
+        for cost in (109, 114):
+            team, = replacements(liz, self.box)
+            plan, = strategies(self.row, team, self.box)
+            editor = Mock()
+            editor._cost.side_effect = [(cost, 112), (110, 112)]
+            with patch.object(raid, "check_prebattle_stop"), patch.object(raid, "reserve_capped", return_value=True):
+                raid.edit_reserve(editor, None, lambda c: c, liz, team, 5, (), None, False)
+            self.assertEqual(team["party"], liz["party"])
+            self.assertTrue(raid.equip_pending(team))
+            raid.rotate_low(Mock(), None, plan, {}, self.box, team)
+            self.assertIn((3, 3, 2), plan["moves"])
+            self.assertEqual(plan["bond"][3], 0)
+            self.assertEqual(replacements(team, self.box), [])
+
+    def test_jeanne_two_turn_rejection_survives_restart_before_settlement(self):
+        liz = self.liz_team()
+        liz["own"][3]["to_cap"] = 0
+        team, = replacements(liz, self.box)
+        plan, = strategies(self.row, team, self.box)
+        args = SimpleNamespace(adb="", address="", gold=True, refreshes=1, runs=1)
+        result = SimpleNamespace(ok=True, reason="victory", turns=2)
+        with tempfile.TemporaryDirectory() as directory, patch.object(raid, "ROOT", Path(directory)), \
+                patch.object(raid, "CONFIG", Path(directory) / "lb5.json"), patch.object(raid, "STOP") as stop, \
+                patch.object(raid, "connect", return_value=(Mock(), None, None)), patch.object(raid, "open_alpha"), \
+                patch.object(raid, "wait_support"), patch.object(raid, "search", return_value=dict(plan, config=team)), \
+                patch.object(raid, "confirm_team"), patch.object(raid, "skip_intro"), \
+                patch.object(raid, "run_battle", return_value=(result, None)), \
+                patch.object(raid, "settlement", side_effect=InterruptedError):
+            stop.exists.return_value = False
+            raid.save_json(raid.CONFIG, team)
+            with self.assertRaises(InterruptedError):
+                raid.farm(args, (team, self.box))
+            saved = raid.read(raid.CONFIG)
+        self.assertFalse(list(strategies(self.row, saved, self.box)))
+        restored, = replacements(saved, self.box)
+        check_rotation(restored, self.box)
+        self.assertEqual(restored["party"], liz["party"])
+        self.assertEqual(restored["own"][3]["to_cap"], 0)
+        self.assertEqual(replacements(restored, self.box), [])
 
     def test_only_verified_available_non_capped_replacement(self):
         self.rotation()

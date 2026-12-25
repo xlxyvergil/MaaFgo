@@ -21,10 +21,10 @@ from maa.toolkit import Toolkit
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 from inventory_lock import inventory_lock
-from lb5 import (ALPHA, ENKIDU, FRONT_RELIEFS, QUESTS, SANTA, TYPHON, buffer_id,
+from lb5 import (ALPHA, ELIZABETH, ENKIDU, FRONT_RELIEFS, JEANNE, QUESTS, SANTA, TYPHON, buffer_id,
                  calibrate_bonus, check_rotation, effective_bond, front_proposal, inventory_tags,
                  low_options, low_proposal, low_slots, own_index, pending_flames, projected_bench,
-                 replacements, strategies, support_bonus, valid_party)
+                 replacements, return_to_elizabeth, strategies, support_bonus, valid_party)
 from raid_score import choose, record
 from lb5_equips import apply_bonuses, equip_catalog, optimize
 
@@ -713,9 +713,12 @@ def run_battle(tasker, resource, selected, config):
 
 def verify_borrowed(image, config, row):
     offset = (config["party"].index("support") - 1) * 203
-    level = label(image, 240 + offset, 520, 79, 37).rstrip("级")
     np_level = label(image, 396 + offset, 405, 30, 32)
-    return level == str(row["level"]) and np_level == str(row["np"])
+    if np_level != str(row["np"]):
+        return False
+    # The class-coloured 级 suffix can merge with the rightmost digit.
+    return any(label(image, x + offset, 520, width, 37).rstrip("级") == str(row["level"])
+               for x, width in ((240, 79), (241, 55)))
 
 
 def open_bond(context, slot, *, confirm):
@@ -750,6 +753,12 @@ def edit_reserve(editor, context, team, old, new, slot, ranked, inventory, allow
             raise RuntimeError("未确认候选从者")
         editor._layout()
         used, limit = editor._cost()
+        if slot == new["rotation"]["slot"] and sid == JEANNE:
+            if used <= limit and not reserve_capped(context, slot):
+                return
+            print(f"尺贞满绊或 COST 超限 ({used}/{limit})，恢复仇阶伊丽莎白", flush=True)
+            new.update(return_to_elizabeth(new))
+            return edit_reserve(editor, context, team, old, new, slot, (), inventory, True)
         if used > limit:
             raise RuntimeError(f"换人后 COST 超限 {used}/{limit}")
         if not reserve_capped(context, slot, at_ten=bool(ranked)) or allow_capped:
@@ -829,7 +838,10 @@ def change_buffer(tasker, resource, old, new, *, ranked=(), inventory=None):
     from maa.custom_action import CustomAction
 
     slot = new["rotation"].get("last_slot", new["rotation"]["slot"])
-    allow_capped = new["rotation"].get("pending_bench_flame", {}).get("slot") == slot
+    restoring = (slot == new["rotation"]["slot"] and buffer_id(new) == ELIZABETH
+                 and JEANNE in new["rotation"].get("used", ())
+                 and new["own"][slot - 2].get("to_cap") == 0)
+    allow_capped = restoring or new["rotation"].get("pending_bench_flame", {}).get("slot") == slot
 
     class Replace(CustomAction):
         error = None
@@ -843,7 +855,9 @@ def change_buffer(tasker, resource, old, new, *, ranked=(), inventory=None):
                 editor._layout()
                 if old["party"] != new["party"]:
                     at_ten = bool(ranked) and "low_star" in inventory[old["party"][slot - 1]]
-                    if not reserve_capped(context, slot, confirm=True, at_ten=at_ten):
+                    if restoring and buffer_id(old) != JEANNE:
+                        raise RuntimeError("仅允许从尺贞回退到仇阶伊丽莎白")
+                    if not restoring and not reserve_capped(context, slot, confirm=True, at_ten=at_ten):
                         if ranked and old["own"][slot - 2].get("check_level"):
                             new.update(deepcopy(old))
                             new["own"][slot - 2].pop("check_level")
@@ -860,7 +874,9 @@ def change_buffer(tasker, resource, old, new, *, ranked=(), inventory=None):
                         check_prebattle_stop()
                     commit_editor(editor)
                 elif reserve_capped(context, slot, confirm=True, at_ten=bool(ranked)) and not allow_capped:
-                    if slot == 3 and new["rotation"].get("front_first"):
+                    if slot == new["rotation"]["slot"] and buffer_id(new) == JEANNE:
+                        new["own"][slot - 2]["to_cap"] = 0
+                    elif slot == 3 and new["rotation"].get("front_first"):
                         new["own"][1]["to_cap"] = 0
                     elif not ranked:
                         raise RuntimeError("恢复换人时发现替补已满绊")
@@ -991,7 +1007,8 @@ def verify_relief(image, config):
 
 
 def rotate_low(tasker, resource, selection, history, inventory, config):
-    if not low_slots(config, inventory) and not config["rotation"].get("front_first"):
+    if (not low_slots(config, inventory) and not config["rotation"].get("front_first")
+            and not equip_pending(config)):
         return
     device = tasker.controller
     row = selection["row"]
@@ -1118,15 +1135,18 @@ def confirm_team(device, config, row, *, change=None, flame=None, low=None):
             # A previous process may have committed the in-game edit already.
             change_buffer(tasker, resource, config, config)
             rotation = config["rotation"]
-            if (rotation.get("last_slot") == 3 and rotation.get("front_order")
-                    and config["own"][1].get("to_cap") == 0):
+            capped_front = (rotation.get("last_slot") == 3 and rotation.get("front_order")
+                            and config["own"][1].get("to_cap") == 0)
+            capped_jeanne = (buffer_id(config) == JEANNE and rotation.get("last_slot") == rotation["slot"]
+                             and config["own"][rotation["slot"] - 2].get("to_cap") == 0)
+            if capped_front or capped_jeanne:
                 check_prebattle_stop()
                 if read(CONFIG) != old:
-                    raise RuntimeError("恢复前排替补时配置已变动")
+                    raise RuntimeError("恢复替补时配置已变动")
                 # Checkpoint the actual occupant before the second edit.
                 old = deepcopy(config)
                 save_json(CONFIG, old)
-                config.update(front_proposal(old))
+                config.update(return_to_elizabeth(old) if capped_jeanne else front_proposal(old))
                 change_buffer(tasker, resource, old, config)
         else:
             verify_party(image, old)
@@ -1147,10 +1167,13 @@ def confirm_team(device, config, row, *, change=None, flame=None, low=None):
         return party_page(im) and verify_borrowed(im, config, row) and verify_relief(im, config)
 
     def check_active_np():
-        for _ in range(3):
-            wait_for(device, active_np, 10)
-            if active_np(screenshot(device)):
+        deadline = time.monotonic() + 24
+        for _ in range(100):
+            if time.monotonic() >= deadline:
+                break
+            if active_np(screenshot(device)) and active_np(screenshot(device)):
                 return
+            time.sleep(0.22)
         raise RuntimeError("队伍页助战等级和宝具未能连续确认")
 
     check_active_np()
@@ -1443,6 +1466,12 @@ def farm(args, party):
         result, bond_frame = run_battle(tasker, resource, selection, config)
         won = result.ok and result.reason == "victory"
         print(time.strftime("%H:%M:%S"), result, flush=True)
+        if buffer_id(config) == JEANNE and (not won or result.turns != 1):
+            if read(CONFIG) != config:
+                raise RuntimeError("记录尺贞战果时配置已变动")
+            config["rotation"]["jeanne_failed"] = True
+            save_json(CONFIG, config)
+            print("尺贞未达 1T，下次出击前恢复仇阶伊丽莎白", flush=True)
         rejected = selection.get("trial") and (not won or result.turns != 1)
         if rejected:
             # Persist before reward dialogs, which can interrupt settlement.

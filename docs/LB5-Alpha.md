@@ -10,7 +10,7 @@ Windows MXU 的独立入口使用运行包自带的 Python、MaaFramework、OCR 
 4. 双击 `No5-Alpha.cmd`。双击 `No5-Stop.cmd` 请求停止，出击前会在补体、编队操作和开战前检查停止请求，战斗中会等本场结算。下一次启动会清除旧停止标志。运行情况见控制台和 `debug/recognition-*.log`。
 5. 在命令行可用 `No5-Alpha.cmd --runs 5 --gold` 临时指定场次和金苹果，`--no-gold` 会在 AP 不足时停止。默认 1 场，`--runs 0` 连续运行。每场默认最多刷新 60 次助战，可用 `--refreshes` 调整。
 
-在已有 v2.0.66 Windows MXU 目录试用源码分支时，将两个 cmd、本文档、`agent/lb5_raid.py`、`agent/custom/` 下的 `lb5.py`、`bond_flame.py`、`raid_score.py`、`inventory_scan_action.py`、`support_action.py` 按相对路径复制到运行包。先备份本地改动。
+在已有 v2.0.66 Windows MXU 目录试用源码分支时，将两个 cmd、本文档、`agent/lb5_raid.py`、`agent/custom/` 下的 `lb5.py`、`lb5_equips.py`、`bond_flame.py`、`raid_score.py`、`inventory_scan_action.py`、`support_action.py` 按相对路径复制到运行包。先备份本地改动。
 
 ## 队伍校准
 
@@ -52,6 +52,7 @@ Windows MXU 的独立入口使用运行包自带的 Python、MaaFramework、OCR 
   "bond_first": true,
   "repeat": true,
   "allow_118": false,
+  "allow_113_grail": false,
   "single_np": false,
   "quest": "α",
   "party": ["504500", "support", "704000", "替换为后排甲ID", "2801100", "替换为后排乙ID"],
@@ -98,6 +99,10 @@ Windows MXU 的独立入口使用运行包自带的 Python、MaaFramework、OCR 
 - 开启轮换后，其他满绊位或耗尽可用候选的辅助继续在队，有效羁绊按零计。遇到库存、羁绊上限或编队识别冲突时程序会停止并报错。请按当前游戏画面核实编队和配置后再启动。
 - 在 `rotation` 中加入 `"bench": {"slot": 4, "id": "1100300", "can_gain": true, "bonus": 24, "flat": 50, "lost_bonus": 0}` 可指定一名满绊后接替的纯羁绊位。只填写有羁绊余量的替补，并按换人后的实际礼装填写加成。触发后先核实原位已满、替补可继续获得羁绊，再保存队伍。成功后清除本次指令。
 - 狂阶南丁格尔满绊后可换终结之伊丽莎白（仇阶，1102200）。脚本要求至少 90 级、二技能满级，先开二技能，再将三技能给恩奇都，宝具仍为术呆接恩奇都。需要在南丁格尔满绊后首次试跑时，可为该候选单独填写 `"trial_after_cap": true` 代替 `verified_1t`。助战试用档与常规档的回合要求见下节。
+
+- 孔明配仇阶伊丽莎白可选开 `allow_113_grail`。从第一轮起，同屏常规组合优先，其次可借 113 至 117 级五宝、满破黑杯、50% 初始 NP、分值至少 62/16 的合格冠位恩奇都。沿用试用记录，未能 1T 时排除该组合。113 级档已有 1T 实机样本。
+- 仇阶伊丽莎白封顶后可优先试裁定者贞德（900100）。在 `skills` 填写实际技能等级，先在游戏确认二技能已强化，再在 `rotation.candidates` 追加 `{"id":"900100","trial_after_cap":true,"upgraded_s2":true,"can_gain":true}`，可另填实际 `to_cap`。保留仇阶伊丽莎白候选，开启 `bond_first` 并配置 `rotation.equipment`，两人均须从 `flame_ids` 移除。换人时核对至少 90 级、技能等级和羁绊，按新队伍重算通常礼装与冠位报酬礼装。
+- 尺贞队只借 120 级五宝、满破黑杯、分值至少 50/16 的合格冠位恩奇都。换上尺贞后只开她的二技能，术呆接恩奇都双宝具。即使开启 `allow_2t`，尺贞也要求 1T。若已满绊或超费，出击前恢复仇阶伊丽莎白。若超过一回合，结算后下一局恢复，战败时记录后停机，下次启动恢复。回退后满绊位按零收益计算，尺贞进入已用名单。尺贞路线已做离线验证，首场伤害待实测。
 
 实机样本中，狂阶南丁格尔达到 10/10 后，脚本自动换入 100 级仇阶伊丽莎白（技能 10/10/1），重读通常位与两个冠位报酬位，COST 为 107/112。孔明提供充能，借 120 级五宝、满破黑杯、50% 初始 NP、分值 62/16 的冠位恩奇都。首场 1T，总伤害 8,464,974，助战全队羁绊加成 15% 时五人合计实收 42,557 点。
 
