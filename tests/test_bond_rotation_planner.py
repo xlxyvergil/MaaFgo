@@ -237,12 +237,22 @@ class BondRotationPlannerTests(unittest.TestCase):
         self.assertEqual(planner.rotation_slots(first), {1: 800100})
         for actual in (0, 16):
             cost = (74 + actual, 90)
-            observed = planner.check_cost_change(data, first, 1, (90, 90), cost)
+            observed, warning = planner.check_cost_change(data, first, 1, (90, 90), cost)
             self.assertEqual(observed, actual)
+            self.assertIsNone(warning)
             second = planner.plan_rotation(first, FULL, {100100}, current_cost=cost, mash_cost=observed)
             self.assertEqual(planner.rotation_slots(second), {1: 100600})
             self.assertEqual(planner.rotation_order(first, second, mash_cost=observed), [1])
-            planner.check_cost_change(first, second, 1, cost, (90, 90), mash_cost=observed)
+            self.assertEqual(planner.check_cost_change(first, second, 1, cost, (90, 90), mash_cost=observed),
+                             (actual, None))
+
+    def test_special_quest_delta_is_not_saved_as_a_mash_form_cost(self):
+        data = plan([800100])
+        first = planner.plan_rotation(data, FULL, set(), current_cost=(90, 90))
+        observed, warning = planner.check_cost_change(data, first, 1, (90, 90), (82, 90))
+        self.assertIsNone(observed)
+        self.assertIn("74/90 或 90/90", warning)
+        self.assertIn("82/90", warning)
 
     def test_mash_cost_including_android_matches_all_editor_forms(self):
         catalog = json.loads((Path(__file__).resolve().parents[1] / "agent/battle_editor/data/catalog.json")

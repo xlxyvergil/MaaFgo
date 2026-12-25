@@ -265,19 +265,30 @@ def plan_rotation(plan: dict, readings: dict[int, tuple[int, bool]], used: set[i
     return result
 
 
-def check_cost_change(before, after, slot, initial, current, *, mash_cost=None):
-    """主礼装应留在原位。总费变化必须能由该格从者的变化解释。"""
+def check_cost_change(before, after, slot, initial, current, *, mash_cost=None) -> tuple[int | None, str | None]:
+    """每次换人都检查实测上限。图鉴只用于提示差异，返回玛修费用和可选警告。"""
+    spent, maximum = current
+    if spent > maximum:
+        raise ValueError(
+            f"第{slot}号位换人后，队伍 COST 为 {spent}/{maximum}，已超过游戏内上限，无法继续出击。"
+            "请在「满羁绊自动换人」中补选低 COST 候选，或降低队伍礼装的 COST 后重试。"
+        )
     outgoing = _member_cost(_members(before)[slot], slot, mash_cost)
     new_id = rotation_slots(after)[slot]
-    # 未指定候选玛修的实际形态，首选时保守预留 16，选中后允许两种实测费用。
-    costs = {0, 16} if new_id == 800100 else {_servant_cost(new_id)}
-    observed = current[0] - initial[0] + outgoing
-    if initial[1] != current[1] or observed not in costs:
-        raise ValueError(
-            f"第{slot}号位换人后，队伍 COST 从 {initial[0]}/{initial[1]} 变为 {current[0]}/{current[1]}，"
-            "与从者费用变化不符。请在游戏中核对从者形态、主礼装和队伍 COST 后重试。"
+    costs = (0, 16) if new_id == 800100 else (_servant_cost(new_id),)
+    base = initial[0] - outgoing
+    observed = spent - base
+    warning = None
+    if initial[1] != maximum or observed not in costs:
+        expected = " 或 ".join(f"{base + cost}/{initial[1]}" for cost in costs)
+        warning = (
+            f"第{slot}号位换人前队伍 COST 为 {initial[0]}/{initial[1]}，换人后预计为 {expected}，"
+            f"游戏显示为 {spent}/{maximum}。未超过上限，继续按游戏显示的 COST 规划换人。"
         )
-    return observed if new_id == 800100 else mash_cost
+    # 特殊关卡的总费差额不能直接当作玛修的形态费用。
+    if new_id == 800100:
+        mash_cost = observed if observed in costs else None
+    return mash_cost, warning
 
 
 def rotation_order(before: dict, after: dict, *, mash_cost=None) -> list[int]:
