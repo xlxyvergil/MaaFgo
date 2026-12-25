@@ -461,13 +461,14 @@ def opening_transition(image):
     peak = image.max()
     if peak <= 3:
         return "black"
-    if 24 <= peak <= 35:
-        # Very dim variant of the cyan/violet flash immediately before the HUD.
-        corners = image[:140:4, (8, 1260)].mean(axis=0)
-        blue, green, _ = image[20:160:4, 650:800:4].mean(axis=(0, 1))
-        middle = image[360:440:4, 520:760:4].mean(axis=(0, 1))
-        if (np.all(corners[:, 1] > corners[:, 2] + 7) and blue > green + 8
-                and min(middle) > 21 and np.ptp(middle) < 2):
+    # MuMu can stall anywhere along the fade. Measure the cyan corners,
+    # violet upper centre and near-neutral middle relative to frame brightness.
+    if peak >= 12:
+        corners = image[:64:4, (8, 1260)].mean(axis=0) / peak
+        blue, green, _ = image[24:88:4, 650:684:4].mean(axis=(0, 1)) / peak
+        middle = image[360:440:4, 520:760:4].mean(axis=(0, 1)) / peak
+        if (np.all(corners[:, 1] > corners[:, 2] + 0.20) and blue > green + 0.22
+                and min(middle) > 0.76 and np.ptp(middle) < 0.06):
             return "flash"
     if peak < 135 and image[320:400:8, ::8].mean() < 3:
         # The dark vortex has a blue upper centre and two green lower corners.
@@ -480,14 +481,6 @@ def opening_transition(image):
     green_floor = min(180, max(8, int(peak) - 2))
     if cv2.countNonZero(cv2.inRange(image, (0, green_floor, 0), (5, 255, 5))) == 1280 * 720:
         return "green"
-    # The flash is bright across the middle, cyan in both upper corners
-    # and violet above the centre. A white screen alone is ambiguous.
-    if (image[320:400:8, 240:1040:8].mean() > 202
-            and image[::16, ::16, 0].mean() > 195):
-        corners = image[:64:4, (32, 1248)].mean(axis=0)
-        blue, green, _ = image[24:88, 596:684].mean(axis=(0, 1))
-        if (np.all(corners[:, 1] > corners[:, 2] + 55) and blue > green + 45):
-            return "flash"
     # The title can be overexposed or partially drawn. The blue starfield
     # fills the screen, without the warm colours of the HUD or dialog buttons.
     blue, green, red = image[::12, ::12].astype(np.int16).transpose(2, 0, 1)

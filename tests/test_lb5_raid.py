@@ -686,7 +686,8 @@ class RaidTests(unittest.TestCase):
         self.assertIsNone(raid.opening_transition(image))
         image[:140, :18] = image[:140, -22:] = (24, 28, 18)
         image[20:160, 650:800] = (23, 11, 15)
-        self.assertEqual(raid.opening_transition(image), "flash")
+        for scale in (0.5, 1, 2, 4, 6, 9):
+            self.assertEqual(raid.opening_transition((image * scale).astype(np.uint8)), "flash")
         image[360:440, 520:760] = (23, 11, 15)
         self.assertIsNone(raid.opening_transition(image))
 
