@@ -1,7 +1,15 @@
 """CN Lostbelt 5 raid. Pure planning functions; controller code lives in lb5_raid."""
 from copy import deepcopy
 
+if __package__:
+    from .bond_matcher import target_matches
+else:
+    from bond_matcher import target_matches
+
 MORGAN = "704000"
+WAVER = "501900"
+DARK_KOYAN = "2500900"
+FRONT_RELIEFS = (WAVER, DARK_KOYAN)
 TYPHON = "2801100"
 NIGHTINGALE = "701400"
 SANTA = "203900"
@@ -16,6 +24,12 @@ QUESTS = {
 ENKIDU = "300800"
 CASTORIA = "504500"
 ALPHA = "α"
+BONUS_TARGETS = {
+    "bride": "lawful_female",
+    "costume": "has_sprite",
+    "alien": "star_or_evil",
+    "report": "lawful_good",
+}
 
 
 def inventory_tags(servant):
@@ -54,15 +68,48 @@ def support_bonus(row, party, inventory):
         if sid == "support":
             continue
         tags = inventory[sid] if isinstance(inventory, dict) else set()
-        bonus = row["bonus"]
-        if {"lawful", "female"} <= tags:
-            bonus += row.get("bride", 0)
-        if "has_sprite" in tags:
-            bonus += row.get("costume", 0)
-        if {"star_power", "evil"} & tags:
-            bonus += row.get("alien", 0)
+        bonus = row["bonus"] + sum(row.get(key, 0) for key, target in BONUS_TARGETS.items()
+                                   if target_matches(target, tags))
         result.append(bonus)
     return result
+
+
+def calibrate_bonus(config, inventory, row, gains):
+    """Infer a team-wide CE change only from five exact, uncapped rewards."""
+    if config.get("calibrate_bonus") is not True or not row.get("known_ce"):
+        return 0
+    own = config["own"]
+    if len(gains) != 5 or any(m.get("to_cap") == 0 for m in own):
+        return 0
+    # Called *after* debiting the run. Do not clip the comparison to the
+    # balance for the next run, even if less than a single run remains.
+    members = [dict(can_gain=True, bonus=m.get("bonus", 0), flat=m.get("flat", 0)) for m in own]
+    support = support_bonus(row, config["party"], inventory)
+    expected = effective_bond(ALPHA, members, support)
+    if expected == gains:
+        return 0
+    first_base = QUESTS[ALPHA][1] * 124 // 100
+    delta = round((gains[0] - expected[0]) * 100 / first_base)
+    if not 0 < abs(delta) <= 20:
+        return 0
+    if effective_bond(ALPHA, members, [n + delta for n in support]) != gains:
+        return 0
+    updated = deepcopy(config)
+    rotation = updated.get("rotation", {})
+    entries = [*updated["own"], *rotation.get("candidates", ())]
+    for key in ("low_bonus", "bench"):
+        if key in rotation:
+            entries.append(rotation[key])
+    if any(entry.get("bonus", 0) + delta < 0 for entry in entries):
+        return 0
+    for entry in entries:
+        entry["bonus"] = entry.get("bonus", 0) + delta
+    try:
+        check_rotation(updated, inventory)
+    except ValueError:
+        return 0
+    config.update(updated)
+    return delta
 
 
 def buffer_id(config):
@@ -110,15 +157,20 @@ def valid_skills(config, sid):
 
 def valid_party(config, inventory):
     party = config["party"]
+    front = party[2] if len(party) >= 3 and party[2] in FRONT_RELIEFS else MORGAN
     if (len(party) != 6 or len(set(party)) != 6 or config["quest"] != ALPHA
-            or set(party[:3]) != {CASTORIA, MORGAN, "support"}
+            or set(party[:3]) != {CASTORIA, front, "support"}
+            or (front != MORGAN and buffer_id(config) not in (NIGHTINGALE, ELIZABETH))
             or buffer_id(config) not in (TYPHON, *RELIEFS) or len(config["own"]) != 5
             or not set(party).difference({"support"}).issubset(inventory)):
         return False
     for member in config["own"]:
         if not valid_member(member) or (member.get("to_cap") == 0 and "rotation" not in config):
             return False
-    return all(valid_skills(config, sid) for sid in (CASTORIA, MORGAN, buffer_id(config)))
+    # Both front replacements supply at least 20 NP even at skill level one.
+    # Their level and unlocked skills are checked on the party screen.
+    return (valid_skills(config, CASTORIA) and valid_skills(config, buffer_id(config))
+            and (front != MORGAN or valid_skills(config, MORGAN)))
 
 
 def eligible_relief(candidate):
@@ -137,6 +189,14 @@ def check_rotation(config, inventory):
     allowed = rotation.get("flame_ids", [])
     if not isinstance(allowed, list) or any(sid not in (CASTORIA, MORGAN, current) for sid in allowed):
         raise ValueError("梦火只能用于当前自有辅助，请核对 rotation.flame_ids")
+    order = rotation.get("front_order", [])
+    if (not isinstance(order, list) or any(sid not in FRONT_RELIEFS or sid not in inventory
+                                           or sid in config["party"] for sid in order)
+            or len(set(order)) != len(order)):
+        raise ValueError("前排替补只支持库存中未在队的孔明、暗之高扬斯卡娅")
+    if order and (config["party"][2] not in (MORGAN, *FRONT_RELIEFS)
+                  or current not in (NIGHTINGALE, ELIZABETH) or MORGAN in allowed):
+        raise ValueError("第 3 位轮换需要狂南丁或仇阶伊丽莎白，且摩根不能同时续用梦火")
     if type(lost) is not int or not 0 <= lost <= 100:
         raise ValueError("换人时损失的全队加成无效")
     bench = rotation.get("bench")
@@ -180,7 +240,7 @@ def check_rotation(config, inventory):
         raise ValueError("请按后排槽位设置 low_star")
     modifiers = rotation.get("low_bonus", {})
     if not isinstance(modifiers, dict) or any(
-            key not in ("bonus", "bride", "costume", "alien") or type(value) is not int or value < 0
+            key not in ("bonus", *BONUS_TARGETS) or type(value) is not int or value < 0
             for key, value in modifiers.items()):
         raise ValueError("请核对低星轮换的礼装加成")
     for key, sid in low.items():
@@ -227,8 +287,7 @@ def low_options(config, inventory, slot, row):
 
     def rank(sid):
         tags = inventory[sid]
-        coverage = int("has_sprite" in tags) + int(bool({"evil", "star_power"} & tags))
-        coverage += int({"lawful", "female"} <= tags)
+        coverage = sum(target_matches(target, tags) for target in BONUS_TARGETS.values())
         local = support_bonus({"bonus": 0, **modifiers}, [sid], inventory)[0]
         return local + support_bonus(row, [sid], inventory)[0], coverage
 
@@ -276,11 +335,26 @@ def pending_flames(config):
     return slots
 
 
+def front_proposal(config):
+    """Consume one pending charger. Only the third physical slot changes."""
+    proposal = deepcopy(config)
+    rotation = proposal["rotation"]
+    proposal["party"][2] = rotation["front_order"].pop(0)
+    rotation["last_slot"] = 3
+    rotation["front_first"] = True
+    member = proposal["own"][1]
+    member.pop("to_cap", None)
+    member["can_gain"] = True
+    return proposal
+
+
 def replacements(config, inventory):
     """Rank locally calibrated substitutes and account for any lost grand CE."""
     rotation = config.get("rotation")
     if not rotation or rotation.get("pending_bench_flame"):
         return []
+    if rotation.get("front_order") and config["own"][1].get("to_cap") == 0:
+        return [front_proposal(config)]
     bench = rotation.get("bench")
     if bench and config["own"][bench["slot"] - 2].get("to_cap") == 0:
         proposal = deepcopy(config)
@@ -338,6 +412,10 @@ def strategies(row, config, inventory, *, misses=0):
             or row["skills"][0] != 10 or row["skills"][2] != 10):
         return
     buffer = buffer_id(config)
+    rotation = config.get("rotation", {})
+    front = party[2] if party[2] in FRONT_RELIEFS else MORGAN
+    if rotation.get("front_first") and not (row["level"] == 120 and row["np"] == 5 and row["grail"]):
+        return
     standard = (row["level"] == 120 and row["np"] == 5
                 and (row["grail"] or row["class_score"] >= 45))
     extended = (config.get("allow_118") is True and buffer in (NIGHTINGALE, ELIZABETH)
@@ -348,30 +426,36 @@ def strategies(row, config, inventory, *, misses=0):
                       and buffer in (NIGHTINGALE, ELIZABETH) and row["grail"]
                       and 110 <= row["level"] <= 120 and 2 <= row["np"] <= 5):
         return
-    caster, dps, morgan, reserve = (party.index(sid) + 1
-                                    for sid in (CASTORIA, "support", MORGAN, buffer))
+    caster, dps, charger, reserve = (party.index(sid) + 1
+                                     for sid in (CASTORIA, "support", front, buffer))
     # After the swap, the reserve occupies Morgan's position. With either
     # Nightingale or Elizabeth, Castoria uses her own targeted 20% (50 + 30 + 20).
     target = dps if buffer == TYPHON else caster
-    moves = [(morgan, 1), (morgan, 2, dps), ("swap", morgan, reserve),
-             (caster, 1), (caster, 2, target), (caster, 3, dps)]
+    if front == WAVER:
+        moves = [(charger, 1, dps), (charger, 3)]
+    else:
+        # Morgan targets her charge. Dark Koyanskaya targets overcharge.
+        moves = [(charger, 1), (charger, 2, dps)]
+    moves.extend([("swap", charger, reserve), (caster, 1), (caster, 2, target), (caster, 3, dps)])
     nps = (caster, dps)
     if buffer == TYPHON:
-        moves.extend([(morgan, 1), (morgan, 2, caster), (morgan, 3)])
-        nps += (morgan,)
+        moves.extend([(charger, 1), (charger, 2, caster), (charger, 3)])
+        nps += (charger,)
     elif buffer == NIGHTINGALE:
-        moves.append((morgan, 3, dps))
+        moves.append((charger, 3, dps))
     elif buffer == ELIZABETH:
-        moves.extend([(morgan, 2), (morgan, 3, dps)])
+        moves.extend([(charger, 2), (charger, 3, dps)])
     else:
-        moves.extend([(morgan, 2, dps), (morgan, 3)])
+        moves.extend([(charger, 2, dps), (charger, 3)])
     moves.append((dps, 1))
-    # Morgan 20 + Castoria 30 + Enkidu's CE or S3 50.
+    # Front charger >=20 + Castoria 30 + Enkidu's CE or S3 50.
     if not row["battery"]:
         moves.append((dps, 3))
     moves.append(("master", 1))
     # A failed trial must stay excluded when only the bond passengers change.
     lineup = f"trial-{buffer}" if trial else ",".join(party)
+    if trial and front != MORGAN:
+        lineup += f"-{front}"
     key = f"α/{lineup}/{row['level']}/{row['np']}/{int(row['grail'])}/{int(row['battery'])}"
     # Pre-score records stay in the bounded history. Their strength is unknown.
     key += f"/score-{row['class_score']}-{row.get('grand_score', 0)}"
@@ -380,9 +464,10 @@ def strategies(row, config, inventory, *, misses=0):
     bonus = support_bonus(row, party, inventory)
     plan = dict(key=key, seconds=seconds, switch_s=0, np=row["np"],
                 bond=effective_bond(ALPHA, config["own"], bonus),
-                row=row, moves=moves, nps=nps, trial=trial)
+                row=row, moves=moves, nps=nps, trial=trial,
+                accept_2t=not trial and front != MORGAN and rotation.get("allow_2t") is True)
     # An NP3 without Black Grail failed to one-shot alpha in a live run.
-    if (not trial and config.get("single_np") is True and buffer == NIGHTINGALE
+    if (front == MORGAN and not trial and config.get("single_np") is True and buffer == NIGHTINGALE
             and row["np"] == 5 and row["grail"] and row["class_score"] >= 50
             and row.get("grand_score", 0) >= 16):
         # Only Castoria needs her targeted charge. Enkidu still gets 20+30+50.

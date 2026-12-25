@@ -10,8 +10,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 import lb5_raid as raid
-from lb5 import (CASTORIA, ELIZABETH, ENKIDU, MORGAN, NIGHTINGALE, SANTA, TYPHON, check_rotation,
-                 effective_bond, replacements, strategies)
+from lb5 import (CASTORIA, DARK_KOYAN, ELIZABETH, ENKIDU, MORGAN, NIGHTINGALE, SANTA,
+                 TYPHON, WAVER, check_rotation, effective_bond, replacements, strategies)
 from raid_score import choose, record
 
 
@@ -225,6 +225,43 @@ class RaidTests(unittest.TestCase):
         self.assertEqual(self.config["party"][4], TYPHON)
         self.assertNotIn("used", self.config["rotation"])
 
+    def test_report_and_bride_stack_only_on_matching_members(self):
+        config = self.rotation()
+        self.box["reserve1"] = {"lawful", "good"}
+        self.box[NIGHTINGALE].add("good")
+        row = dict(self.row, report=20, costume=0)
+        self.assertEqual(raid.support_bonus(row, config["party"], self.box), [0, 20, 20, 40, 20])
+
+    def test_calibrate_both_starters_and_three_reserves_after_change(self):
+        config = self.rotation()
+        config.update(calibrate_bonus=True)
+        config["rotation"]["low_bonus"] = {"bonus": 24, "report": 4}
+        for member in config["own"]:
+            member.update(bonus=24, to_cap=100)
+        config["rotation"]["candidates"][0]["bonus"] = 24
+        self.box[NIGHTINGALE].add("good")
+        self.box["reserve2"].add("good")
+        row = dict(self.row, report=20, costume=0, known_ce=True)
+        gains = [8475, 9823, 7116, 9377, 9377]
+        self.assertEqual(raid.calibrate_bonus(config, self.box, row, gains), 1)
+        self.assertEqual([m["bonus"] for m in config["own"]], [25] * 5)
+        self.assertEqual(config["rotation"]["low_bonus"], {"bonus": 25, "report": 4})
+        self.assertEqual(config["rotation"]["candidates"][0]["bonus"], 25)
+        self.assertEqual(raid.calibrate_bonus(config, self.box, row, gains), 0)
+        self.assertEqual(raid.calibrate_bonus(config, self.box, row, [8407, 9755, 7059, 9320, 9320]), -1)
+        check_rotation(config, self.box)
+
+    def test_skip_calibration_for_unknown_ce_cap_or_partial_match(self):
+        row = dict(self.row, known_ce=True)
+        gains = effective_bond("α", self.config["own"], row["bonus"] + 1)
+        self.assertEqual(raid.calibrate_bonus(self.config, self.box, row, gains), 0)
+        self.config["calibrate_bonus"] = True
+        self.assertEqual(raid.calibrate_bonus(self.config, self.box, self.row, gains), 0)
+        self.assertEqual(raid.calibrate_bonus(self.config, self.box, row, [*gains[:4], gains[4] - 1]), 0)
+        self.config["own"][2]["to_cap"] = 0
+        self.assertEqual(raid.calibrate_bonus(self.config, self.box, row, gains), 0)
+        self.assertEqual(self.config["own"][0]["bonus"], 25)
+
     def test_nightingale_uses_two_nps_and_castoria_self_charge(self):
         new = self.rotation()
         plan = next(strategies(self.row, new, self.box))
@@ -334,6 +371,48 @@ class RaidTests(unittest.TestCase):
         self.assertIsNone(choose([again], history, bond_first=True))
         self.assertEqual(choose([again, better], history, bond_first=True)["key"], better["key"])
 
+    def test_swipe_retries_only_if_unmoved_and_on_support_list(self):
+        image = np.zeros((720, 1280, 3), dtype=np.uint8)
+        before = image.copy()
+        device = Mock()
+        device.post_swipe.return_value.wait.return_value.succeeded = False
+        with patch.object(raid, "screenshot", return_value=image), patch.object(raid.time, "sleep"), \
+                patch.object(raid, "check_prebattle_stop"), patch.object(raid, "support_page", return_value=True), \
+                patch.object(raid, "label", return_value="列表更新"), patch.object(raid, "template", return_value=True):
+            with self.assertRaisesRegex(RuntimeError, "助战翻页失败"):
+                raid.scroll_support(device, before)
+            self.assertEqual(device.post_swipe.call_count, 2)
+            device.reset_mock()
+            image[175:177, 1247:1263] = 255
+            raid.scroll_support(device, before)
+            device.post_swipe.assert_called_once()
+
+    def test_swipe_delayed_scroll_or_list_change_prevents_retry(self):
+        before = np.zeros((720, 1280, 3), dtype=np.uint8)
+        before[230:280, 1247:1263] = 255
+        shifted = before.copy()
+        shifted[230:232, 1247:1263] = 0
+        shifted[280:282, 1247:1263] = 255
+        different = before.copy()
+        different[310:320, 440:450] = 220
+        for after in (shifted, different):
+            device = Mock()
+            device.post_swipe.return_value.wait.return_value.succeeded = False
+            with patch.object(raid, "screenshot", side_effect=[before, after]), patch.object(raid.time, "sleep"), \
+                    patch.object(raid, "check_prebattle_stop"), patch.object(raid, "support_page", return_value=True), \
+                    patch.object(raid, "label", return_value="列表更新"), patch.object(raid, "template", return_value=True):
+                raid.scroll_support(device, before)
+                device.post_swipe.assert_called_once()
+
+    def test_swipe_never_retries_after_list_disappears(self):
+        device = Mock()
+        device.post_swipe.return_value.wait.return_value.succeeded = False
+        with patch.object(raid, "screenshot"), patch.object(raid.time, "sleep"), \
+                patch.object(raid, "check_prebattle_stop"), patch.object(raid, "support_page", return_value=False):
+            with self.assertRaisesRegex(RuntimeError, "无法确认列表"):
+                raid.scroll_support(device, None)
+        device.post_swipe.assert_called_once()
+
     def test_search_refreshes_five_times_and_prefers_normal_support(self):
         config = self.rotation()
         config.update(allow_110_after_5=True, allow_118=True, bond_first=True)
@@ -351,6 +430,122 @@ class RaidTests(unittest.TestCase):
                 selected = raid.search(tasker, device, (config, self.box), {}, 5)
                 self.assertEqual(selected["row"], expected)
                 self.assertEqual(tasker.post_task.call_count, 5)
+
+    def front_rotation(self):
+        new = self.rotation()
+        self.box.update({WAVER: set(), DARK_KOYAN: set()})
+        new["rotation"].update(front_order=[WAVER, DARK_KOYAN], allow_2t=True, flame_ids=[CASTORIA])
+        new["own"][1]["to_cap"] = 0
+        new.update(allow_118=True, allow_110_after_5=True, single_np=True)
+        self.row.update(grail=True, grand_score=16)
+        check_rotation(new, self.box)
+        return new
+
+    def test_front_charge_handoff_and_first_battle_gate(self):
+        original = self.front_rotation()
+        original["own"][1]["to_cap"] = 1
+        self.assertFalse(replacements(original, self.box))
+        original["own"][1]["to_cap"] = 0
+        self.assertFalse(raid.pending_flames(original))
+        waver, = replacements(original, self.box)
+        check_rotation(waver, self.box)
+        self.assertEqual(waver["party"][2], WAVER)
+        self.assertEqual(original["party"][2], MORGAN)
+        self.assertNotIn("to_cap", waver["own"][1])
+        for change in (dict(level=118), dict(np=4), dict(grail=False)):
+            self.assertFalse(list(strategies(dict(self.row, **change), waver, self.box, misses=9)))
+        plan, = strategies(self.row, waver, self.box)
+        self.assertEqual(plan["moves"][:3], [(3, 1, 2), (3, 3), ("swap", 3, 5)])
+        self.assertEqual(plan["nps"], (1, 2))
+        self.assertTrue(plan["accept_2t"])
+        waver["own"][1]["to_cap"] = 0
+        koyan, = replacements(waver, self.box)
+        check_rotation(koyan, self.box)
+        self.assertEqual(koyan["party"][2], DARK_KOYAN)
+        plan, = strategies(self.row, koyan, self.box)
+        self.assertEqual(plan["moves"][:3], [(3, 1), (3, 2, 2), ("swap", 3, 5)])
+        self.assertEqual(plan["nps"], (1, 2))
+
+    def test_front_rotation_rejects_conflicting_flames_or_invalid_ids(self):
+        for change in (dict(flame_ids=[MORGAN]), dict(front_order=[WAVER, WAVER]),
+                       dict(front_order=[CASTORIA]), dict(front_order=[NIGHTINGALE])):
+            config = self.front_rotation()
+            config["rotation"].update(change)
+            with self.assertRaises(ValueError):
+                check_rotation(config, self.box)
+
+    def test_capped_front_candidate_skipped_and_actual_moves_rescored(self):
+        original = self.front_rotation()
+        new, = replacements(original, self.box)
+        plan, = strategies(self.row, new, self.box)
+        editor = Mock()
+        editor._cost.return_value = (111, 112)
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(raid, "CONFIG", Path(directory) / "front.json"), \
+                patch.object(raid, "check_prebattle_stop"), \
+                patch.object(raid, "reserve_capped", side_effect=[True, False]):
+            raid.save_json(raid.CONFIG, original)
+            raid.edit_reserve(editor, None, lambda c: c, original, new, 3, (), None, False)
+            retry, = replacements(raid.read(raid.CONFIG), self.box)
+            self.assertEqual(retry, new)
+            self.assertEqual(new["party"][2], DARK_KOYAN)
+            raid.rotate_low(Mock(), None, plan, {}, self.box, new)
+            self.assertEqual(plan["moves"][:2], [(3, 1), (3, 2, 2)])
+            self.assertIn(DARK_KOYAN, plan["key"])
+
+    def test_front_checks_level_and_active_skills(self):
+        config, = replacements(self.front_rotation(), self.box)
+        labels = {443: "92级", 467: "1/1/10", 849: "90级", 873: "6/1/9"}
+        with patch.object(raid, "label", side_effect=lambda im, x, *_: im.get(x, "")):
+            self.assertTrue(raid.verify_relief(labels, config))
+            for values in ({443: "70级"}, {467: "10/0/10"}, {467: "1/1/-"}):
+                self.assertFalse(raid.verify_relief({**labels, **values}, config))
+
+    def test_recovered_capped_waver_advances_to_koyan_before_start(self):
+        original = self.front_rotation()
+        new, = replacements(original, self.box)
+        plan, = strategies(self.row, new, self.box)
+        actual = [(ENKIDU if sid == "support" else sid, sid == "support") for sid in new["party"]]
+        tasker = Mock()
+
+        def change(tasker, resource, old, target):
+            if target["party"][2] == WAVER:
+                target["own"][1]["to_cap"] = 0
+            else:
+                self.assertEqual(raid.read(raid.CONFIG), old)
+                self.assertEqual(old["party"][2], WAVER)
+                self.assertEqual(target["party"][2], DARK_KOYAN)
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(raid, "CONFIG", Path(directory) / "front.json"), \
+                patch.object(raid, "check_prebattle_stop"), patch.object(raid, "label", return_value=""), \
+                patch.object(raid, "wait_for"), patch.object(raid.time, "sleep"), \
+                patch.object(raid, "verify_party"), patch.object(raid, "screenshot"), \
+                patch.object(raid, "verify_relief", return_value=True), patch.object(raid, "click") as click, \
+                patch.object(raid, "party_page", return_value=True), patch.object(raid, "verify_borrowed", return_value=True), \
+                patch.object(raid, "formation", return_value=actual), patch.object(raid, "change_buffer", side_effect=change):
+            raid.save_json(raid.CONFIG, original)
+            raid.confirm_team(None, new, self.row, change=(tasker, None, original),
+                              low=(tasker, None, plan, {}, self.box))
+            self.assertEqual(raid.read(raid.CONFIG)["party"][2], DARK_KOYAN)
+            self.assertEqual(plan["moves"][:2], [(3, 1), (3, 2, 2)])
+            click.assert_called_once_with(None, 1155, 671, 1)
+
+    def test_front_2t_below_1t_and_excludes_grail_trials_and_3t(self):
+        config, = replacements(self.front_rotation(), self.box)
+        config["rotation"].pop("front_first")
+        plan, = strategies(self.row, config, self.box)
+        trial, = strategies(dict(self.row, level=110, np=2), config, self.box, misses=5)
+        self.assertFalse(trial["accept_2t"])
+        history = {}
+        for current in [plan, trial]:
+            record(history, current["key"], 125, True, 2)
+        self.assertIsNone(choose([trial], history, bond_first=True))
+        self.assertIsNotNone(choose([plan], history, bond_first=True))
+        untried = dict(plan, key="new", seconds=300)
+        self.assertEqual(choose([plan, untried], history, bond_first=True)["key"], "new")
+        record(history, plan["key"], 205, True, 3)
+        self.assertIsNone(choose([plan], history, bond_first=True))
 
     def test_flames_only_for_explicit_own_buffers_with_known_cap(self):
         new = self.rotation()

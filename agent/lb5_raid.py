@@ -21,10 +21,10 @@ from maa.toolkit import Toolkit
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 from inventory_lock import inventory_lock
-from lb5 import (ALPHA, ENKIDU, QUESTS, SANTA, TYPHON, buffer_id, check_rotation,
-                 effective_bond, inventory_tags, low_options, low_proposal, low_slots,
-                 own_index, pending_flames, projected_bench, replacements, strategies,
-                 support_bonus, valid_party)
+from lb5 import (ALPHA, ENKIDU, FRONT_RELIEFS, QUESTS, SANTA, TYPHON, buffer_id,
+                 calibrate_bonus, check_rotation, effective_bond, front_proposal, inventory_tags,
+                 low_options, low_proposal, low_slots, own_index, pending_flames, projected_bench,
+                 replacements, strategies, support_bonus, valid_party)
 from raid_score import choose, record
 
 CONFIG = ROOT / "config/lb5.json"
@@ -364,23 +364,29 @@ def rows(image):
             return int(value) if value.isdecimal() and len(value) <= 2 else 0
 
         bonus = 0
-        targeted = {"bride": 0, "costume": 0, "alien": 0}
+        targeted = {"bride": 0, "costume": 0, "alien": 0, "report": 0}
+        known_ce = True
         for anchor in s.CE_ANCHOR_GRAND:
+            if anchor == s.CE_ANCHOR_GRAND[0] and black_grail:
+                continue
             for ce, percent in (("迦勒底午茶时光", 15), ("迦勒底午餐时光", 10),
-                                ("名侦探芙尔摩斯", 5), ("无雪之夜过后", 5)):
+                                ("名侦探芙尔摩斯", 5), ("无雪之夜过后", 5),
+                                ("迦勒底晚餐时光", 5), ("格兰·卡瓦洛", 5)):
                 if reader._match_ce(image, s._image_dir("base", "lizhuang"), bx, by,
                                     ce + ".png", anchor, "满破"):
                     bonus += percent
                     break
             else:
                 for ce, kind in (("献给幸福的新娘", "bride"), ("至诚的一针", "costume"),
-                                 ("异星之神", "alien")):
+                                 ("异星之神", "alien"), ("检查报告", "report")):
                     if reader._match_ce(image, s._image_dir("base", "lizhuang"), bx, by,
                                         ce + ".png", anchor, "满破"):
                         targeted[kind] += 20
                         break
+                else:
+                    known_ce = False
         result.append(dict(id=ENKIDU, np=np_level or 0, level=level or 0, skills=skills,
-                           grand=True, **targeted, np_ready=red > 105 and arrow > 58,
+                           grand=True, known_ce=known_ce, **targeted, np_ready=red > 105 and arrow > 58,
                            upgraded_charge=third > 15, bonus=bonus, y=by,
                            grail=black_grail, class_score=number(class_score),
                            grand_score=number(grand_score),
@@ -414,6 +420,33 @@ def load_party():
         raise ValueError("请检查 α 编队、技能、五名自有从者的羁绊余量和本地库存")
     check_rotation(config, inventory)
     return config, inventory
+
+
+def scroll_marker(image):
+    return image[175:705, 1247:1263].mean(axis=(1, 2))
+
+
+def scroll_support(device, before):
+    for attempt in range(2):
+        check_prebattle_stop()
+        sent = device.post_swipe(731, 633, 731, 321, 610).wait().succeeded
+        time.sleep(0.62)
+        if sent:
+            return
+        # A swipe can take effect after a lost acknowledgement. Retry only
+        # when both the scrollbar and list text still match in two frames.
+        for delay in (0, 0.6):
+            time.sleep(delay)
+            image = screenshot(device)
+            if not (support_page(image) and label(image, 882, 99, 97, 40) == "列表更新"
+                    and template(image, "support/助战编入确认.png", (1060, 170, 145, 534), 0.84)):
+                raise RuntimeError("助战翻页后无法确认列表")
+            if (not np.array_equal(before[175:705, 1247:1263], image[175:705, 1247:1263])
+                    or not np.array_equal(before[175:705, 385:745], image[175:705, 385:745])):
+                return
+        if not attempt:
+            print("助战翻页未移动，重试一次", flush=True)
+    raise RuntimeError("助战翻页失败")
 
 
 def search(tasker, device, party, history, refreshes):
@@ -474,14 +507,12 @@ def search(tasker, device, party, history, refreshes):
                     click(device, 630, target["y"] + 104, 0.85)
                     return selected
                 print("复核未通过，跳过")
-            marker = image[175:705, 1247:1263].mean(axis=(1, 2))
+            marker = scroll_marker(image)
             if previous is not None and np.abs(previous - marker).mean() < 2:
                 break
             previous = marker
             if page < 5:
-                if not device.post_swipe(731, 633, 731, 321, 610).wait().succeeded:
-                    raise RuntimeError("助战翻页失败")
-                time.sleep(0.62)
+                scroll_support(device, image)
     raise RuntimeError("刷新上限内未找到能按计划开宝具的高宝冠位恩奇都")
 
 
@@ -703,6 +734,21 @@ def edit_reserve(editor, context, team, old, new, slot, ranked, inventory, allow
             raise RuntimeError(f"换人后 COST 超限 {used}/{limit}")
         if not reserve_capped(context, slot, at_ten=bool(ranked)) or allow_capped:
             return
+        if slot == 3 and new["rotation"].get("front_first"):
+            remaining = new["rotation"]["front_order"]
+            if not remaining:
+                new["own"][1]["to_cap"] = 0
+                print("前排替补均已满绊，保留末位充能辅助", flush=True)
+                return
+            # The first candidate is capped. Persist the shortened queue
+            # before trying the second so recovery targets the right servant.
+            if read(CONFIG) != old:
+                raise RuntimeError("检查前排替补期间配置已变动")
+            check_prebattle_stop()
+            old["rotation"]["front_order"] = remaining[:]
+            save_json(CONFIG, old)
+            new.update(front_proposal(old))
+            return edit_reserve(editor, context, team, old, new, slot, (), inventory, False)
         if not ranked:
             raise RuntimeError("替补已满绊")
         skipped.append(sid)
@@ -782,9 +828,12 @@ def change_buffer(tasker, resource, old, new, *, ranked=(), inventory=None):
                         raise RuntimeError("换人后未回到队伍页")
                     editor._layout()
                 elif reserve_capped(context, slot, confirm=True, at_ten=bool(ranked)) and not allow_capped:
-                    if not ranked:
+                    if slot == 3 and new["rotation"].get("front_first"):
+                        new["own"][1]["to_cap"] = 0
+                    elif not ranked:
                         raise RuntimeError("恢复换人时发现替补已满绊")
-                    new["own"][slot - 2]["to_cap"] = 0
+                    else:
+                        new["own"][slot - 2]["to_cap"] = 0
             except Exception as error:
                 self.error = error
                 return CustomAction.RunResult(success=False)
@@ -886,6 +935,13 @@ def handle_flames(tasker, resource, config):
 
 
 def verify_relief(image, config):
+    if config["party"][2] in FRONT_RELIEFS:
+        level = label(image, 443, 520, 79, 37).rstrip("级")
+        if not level.isdecimal() or int(level) < 80:
+            return False
+        if not any(re.fullmatch(r"(?:10|[1-9])/(?:10|[1-9])/(?:10|[1-9])",
+                                label(image, 467, 405, width, 32)) for width in (113, 102, 91, 80)):
+            return False
     sid = buffer_id(config)
     if sid == TYPHON:
         return True
@@ -900,7 +956,7 @@ def verify_relief(image, config):
 
 
 def rotate_low(tasker, resource, selection, history, inventory, config):
-    if not low_slots(config, inventory):
+    if not low_slots(config, inventory) and not config["rotation"].get("front_first"):
         return
     device = tasker.controller
     row = selection["row"]
@@ -960,6 +1016,17 @@ def confirm_team(device, config, row, *, change=None, flame=None, low=None):
                                 for v in config["party"]]:
             # A previous process may have committed the in-game edit already.
             change_buffer(tasker, resource, config, config)
+            rotation = config["rotation"]
+            if (rotation.get("last_slot") == 3 and rotation.get("front_order")
+                    and config["own"][1].get("to_cap") == 0):
+                check_prebattle_stop()
+                if read(CONFIG) != old:
+                    raise RuntimeError("恢复前排替补时配置已变动")
+                # Checkpoint the actual occupant before the second edit.
+                old = deepcopy(config)
+                save_json(CONFIG, old)
+                config.update(front_proposal(old))
+                change_buffer(tasker, resource, old, config)
         else:
             verify_party(image, old)
             change_buffer(tasker, resource, old, config)
@@ -1241,7 +1308,8 @@ def farm(args, party):
         if not repeating:
             flame = (tasker, resource) if pending_flames(next_party) else None
             low = None
-            if next_party.get("rotation", {}).get("low_star"):
+            rotation = next_party.get("rotation", {})
+            if rotation.get("low_star") or rotation.get("front_first"):
                 low = tasker, resource, selection, history, inventory
             confirm_team(device, next_party, selection["row"], change=change, flame=flame, low=low)
             if flame:
@@ -1261,6 +1329,21 @@ def farm(args, party):
         if won:
             before = [member.get("to_cap") for member in config["own"]]
             gains, capped, estimated = settlement(device, config, bond_frame, selection["bond"])
+            if not estimated and not capped and gains != selection["bond"]:
+                if read(CONFIG) != config:
+                    raise RuntimeError("核对羁绊礼装时配置已变动")
+                delta = calibrate_bonus(config, inventory, selection["row"], gains)
+                if delta:
+                    save_json(CONFIG, config)
+                    print(f"按五人实收校准全队羁绊礼装 {delta:+d} 个百分点", flush=True)
+                else:
+                    print("礼装收益与预期有差异，预计", selection["bond"], "实收", gains, flush=True)
+            rotation = config.get("rotation", {})
+            if rotation.get("front_first") and result.turns <= (2 if selection.get("accept_2t") else 1):
+                if read(CONFIG) != config:
+                    raise RuntimeError("前排替补首场结算时配置已变动")
+                rotation.pop("front_first")
+                save_json(CONFIG, config)
             remainder = max_remainder(before, config["own"], gains, selection["bond"])
             if remainder:
                 print(f"本场 MAX 按已知余量核算 {remainder} 点", flush=True)
