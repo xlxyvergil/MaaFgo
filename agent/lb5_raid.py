@@ -394,7 +394,9 @@ def skip_intro(device):
                 continue
         elif title_taps < 3:
             title = label(image, 152, 248, 985, 110).lower()
-            subtitle = label(image, 165, 364, 948, 108).lower() if title.endswith("no.5") else ""
+            # In the blue fade the OCR engine also reads the 5 as E.
+            has_title = title.endswith(("no.5", "no.e"))
+            subtitle = label(image, 165, 364, 948, 108).lower() if has_title else ""
             # During the fade-in MuMu can hold a dark blue partial title.
             # Require both fragments twice before advancing that frame.
             partial = subtitle.startswith("mage")

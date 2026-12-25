@@ -375,7 +375,8 @@ class RaidTests(unittest.TestCase):
         black = np.zeros((720, 1280, 3), dtype=np.uint8)
         blue = np.full_like(black, (60, 1, 0))
         frames = [black, blue, black, black, black] + [blue] * 5
-        labels = ["", "CosmosTreeNo.4"] + ["", "Cocmos?Treo?No.5", "Magen"] * 2
+        labels = ["", "CosmosTreeNo.4", "", "Cocmos?Treo?No.5", "Magen",
+                  "", "OOS?TrCA?NO.E", "MageMs"]
         labels += ["麦哲伦·星路", "5,401,192", "回合数1回合"] * 3
         with patch.object(raid, "screenshot", side_effect=frames), patch.object(raid.time, "sleep"), \
                 patch.object(raid, "label", side_effect=labels), patch.object(raid, "click") as click:
