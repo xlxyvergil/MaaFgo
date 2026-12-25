@@ -537,6 +537,13 @@ class RaidTests(unittest.TestCase):
             for values in ({443: "70级"}, {467: "10/0/10"}, {467: "1/1/-"}):
                 self.assertFalse(raid.verify_relief({**labels, **values}, config))
 
+    def test_waver_skills_next_to_np_icon(self):
+        config, = replacements(self.front_rotation(), self.box)
+        labels = {443: "92级", 467: "5/8/8十", 464: "5/8/8", 849: "90级", 873: "6/1/9"}
+        with patch.object(raid, "label", side_effect=lambda im, x, *_: im.get(x, "")):
+            self.assertTrue(raid.verify_relief(labels, config))
+            self.assertFalse(raid.verify_relief({**labels, 464: "5/8/-"}, config))
+
     def test_recovered_capped_waver_advances_to_koyan_before_start(self):
         original = self.front_rotation()
         new, = replacements(original, self.box)

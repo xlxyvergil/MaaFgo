@@ -956,8 +956,10 @@ def verify_relief(image, config):
         level = label(image, 443, 520, 79, 37).rstrip("级")
         if not level.isdecimal() or int(level) < 80:
             return False
+        # Three single-digit skills sit close to the NP icon on Waver's card.
+        crops = ((467, 113), (467, 102), (467, 91), (467, 80), (464, 80))
         if not any(re.fullmatch(r"(?:10|[1-9])/(?:10|[1-9])/(?:10|[1-9])",
-                                label(image, 467, 405, width, 32)) for width in (113, 102, 91, 80)):
+                                label(image, x, 405, width, 32)) for x, width in crops):
             return False
     sid = buffer_id(config)
     if sid == TYPHON:
