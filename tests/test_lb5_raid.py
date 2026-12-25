@@ -144,9 +144,29 @@ class RaidTests(unittest.TestCase):
             self.assertEqual([c.args[1:3] for c in click.call_args_list],
                              [(1203, 72), (1203, 72), (40, 42), (1085, 640)])
 
+    def test_incomplete_thousands_group_uses_second_crop(self):
+        incomplete = "+5,436(+4,11)"
+        with patch.object(raid, "label", side_effect=[incomplete, "+5,436(+4,111)"]):
+            self.assertEqual(raid.bond_gains(None, {0, 1, 2, 4}), [0, 0, 0, 9547, 0])
+        with patch.object(raid, "label", return_value=incomplete):
+            self.assertIsNone(raid.bond_gains(None))
+
+    def test_settlement_rereads_partial_counter_before_debit(self):
+        gains = [8407, 10025, 7059, 9547, 9547]
+        partial = [8407, 10025, 7059, 5847, 9547]
+        with patch.object(raid, "screenshot", side_effect=["bond", "loot"]), \
+                patch.object(raid, "result_page", side_effect=lambda im: im), \
+                patch.object(raid, "bond_max", return_value=False), \
+                patch.object(raid, "bond_gains", side_effect=[partial, gains]), \
+                patch.object(raid, "consume_bond", return_value=False) as consume, \
+                patch.object(raid, "click"), patch.object(raid.time, "sleep"):
+            result = raid.settlement(None, self.config, "bond", gains)
+            self.assertEqual(result, (gains, False, False))
+            consume.assert_called_once_with(self.config, gains)
+
     def test_settlement_caches_only_one_debit_and_advances_upgrade(self):
         gains = [9486, 9755, 7964, 7964, 8190]
-        with patch.object(raid, "screenshot", side_effect=["upgrade", "exp", "loot"]), \
+        with patch.object(raid, "screenshot", side_effect=["bond", "upgrade", "exp", "loot"]), \
                 patch.object(raid, "result_page", side_effect=lambda im: im), \
                 patch.object(raid, "bond_max", return_value=False), \
                 patch.object(raid, "bond_gains", return_value=gains), \
@@ -158,7 +178,7 @@ class RaidTests(unittest.TestCase):
                              (gains, False, False))
             consume.assert_called_once_with(self.config, gains)
             self.assertEqual([c.args[1:3] for c in click.call_args_list],
-                             [(1203, 72), (1050, 100), (1085, 640)])
+                             [(1050, 100), (1203, 72), (1050, 100), (1085, 640)])
 
     def test_late_entry_is_marked_as_estimated(self):
         with patch.object(raid, "screenshot"), patch.object(raid, "result_page", return_value="loot"), \

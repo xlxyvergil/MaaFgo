@@ -1168,11 +1168,19 @@ def bond_gains(image, full=()):
         if i in full:
             gains.append(0)
             continue
-        value = label(image, 86 + 222 * i, 481, 219, 47).replace(",", "")
-        nums = re.findall(r"\d+", value)
-        if len(nums) != 2 or int(nums[0]) != QUESTS[ALPHA][1]:
+        # OCR can merge the final two 1s of "4,111" into "4,11".
+        # Retry a tighter crop before dropping the thousands separator.
+        for y, height in ((481, 47), (484, 41)):
+            value = label(image, 86 + 222 * i, y, 219, height).replace("，", ",")
+            parts = re.findall(r"\d[\d,]*", value)
+            if len(parts) != 2 or any(not re.fullmatch(r"\d+|\d{1,3},\d{3}", s) for s in parts):
+                continue
+            base, bonus = (int(s.replace(",", "")) for s in parts)
+            if base == QUESTS[ALPHA][1]:
+                gains.append(base + bonus)
+                break
+        else:
             return None
-        gains.append(sum(map(int, nums)))
     return gains
 
 
@@ -1221,6 +1229,7 @@ def result_page(image):
 
 
 def settlement(device, config, bond_frame=None, estimate=None):
+    previous_reading = None
     # The native executor may have advanced during the fade-in. Never
     # click from a cached screenshot or debit the same result twice.
     gains = None
@@ -1250,6 +1259,13 @@ def settlement(device, config, bond_frame=None, estimate=None):
             if page == "bond":
                 gains = bond_gains(image, full) if full else bond_gains(image)
                 if not gains:
+                    time.sleep(0.22)
+                    continue
+                # The reward counter may still be animating in the first frame.
+                # Confirm unexpected values before updating persistent balances.
+                if estimate and gains != estimate and gains != previous_reading:
+                    previous_reading = gains
+                    gains = None
                     time.sleep(0.22)
                     continue
             elif estimate:
