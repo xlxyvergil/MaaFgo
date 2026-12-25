@@ -338,9 +338,16 @@ def verify_party(image, config):
 
 
 def opening_transition(image):
-    """Identify MuMu's blank frames and the cyan/violet flash before the title."""
-    if image.max() <= 3:
+    """Identify known MuMu transition frames before the No.5 title."""
+    peak = image.max()
+    if peak <= 3:
         return "black"
+    if peak < 135 and image[320:400:8, ::8].mean() < 3:
+        # The dark vortex has a blue upper centre and two green lower corners.
+        blue, green, red = image[75:210:4, 540:740:4].mean(axis=(0, 1))
+        corners = image[624::4, (60, 1220)].mean(axis=0)
+        if blue > 35 and max(green, red) < 10 and np.all(corners[:, 1] > 8):
+            return "vortex"
     if cv2.countNonZero(cv2.inRange(image, (0, 180, 0), (5, 255, 5))) == 1280 * 720:
         return "green"
     # The flash is bright across the middle, cyan in both upper corners
@@ -362,7 +369,7 @@ def skip_intro(device):
     dim_frames = 0
     transition_frames = 0
     previous = None
-    transition_taps = {"black": 0, "green": 0, "flash": 0}
+    transition_taps = {"black": 0, "green": 0, "flash": 0, "vortex": 0}
     while time.monotonic() < deadline:
         image = screenshot(device)
         transition = opening_transition(image)
