@@ -199,6 +199,34 @@ def read_layout(editor, config, check_stop):
     return current
 
 
+def scroll_equips(editor, check_stop):
+    """Retry a lost swipe once, only if the same selection list is still visible."""
+    from bond_completion_action import LIST_ROI
+
+    def list_sample():
+        image = editor._shot()
+        if image is None or editor._equip_entry_state(image) != "select":
+            raise RuntimeError("未确认礼装选择页，停止翻页")
+        x, y, w, h = LIST_ROI
+        return image[y:y + h:8, x:x + w:8].tobytes()
+
+    before = list_sample()
+    action = "羁绊补齐-礼装列表下滑查找"
+    check_stop()
+    if editor._run_pipeline(action):
+        return
+    # ADB may lose the acknowledgement after the list has already moved.
+    time.sleep(0.6)
+    after = list_sample()
+    time.sleep(0.35)
+    if after != list_sample():
+        raise RuntimeError("礼装列表仍在变化，停止翻页")
+    if before == after:
+        check_stop()
+        if not editor._run_pipeline(action):
+            raise RuntimeError("礼装列表翻页重试失败")
+
+
 def pick_card(editor, item, check_stop):
     from bond_completion_action import LIST_MATCH_THRESHOLD, MAX_EQUIP_SWIPES
     if not editor._run_pipeline("自动编队-确认礼装选择界面"):
@@ -220,8 +248,8 @@ def pick_card(editor, item, check_stop):
             editor.controller.post_click(*confirm[1]).wait()
             time.sleep(0.8)
             return
-        if attempt < MAX_EQUIP_SWIPES and not editor._run_pipeline("羁绊补齐-礼装列表下滑查找"):
-            break
+        if attempt < MAX_EQUIP_SWIPES:
+            scroll_equips(editor, check_stop)
     raise RuntimeError(f"未找到指定羁绊礼装 {item['name']}")
 
 

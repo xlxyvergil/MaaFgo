@@ -558,6 +558,16 @@ def opening_transition(image):
         corners = image[624::4, (60, 1220)].mean(axis=0)
         if blue > 35 and max(green, red) < 10 and np.all(corners[:, 1] > 8):
             return "vortex"
+    if 12 <= peak < 160 and image[320:400:8, 480:800:8].mean() < 3:
+        # During the zoom the green rim can move up the sides and the blue
+        # ring can cross the middle row. Check both arcs relative to the fade.
+        upper = image[45:220:8, 320:960:8].mean(axis=(0, 1)) / peak
+        lower = image[490:665:8, 320:960:8].mean(axis=(0, 1)) / peak
+        edges = image[420::8, (60, 1220)].mean(axis=0) / peak
+        if (min(upper[0], lower[0]) > 0.12 and max(upper[1:].max(), lower[1:].max()) < 0.08
+                and np.all(edges[:, 1] > edges[:, 2] + 0.035)
+                and image[::8, ::8, 2].max() < peak * 0.35):
+            return "vortex"
     # MuMu can freeze on a uniformly dimmed green frame as well as bright green.
     # Below the bright range require the whole frame to be within 2 of the peak.
     green_floor = min(180, max(8, int(peak) - 2))
@@ -596,9 +606,15 @@ def skip_intro(device):
             dim_frames = 0
             transition_frames = transition_frames + 1 if transition == previous else 1
             previous = transition
-            if transition_frames >= 3 and transition_taps[transition] < 2:
+            # If the first two taps did not clear a frozen transition, space
+            # out two more attempts. A scene change resets the frame count.
+            taps = transition_taps[transition]
+            required = 3 if taps < 2 else 12
+            if transition_frames >= required and taps < 4:
                 click(device, 1240, 20, 0.5)
                 transition_taps[transition] += 1
+                if taps >= 2:
+                    print("进场转场持续停留，补点", transition, taps + 1, flush=True)
                 transition_frames = 0
             time.sleep(0.35)
             continue

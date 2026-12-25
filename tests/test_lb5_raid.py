@@ -1219,6 +1219,31 @@ class RaidTests(unittest.TestCase):
         image[320:400] = (40, 22, 15)
         self.assertIsNone(raid.opening_transition(image))
 
+    def test_vortex_tracks_both_arcs_and_shifted_rim_through_fade(self):
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        frame[50:205, 380:900] = (100, 0, 3)
+        frame[490:620, 400:890] = (45, 0, 0)
+        frame[450:590, :100] = frame[450:590, -100:] = (0, 23, 0)
+        for scale in (0.25, 0.7, 1.0, 1.4):
+            self.assertEqual(raid.opening_transition((frame * scale).astype(np.uint8)), "vortex")
+        frame[10:50, 70:480, 2] = 60
+        self.assertIsNone(raid.opening_transition(frame))
+        frame[10:50, 70:480, 2] = 0
+        frame[490:620, 400:890] = 0
+        self.assertIsNone(raid.opening_transition(frame))
+
+    def test_stalled_transition_retries_slowly_and_stops_at_four(self):
+        black = np.zeros((720, 1280, 3), np.uint8)
+        other = np.full_like(black, 64)
+        frames = [black] * 17 + [other] + [black] * 40 + [other] * 3
+        taps = []
+        labels = ["", ""] + ["麦哲伦·星路", "5,401,192", "回合数1回合"] * 3
+        with patch.object(raid, "screenshot", side_effect=frames) as shot, patch.object(raid.time, "sleep"), \
+                patch.object(raid, "label", side_effect=labels), \
+                patch.object(raid, "click", side_effect=lambda *args: taps.append(shot.call_count)):
+            raid.skip_intro(None)
+        self.assertEqual(taps, [3, 6, 30, 42, 59, 60, 61])
+
     def test_stable_dark_frames_only_and_partial_title(self):
         black = np.zeros((720, 1280, 3), dtype=np.uint8)
         blue = np.full_like(black, (60, 1, 0))
@@ -1323,6 +1348,29 @@ class RaidEquipTests(unittest.TestCase):
                 equips, "read_layout", return_value=self.current), self.assertRaisesRegex(RuntimeError, "COST"):
             equips.optimize(editor, self.config, self.tags, self.row, self.catalog, costs, Mock())
         editor.controller.post_click.assert_not_called()
+
+    def test_equip_swipe_failure_retries_only_when_list_has_not_moved(self):
+        first = np.zeros((720, 1280, 3), np.uint8)
+        for changed in (False, True):
+            after = first.copy()
+            if changed:
+                after[300:380, 100:220] = 220
+            editor = Mock()
+            editor._shot.side_effect = [first, after, after]
+            editor._equip_entry_state.return_value = "select"
+            editor._run_pipeline.side_effect = [False, True]
+            with patch.object(equips.time, "sleep"):
+                equips.scroll_equips(editor, Mock())
+            self.assertEqual(editor._run_pipeline.call_count, 1 if changed else 2)
+
+    def test_equip_swipe_does_not_retry_in_grand_popup(self):
+        editor = Mock()
+        editor._shot.return_value = np.zeros((720, 1280, 3), np.uint8)
+        editor._equip_entry_state.side_effect = ["select", "select", "grand"]
+        editor._run_pipeline.return_value = False
+        with patch.object(equips.time, "sleep"), self.assertRaisesRegex(RuntimeError, "未确认礼装选择页"):
+            equips.scroll_equips(editor, Mock())
+        editor._run_pipeline.assert_called_once()
 
     def test_delayed_transition_to_grand_main_selection(self):
         editor = Mock()
