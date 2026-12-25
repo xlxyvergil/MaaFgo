@@ -287,6 +287,33 @@ class RaidTests(unittest.TestCase):
                              [50, None, None, 0, 0])
             self.assertEqual(self.plan()["bond"][-2:], [0, 0])
 
+    def test_max_gap_is_counted_once_and_only_when_reachable(self):
+        own = [{"to_cap": 0} for _ in range(5)]
+        before = [None, 0, 9000, 748, 75]
+        actual = [0, 0, 0, 0, 75]
+        possible = [8000, 0, 8246, 748, 75]
+        self.assertEqual(raid.max_remainder(before, own, actual, possible), 748)
+        self.assertEqual(raid.max_remainder([0] * 5, own, actual, possible), 0)
+        own[3]["to_cap"] = 748
+        self.assertEqual(raid.max_remainder(before, own, actual, possible), 0)
+
+    def test_stop_during_rotation_blocks_detail_and_start(self):
+        context = Mock()
+        with patch.object(raid, "STOP") as stop:
+            stop.exists.return_value = True
+            with self.assertRaises(InterruptedError):
+                raid.reserve_capped(context, 5)
+            context.tasker.controller.post_swipe.assert_not_called()
+        with patch.object(raid, "STOP") as stop, patch.object(raid, "wait_for"), \
+                patch.object(raid.time, "sleep"), patch.object(raid, "label", return_value=""), \
+                patch.object(raid, "verify_party"), patch.object(raid, "party_page", return_value=True), \
+                patch.object(raid, "verify_borrowed", return_value=True), patch.object(raid, "screenshot"), \
+                patch.object(raid, "verify_relief", return_value=True), patch.object(raid, "click") as click:
+            stop.exists.side_effect = [False, False, True]
+            with self.assertRaises(InterruptedError):
+                raid.confirm_team(None, self.config, self.row)
+            click.assert_not_called()
+
     def test_confirm_team_recovers_existing_edit_and_commits_after_recheck(self):
         new = self.rotation()
         edited = [(ENKIDU if sid == "support" else sid, sid == "support") for sid in new["party"]]

@@ -129,6 +129,11 @@ def quest_list(image):
             and label(image, 930, 226, 129, 36) == "击破次数")
 
 
+def check_prebattle_stop():
+    if STOP.exists():
+        raise InterruptedError("收到停止请求，已在出击前停止")
+
+
 def open_alpha(device):
     image = wait_for(device, lb5_map, 25)
     for _ in range(3):
@@ -143,6 +148,7 @@ def open_alpha(device):
         raise RuntimeError("α 关卡二次确认失败")
     count = label(image, 954, 251, 95, 45)
     print("Lostbelt-No.5 追忆战α 120★★★ 击破次数", count, flush=True)
+    check_prebattle_stop()
     click(device, 882, 215, 0.85)
 
 
@@ -155,6 +161,7 @@ def wait_support(tasker, device, allow_gold):
     if refill_page(image):
         if not allow_gold or not refill_page(screenshot(device)):
             raise RuntimeError("AP 不足，未确认补充")
+        check_prebattle_stop()
         if not tasker.post_task("全局-战前吃体力", GOLD).wait().succeeded:
             raise RuntimeError("黄金果实不足或确认失败")
         print("已执行单枚黄金果实回复", flush=True)
@@ -311,6 +318,7 @@ def search(tasker, device, party, history, refreshes):
                             break
                     confirmed = fresh
                 if target in confirmed:
+                    check_prebattle_stop()
                     print("确认", selected["key"], flush=True)
                     click(device, 630, target["y"] + 104, 0.85)
                     return selected
@@ -490,6 +498,7 @@ def verify_borrowed(image, config, row):
 def reserve_capped(context, slot, *, confirm=False):
     from bond_rotation_inspect import _close, _observe
     device = context.tasker.controller
+    check_prebattle_stop()
     x = 134 + (slot - 1) * 203
     if not device.post_swipe(x, 290, x + 1, 290, 1500).wait().succeeded:
         raise RuntimeError("长按检查羁绊失败")
@@ -532,10 +541,12 @@ def change_buffer(tasker, resource, old, new):
                 if old["party"] != new["party"]:
                     if not reserve_capped(context, slot, confirm=True):
                         raise RuntimeError("游戏中仍有羁绊余量，请校准 to_cap")
+                    check_prebattle_stop()
                     if editor._open_initial_configuration() != "edit":
                         raise RuntimeError("无法进入编队编辑")
                     editor._layout()
                     editor._set_targets(team(new))
+                    check_prebattle_stop()
                     if not editor._replace_local_servants(indices=[slot - 1]):
                         raise RuntimeError("未确认候选从者")
                     editor._layout()
@@ -544,6 +555,7 @@ def change_buffer(tasker, resource, old, new):
                         raise RuntimeError(f"换人后 COST 超限 {used}/{limit}")
                     if reserve_capped(context, slot):
                         raise RuntimeError("替补已满绊")
+                    check_prebattle_stop()
                     if not editor._confirmed_now(editor._in_formation_edit) or not editor._run_pipeline(
                             "自动编队-编队决定"):
                         raise RuntimeError("换人后未确认编辑页")
@@ -571,6 +583,8 @@ def change_buffer(tasker, resource, old, new):
         }}).wait()
     finally:
         resource.unregister_custom_action("lb5_replace")
+    if isinstance(action.error, InterruptedError):
+        raise action.error
     if action.error:
         raise RuntimeError(f"羁绊换人失败：{action.error}") from action.error
     if not job.succeeded:
@@ -593,6 +607,7 @@ def verify_relief(image, config):
 
 def confirm_team(device, config, row, *, change=None):
     image = wait_for(device, party_page, 18)
+    check_prebattle_stop()
     if ("6骑冠位" in label(image, 330, 353, 620, 53)
             and label(image, 545, 569, 179, 58) == "关闭"):
         click(device, 640, 602)
@@ -628,11 +643,13 @@ def confirm_team(device, config, row, *, change=None):
             break
     else:
         raise RuntimeError("队伍页助战等级和宝具未能连续确认")
+    check_prebattle_stop()
     if change:
         if read(CONFIG) != old:
             raise RuntimeError("换人期间配置已变动")
         save_json(CONFIG, config)
         print("已核对换人", buffer_id(old), "→", buffer_id(config), flush=True)
+    check_prebattle_stop()
     click(device, 1155, 671, 1)
 
 
@@ -777,6 +794,15 @@ def consume_bond(config, gains, full=()):
     return capped
 
 
+def max_remainder(before, own, gains, expected):
+    """MAX hides the last gain. Count only a previously known, reachable gap."""
+    extra = 0
+    for gap, member, gained, possible in zip(before, own, gains, expected):
+        if gap and gap <= possible and member.get("to_cap") == 0 and gained == 0:
+            extra += gap
+    return extra
+
+
 def farm(args, party):
     config, inventory = party
     stats = ROOT / "config/lb5_history.json"
@@ -785,6 +811,7 @@ def farm(args, party):
     started = time.monotonic()
     total = 0
     measured_1t = 0
+    inferred_total = 0
     estimated_total = 0
     estimates = 0
     index = 0
@@ -806,7 +833,12 @@ def farm(args, party):
         won = result.ok and result.reason == "victory"
         print(time.strftime("%H:%M:%S"), result, flush=True)
         if won:
+            before = [member.get("to_cap") for member in config["own"]]
             gains, capped, estimated = settlement(device, config, bond_frame, selection["bond"])
+            remainder = max_remainder(before, config["own"], gains, selection["bond"])
+            if remainder:
+                print(f"本场 MAX 按已知余量核算 {remainder} 点", flush=True)
+                inferred_total += remainder
             if estimated:
                 estimated_total += sum(gains)
                 estimates += 1
@@ -818,10 +850,11 @@ def farm(args, party):
         tasker.clear_cache()
         if not won:
             raise RuntimeError("战斗未获胜")
-        total += sum(gains)
+        total += sum(gains) + remainder
         hours = (time.monotonic() - started) / 3600
         print(f"α 已击杀 {index+1}，本场 {elapsed:.1f} 秒，累计羁绊 {total}，"
-              f"其中估算 {estimates} 场 {estimated_total} 点，折算 {(index+1)/hours:.2f} 击杀/时，"
+              f"其中估算 {estimates} 场 {estimated_total} 点，MAX 余量核算 {inferred_total} 点，"
+              f"折算 {(index+1)/hours:.2f} 击杀/时，"
               f"实测 1T 羁绊 {measured_1t}，{measured_1t/hours:.0f} 羁绊/时", flush=True)
         index += 1
         if capped and "rotation" not in config:
