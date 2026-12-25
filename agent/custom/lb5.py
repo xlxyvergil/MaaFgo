@@ -436,8 +436,14 @@ def strategies(row, config, inventory, *, misses=0):
     buffer = buffer_id(config)
     rotation = config.get("rotation", {})
     front = party[2] if party[2] in FRONT_RELIEFS else MORGAN
-    if rotation.get("front_first") and not (row["level"] == 120 and row["np"] == 5 and row["grail"]):
-        return
+    if rotation.get("front_first"):
+        if row["level"] != 120 or row["np"] != 5:
+            return
+        if not row["grail"] and not (
+                misses >= 5 and rotation.get("allow_2t") is True
+                and config.get("allow_110_after_5") is True and row["battery"]
+                and row["class_score"] >= 50 and row.get("grand_score", 0) >= 16):
+            return
     standard = (row["level"] == 120 and row["np"] == 5
                 and (row["grail"] or row["class_score"] >= 45))
     extended = (config.get("allow_118") is True and buffer in (NIGHTINGALE, ELIZABETH)
@@ -484,7 +490,7 @@ def strategies(row, config, inventory, *, misses=0):
     # Cold-start estimate including loading and the results screens.
     seconds = 151 + 2.5 * len(moves)
     bonus = support_bonus(row, party, inventory)
-    plan = dict(key=key, seconds=seconds, switch_s=0, np=row["np"],
+    plan = dict(key=key, seconds=seconds, switch_s=0, np=row["np"], misses=misses,
                 bond=effective_bond(ALPHA, config["own"], bonus),
                 row=row, moves=moves, nps=nps, trial=trial,
                 accept_2t=not trial and front != MORGAN and rotation.get("allow_2t") is True)

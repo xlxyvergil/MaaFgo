@@ -1010,7 +1010,9 @@ def rotate_low(tasker, resource, selection, history, inventory, config):
         print("已核对羁绊位", slot, previous, "→", config["party"][slot - 1], flush=True)
     # A skipped candidate must not receive another member's history or gains.
     trial = selection.get("trial", False)
-    current = choose(list(strategies(row, config, inventory, misses=5 if trial else 0)), history,
+    # Re-scoring after a handoff must respect the refreshes already completed.
+    misses = selection.get("misses", 5 if trial else 0)
+    current = choose(list(strategies(row, config, inventory, misses=misses)), history,
                      bond_first=trial or config.get("bond_first") is True)
     if not current:
         raise RuntimeError("换人后的实际阵容没有符合历史战绩要求的打法")

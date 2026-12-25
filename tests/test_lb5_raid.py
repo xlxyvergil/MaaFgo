@@ -473,7 +473,7 @@ class RaidTests(unittest.TestCase):
         self.assertEqual(waver["party"][2], WAVER)
         self.assertEqual(original["party"][2], MORGAN)
         self.assertNotIn("to_cap", waver["own"][1])
-        for change in (dict(level=118), dict(np=4), dict(grail=False)):
+        for change in (dict(level=118), dict(np=4), dict(grail=False, battery=False)):
             self.assertFalse(list(strategies(dict(self.row, **change), waver, self.box, misses=9)))
         plan, = strategies(self.row, waver, self.box)
         self.assertEqual(plan["moves"][:3], [(3, 1, 2), (3, 3), ("swap", 3, 5)])
@@ -486,6 +486,21 @@ class RaidTests(unittest.TestCase):
         plan, = strategies(self.row, koyan, self.box)
         self.assertEqual(plan["moves"][:3], [(3, 1), (3, 2, 2), ("swap", 3, 5)])
         self.assertEqual(plan["nps"], (1, 2))
+
+    def test_high_score_front_handoff_after_five_misses_survives_rescore(self):
+        waver, = replacements(self.front_rotation(), self.box)
+        row = dict(self.row, grail=False, battery=True, class_score=62, grand_score=16)
+        self.assertFalse(list(strategies(row, waver, self.box, misses=4)))
+        for change in (dict(level=118), dict(np=4), dict(battery=False),
+                       dict(class_score=49), dict(grand_score=15)):
+            self.assertFalse(list(strategies(dict(row, **change), waver, self.box, misses=5)))
+        plan, = strategies(row, waver, self.box, misses=5)
+        raid.rotate_low(Mock(), None, plan, {}, self.box, waver)
+        self.assertTrue(plan["accept_2t"])
+        self.assertFalse(plan["trial"])
+        self.assertEqual(plan["nps"], (1, 2))
+        waver["rotation"]["allow_2t"] = False
+        self.assertFalse(list(strategies(row, waver, self.box, misses=5)))
 
     def test_front_rotation_rejects_conflicting_flames_or_invalid_ids(self):
         for change in (dict(flame_ids=[MORGAN]), dict(front_order=[WAVER, WAVER]),
