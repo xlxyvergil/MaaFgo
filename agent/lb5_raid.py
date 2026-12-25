@@ -358,6 +358,13 @@ def opening_transition(image):
         blue, green, _ = image[24:88, 596:684].mean(axis=(0, 1))
         if (np.all(corners[:, 1] > corners[:, 2] + 55) and blue > green + 45):
             return "flash"
+    # The title can be overexposed or partially drawn. The blue starfield
+    # fills the screen, without the warm colours of the HUD or dialog buttons.
+    blue, green, red = image[::12, ::12].astype(np.int16).transpose(2, 0, 1)
+    blue_sky = (blue > red + 18) & (blue > green)
+    warm = (red > blue + 12) | (green > blue + 12)
+    if blue_sky.mean() > 0.70 and warm.mean() < 0.01 and blue.std() > 15:
+        return "sky"
     return None
 
 
@@ -369,7 +376,7 @@ def skip_intro(device):
     dim_frames = 0
     transition_frames = 0
     previous = None
-    transition_taps = {"black": 0, "green": 0, "flash": 0, "vortex": 0}
+    transition_taps = {"black": 0, "green": 0, "flash": 0, "vortex": 0, "sky": 0}
     while time.monotonic() < deadline:
         image = screenshot(device)
         transition = opening_transition(image)

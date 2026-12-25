@@ -362,6 +362,14 @@ class RaidTests(unittest.TestCase):
             raid.skip_intro(None)
             self.assertEqual([c.args[3] for c in click.call_args_list], [0.5, 0.25, 0.25, 0.25])
 
+    def test_title_background_rejects_flat_colour_and_battle_hud(self):
+        image = np.full((720, 1280, 3), (120, 59, 38), dtype=np.uint8)
+        self.assertIsNone(raid.opening_transition(image))
+        image[180:540] = (248, 200, 195)
+        self.assertEqual(raid.opening_transition(image), "sky")
+        image[:50, :550] = (12, 79, 230)
+        self.assertIsNone(raid.opening_transition(image))
+
     def test_dark_vortex_requires_black_middle_and_green_edges(self):
         image = np.zeros((720, 1280, 3), dtype=np.uint8)
         image[75:210, 540:740] = (63, 0, 3)
