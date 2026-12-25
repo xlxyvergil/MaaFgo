@@ -42,7 +42,7 @@ def record(history, key, seconds, won, turns) -> None:
         del history[next(iter(history))]
 
 
-def choose(candidates, history, search_s=0.0) -> dict | None:
+def choose(candidates, history, search_s=0.0, *, bond_first=False) -> dict | None:
     if not isinstance(candidates, list) or not _number(search_s):
         return None
 
@@ -62,6 +62,8 @@ def choose(candidates, history, search_s=0.0) -> dict | None:
         rows = _runs(history, c.get("key"))
         if rows is None:
             continue
+        if bond_first and any(not won or turns != 1 for _, won, turns in rows):
+            continue
         if len(rows) >= 2 and not any(row[1] for row in rows[-2:]):
             continue
 
@@ -77,6 +79,8 @@ def choose(candidates, history, search_s=0.0) -> dict | None:
         if _number(kph) and kph > 0 and _number(bph):
             scored.append({**c, "kph": kph, "bph": bph})
 
+    if bond_first:
+        return max(scored, key=itemgetter("bph", "kph", "np"), default=None)
     cutoff = 0.97 * max((c["kph"] for c in scored), default=0.0)
     return max((c for c in scored if c["kph"] >= cutoff),
                key=itemgetter("bph", "kph", "np"), default=None)

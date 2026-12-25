@@ -20,7 +20,8 @@ from maa.toolkit import Toolkit
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 from inventory_lock import inventory_lock
-from lb5 import ALPHA, ENKIDU, QUESTS, strategies, valid_party
+from lb5 import (ALPHA, ENKIDU, QUESTS, SANTA, TYPHON, buffer_id, check_rotation,
+                 replacements, strategies, valid_party)
 from raid_score import choose, record
 
 CONFIG = ROOT / "config/lb5.json"
@@ -220,6 +221,7 @@ def rows(image):
             return int(value) if value.isdecimal() and len(value) <= 2 else 0
 
         bonus = 0
+        targeted = {"bride": 0, "costume": 0}
         for anchor in s.CE_ANCHOR_GRAND:
             for ce, percent in (("迦勒底午茶时光", 15), ("迦勒底午餐时光", 10),
                                 ("名侦探芙尔摩斯", 5), ("无雪之夜过后", 5)):
@@ -227,8 +229,14 @@ def rows(image):
                                     ce + ".png", anchor, "满破"):
                     bonus += percent
                     break
+            else:
+                for ce, kind in (("献给幸福的新娘", "bride"), ("至诚的一针", "costume")):
+                    if reader._match_ce(image, s._image_dir("base", "lizhuang"), bx, by,
+                                        ce + ".png", anchor, "满破"):
+                        targeted[kind] += 20
+                        break
         result.append(dict(id=ENKIDU, np=np_level or 0, level=level or 0, skills=skills,
-                           grand=True, np_ready=red > 105 and arrow > 58,
+                           grand=True, **targeted, np_ready=red > 105 and arrow > 58,
                            upgraded_charge=third > 15, bonus=bonus, y=by,
                            grail=black_grail, class_score=number(class_score),
                            grand_score=number(grand_score),
@@ -257,14 +265,16 @@ def wait_for(device, check, seconds=12):
 def load_party():
     config = read(CONFIG)
     box = read(ROOT / "config/Inventory/player_servants.json")
-    inventory = {v["id"] for v in box["servants"]}
+    inventory = {v["id"]: set(v.get("bond", {}).get("tags", [])) for v in box["servants"]}
     if not valid_party(config, inventory):
         raise ValueError("请检查 α 编队、技能、五名自有从者的羁绊余量和本地库存")
+    check_rotation(config, inventory)
     return config, inventory
 
 
 def search(tasker, device, party, history, refreshes):
     config, inventory = party
+    options = replacements(config, inventory) or [config]
     start = time.monotonic()
     wait_for(device, support_page)
     click(device, 297, 130, 0.65)
@@ -281,8 +291,12 @@ def search(tasker, device, party, history, refreshes):
             candidates = []
             for row in rows(image):
                 print(f"枪阶 {attempt+1}/{page+1}", row, flush=True)
-                candidates.extend(strategies(row, config, inventory))
-            selected = choose(candidates, history, time.monotonic() - start)
+                for option in options:
+                    for plan in strategies(row, option, inventory):
+                        plan["config"] = option
+                        candidates.append(plan)
+            selected = choose(candidates, history, time.monotonic() - start,
+                              bond_first=config.get("bond_first") is True)
             if selected:
                 target = selected["row"]
                 confirmed = rows(screenshot(device))
@@ -328,21 +342,24 @@ def skip_intro(device):
     deadline = time.monotonic() + 100
     title_taps = 0
     entry_taps = 0
-    green_frames = 0
-    green_taps = 0
+    dim_frames = 0
+    transition_frames = 0
+    transition_taps = 0
     while time.monotonic() < deadline:
         image = screenshot(device)
-        # MuMu may hold a solid green frame between the loading tip and
+        # MuMu may hold a solid green or black frame between the loading tip and
         # the opening. Never act on a single bad capture.
-        if cv2.countNonZero(cv2.inRange(image, (0, 180, 0), (5, 255, 5))) == 1280 * 720:
-            green_frames += 1
-            if green_frames >= 3 and green_taps < 2:
+        if (image.max() <= 3
+                or cv2.countNonZero(cv2.inRange(image, (0, 180, 0), (5, 255, 5))) == 1280 * 720):
+            dim_frames = 0
+            transition_frames += 1
+            if transition_frames >= 3 and transition_taps < 2:
                 click(device, 1240, 20, 0.5)
-                green_taps += 1
-                green_frames = 0
+                transition_taps += 1
+                transition_frames = 0
             time.sleep(0.35)
             continue
-        green_frames = 0
+        transition_frames = 0
         if label(image, 50, 11, 184, 37) == "麦哲伦·星路":
             hp = label(image, 550, 26, 163, 48).replace(",", "")
             if hp == str(QUESTS[ALPHA][0]) and "1回合" in label(image, 775, 71, 202, 47):
@@ -353,15 +370,19 @@ def skip_intro(device):
                 continue
         elif title_taps < 3:
             title = label(image, 152, 248, 985, 110).lower()
-            if (title.startswith("cos") and title.endswith("no.5")
-                    and label(image, 165, 364, 948, 108).lower().endswith("road")):
+            subtitle = label(image, 165, 364, 948, 108).lower() if title.endswith("no.5") else ""
+            # During the fade-in MuMu can hold a dark blue partial title.
+            # Require both fragments twice before advancing that frame.
+            partial = subtitle.startswith("mage")
+            dim_frames = dim_frames + 1 if partial else 0
+            if dim_frames >= 2 or (title.startswith("cos") and subtitle.endswith("road")):
                 click(device, 1240, 20, 0.3)
                 title_taps += 1
                 continue
         if entry_taps:
             break
         time.sleep(0.32)
-    print(f"进场动画点击 标题 {title_taps}，转场 {green_taps}，首回合 {entry_taps}", flush=True)
+    print(f"进场动画点击 标题 {title_taps}，转场 {transition_taps}，首回合 {entry_taps}", flush=True)
 
 
 def run_battle(tasker, resource, selected, config):
@@ -432,7 +453,111 @@ def verify_borrowed(image, config, row):
     return level == str(row["level"]) and np_level == str(row["np"])
 
 
-def confirm_team(device, config, row):
+def reserve_capped(context, slot, *, confirm=False):
+    from bond_rotation_inspect import _close, _observe
+    device = context.tasker.controller
+    x = 134 + (slot - 1) * 203
+    if not device.post_swipe(x, 290, x + 1, 290, 1500).wait().succeeded:
+        raise RuntimeError("长按检查羁绊失败")
+    time.sleep(0.65)
+    level, limit = _observe(context, device, slot, confirm=confirm)
+    _close(context, slot, confirm=confirm)
+    print(f"第 {slot} 位羁绊 {level}/{limit}", flush=True)
+    return level == limit
+
+
+def change_buffer(tasker, resource, old, new):
+    """Use the existing formation editor for just the calibrated reserve slot."""
+    from bond_rotation_action import _RotationEdit
+    from maa.custom_action import CustomAction
+
+    slot = new["rotation"]["slot"]
+
+    def team(config):
+        members = [{"svtId": int(ENKIDU), "supportType": "friend"} if sid == "support"
+                   else {"svtId": int(sid)} for sid in config["party"]]
+        return {"team": {"onFieldSvts": members[:3], "backupSvts": members[3:]}}
+
+    class Replace(CustomAction):
+        error = None
+
+        def run(self, context, argv):
+            editor = _RotationEdit()
+            editor.context = context
+            editor.controller = context.tasker.controller
+            editor.region = "CN"
+            editor.grand_class = ""
+            editor.use_support_substitution = editor.auto_equip = False
+            editor.direct_formation_mode = editor.list_view_prepared = False
+            try:
+                editor._init_paths()
+                editor._set_targets(team(old))
+                if editor._init_scale() is None or editor._wait_for_formation_page() != "confirm":
+                    raise RuntimeError("未确认队伍页")
+                editor._layout()
+                if old["party"] != new["party"]:
+                    if not reserve_capped(context, slot, confirm=True):
+                        raise RuntimeError("游戏中仍有羁绊余量，请校准 to_cap")
+                    if editor._open_initial_configuration() != "edit":
+                        raise RuntimeError("无法进入编队编辑")
+                    editor._layout()
+                    editor._set_targets(team(new))
+                    if not editor._replace_local_servants(indices=[slot - 1]):
+                        raise RuntimeError("未确认候选从者")
+                    editor._layout()
+                    used, limit = editor._cost()
+                    if used > limit:
+                        raise RuntimeError(f"换人后 COST 超限 {used}/{limit}")
+                    if reserve_capped(context, slot):
+                        raise RuntimeError("替补已满绊")
+                    if not editor._confirmed_now(editor._in_formation_edit) or not editor._run_pipeline(
+                            "自动编队-编队决定"):
+                        raise RuntimeError("换人后未确认编辑页")
+                    editor._confirm_formation_change_if_present()
+                    if editor._wait_for_formation_page() != "confirm":
+                        raise RuntimeError("换人后未回到队伍页")
+                    editor._layout()
+                elif reserve_capped(context, slot, confirm=True):
+                    raise RuntimeError("恢复换人时发现替补已满绊")
+            except Exception as error:
+                self.error = error
+                return CustomAction.RunResult(success=False)
+            finally:
+                editor._release_run_images()
+            return CustomAction.RunResult(success=True)
+
+    action = Replace()
+    if not resource.register_custom_action("lb5_replace", action):
+        raise RuntimeError("无法注册羁绊换人")
+    entry = "原生自动战斗入口"
+    try:
+        job = tasker.post_task(entry, {entry: {
+            "action": {"type": "Custom", "param": {"custom_action": "lb5_replace"}},
+            "next": [], "on_error": [],
+        }}).wait()
+    finally:
+        resource.unregister_custom_action("lb5_replace")
+    if action.error:
+        raise RuntimeError(f"羁绊换人失败：{action.error}") from action.error
+    if not job.succeeded:
+        raise RuntimeError("羁绊换人未完成")
+
+
+def verify_relief(image, config):
+    sid = buffer_id(config)
+    if sid == TYPHON:
+        return True
+    slot = config["rotation"]["slot"]
+    x = 240 + (slot - 2) * 203
+    level = label(image, x, 520, 79, 37).rstrip("级")
+    minimum = 80 if sid == SANTA else 90
+    expected = "/".join(map(str, config["skills"][sid]))
+    width = 80 + 11 * (len(expected) - 5)
+    skills = label(image, x + 24, 405, width, 32)
+    return level.isdecimal() and int(level) >= minimum and skills == expected
+
+
+def confirm_team(device, config, row, *, change=None):
     image = wait_for(device, party_page, 18)
     if ("6骑冠位" in label(image, 330, 353, 620, 53)
             and label(image, 545, 569, 179, 58) == "关闭"):
@@ -440,6 +565,16 @@ def confirm_team(device, config, row):
         image = wait_for(device, party_page)
     # The start button appears before the card portraits have settled.
     time.sleep(1.1)
+    if change:
+        tasker, resource, old = change
+        image = wait_for(device, party_page)
+        if formation(image) == [(ENKIDU if v == "support" else v, v == "support")
+                                for v in config["party"]]:
+            # A previous process may have committed the in-game edit already.
+            change_buffer(tasker, resource, config, config)
+        else:
+            verify_party(image, old)
+            change_buffer(tasker, resource, old, config)
     for attempt in range(3):
         image = wait_for(device, party_page)
         try:
@@ -451,7 +586,7 @@ def confirm_team(device, config, row):
             time.sleep(0.5)
     # The party screen alternates active skills + NP with append skills.
     def active_np(im):
-        return party_page(im) and verify_borrowed(im, config, row)
+        return party_page(im) and verify_borrowed(im, config, row) and verify_relief(im, config)
 
     for _ in range(3):
         wait_for(device, active_np, 10)
@@ -459,6 +594,11 @@ def confirm_team(device, config, row):
             break
     else:
         raise RuntimeError("队伍页助战等级和宝具未能连续确认")
+    if change:
+        if read(CONFIG) != old:
+            raise RuntimeError("换人期间配置已变动")
+        save_json(CONFIG, config)
+        print("已核对换人", buffer_id(old), "→", buffer_id(config), flush=True)
     click(device, 1155, 671, 1)
 
 
@@ -468,9 +608,12 @@ def bond_page(image):
             or label(image, 70, 158, 246, 57) == "与从者的牵绊")
 
 
-def bond_gains(image):
+def bond_gains(image, full=()):
     gains = []
     for i in range(5):
+        if i in full:
+            gains.append(0)
+            continue
         value = label(image, 86 + 222 * i, 481, 219, 47).replace(",", "")
         nums = re.findall(r"\d+", value)
         if len(nums) != 2 or int(nums[0]) != QUESTS[ALPHA][1]:
@@ -489,6 +632,11 @@ def friend_dialog(image):
 
 def bond_max(image):
     return template(image, "battle/bond/羁绊MAX.png", (0, 487, 1280, 37), 0.8)
+
+
+def max_slots(image):
+    return {i for i in range(5) if template(
+        image, "battle/bond/羁绊MAX.png", (86 + 222 * i, 487, 219, 37), 0.8)}
 
 
 def result_page(image):
@@ -519,11 +667,16 @@ def settlement(device, config, bond_frame=None, estimate=None):
         if not page:
             time.sleep(0.22)
             continue
+        full = set()
         if page == "bond" and bond_max(image):
-            raise RuntimeError("检测到羁绊已满，请调整编队")
+            if "rotation" not in config:
+                raise RuntimeError("检测到羁绊已满，请调整编队")
+            full = max_slots(image)
+            if not full:
+                raise RuntimeError("无法定位已满绊的槽位")
         if gains is None:
             if page == "bond":
-                gains = bond_gains(image)
+                gains = bond_gains(image, full) if full else bond_gains(image)
                 if not gains:
                     time.sleep(0.22)
                     continue
@@ -532,7 +685,12 @@ def settlement(device, config, bond_frame=None, estimate=None):
                 estimated = True
             else:
                 raise RuntimeError("未读取到五人羁绊")
-            capped = consume_bond(config, gains)
+            gains = [min(value, member.get("to_cap", value))
+                     for value, member in zip(gains, config["own"])]
+            if full:
+                capped = consume_bond(config, gains, full)
+            else:
+                capped = consume_bond(config, gains)
             print("五人羁绊估算" if estimated else "五人羁绊实测", gains, "合计", sum(gains), flush=True)
         if cached:
             continue
@@ -566,12 +724,14 @@ def save_json(path, data):
     temp.replace(path)
 
 
-def consume_bond(config, gains):
+def consume_bond(config, gains, full=()):
     """Only deduct known ceilings. NEXT alone is not a ceiling."""
     if read(CONFIG) != config:
         raise RuntimeError("本地配置已变动，请重新启动")
     capped = False
-    for member, earned in zip(config["own"], gains):
+    for index, (member, earned) in enumerate(zip(config["own"], gains)):
+        if index in full:
+            member["to_cap"] = 0
         if member.get("to_cap") is not None:
             member["to_cap"] = max(0, member["to_cap"] - earned)
             capped |= member["to_cap"] == 0
@@ -581,30 +741,40 @@ def consume_bond(config, gains):
 
 
 def farm(args, party):
-    config = party[0]
+    config, inventory = party
     stats = ROOT / "config/lb5_history.json"
     history = read(stats) if stats.exists() else {}
     tasker, device, resource = connect(args.adb, args.address)
     started = time.monotonic()
     total = 0
+    measured_1t = 0
+    estimated_total = 0
     estimates = 0
-    for index in range(args.runs):
+    index = 0
+    while not args.runs or index < args.runs:
         if STOP.exists():
             print("已按要求停止")
             return
-        print(time.strftime("%H:%M:%S"), f"开始第 {index+1}/{args.runs} 场", flush=True)
+        print(time.strftime("%H:%M:%S"), f"开始第 {index+1}/{args.runs or '连续'} 场", flush=True)
         begin = time.monotonic()
         open_alpha(device)
         wait_support(tasker, device, args.gold)
-        selection = search(tasker, device, party, history, args.refreshes)
-        confirm_team(device, config, selection["row"])
+        selection = search(tasker, device, (config, inventory), history, args.refreshes)
+        next_party = selection["config"]
+        change = (tasker, resource, config) if next_party is not config else None
+        confirm_team(device, next_party, selection["row"], change=change)
+        config = next_party
         skip_intro(device)
         result, bond_frame = run_battle(tasker, resource, selection, config)
         won = result.ok and result.reason == "victory"
         print(time.strftime("%H:%M:%S"), result, flush=True)
         if won:
             gains, capped, estimated = settlement(device, config, bond_frame, selection["bond"])
-            estimates += int(estimated)
+            if estimated:
+                estimated_total += sum(gains)
+                estimates += 1
+            elif result.turns == 1:
+                measured_1t += sum(gains)
         elapsed = time.monotonic() - begin
         record(history, selection["key"], elapsed, won, result.turns)
         save_json(stats, history)
@@ -614,9 +784,10 @@ def farm(args, party):
         total += sum(gains)
         hours = (time.monotonic() - started) / 3600
         print(f"α 已击杀 {index+1}，本场 {elapsed:.1f} 秒，累计羁绊 {total}，"
-              f"其中估算 {estimates} 场，折算 {(index+1)/hours:.2f} 击杀/时，"
-              f"{total/hours:.0f} 羁绊/时", flush=True)
-        if capped:
+              f"其中估算 {estimates} 场 {estimated_total} 点，折算 {(index+1)/hours:.2f} 击杀/时，"
+              f"实测 1T 羁绊 {measured_1t}，{measured_1t/hours:.0f} 羁绊/时", flush=True)
+        index += 1
+        if capped and "rotation" not in config:
             print("已达到配置的羁绊上限，请更换队员", flush=True)
             return
 
@@ -626,7 +797,7 @@ def main():
     parser.add_argument("--adb", help="adb 可执行文件路径")
     parser.add_argument("--address", help="指定模拟器序列号")
     parser.add_argument("--gold", action=argparse.BooleanOptionalAction, help="AP 不足时只用一枚黄金果实")
-    parser.add_argument("--runs", type=int, help="本次场次上限，默认 1 场")
+    parser.add_argument("--runs", type=int, help="本次场次上限，0 为连续，默认 1 场")
     parser.add_argument("--refreshes", type=int, default=60, help="每场助战刷新次数上限")
     parser.add_argument("--stop", action="store_true", help="本场打完后停止")
     parser.add_argument("--check", action="store_true", help="仅检查配置与本地库存")
@@ -646,9 +817,9 @@ def main():
             args.gold = config.get("gold") is True
         if args.runs is None:
             args.runs = config.get("runs", 1)
-        if type(args.runs) is not int or args.runs < 1 or args.refreshes < 0:
-            parser.error("场次必须是正整数，刷新次数必须非负")
-        print("国服 No.5 追忆战 α", args.address, f"最多 {args.runs} 场",
+        if type(args.runs) is not int or args.runs < 0 or args.refreshes < 0:
+            parser.error("场次和刷新次数必须非负")
+        print("国服 No.5 追忆战 α", args.address, f"最多 {args.runs} 场" if args.runs else "连续",
               "缺 AP 补黄金果实" if args.gold else "缺 AP 停止", flush=True)
         if not args.check:
             STOP.unlink(missing_ok=True)
