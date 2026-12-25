@@ -108,7 +108,8 @@ class RotationRoutingTests(unittest.TestCase):
         }
         seen, clicks, pending = [], [], []
         roster = [100100, 100300, 100600, 100500, 100800, 100200]
-        stages = {FIRST: "initial", APPLE[3]: "support", **dict.fromkeys(SUPPORTS, "support"),
+        stages = {FIRST: "initial", APPLE[3]: "support", "连续出击-助战界面": "support",
+                  **dict.fromkeys(SUPPORTS, "support"),
                   "进本-战斗主界面已出现": "battle"}
 
         class Replay(MemoryController):

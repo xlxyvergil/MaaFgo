@@ -54,6 +54,7 @@ _NODE_FIRST_BATTLE = "原生自动战斗_多次_第一场"
 _NODE_NEXT_BATTLE = "原生自动战斗_多次_下一场"
 _NODE_LAST_BATTLE = "原生自动战斗_多次_最后一场"
 _NODE_CONTINUOUS_ENTRY = "连续出击-进本轮询"
+_CONTINUOUS_SUPPORT_PAGE = "连续出击-助战界面"
 _INVENTORY_CLOSE = finale_inventory.CLOSE
 _INVENTORY_STOP = finale_inventory.STOP
 _FIRST_SUPPORT_NODE = "进本-选择助战"
@@ -485,7 +486,11 @@ def _schedule_support_refresh(context, override, entry):
     following = route.get("next") or (context.get_node_data(entry) or {}).get("next", [])
     for index, edge in enumerate(following):
         name = edge.removeprefix("[Anchor]") if isinstance(edge, str) else edge["name"]
-        if name in _SUPPORT_NODES or name in ("连续出击助战", "羁绊换人助战"):
+        if name in _SUPPORT_NODES or name in (_CONTINUOUS_SUPPORT_PAGE, "羁绊换人助战"):
+            if name == _CONTINUOUS_SUPPORT_PAGE:
+                override[_REFRESH_BEFORE_SUPPORT] = {
+                    "recognition": {"type": "And", "param": {"all_of": [_CONTINUOUS_SUPPORT_PAGE]}},
+                }
             context.clear_hit_count(_REFRESH_BEFORE_SUPPORT)
             route["next"] = [*following[:index], f"[JumpBack]{_REFRESH_BEFORE_SUPPORT}", *following[index:]]
             return
@@ -528,7 +533,8 @@ def _finale_inventory_routes(context: Context) -> dict:
         following = (context.get_node_data(name) or {}).get("next")
         if following:
             # 保留结算最前面的羁绊停止和升级处理，先于普通关闭、连续出击和盲点。
-            index = 2 if name in settlement else 0
+            # 连续出击先处理补体弹窗，仓满仍排在助战及刷新之前。
+            index = 2 if name in settlement else int(name == _NODE_CONTINUOUS_ENTRY)
             routes[name] = [*following[:index], _INVENTORY_CLOSE, *following[index:]]
     return routes
 

@@ -127,6 +127,7 @@ class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
             "执行进本": fast, "进本流程": dict(fast, next=["进本-选择助战"]),
             "进本-选择助战": dict(fast, recognition=direct, action=noop, next=[]),
             "连续出击-进本轮询": fast,
+            "连续出击-助战界面": dict(fast, recognition=direct),
             FIRST: dict(fast, next=["[JumpBack]执行进本", "[JumpBack]执行原生自动战斗", "执行战斗结束_连续出击继续"]),
             last: fast, battle: dict(fast, next=[]),
             "执行战斗结束_连续出击继续": dict(fast, next=["连续出击_继续"]),
