@@ -45,6 +45,7 @@ RECONNECT = "进本-断网重连"
 NEXT_BATTLE = "原生自动战斗_多次_下一场"
 LAST_BATTLE = "原生自动战斗_多次_最后一场"
 CONTINUOUS_ENTRY = "连续出击-进本轮询"
+SUPPORT_PAGE = "连续出击-助战界面"
 AFTER_QUEST = "连续出击-关卡后查弹窗"
 POPUP = "进本-关闭告知弹窗"
 STRATEGY_HINT = "进本-攻略提示关闭"
@@ -107,7 +108,7 @@ class EntryRoutingTests(unittest.TestCase):
                 state["seen"].append(argv.node_name)
                 index = state["index"]
                 current = screens[index] if index < len(screens) else set()
-                if argv.node_name in current or argv.node_name == BLIND:
+                if (argv.node_name in current and argv.node_name != SUPPORT_PAGE) or argv.node_name == BLIND:
                     state["index"] += 1
                 return True
 
@@ -216,7 +217,7 @@ class EntryRoutingTests(unittest.TestCase):
 
     def continuous_graph(self, support):
         nodes = self.entry_graph(support)
-        names = (NEXT_BATTLE, LAST_BATTLE, CONTINUOUS_ENTRY, AFTER_QUEST, "执行进本",
+        names = (NEXT_BATTLE, LAST_BATTLE, CONTINUOUS_ENTRY, SUPPORT_PAGE, AFTER_QUEST, "执行进本",
                  "进本-点击上一次关卡", "进本-点击关卡", "进本-识别幕间强化界面",
                  "进本-点击任务开始", "进本-编队提示-点击开始", "进本-点击关卡-等待界面切换",
                  "进本-点击关卡-重试",
@@ -230,6 +231,8 @@ class EntryRoutingTests(unittest.TestCase):
         return nodes
 
     def run_continuous(self, entry, support, screens=(), **kwargs):
+        # 助战页识别不操作设备，在原画面上继续走对应的助战方式。
+        screens = [frame | {SUPPORT_PAGE} if support in frame else frame for frame in screens]
         return self.run_graph(self.continuous_graph(support), entry, screens,
                               preserve_recognition=(POPUP,),
                               make_override=_continuous_entry_override, **kwargs)
@@ -264,7 +267,7 @@ class EntryRoutingTests(unittest.TestCase):
                     competing = {support, "进本-点击上一次关卡", STRATEGY_HINT}
                     seen = self.run_continuous(entry, support, [competing, {MAIN}])
                     ready = FIRST_SUPPORT_READY if support == "进本-选择助战" else MAIN
-                    self.assertEqual(seen, [entry, "执行进本", CONTINUOUS_ENTRY, support, ready,
+                    self.assertEqual(seen, [entry, "执行进本", CONTINUOUS_ENTRY, SUPPORT_PAGE, support, ready,
                                             "执行原生自动战斗", settlement])
 
     def test_refresh_interval_counts_settlements_and_restarts_after_any_refresh(self):
@@ -310,7 +313,8 @@ class EntryRoutingTests(unittest.TestCase):
                                                "support_refresh_interval": interval}),
                     FIRST_BATTLE: dict(fast, next=self.source[NEXT_BATTLE]["next"]),
                     "执行进本": fast, "进本流程": dict(fast, next=[support]),
-                    CONTINUOUS_ENTRY: dict(fast, next=["[Anchor]连续出击助战"]),
+                    CONTINUOUS_ENTRY: fast,
+                    SUPPORT_PAGE: dict(fast, recognition=direct),
                     "进本-选择助战": dict(fast, recognition=direct),
                     refresh: dict(fast, action=record, next=[done]),
                     done: dict(fast, recognition=direct, enabled=not failed, action=record),
@@ -342,16 +346,16 @@ class EntryRoutingTests(unittest.TestCase):
     def test_first_support_confirmation_follows_retry_and_respects_reformation(self):
         support = "进本-选择助战"
         formation = "进本-队伍确认"
-        prefix = [NEXT_BATTLE, "执行进本", CONTINUOUS_ENTRY, support]
+        prefix = [NEXT_BATTLE, "执行进本", CONTINUOUS_ENTRY, SUPPORT_PAGE, support]
         seen = self.run_continuous(NEXT_BATTLE, support, [{support}, {support}, {MAIN}])
-        self.assertEqual(seen[:6], prefix + [support, FIRST_SUPPORT_READY])
+        self.assertEqual(seen[:7], prefix + [support, FIRST_SUPPORT_READY])
 
         seen = self.run_continuous(NEXT_BATTLE, support, [{support}, set(), {MAIN}])
         self.assertIn(BLIND, seen)
         self.assertEqual(seen[-3:], [FIRST_SUPPORT_READY, "执行原生自动战斗", "执行战斗结束_连续出击继续"])
 
         seen = self.run_continuous(NEXT_BATTLE, support, [{support}, {formation, MAIN}])
-        self.assertEqual(seen[:5], prefix + [formation])
+        self.assertEqual(seen[:6], prefix + [formation])
         self.assertNotIn(FIRST_SUPPORT_READY, seen)
 
         seen = self.run_continuous(NEXT_BATTLE, support, [{support}, {SUPPORT_UNAVAILABLE, MAIN}],
@@ -374,15 +378,22 @@ class EntryRoutingTests(unittest.TestCase):
         ):
             with self.subTest(actions=actions):
                 seen = self.run_continuous(NEXT_BATTLE, support, frames + tail)
-                expected = prefix + actions + [support, MAIN]
+                expected = prefix + actions + [SUPPORT_PAGE, support, MAIN]
                 self.assertEqual(seen[:len(expected)], expected)
 
-    def test_continuous_empty_frames_retry_from_support_until_timeout(self):
+    def test_continuous_refill_precedes_visible_support_cards(self):
+        apple = "全局-战前吃体力"
+        for support in ("进本-选择助战", "助战action", "Chaldea助战action"):
+            with self.subTest(support=support):
+                seen = self.run_continuous(NEXT_BATTLE, support, [{apple, support}, {support}, {MAIN}])
+                self.assertEqual(seen[:6], [NEXT_BATTLE, "执行进本", CONTINUOUS_ENTRY, apple, SUPPORT_PAGE, support])
+
+    def test_continuous_empty_frames_retry_until_timeout(self):
         support = "Chaldea助战action"
         self.assertEqual(self.source[CONTINUOUS_ENTRY]["timeout"], 30000)
         prefix = [LAST_BATTLE, "执行进本", CONTINUOUS_ENTRY]
         seen = self.run_continuous(LAST_BATTLE, support, [{support}, {MAIN}], loading_frames=2)
-        self.assertEqual(seen[:5], prefix + [support, MAIN])
+        self.assertEqual(seen[:6], prefix + [SUPPORT_PAGE, support, MAIN])
         seen = self.run_continuous(LAST_BATTLE, support, succeeds=False)
         self.assertEqual(seen, prefix)
 

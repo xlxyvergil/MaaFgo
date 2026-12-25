@@ -434,12 +434,56 @@ class RotationTests(unittest.TestCase):
         self.assertEqual(rotation.used, set())
         self.assertEqual(rotation.completed, 0)
 
-    def test_unexplained_change_in_gear_cost_blocks_saving(self):
-        before = document()
-        after = planner.plan_rotation(before, {1: (10, True), 5: (1, False)}, set(), current_cost=(85, 118))
-        planner.check_cost_change(before, after, 1, (85, 118), (72, 118))
-        with self.assertRaisesRegex(ValueError, "主礼装"):
-            planner.check_cost_change(before, after, 1, (85, 118), (60, 118))
+    def _cost_edit(self, *costs):
+        edit = action._RotationEdit()
+        edit.context, edit.controller = self.ctx, self.ctx.tasker.controller
+        edit.grand_class, edit.region = "", "CN"
+        edit._prepare_target_templates = Mock()
+        edit._detect_slots_stable = lambda: edit.expected
+        edit._read_cost_consistent = Mock(side_effect=costs)
+        edit._replace_local_servants = Mock(return_value=True)
+        return edit
+
+    def test_slot_six_unexpected_cost_warns_and_keeps_verified_replacement(self):
+        # 第 47 场，太空伊什塔尔 → 阿尔托莉雅〔Alter〕，实测比预计多释放 12 点。
+        rotation = self.begin(slots=[6], servantIds=[100200])
+        rotation.plan["team"]["backupSvts"] = [None, None, {"svtId": 1100900}]
+        edit = self._cost_edit((100, 112), (84, 112))
+        with patch.object(action, "inspect_bonds", return_value={6: (4, False)}), \
+             patch.object(action.mfaalog, "warning") as warn:
+            plan, used, changes, cost, _ = edit._replace(rotation.plan, rotation, checked={6: (9, False)})
+        self.assertEqual(planner.rotation_slots(plan)[6], 100200)
+        self.assertIn(100200, used)
+        self.assertEqual(len(changes), 1)
+        self.assertEqual(cost, (84, 112))
+        warn.assert_called_once()
+        for text in ("第6号位", "100/112", "96/112", "84/112"):
+            self.assertIn(text, warn.call_args.args[0])
+
+    def test_replans_remaining_slot_with_actual_spend_and_limit(self):
+        # 原计划先释放 4 点再换上 16 费候选。实测未省下费用或上限降低，都只能换低费候选。
+        for actual in [(112, 112), (108, 108)]:
+            with self.subTest(actual=actual):
+                rotation = self.begin(servantIds=[100300, 100600, 103800])
+                edit = self._cost_edit((112, 112), actual, (actual[0] - 9, actual[1]))
+                with patch.object(action, "inspect_bonds", side_effect=[{1: (4, False)}, {5: (2, False)}]), \
+                     patch.object(action.mfaalog, "warning") as warn:
+                    plan, _, _, cost, _ = edit._replace(rotation.plan, rotation, checked={1: (10, True), 5: (9, False)})
+                self.assertEqual(planner.rotation_slots(plan), {1: 100300, 5: 103800})
+                self.assertEqual(cost, (actual[0] - 9, actual[1]))
+                warn.assert_called_once()
+
+    def test_unreadable_or_over_limit_cost_stops_before_another_candidate(self):
+        for actual, message in [(None, "未能确认游戏内"), ((113, 112), "113/112.*超过")]:
+            with self.subTest(actual=actual):
+                rotation = self.begin()
+                edit = self._cost_edit((100, 112), actual)
+                with patch.object(action, "inspect_bonds", return_value={1: (10, True)}), \
+                     patch.object(action.mfaalog, "warning") as warn, self.assertRaisesRegex(ValueError, message):
+                    edit._replace(rotation.plan, rotation, checked={1: (10, True)})
+                edit._replace_local_servants.assert_called_once_with(indices=[0])
+                warn.assert_not_called()
+                self.assertFalse(rotation.used)
 
     def test_pending_cannot_bypass_formation_and_wrong_task_is_not_a_trigger(self):
         rotation = self.begin()

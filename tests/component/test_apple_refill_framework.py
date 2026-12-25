@@ -5,11 +5,69 @@ from unittest.mock import patch
 import numpy as np
 from maa.tasker import Tasker
 
-from test_finale_inventory import FIRST, REPEAT, SECOND, repeat_action
+from test_finale_inventory import FIRST, REPEAT, SECOND, place, repeat_action
 from test_main_story_framework import FrameworkResources, ScreenController
 
 
 class AppleRefillFrameworkTests(FrameworkResources, unittest.TestCase):
+    def test_continue_waits_for_foreground_before_returning_to_support(self):
+        entry, page = "连续出击-进本轮询", "连续出击-助战界面"
+        resource = self.resource("cn")
+        self.assertEqual(resource.get_node_data("连续出击_继续")["post_delay"], 2000)
+        blank = np.zeros((720, 1280, 3), np.uint8)
+        background = blank.copy()
+        # 日志中的弹窗只露出右侧助战按钮，仍能匹配助战卡片。
+        place(background, "support/助战编入确认.png", 1122, 348)
+        npc = blank.copy()
+        place(npc, "support/助战NPC.png", 1120, 348)
+        skill = blank.copy()
+        place(skill, "support/技能显示切换.png", 820, 102)
+        title = blank.copy()
+        place(title, "助战选择界面标记.png", 1035, 4)
+        apple = background.copy()
+        place(apple, "apple_gold.png", 320, 190)
+        refill, arrived = (370, 235), (840, 585)
+
+        class Replay(ScreenController):
+            def screencap(self):
+                if self.frames:
+                    self.image = self.frames.pop(0)
+                return super().screencap()
+
+            def click(self, x, y):
+                if (x, y) == refill:
+                    self.image = skill
+                return super().click(x, y)
+
+        def click(point):
+            return {"type": "Click", "param": {"target": [*point, 1, 1]}}
+
+        for case, frames, expected, success in (
+            ("立即补体", [apple], [refill, arrived], True),
+            ("延迟补体", [blank, background, apple], [refill, arrived], True),
+            ("只有技能显示切换", [skill], [arrived], True),
+            ("只有助战标题", [title], [arrived], True),
+            ("只有助战编入确认", [background], [], False),
+            ("只有 NPC 旗标", [npc], [], False),
+        ):
+            with self.subTest(case=case):
+                screen = Replay(blank)
+                screen.frames = frames
+                self.assertTrue(screen.post_connection().wait().succeeded)
+                tasker = Tasker()
+                self.assertTrue(tasker.bind(resource, screen))
+                fast = dict(pre_delay=0, post_delay=0, rate_limit=10, timeout=3000 if success else 200)
+                # 保留实际识别和 JumpBack，用内存点击记录补体及抵达助战的顺序。
+                override = {
+                    entry: fast,
+                    page: dict(fast, action=click(arrived), next=[]),
+                    "全局-战前吃体力": dict(fast, action=click(refill), next=[]),
+                }
+                job = tasker.post_task(entry, override).wait()
+                self.assertEqual(job.status.succeeded, success)
+                self.assertEqual(screen.clicks, expected)
+                self.assertEqual(screen.swipes, [])
+
     def test_cn_quantity_clicks_plus_then_requires_the_right_endpoint(self):
         prefix = "全局-苹果接续-"
         plus, confirm = (909, 302), (840, 582)

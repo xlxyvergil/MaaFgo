@@ -241,7 +241,9 @@ class _RotationEdit(CompleteBondFormation):
                 raise ValueError(f"换人后未能确认第{slot}号位原有的主礼装。请在游戏中核对该位置的礼装后重试。")
             readings.update(inspect_bonds(self.context, [slot], controller=self.controller))
             new_cost = self._cost()
-            mash_cost = check_cost_change(plan, next_plan, slot, cost, new_cost, mash_cost=mash_cost)
+            mash_cost, warning = check_cost_change(plan, next_plan, slot, cost, new_cost, mash_cost=mash_cost)
+            if warning:
+                mfaalog.warning(warning)
             cost, plan = new_cost, next_plan
             if matches_rotation(settings, *readings[slot]):
                 mfaalog.progress(f"{name}的羁绊已达到换人条件，继续查找下一名候选。")
@@ -249,8 +251,6 @@ class _RotationEdit(CompleteBondFormation):
             left.remove(slot)
             completed.append(f"{slot}号位 {self._formation_servant_name(own[slot])} → {name}")
             if not left:
-                if cost[0] > cost[1]:
-                    raise ValueError(f"换人后游戏显示 COST 为 {cost[0]}/{cost[1]}，已超过游戏内上限。请在「满羁绊自动换人」中补选低 COST 候选后重试。")
                 return plan, used, completed, cost, mash_cost
         raise ValueError("没有符合条件的换人候选。请在「满羁绊自动换人」中补选可用的从者并保存方案。")
 

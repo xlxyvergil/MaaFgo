@@ -41,6 +41,7 @@ from bond_completion_memory import (
 )
 from formation_action import (
     CLASS_TEMPLATE,
+    EQUIP_LIST_THRESHOLD,
     EQUIP_SLOT_CLICK_Y,
     EQUIP_TEAM_MATCH_ROIS,
     EQUIP_TEAM_ROIS,
@@ -69,13 +70,13 @@ COST_ROI = (915, 671, 154, 43)
 SERVANT_BOND_REMAINING_ROI = (1079, 528, 126, 31)
 LIST_ROI = (70, 165, 1160, 445)
 # 真机 1280x720 编队页对 NarrowFigures 的稳定分数为 0.8111/0.8730，次高误匹配
-# 仅 0.3752/0.3491；因此编队卡复核使用 0.78。库存列表与礼装仍坚持 0.90。
+# 仅 0.3752/0.3491；因此编队卡复核使用 0.78。
 SERVANT_VERIFY_THRESHOLD = 0.78
 SERVANT_VERIFY_CROP_BOTTOM = 80
 OTHER_SERVANT_VERIFY_MARGIN = 0.10
 # 真机装入“秘密任务”后的 team 模板稳定命中为 0.8970；列表命中仍为
 # 0.9623。另一次真机回填复核为 0.8365；编队礼装复核据此使用 0.82，
-# 仓库列表继续使用 0.90，避免扩大列表选卡的误匹配范围。
+# 仓库礼装选卡和预检共用自动编队的 EQUIP_LIST_THRESHOLD。
 EQUIP_VERIFY_THRESHOLD = 0.82
 LOCKED_EQUIP_VERIFY_THRESHOLD = 0.90
 LIST_MATCH_THRESHOLD = 0.90
@@ -2314,20 +2315,14 @@ class CompleteBondFormation(AutoFormationFromChaldea):
             self.equip_list_prepared = True
         return True
 
-    def _stable_equip_match(self, equip):
+    def _stable_equip_match(self, equip, round_index):
         data = self.equip_list_templates.get(int(equip["id"]))
         if data is None:
             return None
         _name, template = data
-        first = self._match_template(self._shot(), template, LIST_ROI)
-        time.sleep(MATCH_STABILITY_SECONDS)
-        second = self._match_template(self._shot(), template, LIST_ROI)
-        if first is None or second is None:
-            return None
-        if first[0] < LIST_MATCH_THRESHOLD or second[0] < LIST_MATCH_THRESHOLD:
-            return second
-        delta = max(abs(first[1][0] - second[1][0]), abs(first[1][1] - second[1][1]))
-        return second if delta <= MATCH_CENTER_DELTA else None
+        return self._find_equip_in_still_list(
+            template, equip["name"], round_index, interval=MATCH_STABILITY_SECONDS
+        )
 
     def _scan_equip_owned(self, equip):
         """完整扫描筛选后的礼装列表，只判断库存，不点击礼装。"""
@@ -2340,14 +2335,18 @@ class CompleteBondFormation(AutoFormationFromChaldea):
         best_score = 0.0
         best_round = 0
         for round_index in range(MAX_EQUIP_SWIPES + 1):
-            match = self._stable_equip_match(equip)
+            match = self._stable_equip_match(equip, round_index)
+            if self.context.tasker.stopping:
+                return "failed"
+            if match == "moving":
+                continue
             if match is not None and match[0] > best_score:
                 best_score = float(match[0])
                 best_round = round_index + 1
-            if match is not None and match[0] >= LIST_MATCH_THRESHOLD:
+            if match is not None and match[0] >= EQUIP_LIST_THRESHOLD:
                 mfaalog.info(
                     f"[羁绊补齐] 礼装库存预检存在：{equip['name']}({equip['id']}) "
-                    f"score={match[0]:.4f}，轮次={round_index + 1}"
+                    f"score={match[0]:.6f}/{EQUIP_LIST_THRESHOLD:.2f}，轮次={round_index + 1}"
                 )
                 return "available"
             if (
@@ -2362,7 +2361,7 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                 return "failed"
         mfaalog.info(
             f"[羁绊补齐] 礼装库存预检不存在：{equip['name']}({equip['id']})，"
-            f"完整轮次={MAX_EQUIP_SWIPES + 1}，最高分={best_score:.4f}，"
+            f"完整轮次={MAX_EQUIP_SWIPES + 1}，最高分={best_score:.6f}/{EQUIP_LIST_THRESHOLD:.2f}，"
             f"最高分轮次={best_round or '无'}"
         )
         return "not_found"
@@ -2443,11 +2442,15 @@ class CompleteBondFormation(AutoFormationFromChaldea):
         if not self._run_pipeline("羁绊补齐-礼装列表复位顶部"):
             return "failed"
         for round_index in range(MAX_EQUIP_SWIPES + 1):
-            match = self._stable_equip_match(equip)
-            if match is not None and match[0] >= LIST_MATCH_THRESHOLD:
+            match = self._stable_equip_match(equip, round_index)
+            if self.context.tasker.stopping:
+                return "failed"
+            if match == "moving":
+                continue
+            if match is not None and match[0] >= EQUIP_LIST_THRESHOLD:
                 mfaalog.info(
                     f"[羁绊补齐] 礼装命中 {equip['name']}({equip['id']}) "
-                    f"score={match[0]:.4f}，轮次={round_index + 1}"
+                    f"score={match[0]:.6f}/{EQUIP_LIST_THRESHOLD:.2f}，轮次={round_index + 1}"
                 )
                 self.controller.post_click(*match[1]).wait()
                 time.sleep(0.3)
