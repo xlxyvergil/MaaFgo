@@ -85,6 +85,11 @@ def _button_state(context, image):
 def use_flame(context, controller, slot, level: int | None) -> bool | None:
     """仅喂梦火时传入 None 跳过等级检查。无入口返回 None，开放页置灰返回 False。"""
     box = open_flame_detail(context, controller, slot, level)
+    return use_flame_from_detail(context, controller, slot, box)
+
+
+def use_flame_from_detail(context, controller, slot, box, *, before_submit=None):
+    """Continue from the verified servant detail using its observed unlock button."""
     if box is None:
         close_flame_detail(context, slot)
         return None
@@ -102,6 +107,8 @@ def use_flame(context, controller, slot, level: int | None) -> bool | None:
         mfaalog.progress(f"即将为{slot}号位使用梦火开放羁绊上限。")
         if context.tasker.stopping:
             raise RuntimeError(f"任务已停止，{slot}号位未提交梦火消费。请在游戏中取消确认框后再继续。")
+        if before_submit is not None:
+            before_submit()
         error = (f"{slot}号位已尝试使用梦火，未能确认上限提升结果，不会再次点击或换人。"
                  "请手动核对从者的羁绊上限和梦火余量后再继续。")
         _step(context, "梦火-提交一次", error)

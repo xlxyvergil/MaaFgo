@@ -10,7 +10,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 import lb5_raid as raid
-from lb5 import (CASTORIA, ENKIDU, MORGAN, NIGHTINGALE, SANTA, TYPHON, check_rotation,
+from lb5 import (CASTORIA, ELIZABETH, ENKIDU, MORGAN, NIGHTINGALE, SANTA, TYPHON, check_rotation,
                  effective_bond, replacements, strategies)
 from raid_score import choose, record
 
@@ -110,11 +110,25 @@ class RaidTests(unittest.TestCase):
 
     def test_mystic_code_level_up_requires_battle_result_header(self):
         with patch.object(raid, "template", return_value=False), \
-                patch.object(raid, "label", side_effect=["", "", "战斗结果", "等级提升"]):
+                patch.object(raid, "label", side_effect=["", "", "", "", "战斗结果", "等级提升"]):
             self.assertEqual(raid.result_page(None), "upgrade")
         with patch.object(raid, "template", return_value=False), \
-                patch.object(raid, "label", side_effect=["", "", "战斗结果", ""]):
+                patch.object(raid, "label", side_effect=["", "", "", "", "战斗结果", ""]):
             self.assertIsNone(raid.result_page(None))
+
+    def test_two_upgrades_keep_observed_max_through_ce_reward(self):
+        self.rotation()
+        with patch.object(raid, "screenshot", side_effect=["upgrade", "bond_ce", "bond_ce_detail", "loot"]), \
+                patch.object(raid, "result_page", side_effect=lambda image: image), \
+                patch.object(raid, "bond_max", return_value=True), \
+                patch.object(raid, "max_slots", return_value={1}), \
+                patch.object(raid, "bond_gains", return_value=None), \
+                patch.object(raid, "consume_bond", return_value=True) as debit, patch.object(raid, "click") as click:
+            actual = raid.settlement(None, self.config, "bond", [9, 10, 8, 0, 7])
+            self.assertEqual(actual, ([9, 0, 8, 0, 7], True, True))
+            debit.assert_called_once_with(self.config, actual[0], {1})
+            self.assertEqual([c.args[1:3] for c in click.call_args_list],
+                             [(1203, 72), (1203, 72), (40, 42), (1085, 640)])
 
     def test_settlement_caches_only_one_debit_and_advances_upgrade(self):
         gains = [9486, 9755, 7964, 7964, 8190]
@@ -209,6 +223,197 @@ class RaidTests(unittest.TestCase):
         self.assertIn((2, 3), next(strategies(self.row, new, self.box))["moves"])
         check_rotation(new, self.box)
         self.assertFalse(replacements(new, self.box))
+
+    def test_alien_god_bond_and_two_nps_on_118_nonfriend(self):
+        new = self.rotation()
+        new.update(allow_118=True, single_np=True)
+        self.box[CASTORIA].add("star_power")
+        self.box[MORGAN].add("evil")
+        self.box["reserve1"].update({"star_power", "evil"})
+        self.row.update(level=118, np=3, class_score=50, grand_score=16,
+                        alien=20, bonus=5, costume=0, bride=0)
+        plan, = strategies(self.row, new, self.box)
+        self.assertEqual(plan["nps"], (1, 2))
+        self.assertEqual(plan["bond"], [10092, 10362, 8472, 7568, 7568])
+
+    def test_np5_grail_single_np_and_fallback(self):
+        new = self.rotation()
+        new["single_np"] = True
+        self.row.update(grand_score=16, grail=True)
+        solo, fallback = strategies(self.row, new, self.box)
+        self.assertEqual(solo["nps"], (2,))
+        self.assertEqual(solo["moves"], [(3, 1), (3, 2, 2), ("swap", 3, 5), (1, 1),
+                                         (1, 3, 2), (3, 3, 2), (2, 1), ("master", 1)])
+        self.assertEqual(fallback["nps"], (1, 2))
+        self.assertNotEqual(solo["key"], fallback["key"])
+        history = {}
+        self.assertEqual(choose([solo, fallback], history, bond_first=True)["nps"], (2,))
+        record(history, solo["key"], 140, True, 2)
+        self.assertEqual(choose([solo, fallback], history, bond_first=True)["nps"], (1, 2))
+        self.row["battery"] = False
+        self.assertIn((2, 3), next(strategies(self.row, new, self.box))["moves"])
+
+    def test_extended_minimum_profile_and_opt_in(self):
+        new = self.rotation()
+        self.row.update(level=118, np=3, class_score=50, grand_score=16)
+        self.assertFalse(list(strategies(self.row, new, self.box)))
+        new["allow_118"] = True
+        for change in (dict(level=117), dict(level=121), dict(np=2), dict(grand_score=15),
+                       dict(class_score=49), dict(np_ready=False), dict(upgraded_charge=False)):
+            self.assertFalse(list(strategies({**self.row, **change}, new, self.box)))
+        for level in (118, 119, 120):
+            self.assertEqual(next(strategies({**self.row, "level": level}, new, self.box))["nps"], (1, 2))
+
+    def test_class_and_grand_score_do_not_share_results(self):
+        new = self.rotation()
+        plans = [next(strategies(dict(self.row, class_score=c, grand_score=g), new, self.box))
+                 for c, g in [(50, 16), (50, 17), (51, 16)]]
+        self.assertEqual(len({p["key"] for p in plans}), 3)
+        history = {}
+        record(history, plans[0]["key"], 155, True, 2)
+        self.assertEqual(choose(plans, history, bond_first=True)["key"], plans[1]["key"])
+
+    def test_search_prefers_level_on_ties_but_credits_targeted_bond(self):
+        config = self.rotation()
+        config.update(allow_118=True, bond_first=True)
+        self.box[CASTORIA].add("star_power")
+        self.row.update(np=3, grand_score=16, class_score=50, bride=0, costume=0)
+        low = dict(self.row, level=118, y=185)
+        high = dict(self.row, level=120, y=385)
+        with patch.object(raid, "STOP") as stop, patch.object(raid, "wait_for"), \
+                patch.object(raid, "read", return_value=config), patch.object(raid, "screenshot"), \
+                patch.object(raid, "rows", return_value=[low, high]), patch.object(raid, "click"):
+            stop.exists.return_value = False
+            party = config, self.box
+            self.assertEqual(raid.search(None, None, party, {}, 0)["row"], high)
+            low["alien"] = 20
+            self.assertEqual(raid.search(None, None, party, {}, 0)["row"], low)
+
+    def test_flames_only_for_explicit_own_buffers_with_known_cap(self):
+        new = self.rotation()
+        for sid in ("support", "reserve2", TYPHON):
+            new["rotation"]["flame_ids"] = [sid]
+            with self.assertRaises(ValueError):
+                check_rotation(new, self.box)
+            self.assertFalse(raid.pending_flames(new))
+        new["rotation"]["flame_ids"] = [CASTORIA, MORGAN, NIGHTINGALE]
+        check_rotation(new, self.box)
+        self.assertFalse(raid.pending_flames(new))
+        new["own"][0]["to_cap"] = 0
+        new["own"][3]["to_cap"] = 0
+        self.assertEqual(raid.pending_flames(new), [1, 5])
+
+    def test_flame_spends_once_and_recovers_an_interrupted_save(self):
+        import bond_flame
+        import bond_rotation_inspect
+        for level, full, enabled, count, cap in [(12, True, True, 1, None), (12, False, True, 0, None),
+                                                 (15, True, False, 0, 0), (11, True, False, 1, 0)]:
+            config = self.rotation()
+            config["rotation"]["flame_ids"] = [CASTORIA]
+            config["own"][0]["to_cap"] = 0
+            with patch.object(raid, "check_prebattle_stop"), patch.object(raid, "wait_for"), \
+                    patch.object(raid, "verify_party"), patch.object(raid, "read", return_value=config), \
+                    patch.object(raid, "save_json") as save, \
+                    patch.object(raid, "open_bond", side_effect=[(level, level if full else level + 1),
+                                                                (level, level + 1)]), \
+                    patch.object(bond_rotation_inspect, "_close"), patch.object(bond_rotation_inspect, "_observe"), \
+                    patch.object(bond_flame, "use_flame_from_detail", return_value=enabled) as spend:
+                raid.unlock_bonds(Mock(), config)
+                raid.unlock_bonds(Mock(), config)
+                self.assertEqual(spend.call_count, count)
+                self.assertEqual(config["own"][0].get("to_cap"), cap)
+                save.assert_called_once()
+
+    def test_passive_slot_changes_only_at_cap_and_keeps_the_battle_plan(self):
+        new = self.rotation()
+        self.box["1100300"] = {"evil", "has_sprite"}
+        new["rotation"]["bench"] = dict(slot=4, id="1100300", can_gain=True, bonus=24, flat=50)
+        check_rotation(new, self.box)
+        self.assertEqual(replacements(new, self.box), [])
+        new["own"][2]["to_cap"] = 0
+        after, = replacements(new, self.box)
+        self.assertEqual(after["party"][3:5], ["1100300", NIGHTINGALE])
+        self.assertEqual(after["rotation"]["last_slot"], 4)
+        self.assertNotIn("bench", after["rotation"])
+        self.assertEqual(next(strategies(self.row, after, self.box))["moves"],
+                         next(strategies(self.row, new, self.box))["moves"])
+        self.assertEqual(replacements(after, self.box), [])
+        new["rotation"]["bench"]["slot"] = 5
+        with self.assertRaises(ValueError):
+            check_rotation(new, self.box)
+
+    def test_bench_flame_bound_to_identity_level_and_one_unlock(self):
+        import bond_flame
+        import bond_rotation_inspect
+        new = self.rotation()
+        self.box["1100300"] = {"evil", "has_sprite"}
+        new["rotation"]["bench"] = dict(slot=4, id="1100300", can_gain=True, bonus=24, flat=50, flame_at=12)
+        check_rotation(new, self.box)
+        self.assertEqual(raid.pending_flames(new), [])
+        self.assertEqual(replacements(new, self.box), [])
+        new["own"][2]["to_cap"] = 0
+        for before, enabled in [((12, 12), True), ((12, 12), False), ((12, 13), True),
+                                ((11, 11), True), ((13, 13), True)]:
+            proposed, = replacements(new, self.box)
+            check_rotation(proposed, self.box)
+            self.assertEqual(raid.pending_flames(proposed), [4])
+            with patch.object(raid, "check_prebattle_stop"), patch.object(raid, "wait_for"), \
+                    patch.object(raid, "verify_party"), patch.object(raid, "read", return_value=proposed), \
+                    patch.object(raid, "save_json") as save, \
+                    patch.object(raid, "open_bond", side_effect=[before, (12, 13)]), \
+                    patch.object(bond_rotation_inspect, "_close"), patch.object(bond_rotation_inspect, "_observe"), \
+                    patch.object(bond_flame, "use_flame_from_detail", return_value=enabled) as spend:
+                if not enabled:
+                    with self.assertRaisesRegex(RuntimeError, "羁绊上限未开放"):
+                        raid.unlock_bonds(Mock(), proposed)
+                    self.assertEqual(raid.pending_flames(proposed), [4])
+                    save.assert_not_called()
+                    continue
+                if before[0] != 12:
+                    with self.assertRaises(RuntimeError):
+                        raid.unlock_bonds(Mock(), proposed)
+                    spend.assert_not_called()
+                    save.assert_not_called()
+                    continue
+                raid.unlock_bonds(Mock(), proposed)
+                raid.unlock_bonds(Mock(), proposed)
+                self.assertEqual(spend.call_count, int(before == (12, 12)))
+                self.assertNotIn("pending_bench_flame", proposed["rotation"])
+                self.assertTrue(proposed["own"][2]["can_gain"])
+                proposed["own"][2]["to_cap"] = 0
+                self.assertEqual(raid.pending_flames(proposed), [])
+                save.assert_called_once()
+        proposed, = replacements(new, self.box)
+        proposed["rotation"]["pending_bench_flame"]["id"] = NIGHTINGALE
+        with self.assertRaises(ValueError):
+            check_rotation(proposed, self.box)
+
+    def test_liz_requires_capped_nightingale_and_separate_consent_to_trial(self):
+        new = self.rotation()
+        self.box[ELIZABETH] = {"evil", "star_power"}
+        new["skills"][ELIZABETH] = [10, 10, 1]
+        candidate = dict(id=ELIZABETH, can_gain=True, bonus=28, flat=50)
+        new["rotation"]["candidates"].append(candidate)
+        with self.assertRaises(ValueError):
+            check_rotation(new, self.box)
+        candidate["trial_after_cap"] = True
+        check_rotation(new, self.box)
+        self.assertEqual(replacements(new, self.box), [])
+        new["own"][3]["to_cap"] = 0
+        new.update(allow_118=True, single_np=True)
+        new["rotation"]["flame_ids"] = [CASTORIA, MORGAN]
+        self.box[SANTA] = {"lawful", "female"}
+        new["skills"][SANTA] = [10, 10, 10]
+        new["rotation"]["candidates"].insert(0, dict(id=SANTA, verified_1t=True, can_gain=True,
+                                                    bonus=60, flat=50))
+        after, = replacements(new, self.box)
+        check_rotation(after, self.box)
+        self.assertEqual(after["party"][4], ELIZABETH)
+        self.row.update(level=118, np=3, class_score=50, grand_score=16, alien=20)
+        plan, = strategies(self.row, after, self.box)
+        self.assertEqual(plan["moves"][6:8], [(3, 2), (3, 3, 2)])
+        self.assertEqual(plan["nps"], (1, 2))
+        self.assertEqual(plan["bond"][3], 8416)
 
     def test_only_verified_available_non_capped_replacement(self):
         self.rotation()
@@ -358,11 +563,12 @@ class RaidTests(unittest.TestCase):
         gains = [([1] * 5, False, False), ([2] * 5, False, True), ([3] * 5, False, False)]
         with patch.object(raid.time, "monotonic", side_effect=times), patch("builtins.print") as log, \
                 patch.object(raid, "connect", return_value=(tasker, None, None)), \
-                patch.object(raid, "STOP") as stop, patch.object(raid, "read", return_value={}), \
+                patch.object(raid, "STOP") as stop, patch.object(raid, "read", return_value=self.config), \
                 patch.object(raid, "open_alpha") as start, patch.object(raid, "wait_support"), \
                 patch.object(raid, "search", return_value=plan), patch.object(raid, "confirm_team"), \
                 patch.object(raid, "skip_intro"), patch.object(raid, "save_json"), \
                 patch.object(raid, "run_battle", side_effect=[(result, None), (result, None), (slow, None)]), \
+                patch.object(raid, "finish_result", return_value=False), \
                 patch.object(raid, "settlement", side_effect=gains) as settle:
             stop.exists.side_effect = [False, False, False, True]
             raid.farm(args, (self.config, self.box))
@@ -372,6 +578,107 @@ class RaidTests(unittest.TestCase):
             last = log.call_args_list[-2].args[0]
             self.assertIn("累计羁绊 30，其中估算 1 场 10 点", last)
             self.assertIn("实测 1T 羁绊 5，50 羁绊/时", last)
+
+    def test_same_quest_repeat_requires_ap_and_both_consumables_off(self):
+        labels = {428: "是否连续进行同一关卡？", 296: "关闭", 704: "连续出击",
+                  540: "关", 790: "关", 733: "40", 663: "40/140"}
+        with patch.object(raid, "label", side_effect=lambda im, x, *_: im[x]):
+            self.assertTrue(raid.can_repeat(labels))
+            for x, wrong in [(428, "确认"), (733, "30"), (704, "确认"), (540, "开"),
+                             (790, "开"), (663, "39/140"), (663, "4O/140")]:
+                self.assertFalse(raid.can_repeat({**labels, x: wrong}))
+
+    def test_full_bag_must_be_authorized_and_reconfirmed(self):
+        for enabled, full in [(False, True), (1, True), (True, False)]:
+            with patch.object(raid, "screenshot"), patch.object(raid, "servant_full", return_value=full), \
+                    patch.object(raid, "click") as click:
+                with self.assertRaises(RuntimeError):
+                    raid.sell_embers(Mock(), None, {"sell_5star_exp": enabled})
+                click.assert_not_called()
+
+    def test_sale_needs_correct_card_count_and_prisms(self):
+        labels = {548: "灵基变还", 540: "魔力棱镜：10个", 730: "稀有魔力棱镜：0个", 748: "变还"}
+        with patch.object(raid, "label", side_effect=lambda im, x, *_: im[x]), \
+                patch.object(raid, "template", return_value=True), \
+                patch.object(raid, "ember_icons", return_value=range(10)) as icons:
+            self.assertTrue(raid.sale_preview(labels, 10))
+            for x, wrong in [(548, "概念礼装"), (540, "魔力棱镜：0个"), (730, "稀有魔力棱镜：1个")]:
+                self.assertFalse(raid.sale_preview({**labels, x: wrong}, 10))
+            icons.return_value = range(9)
+            self.assertFalse(raid.sale_preview(labels, 10))
+
+    def test_no_sale_on_unconfirmed_preview_or_nonfull_inventory(self):
+        cfg = {"sell_5star_exp": True}
+        labels = {800: "0/999", 140: "经验", 1173: "1", 1099: "决定"}
+        def ocr(image, x, y, *_):
+            if (x, y) == (1173, 574):
+                return "0"
+            return labels[x]
+
+        for used in (714, 1000):
+            tasker = Mock()
+            with patch.object(raid, "servant_full", return_value=True), patch.object(raid, "STOP") as stop, \
+                    patch.object(raid, "wait_for"), patch.object(raid, "screenshot"), \
+                    patch.object(raid, "sale_count", return_value=(used, 1000)), \
+                    patch.object(raid, "label", side_effect=ocr), patch.object(raid, "ember_icons", return_value=[(161, 274)]), \
+                    patch.object(raid, "sale_preview", side_effect=[True, False]) as preview, \
+                    patch.object(raid, "click") as click:
+                stop.exists.return_value = False
+                labels[800] = "0/999"
+                def select(device, x, y, delay):
+                    if x == 161:
+                        labels[800] = "1/999"
+                click.side_effect = select
+                with self.assertRaises(RuntimeError):
+                    raid.sell_embers(tasker, None, cfg)
+                self.assertEqual(preview.call_count, 2 if used == 1000 else 0)
+                self.assertNotIn(839, [c.args[1] for c in click.call_args_list])
+
+    def test_repeat_rechecks_frame_and_stop_before_click(self):
+        for allow, second, stopped, expected in [(True, True, False, True),
+                                                 (True, False, False, False),
+                                                 (False, True, False, False),
+                                                 (True, True, True, False)]:
+            with patch.object(raid, "wait_for", side_effect=["dialog", "next"]), \
+                    patch.object(raid, "friend_dialog", return_value=False), \
+                    patch.object(raid, "repeat_dialog", return_value=True), \
+                    patch.object(raid, "can_repeat", side_effect=[True, second]), \
+                    patch.object(raid, "support_page", return_value=True), \
+                    patch.object(raid, "screenshot"), patch.object(raid, "click") as click, \
+                    patch.object(raid, "STOP") as stop:
+                stop.exists.return_value = stopped
+                self.assertEqual(raid.finish_result(None, allow), expected)
+                self.assertEqual(click.call_args.args[1:3], (837, 580) if expected else (447, 579))
+
+    def test_repeat_reselects_support_and_returns_to_map_on_last_run(self):
+        self.config["repeat"] = True
+        args = SimpleNamespace(adb="", address="", gold=True, refreshes=1, runs=2)
+        result = SimpleNamespace(ok=True, reason="victory", turns=1)
+        with patch.object(raid.time, "monotonic", side_effect=[0, 0, 100, 100, 100, 200, 200]), \
+                patch.object(raid, "connect", return_value=(Mock(), None, None)), \
+                patch.object(raid, "STOP") as stop, patch.object(raid, "read", return_value=self.config), \
+                patch.object(raid, "open_alpha") as start, patch.object(raid, "wait_support"), \
+                patch.object(raid, "search", return_value=dict(self.plan(), config=self.config)) as search, \
+                patch.object(raid, "confirm_team") as confirm, patch.object(raid, "skip_intro"), \
+                patch.object(raid, "run_battle", return_value=(result, None)), \
+                patch.object(raid, "settlement", return_value=([1] * 5, False, False)), \
+                patch.object(raid, "finish_result", side_effect=[True, False]) as finish, \
+                patch.object(raid, "record"), patch.object(raid, "save_json"):
+            stop.exists.return_value = False
+            raid.farm(args, (self.config, self.box))
+            self.assertEqual([c.args[1] for c in finish.call_args_list], [True, False])
+            self.assertEqual(search.call_count, 2)
+            start.assert_called_once()
+            confirm.assert_called_once()
+
+    def test_dim_flash_requires_coloured_edges_and_a_neutral_centre(self):
+        image = np.full((720, 1280, 3), 26, np.uint8)
+        self.assertIsNone(raid.opening_transition(image))
+        image[:140, :18] = image[:140, -22:] = (24, 28, 18)
+        image[20:160, 650:800] = (23, 11, 15)
+        self.assertEqual(raid.opening_transition(image), "flash")
+        image[360:440, 520:760] = (23, 11, 15)
+        self.assertIsNone(raid.opening_transition(image))
 
     def test_flash_needs_three_matching_frames_and_distinct_colour_regions(self):
         white = np.full((720, 1280, 3), 225, dtype=np.uint8)

@@ -21,7 +21,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 from inventory_lock import inventory_lock
 from lb5 import (ALPHA, ENKIDU, QUESTS, SANTA, TYPHON, buffer_id, check_rotation,
-                 replacements, strategies, valid_party)
+                 effective_bond, own_index, pending_flames, replacements, strategies,
+                 support_bonus, valid_party)
 from raid_score import choose, record
 
 CONFIG = ROOT / "config/lb5.json"
@@ -152,12 +153,111 @@ def open_alpha(device):
     click(device, 882, 215, 0.85)
 
 
-def wait_support(tasker, device, allow_gold):
+def servant_full(image):
+    return (template(image, "CitLostbelt/终章-从者数已超.png", (444, 117, 310, 108), 0.9)
+            and template(image, "CitLostbelt/终章-仓满变还.png", (260, 430, 170, 96), 0.92)
+            and template(image, "友情召唤/仓满关闭.png", (535, 503, 210, 132), 0.92))
+
+
+def sale_count(image):
+    if (label(image, 1011, 0, 269, 75) != "灵基变还"
+            or label(image, 21, 96, 157, 35) != "从者"
+            or label(image, 1051, 420, 171, 41) != "获得魔力棱镜"):
+        return None
+    pair = re.fullmatch(r"(\d{1,4})/(\d{1,4})", label(image, 30, 128, 137, 31))
+    if pair:
+        return tuple(map(int, pair.groups()))
+    return None
+
+
+def ember_icons(image, *, preview=False):
+    """Check individual five-star XP icons in the two calibrated grid sizes."""
+    from support_action import _imread
+    ref = _imread(str(ROOT / "resource/base/image/整理礼物盒/五星狗粮图标.png"))
+    size = 50 if preview else 100
+    ref = cv2.resize(ref, (size, size))
+    for index in range(10):
+        if preview:
+            x, y = 206 + index % 9 * 100, 111 + index // 9 * 107
+        else:
+            x, y = 111 + round(index % 5 * 187.5), 224 + index // 5 * 200
+        crop = image[y-6:y+size+6, x-6:x+size+6]
+        scores = cv2.matchTemplate(crop, ref, cv2.TM_CCOEFF_NORMED)
+        if np.max(scores) >= 0.93:
+            yield x + size // 2, y + size // 2
+
+
+def sale_preview(image, count):
+    return (label(image, 548, 19, 178, 55) == "灵基变还"
+            and label(image, 540, 490, 192, 37).replace("：", ":") == f"魔力棱镜:{count}个"
+            and label(image, 730, 490, 235, 36).replace("：", ":") == "稀有魔力棱镜:0个"
+            and label(image, 748, 598, 182, 60) == "变还"
+            and template(image, "整理礼物盒/销毁按钮.png", (698, 584, 282, 88), 0.9)
+            and len(list(ember_icons(image, preview=True))) == count)
+
+
+def sell_embers(tasker, device, config):
+    if config.get("sell_5star_exp") is not True or not servant_full(screenshot(device)):
+        raise RuntimeError("从者仓满，未启用或未能复核五星经验卡变还")
+    check_prebattle_stop()
+    click(device, 344, 477, 1)
+    image = wait_for(device, sale_count, 20)
+    used, capacity = sale_count(image)
+    if not capacity or used < capacity or label(image, 800, 104, 120, 51) != "0/999":
+        raise RuntimeError("请核实从者仓库数量和已有选择")
+    # Reset the game's saved filters and enable five-star XP only.
+    filters = {"整理礼物盒-筛卖选5星": {"next": ["整理礼物盒-筛卖点5星"]}}
+    if not tasker.post_task("整理礼物盒-筛卖准备", filters).wait().succeeded:
+        raise RuntimeError("五星经验卡筛选失败")
+    image = wait_for(device, sale_count)
+    targets = list(ember_icons(image))
+    if not targets or label(image, 800, 104, 120, 51) != "0/999":
+        raise RuntimeError("未能确认未选中的五星经验卡")
+    for i, (x, y) in enumerate(targets):
+        check_prebattle_stop()
+        image = screenshot(device)
+        if (sale_count(image) != (used, capacity) or (x, y) not in ember_icons(image)
+                or label(image, x-21, y+73, 48, 21) != "经验"
+                or label(image, 800, 104, 120, 51) != f"{i}/999"):
+            raise RuntimeError("经验卡身份或数量与预期不符")
+        click(device, x, y, 0.24)
+    count = len(targets)
+    image = screenshot(device)
+    if (sale_count(image) != (used, capacity) or label(image, 800, 104, 120, 51) != f"{count}/999"
+            or label(image, 1173, 457, 89, 47) != str(count)
+            or label(image, 1173, 574, 89, 42) != "0"
+            or label(image, 1099, 645, 122, 56) != "决定"):
+        raise RuntimeError("变还数量或预期魔力棱镜不符")
+    check_prebattle_stop()
+    click(device, 1153, 671, 0.8)
+    if not all(sale_preview(screenshot(device), count) for _ in range(2)) or read(CONFIG) != config:
+        raise RuntimeError("变还确认页或配置不符，未提交")
+    check_prebattle_stop()
+    click(device, 839, 629, 1)
+    if not tasker.post_task("整理礼物盒-贩等结果").wait().succeeded:
+        raise RuntimeError("已提交变还，未确认结算")
+    wait_for(device, lambda im: sale_count(im) == (used - count, capacity))
+    print(f"仓满变还五星经验卡 {count} 张，魔力棱镜 +{count}", flush=True)
+    click(device, 80, 42, 1)
+    image = wait_for(device, lambda im: lb5_map(im) or label(im, 880, 321, 237, 44) == "灵基变还")
+    if not lb5_map(image):
+        click(device, 80, 42, 1)
+    open_alpha(device)
+
+
+def wait_support(tasker, device, allow_gold, config=None):
     def refill_page(image):
         return (label(image, 528, 33, 220, 39) == "行动力回复"
                 and template(image, "apple_gold.png", (275, 80, 200, 520)))
 
-    image = wait_for(device, lambda im: support_page(im) or refill_page(im), 20)
+    def ready(im):
+        return support_page(im) or refill_page(im) or servant_full(im)
+
+    image = wait_for(device, ready, 20)
+    cleaned = servant_full(image)
+    if cleaned:
+        sell_embers(tasker, device, config or {})
+        image = wait_for(device, ready, 20)
     if refill_page(image):
         if not allow_gold or not refill_page(screenshot(device)):
             raise RuntimeError("AP 不足，未确认补充")
@@ -165,11 +265,18 @@ def wait_support(tasker, device, allow_gold):
         if not tasker.post_task("全局-战前吃体力", GOLD).wait().succeeded:
             raise RuntimeError("黄金果实不足或确认失败")
         print("已执行单枚黄金果实回复", flush=True)
-        image = wait_for(device, lambda im: support_page(im) or quest_list(im), 20)
+        image = wait_for(device, lambda im: support_page(im) or quest_list(im) or servant_full(im), 20)
         if quest_list(image):
             open_alpha(device)
+            image = wait_for(device, ready, 20)
+    if servant_full(image):
+        if cleaned:
+            raise RuntimeError("整理后从者仓仍满，请检查剩余容量")
+        sell_embers(tasker, device, config or {})
+        cleaned = True
     wait_for(device, lambda im: support_page(im)
              and label(im, 170, 35, 97, 45).startswith("等级120"), 18)
+    return cleaned
 
 
 def support_page(image):
@@ -228,7 +335,7 @@ def rows(image):
             return int(value) if value.isdecimal() and len(value) <= 2 else 0
 
         bonus = 0
-        targeted = {"bride": 0, "costume": 0}
+        targeted = {"bride": 0, "costume": 0, "alien": 0}
         for anchor in s.CE_ANCHOR_GRAND:
             for ce, percent in (("迦勒底午茶时光", 15), ("迦勒底午餐时光", 10),
                                 ("名侦探芙尔摩斯", 5), ("无雪之夜过后", 5)):
@@ -237,7 +344,8 @@ def rows(image):
                     bonus += percent
                     break
             else:
-                for ce, kind in (("献给幸福的新娘", "bride"), ("至诚的一针", "costume")):
+                for ce, kind in (("献给幸福的新娘", "bride"), ("至诚的一针", "costume"),
+                                 ("异星之神", "alien")):
                     if reader._match_ce(image, s._image_dir("base", "lizhuang"), bx, by,
                                         ce + ".png", anchor, "满破"):
                         targeted[kind] += 20
@@ -296,7 +404,8 @@ def search(tasker, device, party, history, refreshes):
         for page in range(6):
             image = wait_for(device, support_page)
             candidates = []
-            for row in rows(image):
+            # Keep the higher level first when score, speed and NP are tied.
+            for row in sorted(rows(image), key=lambda item: item["level"], reverse=True):
                 print(f"枪阶 {attempt+1}/{page+1}", row, flush=True)
                 for option in options:
                     for plan in strategies(row, option, inventory):
@@ -318,6 +427,8 @@ def search(tasker, device, party, history, refreshes):
                             break
                     confirmed = fresh
                 if target in confirmed:
+                    if read(CONFIG) != config:
+                        raise RuntimeError("筛选助战时配置已变动，请重新启动")
                     check_prebattle_stop()
                     print("确认", selected["key"], flush=True)
                     click(device, 630, target["y"] + 104, 0.85)
@@ -350,6 +461,14 @@ def opening_transition(image):
     peak = image.max()
     if peak <= 3:
         return "black"
+    if 24 <= peak <= 35:
+        # Very dim variant of the cyan/violet flash immediately before the HUD.
+        corners = image[:140:4, (8, 1260)].mean(axis=0)
+        blue, green, _ = image[20:160:4, 650:800:4].mean(axis=(0, 1))
+        middle = image[360:440:4, 520:760:4].mean(axis=(0, 1))
+        if (np.all(corners[:, 1] > corners[:, 2] + 7) and blue > green + 8
+                and min(middle) > 21 and np.ptp(middle) < 2):
+            return "flash"
     if peak < 135 and image[320:400:8, ::8].mean() < 3:
         # The dark vortex has a blue upper centre and two green lower corners.
         blue, green, red = image[75:210:4, 540:740:4].mean(axis=(0, 1))
@@ -495,8 +614,9 @@ def verify_borrowed(image, config, row):
     return level == str(row["level"]) and np_level == str(row["np"])
 
 
-def reserve_capped(context, slot, *, confirm=False):
-    from bond_rotation_inspect import _close, _observe
+def open_bond(context, slot, *, confirm):
+    # ADB Shell treats the default LongPress as a tap on some MuMu builds.
+    from bond_rotation_inspect import _observe
     device = context.tasker.controller
     check_prebattle_stop()
     x = 134 + (slot - 1) * 203
@@ -504,8 +624,14 @@ def reserve_capped(context, slot, *, confirm=False):
         raise RuntimeError("长按检查羁绊失败")
     time.sleep(0.65)
     level, limit = _observe(context, device, slot, confirm=confirm)
-    _close(context, slot, confirm=confirm)
     print(f"第 {slot} 位羁绊 {level}/{limit}", flush=True)
+    return level, limit
+
+
+def reserve_capped(context, slot, *, confirm=False):
+    from bond_rotation_inspect import _close
+    level, limit = open_bond(context, slot, confirm=confirm)
+    _close(context, slot, confirm=confirm)
     return level == limit
 
 
@@ -514,7 +640,8 @@ def change_buffer(tasker, resource, old, new):
     from bond_rotation_action import _RotationEdit
     from maa.custom_action import CustomAction
 
-    slot = new["rotation"]["slot"]
+    slot = new["rotation"].get("last_slot", new["rotation"]["slot"])
+    allow_capped = new["rotation"].get("pending_bench_flame", {}).get("slot") == slot
 
     def team(config):
         members = [{"svtId": int(ENKIDU), "supportType": "friend"} if sid == "support"
@@ -553,7 +680,7 @@ def change_buffer(tasker, resource, old, new):
                     used, limit = editor._cost()
                     if used > limit:
                         raise RuntimeError(f"换人后 COST 超限 {used}/{limit}")
-                    if reserve_capped(context, slot):
+                    if reserve_capped(context, slot) and not allow_capped:
                         raise RuntimeError("替补已满绊")
                     check_prebattle_stop()
                     if not editor._confirmed_now(editor._in_formation_edit) or not editor._run_pipeline(
@@ -563,7 +690,7 @@ def change_buffer(tasker, resource, old, new):
                     if editor._wait_for_formation_page() != "confirm":
                         raise RuntimeError("换人后未回到队伍页")
                     editor._layout()
-                elif reserve_capped(context, slot, confirm=True):
+                elif reserve_capped(context, slot, confirm=True) and not allow_capped:
                     raise RuntimeError("恢复换人时发现替补已满绊")
             except Exception as error:
                 self.error = error
@@ -572,23 +699,97 @@ def change_buffer(tasker, resource, old, new):
                 editor._release_run_images()
             return CustomAction.RunResult(success=True)
 
-    action = Replace()
-    if not resource.register_custom_action("lb5_replace", action):
-        raise RuntimeError("无法注册羁绊换人")
+    run_party_action(tasker, resource, Replace(), "lb5_replace")
+
+
+def run_party_action(tasker, resource, action, name):
+    if not resource.register_custom_action(name, action):
+        raise RuntimeError(f"无法注册 {name}")
     entry = "原生自动战斗入口"
     try:
         job = tasker.post_task(entry, {entry: {
-            "action": {"type": "Custom", "param": {"custom_action": "lb5_replace"}},
+            "action": {"type": "Custom", "param": {"custom_action": name}},
             "next": [], "on_error": [],
         }}).wait()
     finally:
-        resource.unregister_custom_action("lb5_replace")
+        resource.unregister_custom_action(name)
     if isinstance(action.error, InterruptedError):
         raise action.error
     if action.error:
-        raise RuntimeError(f"羁绊换人失败：{action.error}") from action.error
+        raise RuntimeError(f"{name} 失败：{action.error}") from action.error
     if not job.succeeded:
-        raise RuntimeError("羁绊换人未完成")
+        raise RuntimeError(f"{name} 未完成")
+
+
+def unlock_bonds(context, config):
+    from bond_rotation_inspect import _close, _observe
+    from bond_flame import use_flame_from_detail
+
+    def check_request():
+        check_prebattle_stop()
+        if read(CONFIG) != config:
+            raise RuntimeError("核对梦火目标时配置已变动")
+
+    device = context.tasker.controller
+    for slot in pending_flames(config):
+        check_prebattle_stop()
+        sid = config["party"][slot - 1]
+        once = config["rotation"].get("pending_bench_flame")
+        if once and (once["id"] != sid or once["slot"] != slot):
+            raise RuntimeError("单次梦火目标与实际队员不符")
+        verify_party(wait_for(device, party_page), config)
+        level, limit = open_bond(context, slot, confirm=True)
+        full = level == limit
+        check_request()
+        if once and not (level == once["level"] and limit in (level, level + 1)):
+            _close(context, slot, confirm=True)
+            raise RuntimeError("后排单次梦火等级不符，请核对实际羁绊上限")
+        if full and 10 <= level < 15:
+            box = _observe(context, device, slot, confirm=True, opening=True)
+            raised = use_flame_from_detail(context, device, slot, box, before_submit=check_request)
+            if raised:
+                verify_party(wait_for(device, party_page), config)
+                after = open_bond(context, slot, confirm=True)
+                _close(context, slot, confirm=True)
+                if after != (level, level + 1):
+                    raise RuntimeError("已提交梦火，上限提升后羁绊读数不符")
+                print(f"已确认第 {slot} 位 {sid} 使用一枚梦火，上限 {level} → {level+1}", flush=True)
+                full = False
+        else:
+            _close(context, slot, confirm=True)
+        if read(CONFIG) != config:
+            raise RuntimeError("处理梦火时配置已变动")
+        if once:
+            if full:
+                raise RuntimeError("后排替补的羁绊上限未开放，保留待处理目标，出击前请核对梦火与 QP")
+            config["rotation"].pop("pending_bench_flame")
+        if full:
+            # Disabled or level 15. Avoid reopening the same dialog next run.
+            allowed = config["rotation"].get("flame_ids", [])
+            config["rotation"]["flame_ids"] = [v for v in allowed if v != sid]
+            print(f"第 {slot} 位未能开放上限，按满绊处理", flush=True)
+        else:
+            # Also covers recovery after a successful submit and interrupted save.
+            member = config["own"][own_index(config, sid)]
+            member.pop("to_cap")
+            member["can_gain"] = True
+        save_json(CONFIG, config)
+
+
+def handle_flames(tasker, resource, config):
+    from maa.custom_action import CustomAction
+
+    class Unlock(CustomAction):
+        error = None
+
+        def run(self, context, argv):
+            try:
+                unlock_bonds(context, config)
+            except Exception as error:
+                self.error = error
+            return CustomAction.RunResult(success=self.error is None)
+
+    run_party_action(tasker, resource, Unlock(), "lb5_flame")
 
 
 def verify_relief(image, config):
@@ -605,7 +806,7 @@ def verify_relief(image, config):
     return level.isdecimal() and int(level) >= minimum and skills == expected
 
 
-def confirm_team(device, config, row, *, change=None):
+def confirm_team(device, config, row, *, change=None, flame=None):
     image = wait_for(device, party_page, 18)
     check_prebattle_stop()
     if ("6骑冠位" in label(image, 330, 353, 620, 53)
@@ -648,7 +849,12 @@ def confirm_team(device, config, row, *, change=None):
         if read(CONFIG) != old:
             raise RuntimeError("换人期间配置已变动")
         save_json(CONFIG, config)
-        print("已核对换人", buffer_id(old), "→", buffer_id(config), flush=True)
+        index = config["rotation"].get("last_slot", config["rotation"]["slot"]) - 1
+        print("已核对换人", old["party"][index], "→", config["party"][index], flush=True)
+    if flame:
+        handle_flames(*flame, config)
+        verify_party(wait_for(device, party_page), config)
+        wait_for(device, active_np, 10)
     check_prebattle_stop()
     click(device, 1155, 671, 1)
 
@@ -700,6 +906,13 @@ def result_page(image):
         return "exp"
     if loot_page(image):
         return "loot"
+    if (label(image, 550, 600, 180, 39) == "概念礼装"
+            and label(image, 446, 649, 384, 70) == "请点击游戏界面"):
+        return "bond_ce"
+    if (label(image, 1077, 57, 177, 42) == "概念礼装"
+            and template(image, "友情召唤/详情关闭按钮.png", (0, 0, 95, 90), 0.9)
+            and label(image, 509, 467, 159, 48) == "持有技能"):
+        return "bond_ce_detail"
     if (label(image, 520, 22, 255, 70) == "战斗结果"
             and label(image, 540, 78, 620, 146) == "等级提升"):
         return "upgrade"
@@ -712,6 +925,7 @@ def settlement(device, config, bond_frame=None, estimate=None):
     gains = None
     capped = False
     estimated = False
+    full = set()
     deadline = time.monotonic() + 60
     while time.monotonic() < deadline:
         cached = bond_frame is not None
@@ -721,13 +935,13 @@ def settlement(device, config, bond_frame=None, estimate=None):
         if not page:
             time.sleep(0.22)
             continue
-        full = set()
         if page == "bond" and bond_max(image):
             if "rotation" not in config:
                 raise RuntimeError("检测到羁绊已满，请调整编队")
-            full = max_slots(image)
-            if not full:
+            detected = max_slots(image)
+            if not detected:
                 raise RuntimeError("无法定位已满绊的槽位")
+            full.update(detected)
         if gains is None:
             if page == "bond":
                 gains = bond_gains(image, full) if full else bond_gains(image)
@@ -735,7 +949,9 @@ def settlement(device, config, bond_frame=None, estimate=None):
                     time.sleep(0.22)
                     continue
             elif estimate:
-                gains = estimate
+                # An upgrade overlay may obscure one MAX while another MAX
+                # was readable. Preserve the slot and exclude unknown overflow.
+                gains = [0 if i in full else value for i, value in enumerate(estimate)]
                 estimated = True
             else:
                 raise RuntimeError("未读取到五人羁绊")
@@ -751,25 +967,52 @@ def settlement(device, config, bond_frame=None, estimate=None):
         if page == "loot":
             click(device, 1085, 640, 0.7)
             break
-        if page == "upgrade":
+        if page == "bond_ce_detail":
+            click(device, 40, 42, 0.65)
+        elif page in ("upgrade", "bond_ce"):
             click(device, 1203, 72, 0.6)
         else:
             click(device, 1050, 100, 0.55)
     else:
         raise RuntimeError("等待结算或掉落页超时")
 
-    def repeat(im):
-        return (label(im, 428, 86, 420, 55).startswith("是否连续进行同一关卡")
-                and label(im, 296, 549, 284, 70) == "关闭")
+    return gains, capped, estimated
 
-    image = wait_for(device, lambda im: friend_dialog(im) or repeat(im) or lb5_map(im), 25)
+
+def repeat_dialog(im):
+    return (label(im, 428, 86, 420, 55).startswith("是否连续进行同一关卡")
+            and label(im, 296, 549, 284, 70) == "关闭")
+
+
+def can_repeat(im):
+    # Low AP goes back through the verified gold-only refill path.
+    ap = label(im, 663, 327, 151, 43)
+    return (repeat_dialog(im) and re.fullmatch(r"[0-9]{1,3}/[0-9]{1,3}", ap) is not None
+            and int(ap.split("/")[0]) >= 40
+            and label(im, 733, 290, 85, 44) == "40"
+            and label(im, 704, 551, 268, 67) == "连续出击"
+            and label(im, 540, 460, 44, 42) == "关"
+            and label(im, 790, 460, 44, 42) == "关")
+
+
+def finish_result(device, allow_repeat):
+    image = wait_for(device, lambda im: friend_dialog(im) or repeat_dialog(im) or lb5_map(im), 25)
     if friend_dialog(image):
         click(device, 314, 610)
-        image = wait_for(device, lambda im: repeat(im) or lb5_map(im), 25)
-    if repeat(image):
-        click(device, 447, 579)
-    wait_for(device, lb5_map, 35)
-    return gains, capped, estimated
+        image = wait_for(device, lambda im: repeat_dialog(im) or lb5_map(im), 25)
+    if repeat_dialog(image):
+        if allow_repeat and can_repeat(image) and can_repeat(screenshot(device)) and not STOP.exists():
+            click(device, 837, 580, 0.85)
+            image = wait_for(device, lambda im: support_page(im) or lb5_map(im) or servant_full(im), 25)
+            if support_page(image):
+                print("连续出击，重新筛选助战", flush=True)
+                return True
+            if servant_full(image):
+                return True
+        else:
+            click(device, 447, 579)
+            wait_for(device, lb5_map, 35)
+    return False
 
 
 def save_json(path, data):
@@ -815,18 +1058,28 @@ def farm(args, party):
     estimated_total = 0
     estimates = 0
     index = 0
+    repeating = False
     while not args.runs or index < args.runs:
         if STOP.exists():
             print("已按要求停止")
             return
         print(time.strftime("%H:%M:%S"), f"开始第 {index+1}/{args.runs or '连续'} 场", flush=True)
         begin = time.monotonic()
-        open_alpha(device)
-        wait_support(tasker, device, args.gold)
+        if read(CONFIG) != config:
+            raise RuntimeError("出击前本地配置已变动，请重新启动")
+        if not repeating:
+            open_alpha(device)
+        if wait_support(tasker, device, args.gold, config) is True:
+            repeating = False
         selection = search(tasker, device, (config, inventory), history, args.refreshes)
         next_party = selection["config"]
         change = (tasker, resource, config) if next_party is not config else None
-        confirm_team(device, next_party, selection["row"], change=change)
+        if not repeating:
+            flame = (tasker, resource) if pending_flames(next_party) else None
+            confirm_team(device, next_party, selection["row"], change=change, flame=flame)
+            if flame:
+                bonus = support_bonus(selection["row"], next_party["party"], inventory)
+                selection["bond"] = effective_bond(ALPHA, next_party["own"], bonus)
         config = next_party
         skip_intro(device)
         result, bond_frame = run_battle(tasker, resource, selection, config)
@@ -844,6 +1097,12 @@ def farm(args, party):
                 estimates += 1
             elif result.turns == 1:
                 measured_1t += sum(gains)
+            more = not args.runs or index + 1 < args.runs
+            allow_repeat = (config.get("repeat") is True and more and result.turns == 1
+                            and not (capped and "rotation" not in config)
+                            and not pending_flames(config) and not replacements(config, inventory)
+                            and read(CONFIG) == config)
+            repeating = finish_result(device, allow_repeat)
         elapsed = time.monotonic() - begin
         record(history, selection["key"], elapsed, won, result.turns)
         save_json(stats, history)
