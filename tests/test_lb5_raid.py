@@ -10,6 +10,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "agent"))
 import lb5_raid as raid
+import lb5_equips as equips
 from lb5 import (CASTORIA, DARK_KOYAN, ELIZABETH, ENKIDU, MORGAN, NIGHTINGALE, SANTA,
                  TYPHON, WAVER, check_rotation, effective_bond, replacements, strategies)
 from raid_score import choose, record
@@ -656,6 +657,18 @@ class RaidTests(unittest.TestCase):
         team["own"][4]["to_cap"] = 0
         return team
 
+    def test_low_order_only_breaks_ties_between_eligible_members(self):
+        team = self.low_team()
+        team["rotation"]["low_order"] = {"report": ["c", "a", "b"]}
+        check_rotation(team, self.box)
+        row = dict(bonus=0, report=20)
+        self.assertEqual(raid.low_options(team, self.box, 6, row), ["b", "c", "a"])
+        self.box["c"].add("already_ten")
+        self.assertEqual(raid.low_options(team, self.box, 6, row), ["b", "a"])
+        team["rotation"]["low_order"]["report"].append("a")
+        with self.assertRaises(ValueError):
+            check_rotation(team, self.box)
+
     def test_low_pool_uses_rarity_and_skips_mash_and_known_ten(self):
         for rarity, sid, level, allowed in ((0, "x", 0, False), (4, "x", 1, False),
                                              (3, "800100", 2, False), (1, "x", 9, True),
@@ -1182,3 +1195,115 @@ class RaidTests(unittest.TestCase):
         self.assertEqual(settings["preferred"], "custom")
         self.assertEqual(priority_order(settings), ("gold",))
         self.assertFalse(settings["maximize"])
+
+
+class RaidEquipTests(unittest.TestCase):
+    def setUp(self):
+        self.config = dict(party=["a", "support", "b", "c", "d", "e"],
+                           rotation={"equipment": {"grand": ["a", "b", "c"]}},
+                           own=[{"can_gain": True} for _ in range(5)])
+        self.tags = {"a": {"female", "good"}, "b": {"female", "lawful"},
+                     "c": {"female"}, "d": {"female", "lawful", "good"},
+                     "e": {"female", "lawful", "good"}}
+        self.row = dict(bonus=0, report=20, bride=20)
+        self.current = {(0, "main"): "p1", (2, "main"): "flat", (3, "main"): "snow",
+                        (4, "main"): None, (5, "main"): "p2", (0, "reward"): "lunch",
+                        (2, "reward"): "detective", (3, "reward"): "horse"}
+        self.catalog = {}
+        for eid, bonus, cost in (("p1", 2, 9), ("p2", 2, 9), ("flat", 50, 5), ("snow", 5, 12),
+                                 ("lunch", 10, 12), ("detective", 5, 12), ("horse", 1, 12),
+                                 ("bride", 4, 12)):
+            target = "lawful_female" if eid == "bride" else "all"
+            kind = "flat_per_servant" if eid == "flat" else "percent"
+            self.catalog[eid] = dict(cost=cost, bond=dict(target=target, bonus=bonus, bonus_type=kind))
+
+    def plan(self, used=111):
+        return equips.best_layout(self.config, self.tags, self.row, self.catalog,
+                                  self.current, (used, 112))
+
+    def gains(self, layout):
+        equips.apply_bonuses(self.config, self.tags, layout.values(), self.catalog)
+        bonus = raid.support_bonus(self.row, self.config["party"], self.tags)
+        return effective_bond("α", self.config["own"], bonus)
+
+    def test_prefer_three_target_bonus_with_support_and_keep_flat(self):
+        self.assertEqual(sum(self.gains(self.current)), 44168)
+        plan = self.plan()
+        self.assertEqual(plan, {**self.current, (3, "reward"): "bride"})
+        self.assertEqual(self.gains(plan), [8407, 10025, 7059, 9547, 9547])
+        self.assertEqual(self.config["rotation"]["low_bonus"], {"bonus": 24, "bride": 4})
+
+    def test_ignore_capped_earners_and_keep_existing_on_tie(self):
+        for i in (1, 3, 4):
+            self.config["own"][i]["to_cap"] = 0
+        self.assertEqual(self.plan(), self.current)
+        for member in self.config["own"]:
+            member["to_cap"] = 20
+        self.assertEqual(self.plan(), self.current)
+
+    def test_freed_reward_can_fill_empty_main_only_when_cost_allows(self):
+        del self.current[2, "reward"]
+        self.assertIsNone(self.plan(101)[4, "main"])
+        plan = self.plan(100)
+        self.assertIsNotNone(plan[4, "main"])
+        self.assertEqual(len(set(plan.values())), len(plan))
+        self.assertEqual(set(plan), set(self.current))
+        self.assertEqual(equips.main_cost(plan, self.catalog), 47)
+
+    def test_unexpected_cost_or_duplicate_blocks_optimization(self):
+        with self.assertRaises(ValueError):
+            self.plan(113)
+        self.current[0, "main"] = "p2"
+        with self.assertRaises(ValueError):
+            self.plan()
+
+    def test_only_saved_roster_enables_repeat(self):
+        self.assertTrue(raid.equip_pending(self.config))
+        self.config["rotation"]["equipment"]["applied"] = self.config["party"][:]
+        self.assertFalse(raid.equip_pending(self.config))
+        self.config["party"][2] = WAVER
+        self.assertTrue(raid.equip_pending(self.config))
+
+    def test_confirm_skips_reward_phase_until_two_normal_frames(self):
+        editor = Mock()
+        expected = {(0, "main"): "p1"}
+        with patch.object(equips.time, "sleep"), patch.object(
+                equips, "match_card", side_effect=["lunch", "lunch", "p1", "p1"]):
+            self.assertEqual(equips.read_mains(editor, [0], expected=expected), expected)
+        self.assertEqual(editor._shot.call_count, 4)
+
+    def test_pale_unrecognized_card_cannot_pass_as_an_empty_slot(self):
+        editor = Mock()
+        editor._cost.return_value = (111, 112)
+        costs = dict(a=16, b=16, c=16, d=16, e=12)
+        self.current[3, "main"] = None
+        with patch.object(equips, "prepare_templates"), patch.object(
+                equips, "read_layout", return_value=self.current), self.assertRaisesRegex(RuntimeError, "COST"):
+            equips.optimize(editor, self.config, self.tags, self.row, self.catalog, costs, Mock())
+        editor.controller.post_click.assert_not_called()
+
+    def test_delayed_transition_to_grand_main_selection(self):
+        editor = Mock()
+        editor._equip_entry_state.side_effect = ["grand", "select", "grand"]
+
+        def wait_for(check, seconds):
+            return any(check() for _ in range(2))
+
+        editor._wait_for.side_effect = wait_for
+        editor._equip_matches_slot_stable.return_value = (True, None)
+        with patch.object(equips, "open_slot"), patch.object(equips.time, "sleep"), \
+                patch.object(equips, "read_popup", return_value="horse"), \
+                patch.object(equips, "pick_card") as pick:
+            equips.replace_card(editor, self.current, (3, "main"), {"id": "42"}, Mock())
+        pick.assert_called_once()
+        self.assertEqual([c.args for c in editor.controller.post_click.call_args_list],
+                         [(389, 310), (838, 565)])
+
+    def test_popup_requires_two_consecutive_matching_rewards(self):
+        editor = Mock()
+        editor._equip_entry_state.return_value = "grand"
+        with patch.object(equips.time, "sleep"), patch.object(
+                equips, "match_card", side_effect=["p1", "horse", "p1", "bride", "p1", "bride"]):
+            self.assertEqual(equips.read_popup(editor, "p1"), "bride")
+        self.assertEqual(editor._shot.call_count, 3)
+        editor.controller.post_click.assert_not_called()

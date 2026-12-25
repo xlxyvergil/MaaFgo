@@ -29,6 +29,7 @@ BONUS_TARGETS = {
     "costume": "has_sprite",
     "alien": "star_or_evil",
     "report": "lawful_good",
+    "chaotic_seven": "chaotic_seven",
 }
 
 
@@ -238,6 +239,21 @@ def check_rotation(config, inventory):
     low = rotation.get("low_star", {})
     if not isinstance(low, dict):
         raise ValueError("请按后排槽位设置 low_star")
+    settings = rotation.get("equipment")
+    if settings is not None:
+        if (not isinstance(settings, dict) or not isinstance(settings.get("cards"), dict)
+                or not isinstance(settings.get("grand"), list)
+                or any(not isinstance(sid, str) or sid not in inventory or sid == "support"
+                       for sid in settings["grand"])):
+            raise ValueError("请核对自有冠位从者和礼装清单")
+    priorities = rotation.get("low_order", {})
+    if not isinstance(priorities, dict):
+        raise ValueError("请按助战礼装指定低星同分顺序")
+    for target, ids in priorities.items():
+        if (target not in ("default", *BONUS_TARGETS) or not isinstance(ids, list)
+                or any(not isinstance(sid, str) or "low_star" not in inventory.get(sid, ())
+                       for sid in ids) or len(ids) != len(set(ids))):
+            raise ValueError("低星优先表只能包含库存中的不同低星从者")
     modifiers = rotation.get("low_bonus", {})
     if not isinstance(modifiers, dict) or any(
             key not in ("bonus", *BONUS_TARGETS) or type(value) is not int or value < 0
@@ -280,16 +296,22 @@ def low_slots(config, inventory):
 
 
 def low_options(config, inventory, slot, row):
-    """Sort by this support's yield, then by coverage for subsequent supports."""
+    """Score actual traits first. A support-specific tie-break can save CE cost."""
     if slot not in low_slots(config, inventory):
         return []
     modifiers = config["rotation"].get("low_bonus", {})
+    orders = config["rotation"].get("low_order", {})
+    preferred = next((ids for key, ids in orders.items() if key != "default" and row.get(key)),
+                     orders.get("default", []))
+    priority = {sid: -index for index, sid in enumerate(preferred)}
 
     def rank(sid):
         tags = inventory[sid]
-        coverage = sum(target_matches(target, tags) for target in BONUS_TARGETS.values())
+        coverage = sum(target_matches(BONUS_TARGETS[key], tags)
+                       for key in ("bride", "costume", "alien", "report"))
         local = support_bonus({"bonus": 0, **modifiers}, [sid], inventory)[0]
-        return local + support_bonus(row, [sid], inventory)[0], coverage
+        return (local + support_bonus(row, [sid], inventory)[0],
+                priority.get(sid, -len(preferred)), coverage)
 
     return sorted(low_pool(config, inventory), key=rank, reverse=True)
 

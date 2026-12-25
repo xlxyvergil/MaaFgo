@@ -26,6 +26,7 @@ from lb5 import (ALPHA, ENKIDU, FRONT_RELIEFS, QUESTS, SANTA, TYPHON, buffer_id,
                  low_options, low_proposal, low_slots, own_index, pending_flames, projected_bench,
                  replacements, strategies, support_bonus, valid_party)
 from raid_score import choose, record
+from lb5_equips import apply_bonuses, equip_catalog, optimize
 
 CONFIG = ROOT / "config/lb5.json"
 STOP = ROOT / "config/lb5.stop"
@@ -419,6 +420,9 @@ def load_party():
     if not valid_party(config, inventory):
         raise ValueError("请检查 α 编队、技能、五名自有从者的羁绊余量和本地库存")
     check_rotation(config, inventory)
+    settings = config.get("rotation", {}).get("equipment")
+    if settings is not None:
+        equip_catalog(ROOT, settings, read)
     return config, inventory
 
 
@@ -773,33 +777,51 @@ def remember_low_edit(old, new, slot):
     old.update(pending)
 
 
+def raid_editor(context, config):
+    from bond_rotation_action import _RotationEdit
+    editor = _RotationEdit()
+    editor.context = context
+    editor.controller = context.tasker.controller
+    editor.region = "CN"
+    editor.grand_class = ""
+    editor.use_support_substitution = editor.auto_equip = False
+    editor.direct_formation_mode = editor.list_view_prepared = False
+    editor._init_paths()
+    editor._set_targets(raid_team(config))
+    return editor
+
+
+def raid_team(config):
+    members = [{"svtId": int(ENKIDU), "supportType": "friend"} if sid == "support"
+               else {"svtId": int(sid)} for sid in config["party"]]
+    return {"team": {"onFieldSvts": members[:3], "backupSvts": members[3:]}}
+
+
+def commit_editor(editor):
+    check_prebattle_stop()
+    if not editor._confirmed_now(editor._in_formation_edit) or not editor._run_pipeline(
+            "自动编队-编队决定"):
+        raise RuntimeError("未确认编辑页")
+    editor._confirm_formation_change_if_present()
+    if editor._wait_for_formation_page() != "confirm":
+        raise RuntimeError("未回到队伍页")
+    editor._layout()
+
+
 def change_buffer(tasker, resource, old, new, *, ranked=(), inventory=None):
     """Use the existing formation editor for just the calibrated reserve slot."""
-    from bond_rotation_action import _RotationEdit
     from maa.custom_action import CustomAction
 
     slot = new["rotation"].get("last_slot", new["rotation"]["slot"])
     allow_capped = new["rotation"].get("pending_bench_flame", {}).get("slot") == slot
 
-    def team(config):
-        members = [{"svtId": int(ENKIDU), "supportType": "friend"} if sid == "support"
-                   else {"svtId": int(sid)} for sid in config["party"]]
-        return {"team": {"onFieldSvts": members[:3], "backupSvts": members[3:]}}
-
     class Replace(CustomAction):
         error = None
 
         def run(self, context, argv):
-            editor = _RotationEdit()
-            editor.context = context
-            editor.controller = context.tasker.controller
-            editor.region = "CN"
-            editor.grand_class = ""
-            editor.use_support_substitution = editor.auto_equip = False
-            editor.direct_formation_mode = editor.list_view_prepared = False
+            editor = None
             try:
-                editor._init_paths()
-                editor._set_targets(team(old))
+                editor = raid_editor(context, old)
                 if editor._init_scale() is None or editor._wait_for_formation_page() != "confirm":
                     raise RuntimeError("未确认队伍页")
                 editor._layout()
@@ -815,18 +837,12 @@ def change_buffer(tasker, resource, old, new, *, ranked=(), inventory=None):
                     if editor._open_initial_configuration() != "edit":
                         raise RuntimeError("无法进入编队编辑")
                     editor._layout()
-                    edit_reserve(editor, context, team, old, new, slot, ranked, inventory, allow_capped)
+                    edit_reserve(editor, context, raid_team, old, new, slot, ranked, inventory, allow_capped)
                     check_prebattle_stop()
                     if ranked:
                         remember_low_edit(old, new, slot)
                         check_prebattle_stop()
-                    if not editor._confirmed_now(editor._in_formation_edit) or not editor._run_pipeline(
-                            "自动编队-编队决定"):
-                        raise RuntimeError("换人后未确认编辑页")
-                    editor._confirm_formation_change_if_present()
-                    if editor._wait_for_formation_page() != "confirm":
-                        raise RuntimeError("换人后未回到队伍页")
-                    editor._layout()
+                    commit_editor(editor)
                 elif reserve_capped(context, slot, confirm=True, at_ten=bool(ranked)) and not allow_capped:
                     if slot == 3 and new["rotation"].get("front_first"):
                         new["own"][1]["to_cap"] = 0
@@ -838,7 +854,8 @@ def change_buffer(tasker, resource, old, new, *, ranked=(), inventory=None):
                 self.error = error
                 return CustomAction.RunResult(success=False)
             finally:
-                editor._release_run_images()
+                if editor is not None:
+                    editor._release_run_images()
             return CustomAction.RunResult(success=True)
 
     run_party_action(tasker, resource, Replace(), "lb5_replace")
@@ -1000,6 +1017,70 @@ def rotate_low(tasker, resource, selection, history, inventory, config):
     selection.update(current)
 
 
+def equip_pending(config):
+    settings = config.get("rotation", {}).get("equipment")
+    return settings is not None and settings.get("applied") != config["party"]
+
+
+def equip_party(tasker, resource, selection, inventory, config):
+    """Re-read the game after a restart, including edits committed before a local save."""
+    from maa.custom_action import CustomAction
+    from lb5_equips import read_mains
+
+    settings = config["rotation"]["equipment"]
+    catalog = equip_catalog(ROOT, settings, read)
+    servant_costs = read(ROOT / "agent/custom/bond_completion_costs.json")["servants"]
+
+    def check():
+        check_prebattle_stop()
+        if read(CONFIG) != config:
+            raise RuntimeError("调整羁绊礼装时配置已变动")
+
+    class Equip(CustomAction):
+        error = None
+        plan = None
+
+        def run(self, context, argv):
+            editor = None
+            try:
+                check()
+                editor = raid_editor(context, config)
+                if editor._init_scale() is None or editor._wait_for_formation_page() != "confirm":
+                    raise RuntimeError("调整礼装前未确认队伍页")
+                editor._layout()
+                if editor._open_initial_configuration() != "edit":
+                    raise RuntimeError("无法进入礼装编辑页")
+                editor._layout()
+                plan = optimize(editor, config, inventory, selection["row"], catalog, servant_costs, check)
+                check()
+                commit_editor(editor)
+                mains = {k: eid for k, eid in plan.items() if k[1] == "main"}
+                read_mains(editor, [k[0] for k in mains], expected=mains)
+                self.plan = plan
+            except Exception as error:
+                self.error = error
+                return CustomAction.RunResult(success=False)
+            finally:
+                if editor is not None:
+                    editor._release_run_images()
+            return CustomAction.RunResult(success=True)
+
+    edit = Equip()
+    run_party_action(tasker, resource, edit, "lb5_equipment")
+    verify_party(wait_for(tasker.controller, party_page), config)
+    updated = deepcopy(config)
+    apply_bonuses(updated, inventory, edit.plan.values(), catalog)
+    updated["rotation"]["equipment"]["applied"] = updated["party"][:]
+    check_rotation(updated, inventory)
+    bonus = support_bonus(selection["row"], updated["party"], inventory)
+    gains = effective_bond(ALPHA, updated["own"], bonus)
+    check()
+    save_json(CONFIG, updated)
+    config.update(updated)
+    selection["bond"] = gains
+    print("已核对羁绊礼装，预计", gains, "合计", sum(gains), flush=True)
+
+
 def confirm_team(device, config, row, *, change=None, flame=None, low=None):
     image = wait_for(device, party_page, 18)
     check_prebattle_stop()
@@ -1045,12 +1126,14 @@ def confirm_team(device, config, row, *, change=None, flame=None, low=None):
     def active_np(im):
         return party_page(im) and verify_borrowed(im, config, row) and verify_relief(im, config)
 
-    for _ in range(3):
-        wait_for(device, active_np, 10)
-        if active_np(screenshot(device)):
-            break
-    else:
+    def check_active_np():
+        for _ in range(3):
+            wait_for(device, active_np, 10)
+            if active_np(screenshot(device)):
+                return
         raise RuntimeError("队伍页助战等级和宝具未能连续确认")
+
+    check_active_np()
     check_prebattle_stop()
     if change:
         if read(CONFIG) != old:
@@ -1065,6 +1148,10 @@ def confirm_team(device, config, row, *, change=None, flame=None, low=None):
     if low and (change or flame):
         rotate_low(*low, config)
         wait_for(device, active_np, 10)
+    if low and equip_pending(config):
+        tasker, resource, selection, _, inventory = low
+        equip_party(tasker, resource, selection, inventory, config)
+        check_active_np()
     check_prebattle_stop()
     click(device, 1155, 671, 1)
 
@@ -1309,7 +1396,7 @@ def farm(args, party):
             flame = (tasker, resource) if pending_flames(next_party) else None
             low = None
             rotation = next_party.get("rotation", {})
-            if rotation.get("low_star") or rotation.get("front_first"):
+            if rotation.get("low_star") or rotation.get("front_first") or rotation.get("equipment"):
                 low = tasker, resource, selection, history, inventory
             confirm_team(device, next_party, selection["row"], change=change, flame=flame, low=low)
             if flame:
@@ -1358,6 +1445,7 @@ def farm(args, party):
                             and not (capped and "rotation" not in config)
                             and not pending_flames(config) and not replacements(config, inventory)
                             and not low_slots(config, inventory)
+                            and not equip_pending(config)
                             and read(CONFIG) == config)
             repeating = finish_result(device, allow_repeat)
         elapsed = time.monotonic() - begin
