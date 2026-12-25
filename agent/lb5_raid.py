@@ -674,6 +674,9 @@ def result_page(image):
         return "exp"
     if loot_page(image):
         return "loot"
+    if (label(image, 520, 22, 255, 70) == "战斗结果"
+            and label(image, 540, 78, 620, 146) == "等级提升"):
+        return "upgrade"
     return None
 
 

@@ -108,6 +108,14 @@ class RaidTests(unittest.TestCase):
             raid.skip_intro(None)
             self.assertEqual([call.args[3] for call in click.call_args_list], [0.5, 0.3, 0.25, 0.25, 0.25])
 
+    def test_mystic_code_level_up_requires_battle_result_header(self):
+        with patch.object(raid, "template", return_value=False), \
+                patch.object(raid, "label", side_effect=["", "", "战斗结果", "等级提升"]):
+            self.assertEqual(raid.result_page(None), "upgrade")
+        with patch.object(raid, "template", return_value=False), \
+                patch.object(raid, "label", side_effect=["", "", "战斗结果", ""]):
+            self.assertIsNone(raid.result_page(None))
+
     def test_settlement_caches_only_one_debit_and_advances_upgrade(self):
         gains = [9486, 9755, 7964, 7964, 8190]
         with patch.object(raid, "screenshot", side_effect=["upgrade", "exp", "loot"]), \
