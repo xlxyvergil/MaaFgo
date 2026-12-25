@@ -13853,6 +13853,17 @@
       },
       {
         "alpha_mask_changed_pixels": 0,
+        "file": "506100/card_servant_11.png",
+        "fully_transparent_changed_pixels": 0,
+        "group": "costume",
+        "key": "506130",
+        "quantization_profile": "libimagequant-256-alpha-classes-v1",
+        "sha256": "7399251a91ab6f167b0561d849ecbf14188954c4aa46055b5331063cac64bc8e",
+        "source": "https://static.atlasacademy.io/JP/Servants/Commands/506100/card_servant_11.png",
+        "source_sha256": "04cf92c715fcb46bb7e567f473c828a8c717360362c6194ad686c0a986e36ad7"
+      },
+      {
+        "alpha_mask_changed_pixels": 0,
         "file": "506100/card_servant_2.png",
         "fully_transparent_changed_pixels": 0,
         "group": "ascension",

@@ -1049,11 +1049,16 @@ class BundledCatalogTests(unittest.TestCase):
 
         roster = json.loads((ROOT / "agent/custom/servant_list.json").read_text(encoding="utf-8"))
         images = ROOT / "assets/resource/base/image"
-        for sid, face in (("306500", "f_3065300.png"), ("600700", "f_6007300.png")):
+        cards = json.loads((ROOT / "agent/battle_editor/data/np_cards.json").read_text(encoding="utf-8"))
+        for sid, costume in (("306500", "306530"), ("506100", "506130"), ("600700", "600730")):
+            face = f"f_{costume}0.png"
             self.assertIn(face, next(s for s in roster["servants"] if s["id"] == sid)["images"])
             for folder in ("servant_face", "NarrowFigures"):
                 self.assertTrue((images / folder / face).is_file())
             self.assertTrue((images / "ServantStatus" / sid / "status_servant_11.png").is_file())
+            self.assertTrue((images / "CommandCards" / sid / "card_servant_11.png").is_file())
+            self.assertIn({"group": "costume", "key": costume, "variant": 11,
+                           "asset": f"base:{sid}/card_servant_11.png"}, cards["servants"][sid]["portraits"])
 
         equips = {row["id"]: row for row in catalog["equips"]}
         for eid in (9409800, 9409810, 9409820, 9409830, 9312720, 9312730):

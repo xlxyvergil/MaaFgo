@@ -49,7 +49,7 @@
       "bytes": 193947
     }
   ],
-  "servantCatalogSha256": "b55c90753c081390e622ca5091fcc4a84d502cd2b5b98349a101fdc24f6ddbef",
+  "servantCatalogSha256": "9dcadbd3b9c4b8b7f86c29ea4b5ff023f6e590a334c446d58332af5dd9edadff",
   "missingServantIds": [],
   "noActiveSkillMetadataIds": [
     1700100,
@@ -1075,6 +1075,27 @@
         }
       ],
       "method": "Incremental CN localization of Solomon and his bond CE."
+    },
+    {
+      "date": "2026-12-25",
+      "servantIds": [],
+      "costumeServantIds": [
+        506100
+      ],
+      "equipIds": [],
+      "sources": [
+        {
+          "url": "https://api.atlasacademy.io/nice/JP/servant/506100",
+          "sha256": "7b920a9b0b2237866713d37d83c161a5fc16aea0dd4bb6358d6b1c6d82423507"
+        }
+      ],
+      "resolvedCostumes": [
+        {
+          "servantId": 506100,
+          "costumeId": 506130
+        }
+      ],
+      "method": "Append JP costume templates and command portrait for Amakusa Shirou (Santa)."
     }
   ],
   "incrementalSources": [
