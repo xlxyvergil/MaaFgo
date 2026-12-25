@@ -929,15 +929,19 @@ class SupportAction(CustomAction):
 
     # ---------- 宝具等级匹配 ----------
     def _match_np(self, img, np_dir, bx, by, expect):
-        import cv2
         if expect <= 0:
             return True
+        level = self._read_np_level(img, np_dir, bx, by)
+        return level is not None and level >= expect
+
+    def _read_np_level(self, img, np_dir, bx, by):
+        import cv2
         if not os.path.isdir(np_dir):
             mfaalog.error(f"[SupportAction] 宝具模板目录不存在: {np_dir}")
-            return False
+            return None
         roi = _roi(img, bx, by, NP_ROI[0], NP_ROI[1], NP_ROI[2], NP_ROI[3])
         if roi is None:
-            return False
+            return None
         roi_gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
         best = (TH_NP, None, None, None)
         for f in sorted(os.listdir(np_dir)):
@@ -971,15 +975,13 @@ class SupportAction(CustomAction):
         score, level, filename, digit_score = best
         if level is None:
             mfaalog.diagnostic("[SupportAction] 宝具等级无命中")
-            return False
+            return None
         # 只有胜出的等级可以接受复核。数字不符时不退回次高分，以免把宝5认成宝3。
         if digit_score is not None and (not np.isfinite(digit_score) or digit_score <= TH_NP):
             mfaalog.diagnostic(f"[SupportAction] 宝具等级疑似{level}，数字得分={digit_score:.3f}，无法确认")
-            return False
-        ok = level >= expect
-        mfaalog.diagnostic(f"[SupportAction] 宝具 期望>={expect} 识别=lv{level}({filename}) "
-                     f"score={score:.3f} -> {'OK' if ok else 'NO'}")
-        return ok
+            return None
+        mfaalog.diagnostic(f"[SupportAction] 宝具识别=lv{level}({filename}) score={score:.3f}")
+        return level
 
     # ---------- OCR 识别英灵等级(懒加载) ----------
     # PaddleOCR rec.onnx 直识别 "120/120" 格式, 跳过 det(检测框易漏第一位数字)

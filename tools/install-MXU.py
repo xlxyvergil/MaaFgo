@@ -313,7 +313,7 @@ def install_resource():
 
 
 def install_chores():
-    for file in ["README.md", "LICENSE", "打开编队编辑器.cmd"]:
+    for file in ["README.md", "LICENSE", "打开编队编辑器.cmd", "No5-Alpha.cmd", "No5-Stop.cmd"]:
         if (working_dir / file).exists():
             shutil.copy2(
                 working_dir / file,
@@ -325,7 +325,7 @@ def install_chores():
         shutil.copy2(announcement, install_path)
 
     (install_path / "docs").mkdir(parents=True, exist_ok=True)
-    for name in ("HTML编队与战斗逻辑工具使用说明.md", "AI组队使用说明.md"):
+    for name in ("HTML编队与战斗逻辑工具使用说明.md", "AI组队使用说明.md", "LB5-Alpha.md"):
         shutil.copy2(working_dir / "docs" / name, install_path / "docs" / name)
 
 

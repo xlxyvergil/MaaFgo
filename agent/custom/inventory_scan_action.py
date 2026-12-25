@@ -924,7 +924,16 @@ class BuildPlayerInventory(AutoFormationFromChaldea):
                 frame, matrix, variants, extractor, threshold, margin
             )
         first = match_image(first_image)
+        grid = getattr(self, "last_rarity_grid", None)
         second = match_image(second_image)
+        if first and grid and extractor == self._visible_servant_features:
+            # Recheck the same cell coordinates on the second frame when
+            # animated stars change the best grid phase.
+            origins = grid.get("card_origins")
+            if origins and origins != (getattr(self, "last_rarity_grid", None) or {}).get("card_origins"):
+                matching = self._match_cells(second_image, matrix, variants,
+                    lambda frame: extractor(frame, origins), threshold, margin)
+                second.update({key: hit for key, hit in matching.items() if key in first})
         stable = {}
         for item_id, one in first.items():
             two = second.get(item_id)
@@ -948,17 +957,18 @@ class BuildPlayerInventory(AutoFormationFromChaldea):
         scores = matrix @ np.stack(card_features).T
         best_by_center = {}
         for card_index, center in enumerate(centers):
-            best_by_id = {}
-            for variant_index, (item_id, template_name) in enumerate(variants):
-                score = float(scores[variant_index, card_index])
-                previous = best_by_id.get(item_id)
-                if previous is None or score > previous[0]:
-                    best_by_id[item_id] = (score, template_name)
-            ranked = sorted(best_by_id.items(), key=lambda item: item[1][0], reverse=True)
-            if not ranked:
+            column = scores[:, card_index]
+            if not column.size:
                 continue
-            item_id, (score, template_name) = ranked[0]
-            second_score = ranked[1][1][0] if len(ranked) > 1 else -1.0
+            winner = int(column.argmax())
+            score = float(column[winner])
+            if not np.isfinite(score) or score < threshold:
+                continue
+            item_id, template_name = variants[winner]
+            # Only a different identity within the margin can invalidate this hit.
+            competitors = np.flatnonzero(column > score - margin)
+            second_score = max((float(column[i]) for i in competitors
+                                if variants[i][0] != item_id), default=-1.0)
             if score >= threshold and score - second_score >= margin:
                 old = best_by_center.get(center)
                 if old is None or score > old[1][0]:
