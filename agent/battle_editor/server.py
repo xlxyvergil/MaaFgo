@@ -570,11 +570,13 @@ class EditorHandler(BaseHTTPRequestHandler):
         if self.headers.get_all("Transfer-Encoding", []):
             raise EditorError("invalid_body", "抓包文件未完整接收。请刷新编辑器，再点击‘导入抓包文件’重试。")
         if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
-            raise EditorError("capture_format", "抓包格式无法读取。请通过‘导入抓包文件’选择已解码的登录 JSON。", 415)
+            raise EditorError("capture_format", "抓包上传格式无法识别。请点击“导入抓包文件”，选择登录抓包 JSON 或 TXT 文件。", 415)
         length = self._content_length()
-        if not 0 < length <= MAX_CAPTURE_BYTES:
-            raise EditorError("capture_size", "抓包文件为空或超过 64 MiB，无法导入。请选择大小不超过 64 MiB 的完整登录 JSON。", 413)
-        return self._read_body_bytes(length, "抓包文件未完整接收。请重新选择该登录 JSON 后重试。")
+        if not length:
+            raise EditorError("capture_size", "抓包文件为空，无法导入。请重新导出登录响应正文后重试。", 413)
+        if length > MAX_CAPTURE_BYTES:
+            raise EditorError("capture_size", "抓包文件超过 64 MiB，无法导入。请只导出单次登录的 toplogin 响应正文后重试。", 413)
+        return self._read_body_bytes(length, "抓包文件未完整接收。请重新选择登录抓包文件后重试。")
 
     def _image_body(self):
         if self.headers.get_all('Transfer-Encoding', []):

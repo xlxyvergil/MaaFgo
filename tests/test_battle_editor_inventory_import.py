@@ -1,4 +1,5 @@
 import base64
+import gzip
 import http.client
 import json
 import os
@@ -145,20 +146,24 @@ class CaptureInventoryHTTPTests(unittest.TestCase):
         encoded = quote_from_bytes(base64.b64encode(capture), safe='').encode('ascii')
         self.assertIn(b'%3D', encoded)
 
-        status, result = self.post(encoded)
-
-        self.assertEqual(status, 200, result)
-        self.assertEqual(result['imported']['servants'], 1)
-        self.assertEqual(result['imported']['equips'], 1)
-        inventory = self.root / 'config/Inventory'
-        servant, = json.loads((inventory / SERVANTS).read_bytes())['servants']
-        self.assertEqual((servant['bond_level'], servant['bond_limit']), (8, 10))
+        for body in (encoded, gzip.compress(encoded)):
+            with self.subTest(gzip=body != encoded):
+                status, result = self.post(body)
+                self.assertEqual(status, 200, result)
+                self.assertEqual(result['imported']['servants'], 1)
+                self.assertEqual(result['imported']['equips'], 1)
+                inventory = self.root / 'config/Inventory'
+                servant, = json.loads((inventory / SERVANTS).read_bytes())['servants']
+                self.assertEqual((servant['bond_level'], servant['bond_limit']), (8, 10))
 
     def test_invalid_unauthorized_and_busy_imports_leave_existing_inventory_untouched(self):
         self.assertEqual(self.post(self.capture())[0], 200)
         inventory = self.root / 'config/Inventory'
         paths = [inventory / name for name in (SERVANTS, EQUIPS)]
         original = [path.read_bytes() for path in paths]
+        status, response = self.post(gzip.compress(self.capture())[:-1])
+        self.assertEqual(status, 400)
+        self.assertEqual(response['error']['code'], 'capture_inventory_invalid_gzip')
         self.assertEqual(self.post(b'{')[0], 400)
         status, response = self.post(b'eyJ9%3D%ZZ')
         self.assertEqual(status, 400)

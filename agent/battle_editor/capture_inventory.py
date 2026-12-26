@@ -4,8 +4,11 @@ from __future__ import annotations
 import base64
 from collections import defaultdict
 from datetime import datetime, timezone
+import gzip
+from io import BytesIO
 import json
 from urllib.parse import unquote_to_bytes
+import zlib
 
 from .storage import EditorError
 
@@ -28,7 +31,7 @@ def _snapshot_table(replaced, name, key):
     if not isinstance(rows, list):
         raise EditorError(
             'capture_inventory_incomplete',
-            '抓包缺少完整的手持卡片或羁绊资料，无法更新个人库存。请重新抓取登录成功后的 toplogin JSON，再导入。',
+            '抓包缺少完整的手持卡片或羁绊资料，无法更新个人库存。请重新导出登录成功后的完整 toplogin 响应正文，再导入。',
         )
     result = {}
     for row in rows:
@@ -36,7 +39,7 @@ def _snapshot_table(replaced, name, key):
         if identity is None or identity <= 0 or identity in result:
             raise EditorError(
                 'capture_inventory_invalid',
-                '抓包中的卡片或羁绊记录不完整或重复，无法建立可靠的个人库存。请重新抓取并导入 toplogin JSON。',
+                '抓包中的卡片或羁绊记录不完整或重复，无法建立可靠的个人库存。请重新抓取并导入完整的 toplogin 响应正文。',
             )
         result[identity] = row
     return result
@@ -93,6 +96,17 @@ def _bond(identity, held_ids, collection):
 
 
 def _load_capture_json(raw: bytes):
+    # Some capture tools save the original gzip response body with a .txt suffix.
+    if raw.startswith(b'\x1f\x8b'):
+        try:
+            with gzip.GzipFile(fileobj=BytesIO(raw), mode='rb') as stream:
+                raw = stream.read(MAX_CAPTURE_BYTES + 1)
+        except (gzip.BadGzipFile, EOFError, zlib.error):
+            raise EditorError('capture_inventory_invalid_gzip',
+                              '抓包的 Gzip 数据损坏或不完整，无法解压。请重新导出完整的登录响应正文，再点击“导入抓包文件”。') from None
+        if len(raw) > MAX_CAPTURE_BYTES:
+            raise EditorError('capture_inventory_too_large',
+                              '抓包解压后超过 64 MiB，无法导入。请只导出单次登录的 toplogin 响应正文后重试。', 413)
     text = raw.decode('utf-8-sig')
     try:
         return json.loads(text)
@@ -106,17 +120,17 @@ def _load_capture_json(raw: bytes):
 def parse_capture_inventory(raw: bytes, catalog: dict) -> dict:
     """Read full login JSON without persisting or returning account/session data."""
     if len(raw) > MAX_CAPTURE_BYTES:
-        raise EditorError('capture_inventory_too_large', '抓包文件超过 64 MiB。请选择 FGOcap 单次登录生成的 toplogin JSON。', 413)
+        raise EditorError('capture_inventory_too_large', '抓包文件超过 64 MiB，无法导入。请只导出单次登录的 toplogin 响应正文后重试。', 413)
     try:
         document = _load_capture_json(raw)
     except (ValueError, RecursionError):
-        raise EditorError('capture_inventory_not_json', '无法读取抓包 JSON。请选择 FGOcap 生成的 toplogin JSON 文件后重试。') from None
+        raise EditorError('capture_inventory_not_json', '无法读取抓包 JSON。请选择登录成功后导出的 toplogin 响应正文（JSON 或 TXT），不要选择请求正文或抓包日志。') from None
     responses = document.get('response') if isinstance(document, dict) else None
     if not isinstance(responses, list) or not any(
         isinstance(row, dict) and row.get('nid') == 'login' and _integer(row.get('resCode')) == 0
         for row in responses
     ):
-        raise EditorError('capture_inventory_not_login', '抓包没有成功登录的响应。请在游戏登录成功后重新抓取 toplogin JSON，再导入。')
+        raise EditorError('capture_inventory_not_login', '抓包没有成功登录的响应。请在游戏登录成功后重新导出 toplogin 响应正文，再导入。')
     cache = document.get('cache')
     replaced = cache.get('replaced') if isinstance(cache, dict) else None
     if not isinstance(replaced, dict):
@@ -135,7 +149,7 @@ def parse_capture_inventory(raw: bytes, catalog: dict) -> dict:
     for card in held.values():
         raw_id = _integer(card.get('svtId'))
         if raw_id is None or raw_id <= 0:
-            raise EditorError('capture_inventory_invalid', '抓包中有手持卡片缺少编号，无法建立可靠的个人库存。请重新抓取并导入 toplogin JSON。')
+            raise EditorError('capture_inventory_invalid', '抓包中有手持卡片缺少编号，无法建立可靠的个人库存。请重新抓取并导入完整的 toplogin 响应正文。')
         servant_id = aliases.get(raw_id, raw_id)
         if servant_id in servants_by_id:
             if not ((_integer(card.get('status')) or 0) & _WITHDRAWN_FROM_EVENT):

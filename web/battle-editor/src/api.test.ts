@@ -152,7 +152,7 @@ test('support extension upload sends ZIP bytes to the bound authenticated instal
 
 test('capture import sends the raw file to the bound session and rejects redirects',async()=>{
  await withAPI(`?project=${firstProject}`,async api=>{
-  const capture=new Blob(['{"test":true}']),controller=new AbortController(),paths:string[]=[];
+  const capture=new File([new Uint8Array([0x1f,0x8b,0x08,0])],'response_body.txt',{type:'text/plain'}),controller=new AbortController(),paths:string[]=[];
   const response={inventory:{servants:{available:true,count:2},equips:{available:true,count:3}},imported:{region:'JP',servants:2,equips:3,bondKnown:2}};
   globalThis.fetch=async(path,options)=>{
    paths.push(String(path));

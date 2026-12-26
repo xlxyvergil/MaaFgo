@@ -1,3 +1,4 @@
+import gzip
 import json
 import unittest
 from unittest.mock import patch
@@ -54,6 +55,24 @@ class CaptureInventoryTests(unittest.TestCase):
 
     def parse(self, data):
         return parse_capture_inventory(json.dumps(data).encode('utf-8'), self.catalog)
+
+    def test_gzip_json_respects_decompressed_size_limit(self):
+        data = self.response(string_numbers=True)
+        raw = json.dumps(data).encode()
+        expected = self.parse(data)
+        with patch('agent.battle_editor.capture_inventory.MAX_CAPTURE_BYTES', len(raw)):
+            self.assertEqual(parse_capture_inventory(gzip.compress(raw), self.catalog), expected)
+            with self.assertRaisesRegex(EditorError, '解压后超过') as error:
+                parse_capture_inventory(gzip.compress(raw + b' '), self.catalog)
+            self.assertEqual(error.exception.status, 413)
+
+    def test_corrupt_gzip_does_not_expose_capture_or_accept_partial_json(self):
+        compressed = gzip.compress(json.dumps(self.response()).encode())
+        for raw in (compressed[:-1], compressed[:-8] + bytes(8), compressed[:10] + b'\xff'):
+            with self.subTest(size=len(raw)), self.assertRaises(EditorError) as error:
+                parse_capture_inventory(raw, self.catalog)
+            self.assertEqual(error.exception.code, 'capture_inventory_invalid_gzip')
+            self.assertNotIn('fixture-session-key', str(error.exception))
 
     def test_cn_and_jp_full_inventory_uses_held_copies_and_projects_only_safe_fields(self):
         for string_numbers in (False, True):
