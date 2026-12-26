@@ -208,7 +208,7 @@ class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
             with self.subTest(stage=stage):
                 self.replay(stage)
 
-    def test_other_tasks_never_check_inventory_even_with_matching_button(self):
+    def test_other_tasks_do_not_run_finale_inventory_handling(self):
         for stage in ("普通周回", "回主界面"):
             with self.subTest(stage=stage):
                 self.replay(stage)
@@ -253,6 +253,7 @@ class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
         resource = self.resource("cn")
         resource.register_custom_recognition("inventory_text", Text())
         resource.register_custom_recognition("servant_inventory_full", repeat_action.ServantInventoryFull())
+        resource.register_custom_recognition("inventory_full_text", repeat_action.InventoryFullText())
         resource.register_custom_action("auto_battle_repeat", repeat_action.AutoBattleRepeatAction())
         screen = Screen(popup)
         self.assertTrue(screen.post_connection().wait().succeeded)
@@ -272,6 +273,7 @@ class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
             override[entry] = dict(fast, recognition={"type": "DirectHit"}, action={"type": "DoNothing"})
         elif stage == "回主界面":
             entry = stage
+            override["通用-仓满提示文字"] = override["终章-从者仓满提示文字"]
         elif stage == "普通周回":
             override[REPEAT] = dict(fast, attach={"battle_count": 2})
             override[FIRST] = dict(fast, next=["连续出击_继续"])
@@ -304,8 +306,10 @@ class FinaleInventoryTests(FrameworkResources, unittest.TestCase):
         self.assertEqual(events[-1], "初始化完成")
         if stage in ("普通周回", "回主界面"):
             self.assertEqual(checks, [])
-            self.assertEqual(text_checks, [])
-            self.assertEqual(screen.clicks, [])
+            self.assertEqual(text_checks, ["通用-仓满提示文字"] if stage == "回主界面" else [])
+            self.assertEqual(len(screen.clicks), int(stage == "回主界面"))
+            self.assertNotIn(STOP, events)
+            self.assertNotIn("终章-仓满整理", events)
             self.assertIn("无弹窗" if stage == "回主界面" else "原生自动战斗_多次_最后一场", events)
             return
         self.assertTrue(checks)

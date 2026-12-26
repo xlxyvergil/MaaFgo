@@ -100,12 +100,14 @@ class LoginPopupWiringTests(unittest.TestCase):
 
     def test_4399_option_checks_popups_at_home_branch(self):
         case = next(c for c in OPTIONS["option"]["包名"]["cases"] if c["name"] == "4399服")
-        self.assertEqual(case["pipeline_override"]["回主界面"]["next"],
+        self.assertNotIn("回主界面", case["pipeline_override"])
+        self.assertEqual(case["pipeline_override"]["回主界面-继续返回"]["next"],
                          list(SHARED) + HOME_FALLBACK)
         for other in OPTIONS["option"]["包名"]["cases"]:
             if other["name"] == "4399服":
                 continue
             self.assertNotIn("回主界面", other["pipeline_override"])
+            self.assertNotIn("回主界面-继续返回", other["pipeline_override"])
 
     def test_other_login_stages_keep_shared_nodes(self):
         for entry in OTHER_LOGIN_ENTRIES:

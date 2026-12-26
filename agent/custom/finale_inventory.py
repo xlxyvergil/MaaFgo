@@ -87,7 +87,7 @@ def recover(context):
         ctx = context.clone()
         if not ctx.override_pipeline({
             "主界面判断-返回": {"max_hit": 12}, "有弹窗返回": {"max_hit": 6},
-            "回主界面": {"on_error": []}, "其他异常": {"next": []},
+            "回主界面": {"on_error": []}, "回主界面-继续返回": {"on_error": []}, "其他异常": {"next": []},
         }):
             raise RuntimeError("未能准备仓满处理流程。请更新资源包后重试。")
         for step in steps:

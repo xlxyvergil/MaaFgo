@@ -62,6 +62,69 @@
         }
     },
     "回主界面": {
+        "doc": "每次进入只查一次仓满，先于可能透过弹窗识别到的主界面。后续返回键和指引只回到「回主界面-继续返回」。",
+        "pre_delay": 0,
+        "post_delay": 0,
+        "next": ["回主界面-关闭仓满", "回主界面-继续返回"]
+    },
+    "通用-仓满关闭按钮": {
+        "doc": "只查找底部居中的关闭，避开中间的强化、变还、灵基保管室以及连续出击的左右按钮。",
+        "recognition": {"type": "TemplateMatch", "param": {
+            "template": ["友情召唤/仓满关闭.png", "友情召唤/仓满关闭日服.png", "close_botton.png"],
+            "roi": [535, 503, 210, 132], "threshold": 0.92
+        }}
+    },
+    "通用-从者仓满模板": {
+        "doc": "国服终章进本实测首行为「从者数已超上限」。变还按钮只用于识别，配合首行区分仓满类型。",
+        "recognition": {"type": "And", "param": {"all_of": [
+            {"recognition": {"type": "TemplateMatch", "param": {"template": "CitLostbelt/终章-仓满变还.png", "roi": [260, 430, 170, 96], "threshold": 0.92}}},
+            {"recognition": {"type": "TemplateMatch", "param": {"template": "CitLostbelt/终章-从者数已超.png", "roi": [444, 117, 310, 108], "threshold": 0.9}}}
+        ]}}
+    },
+    "通用-仓满提示文字": {
+        "doc": "只接受同一行明确指向背包容量的提示，排除编队、羁绊和保管室上限。包括友情召唤的额外 100 栏位。",
+        "recognition": {"type": "OCR", "param": {
+            "roi": [207, 122, 866, 230], "threshold": 0.8,
+            "expected": [
+                "^([从從]者|概念[礼禮][装裝]|(指令)?[纹紋]章)的?((持有)?[栏欄]位([（(][+＋]100[栏欄]位[）)])?|(持有)?[数數]量?|背包)((已[经經]?)?([达達]到?|超[出过過]?)了?上限|已[满滿])([。.!！,，]|$)",
+                "^(所持|持有)的?([从從]者|概念[礼禮][装裝]|(指令)?[纹紋]章)的?[数數]量?(已[经經]?)?([达達]到?|超[出过過]?)了?上限([。.!！,，]|$)",
+                "^(サーヴァント|概念礼装|コマンドコード)(枠([（(][+＋]100枠[）)])?|の?所持[数枠]|数)が(上限に達し|上限を超え|いっぱい)(ています|ました|です)([。.！!、]|$)"
+            ]
+        }}
+    },
+    "通用-仓满弹窗": {
+        "doc": "回主界面和全局异常共用。同帧先找关闭按钮，再查国服从者模板，未匹配才读仓满文字。点击框只取关闭按钮。",
+        "recognition": {"type": "And", "param": {
+            "all_of": [
+                "通用-仓满关闭按钮",
+                {"recognition": {"type": "Or", "param": {"any_of": [
+                    "通用-从者仓满模板",
+                    {"recognition": {"type": "Custom", "param": {"custom_recognition": "inventory_full_text"}}}
+                ]}}}
+            ],
+            "box_index": 0
+        }}
+    },
+    "回主界面-关闭仓满": {
+        "recognition": {"type": "Or", "param": {"any_of": ["通用-仓满弹窗"]}},
+        "action": {"type": "Click", "param": {"target_offset": [20, 8, -40, -16]}},
+        "post_delay": 300, "timeout": 5000, "rate_limit": 200,
+        "next": ["回主界面-仓满已关闭"],
+        "on_error": [],
+        "focus": {
+            "Node.Action.Failed": "背包已满，未能点击「关闭」。请手动关闭提示后重试「返回主界面」。",
+            "Node.NextList.Failed": "点击「关闭」后仍能看到背包已满提示，无法继续返回。请手动关闭提示后重试「返回主界面」。"
+        }
+    },
+    "回主界面-仓满已关闭": {
+        "recognition": {"type": "Or", "param": {"any_of": ["通用-仓满关闭按钮"]}},
+        "inverse": true,
+        "pre_delay": 0, "post_delay": 0,
+        "next": ["回主界面-继续返回"]
+    },
+    "回主界面-继续返回": {
+        "pre_delay": 0,
+        "post_delay": 0,
         "next": [
             "主界面判断-main-ui",
             "回主界面的指引",
@@ -118,7 +181,7 @@
             "type": "Click"
         },
         "next": [
-            "回主界面"
+            "回主界面-继续返回"
         ]
     },
     "无弹窗": {
