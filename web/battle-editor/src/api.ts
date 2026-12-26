@@ -56,9 +56,10 @@ export type BondInventoryImportResult=BondInventorySettings&{
  imported:{region:InventoryRegion;servants:number;equips:number;bondKnown:number;unmatchedCardCount?:number;backupCreated?:boolean};
 };
 
-/** Send the decoded capture only to the editor session already bound to this installation. */
+/** Preserve the original bytes, including gzip, and send only to the bound editor session. */
 export async function apiBondInventory(file:Blob,signal?:AbortSignal):Promise<BondInventoryImportResult> {
- if(!file.size||file.size>64*1024*1024)throw new Error('抓包文件为空或超过 64 MiB，无法导入。请选择完整的登录抓包 JSON 后重试。');
+ if(!file.size)throw new Error('抓包文件为空，无法导入。请重新导出登录响应正文后重试。');
+ if(file.size>64*1024*1024)throw new Error('抓包文件超过 64 MiB，无法导入。请只导出单次登录的 toplogin 响应正文后重试。');
  let heartbeat:{bondInventoryImport?:boolean}|null;
  try{heartbeat=await api('/heartbeat','POST',{},signal);}
  catch(cause){

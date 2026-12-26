@@ -142,7 +142,7 @@ export function BondOptimizer({data,catalog,onApply,onClose,onInventoryImported,
     <section className="bond-inventory">
      <div className="bond-inventory-heading">
       <h3><Database size={16}/>本地库存</h3>
-      <input ref={inventoryFile} type="file" accept=".json,application/json" aria-label="选择登录抓包 JSON" hidden tabIndex={-1} onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';void importInventory(file);}}/>
+      <input ref={inventoryFile} type="file" accept=".json,.txt,application/json,text/plain" aria-label="选择登录抓包 JSON 或 TXT 文件" hidden tabIndex={-1} onChange={e=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';void importInventory(file);}}/>
       <button type="button" className="button" aria-describedby="bond-inventory-import-help" disabled={!settings||busy} onClick={()=>inventoryFile.current?.click()}>
        {operation==='import'?<LoaderCircle size={15} className="bond-spinner" aria-hidden="true"/>:<FolderOpen size={15} aria-hidden="true"/>}
        {operation==='import'?'正在导入抓包…':'导入抓包文件'}
@@ -162,7 +162,7 @@ export function BondOptimizer({data,catalog,onApply,onClose,onInventoryImported,
       })}
      </div>
      {(['servants','equips'] as const).some(kind=>inventory?.[kind].catalogComplete===false)&&<p className="bond-partial"><AlertTriangle size={13}/>部分卡片未能识别，库存可能不完整。</p>}
-     <p id="bond-inventory-import-help">导入国服或日服登录抓包 JSON 会替换本地从者库和礼装库，只计入背包中的卡。</p>
+     <p id="bond-inventory-import-help">支持国服或日服登录抓包（JSON、TXT），自动解压 Gzip。导入会替换本地从者库和礼装库，只计入背包中的卡。</p>
     </section>
     {operation==='import'&&<p className="bond-option-help" role="status">正在读取抓包并更新本地库存…</p>}
     {importError&&<div ref={importFeedbackRef} className="bond-message error" role="alert"><AlertTriangle size={16} aria-hidden="true"/><span>{importError}</span></div>}
