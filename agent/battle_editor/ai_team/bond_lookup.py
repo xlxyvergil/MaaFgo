@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-if __package__.startswith("agent."):
+if __package__ and __package__.endswith(".battle_editor.ai_team"):
     from ...custom.bond_matcher import target_matches
 else:
     from custom.bond_matcher import target_matches

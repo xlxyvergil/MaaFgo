@@ -15,7 +15,8 @@ import tempfile
 # not proof of a live pairing. In particular, tools/list alone works on old MXU.
 CAPABILITY = b"maafgo-mcp:pipe-v1:catalog-v1"
 PROTOCOL = "2025-11-25"
-TOOLS = {"get_context", "inspect_mxu_task", "preview_run", "start_run", "get_run", "stop_run"}
+TOOLS = {"get_context", "inspect_mxu_task", "preview_run", "start_run", "get_run", "stop_run",
+         "search_maafgo_guide", "lookup_fgo"}
 LOADER = "WebView2Loader.dll"
 
 
@@ -78,6 +79,10 @@ def check_stdio(python, script):
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
         {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
             "name": "preview_run", "arguments": {"instance_id": "offline", "tasks": draft}}},
+        {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {
+            "name": "search_maafgo_guide", "arguments": {"query": "mcp-start"}}},
+        {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {
+            "name": "lookup_fgo", "arguments": {"kind": "servant", "query": "玛修"}}},
     ]
     payload = "".join(json.dumps(message) + "\n" for message in messages).encode()
     env = os.environ.copy()
@@ -89,17 +94,19 @@ def check_stdio(python, script):
             cwd=cwd, input=payload, capture_output=True, timeout=20, env=env, check=True,
         )
     lines = result.stdout.decode("utf-8").splitlines()
-    if len(lines) != 3 or not result.stdout.endswith(b"\n"):
-        raise ValueError("MCP 应返回握手、工具列表和离线预览三条应答，请检查随包入口和标准输出。")
-    replies = []
-    for expected_id, line in enumerate(lines, 1):
+    expected = {msg["id"] for msg in messages if "id" in msg}
+    if len(lines) != len(expected) or not result.stdout.endswith(b"\n"):
+        raise ValueError("MCP 应返回握手、工具列表、离线预览和两项知识查询的应答，请检查随包入口和标准输出。")
+    replies = {}
+    for line in lines:
         reply = json.loads(line)
         if (not isinstance(reply, dict) or reply.get("jsonrpc") != "2.0"
-                or reply.get("id") != expected_id or "error" in reply
+                or type(reply.get("id")) is not int or reply["id"] not in expected or reply["id"] in replies
+                or "error" in reply
                 or not isinstance(reply.get("result"), dict)):
-            raise ValueError(f"MCP 请求 {expected_id} 未返回有效结果，请检查随包服务。")
-        replies.append(reply["result"])
-    hello, catalog, preview = replies
+            raise ValueError("MCP 应答格式不符或请求编号重复，请检查随包服务。")
+        replies[reply["id"]] = reply["result"]
+    hello, catalog, preview, guide, fgo = (replies[n] for n in range(1, 6))
     server = hello.get("serverInfo", {})
     if (hello.get("protocolVersion") != PROTOCOL or server.get("name") != "maafgo"
             or not server.get("version") or "tools" not in hello.get("capabilities", {})):
@@ -114,8 +121,15 @@ def check_stdio(python, script):
             or data.get("draft") != draft or data.get("connected") is not False
             or data.get("canStart") is not False or "planId" in data):
         raise ValueError("随包 MCP 未能离线预览「截图」，请检查 interface.json、导入的任务与选项文件和随包脚本。")
+    if (guide.get("isError") is not False or not any(
+            row.get("id") == "mcp-start" and row.get("example") == draft
+            for row in guide.get("structuredContent", {}).get("items", []))):
+        raise ValueError("未能读取截图指南，请检查 agent/maafgo_knowledge 目录和操作指南。")
+    if (fgo.get("isError") is not False or not any(
+            "玛修" in row.get("name", "") for row in fgo.get("structuredContent", {}).get("items", []))):
+        raise ValueError("未能查询玛修的资料，请检查战斗工坊公开数据和 MCP 知识库。")
     return {"server": server["version"], "protocol": PROTOCOL,
-            "tools": sorted(schemas), "offline_preview": True}
+            "tools": sorted(schemas), "offline_preview": True, "guide": True, "fgo": True}
 
 
 def verify(root, mxu_version):

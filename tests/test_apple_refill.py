@@ -1,4 +1,6 @@
 import json
+from contextlib import contextmanager
+from itertools import chain, repeat
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -11,7 +13,15 @@ from maa.agent.agent_server import AgentServer
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "agent/custom"))
 with patch.object(AgentServer, "custom_action", lambda name: lambda cls: cls):
-    from apple_refill_action import AppleRefill, PREFIX, RefillUnconfirmed, priority_order
+    from apple_refill_action import AppleRefill, ListUnconfirmed, PREFIX, RefillUnconfirmed, priority_order
+
+
+@contextmanager
+def simulated_time():
+    waits = []
+    with patch("apple_refill_action.monotonic", side_effect=lambda: sum(waits)), \
+         patch("apple_refill_action.sleep", side_effect=waits.append):
+        yield waits
 
 
 class AppleRefillTests(unittest.TestCase):
@@ -19,7 +29,8 @@ class AppleRefillTests(unittest.TestCase):
     def inventory(top, bottom):
         frames = {"列表归顶": top, "列表翻底": bottom}
         refill = AppleRefill(Mock(), 8)
-        refill.task, refill.consume, refill.wait_before_rescan = Mock(), Mock(), Mock()
+        refill.context.tasker.stopping = False
+        refill.task, refill.consume = Mock(), Mock()
         refill.list_frame = lambda: frames[refill.task.call_args.args[0]] if refill.task.called else top
         refill.stock = lambda apple, frame, **kwargs: (frame[apple], [apple]) if apple in frame else None
         return refill
@@ -79,27 +90,23 @@ class AppleRefillTests(unittest.TestCase):
     def test_rescan_after_swiping_only_when_the_list_cannot_be_read(self):
         image = self.cn_list()
         partial = image // 2
-        for first_frame, second_frame, should_consume, expected_wait in (
-            (image, None, True, 0),
-            (None, image, True, 3),
-            (partial, image, True, 3),
-            (partial, partial, False, 3),
+        for frames, should_consume, expected_wait in (
+            ([image], True, 0),
+            ([None, partial, image], True, 0.5),
+            ([partial] * 13, False, 3),
         ):
-            with self.subTest(first=first_frame is image, partial=first_frame is partial,
-                              recovered=should_consume):
+            with self.subTest(expected_wait=expected_wait):
                 refill = AppleRefill(Mock(), 8)
                 refill.context.tasker.stopping = False
                 capture = refill.controller.post_screencap
-                capture.return_value.wait.return_value.get.side_effect = [image, first_frame, second_frame]
+                capture.return_value.wait.return_value.get.side_effect = [image, *frames]
                 capture.reset_mock()
                 refill.task, refill.consume = Mock(), Mock()
                 box = [320, 148, 107, 101]
                 title = SimpleNamespace(best_result=SimpleNamespace(text="行动力回复"))
                 refill.recognize = lambda name, frame, **params: title if name == "列表" else SimpleNamespace(box=box)
 
-                waits = []
-                with patch("apple_refill_action.monotonic", side_effect=lambda: sum(waits)), \
-                     patch("apple_refill_action.sleep", side_effect=waits.append):
+                with simulated_time() as waits:
                     if should_consume:
                         refill.refill("custom", order=("silver",))
                         refill.consume.assert_called_once_with("silver", box)
@@ -109,7 +116,7 @@ class AppleRefillTests(unittest.TestCase):
                         refill.consume.assert_not_called()
 
                 self.assertEqual(sum(waits), expected_wait)
-                self.assertEqual(capture.call_count, 3 if expected_wait else 2)
+                self.assertEqual(capture.call_count, 1 + len(frames))
                 refill.task.assert_called_once_with("列表归顶")
 
     def test_stop_during_rescan_wait_does_not_capture_again(self):
@@ -125,25 +132,68 @@ class AppleRefillTests(unittest.TestCase):
         with patch("apple_refill_action.sleep", side_effect=stop) as wait:
             with self.assertRaisesRegex(RefillUnconfirmed, "任务已停止"):
                 refill.refill("custom", order=("silver",))
-        wait.assert_called_once_with(0.1)
+        wait.assert_called_once()
         capture.assert_called_once_with()
 
-    def test_rescan_current_page_once_when_apple_is_missing_on_both_pages(self):
+    def test_rescan_current_page_when_apple_is_missing_on_both_pages(self):
         for last_frame in ({"silver": 2}, {}):
-            with self.subTest(last_frame=last_frame):
+            with self.subTest(last_frame=last_frame), simulated_time() as waits:
                 refill = self.inventory({}, {})
-                refill.list_frame = Mock(side_effect=[{}, {}, {}, last_frame])
+                refill.list_frame = Mock(side_effect=chain([{}, {}, {}], repeat(last_frame)))
                 if last_frame:
                     refill.refill("custom", order=("silver",))
                     refill.consume.assert_called_once_with("silver", ["silver"])
+                    self.assertEqual(refill.list_frame.call_count, 4)
                 else:
                     with self.assertRaisesRegex(RefillUnconfirmed, "未定位到 silver"):
                         refill.refill("custom", order=("silver",))
                     refill.consume.assert_not_called()
-                self.assertEqual(refill.list_frame.call_count, 4)
+                    self.assertEqual(sum(waits), 3)
                 self.assertEqual([call.args for call in refill.task.call_args_list],
                                  [("列表归顶",), ("列表翻底",)])
-                refill.wait_before_rescan.assert_called_once_with()
+
+    def test_cn_copper_rechecks_bottom_without_returning_to_gold(self):
+        top, partial, bottom = {"gold": 8}, {"blue": 5}, {"copper": 12}
+        for frames, swipes, success in (
+            ([bottom], 1, True),
+            ([partial, bottom], 1, True),
+            ([partial, partial, bottom], 2, True),
+            ([partial, partial, partial, bottom], 2, True),
+            ([partial] * 15, 2, False),
+        ):
+            with self.subTest(frames=len(frames)):
+                inv = self.inventory(top, bottom)
+                inv.cn = True
+                inv.list_frame = Mock(side_effect=[top, *frames])
+                with simulated_time() as waits:
+                    if success:
+                        inv.refill("custom", order=("copper", "gold"), maximize=True)
+                        inv.consume.assert_called_once_with("copper", ["copper"], maximize=True, stock=12)
+                    else:
+                        with self.assertRaisesRegex(RefillUnconfirmed, "未定位到 copper"):
+                            inv.refill("custom", order=("copper", "gold"), maximize=True)
+                        inv.consume.assert_not_called()
+                        self.assertEqual(sum(waits), 3)
+                self.assertEqual([call.args for call in inv.task.call_args_list], [("列表翻底",)] * swipes)
+
+    def test_unreadable_copper_stock_does_not_trigger_swipe_or_fallback(self):
+        for recovered in (True, False):
+            with self.subTest(recovered=recovered), simulated_time() as waits:
+                inv = self.inventory({"gold": 8}, {"copper": 12})
+                inv.cn = True
+                inv.stock = Mock(side_effect=chain(
+                    [ListUnconfirmed("持有数量未读清"), None],
+                    repeat((12, ["copper"]) if recovered else None),
+                ))
+                if recovered:
+                    inv.refill("custom", order=("copper", "gold"), maximize=True)
+                    inv.consume.assert_called_once_with("copper", ["copper"], maximize=True, stock=12)
+                else:
+                    with self.assertRaises(ListUnconfirmed):
+                        inv.refill("custom", order=("copper", "gold"), maximize=True)
+                    inv.consume.assert_not_called()
+                    self.assertEqual(sum(waits), 3)
+                inv.task.assert_called_once_with("列表翻底")
 
     def test_disabled_copper_and_blue_fall_through_without_stock_ocr(self):
         image = self.cn_list()
@@ -265,7 +315,7 @@ class AppleRefillTests(unittest.TestCase):
         inv.consume.assert_called_once_with("blue", ["blue"])
         self.assertEqual(depleted, {"copper"})
         inv = self.inventory({"gold": 1}, {"blue": 0})
-        with self.assertRaises(RefillUnconfirmed):
+        with simulated_time(), self.assertRaises(RefillUnconfirmed):
             AppleRefill.refill(inv, "custom", order=order, depleted=depleted)
         inv.consume.assert_not_called()
         AppleRefill.refill(inv, "custom", order=())

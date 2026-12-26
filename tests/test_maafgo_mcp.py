@@ -74,7 +74,7 @@ class ProtocolTests(unittest.TestCase):
                                    input=READY + rpc("tools/list", 1), cwd=tmp,
                                    capture_output=True, timeout=15, check=True)
             self.assertEqual(child.stderr, b"")
-            self.assertEqual(len(json.loads(child.stdout.splitlines()[-1])["result"]["tools"]), 6)
+            self.assertEqual(len(json.loads(child.stdout.splitlines()[-1])["result"]["tools"]), 8)
 
     def test_isolated_subprocess_from_other_directory(self):
         stream = READY + rpc("tools/list", 1) + rpc("tools/call", "工具", name="get_context")
@@ -86,7 +86,8 @@ class ProtocolTests(unittest.TestCase):
         hello, tools, error = [json.loads(line) for line in child.stdout.splitlines()]
         self.assertEqual(hello["result"]["capabilities"], {"tools": {}})
         self.assertEqual([tool["name"] for tool in tools["result"]["tools"]],
-                         ["get_context", "inspect_mxu_task", "preview_run", "start_run", "get_run", "stop_run"])
+                         ["get_context", "inspect_mxu_task", "preview_run", "start_run", "get_run", "stop_run",
+                          "search_maafgo_guide", "lookup_fgo"])
         self.assertEqual(error["id"], "工具")
         self.assertTrue(error["result"]["isError"])
         self.assertEqual(error["result"]["structuredContent"]["code"], "unpaired")
@@ -358,6 +359,110 @@ class ProtocolTests(unittest.TestCase):
                 self.assertNotIn(TOKEN, str(result))
                 self.assertEqual(result["structuredContent"]["code"], expected)
                 exchange.assert_called_once()
+
+
+class ReferenceTests(unittest.TestCase):
+    def call(self, name="search_maafgo_guide", **args):
+        with patch.dict(os.environ, PAIR), patch.object(mcp, "_exchange") as exchange:
+            result = run(READY + rpc("tools/call", 5, name=name, arguments=args))[-1]["result"]
+            exchange.assert_not_called()
+        self.assertNotIn(TOKEN, str(result))
+        self.assertNotIn("planId", result["structuredContent"])
+        return result["structuredContent"]
+
+    def test_discover_public_tools_and_reject_bad_arguments_before_reading(self):
+        tools = {t["name"]: t for t in run(rpc("tools/list", 1, **MODERN))[0]["result"]["tools"]}
+        for name in ("search_maafgo_guide", "lookup_fgo"):
+            self.assertTrue(tools[name]["annotations"]["readOnlyHint"])
+            self.assertFalse(tools[name]["inputSchema"]["additionalProperties"])
+        self.assertEqual(tools["lookup_fgo"]["inputSchema"]["required"], ["kind"])
+        with patch.object(mcp, "_reader") as load:
+            for args in ({"query": "x" * 129}, {"task": ""}, {"page": True}, {"page_size": 11},
+                         {"page": -1}, {"path": "../config"}, {"instance_id": "tab"}):
+                self.assertEqual(self.call(**args)["code"], "invalid_knowledge_query")
+            for args in ({}, {"kind": "inventory"}, {"kind": "quest", "section": "skills", "query": "abc"},
+                         {"kind": "servant", "section": "np"}, {"kind": "equip", "section": ["effects"]}):
+                self.assertEqual(self.call("lookup_fgo", **args)["code"], "invalid_knowledge_query")
+            load.assert_not_called()
+
+    def test_guide_index_names_examples_and_sources_do_not_drift(self):
+        tasks, _ = mcp._public_catalog()
+        rows = mcp._reader("guide")._cards()
+        self.assertGreaterEqual(len(rows), 15)
+        self.assertEqual(len(rows), len({row["id"] for row in rows}))
+        self.assertEqual(set(tasks), {task for row in rows for task in row["tasks"]})
+        for row in rows:
+            with self.subTest(guide=row["id"]):
+                self.assertRegex(row["id"], r"^[a-z0-9-]+$")
+                for field in ("summary", "title", "keywords", "steps", "sources"):
+                    self.assertTrue(row[field])
+                self.assertLessEqual(set(row["tasks"]), tasks.keys())
+                for path in row["sources"]:
+                    source = (SCRIPT.parents[1] / path).resolve()
+                    self.assertTrue(source.is_relative_to(SCRIPT.parents[1]) and source.is_file(), path)
+                if "example" in row:
+                    args = {"instance_id": "offline", "tasks": row["example"]}
+                    fields, code = mcp._arguments("preview", ("instance_id",), args)
+                    self.assertIsNone(code)
+                    result, code = mcp._offline("preview", fields, "")
+                    self.assertIsNone(code)
+                    self.assertFalse(result["canStart"])
+
+    def test_search_by_keyword_task_alias_and_id(self):
+        first = self.call(page_size=2)
+        self.assertEqual(len(first["items"]), 2)
+        self.assertNotIn("steps", first["items"][0])
+        self.assertNotEqual(first["items"], self.call(page_size=2, page=2)["items"])
+        self.assertEqual(self.call(query="mcp-format")["items"][0]["example"][1]["name"], "截图")
+        self.assertEqual(self.call(query="无此主题xyz987")["total"], 0)
+        for query, expected in (("90++", "event"), ("梦火要多少 QP", "bond-flame"),
+                                ("Chaldea", "chaldea"), ("蓝苹果", "daily"), ("羁绊", "bond-optimize")):
+            with self.subTest(query=query):
+                self.assertEqual(self.call(query=query)["items"][0]["id"], expected)
+        ids = {row["id"] for row in self.call(query="今天的 90++，多带加成礼装，顺便最大化羁绊")["items"]}
+        self.assertTrue({"event", "support-ce", "bond-optimize"} <= ids)
+        rows = self.call(task="芥学姐连续代打", page_size=10)["items"]
+        self.assertTrue(any("助战、编队或战斗界面" in row["summary"] for row in rows))
+        self.assertTrue(all("芥雏子学姐连续代打" in row["tasks"] for row in rows))
+        self.assertNotIn("127.0.0.1", str(rows))
+        self.assertNotIn(".cmd", str(rows))
+
+    def test_offline_catalog_links_to_guides_even_without_a_task_description(self):
+        result, code = mcp._offline("inspect", {"catalog": {"pageSize": 50}}, "")
+        self.assertIsNone(code)
+        rows = {row["name"]: row for row in result["items"]}
+        self.assertIn("login", rows["登录"]["guideIds"])
+        for guide_id in rows["芥雏子学姐连续代打"]["guideIds"]:
+            result = self.call(query=guide_id)
+            self.assertEqual(result["total"], 1)
+            self.assertIn("芥雏子学姐连续代打", result["items"][0]["tasks"])
+
+    def test_mxu_description_does_not_extend_live_task_list_or_override_options(self):
+        def answer(pid, payload, cancelled):
+            request = json.loads(payload)
+            data = {"task": "芥雏子学姐连续代打", "items": [{"key": "满羁绊自动喂梦火", "default": False}]}
+            return {"version": 1, "requestId": request["requestId"], "ok": True, "data": data}
+
+        with patch.dict(os.environ, PAIR), patch.object(mcp.sys, "platform", "win32"), \
+                patch.object(mcp, "_exchange", side_effect=answer):
+            args = {"instance_id": "tab", "task": "芥学姐连续代打"}
+            data = run(READY + rpc("tools/call", 1, name="inspect_mxu_task", arguments=args))[-1]["result"]
+            data = data["structuredContent"]
+            self.assertIn("助战、编队或战斗界面", data["description"])
+            self.assertIn("bond-flame", data["guideIds"])
+            self.assertEqual(len(data["items"]), 1)
+            self.assertFalse(data["items"][0]["default"])
+            self.assertIn("梦火和 QP", data["items"][0]["description"])
+            self.assertNotIn("http", str(data))
+
+    def test_public_reference_never_echoes_errors_or_pairing_secrets(self):
+        with patch.object(mcp, "_reader", side_effect=FileNotFoundError("PRIVATE/" + TOKEN)):
+            self.assertEqual(self.call(query="截图")["code"], "knowledge_unavailable")
+        with patch.object(mcp, "_reader") as load:
+            load.return_value.search.return_value = {"items": [TOKEN]}
+            self.assertEqual(self.call()["code"], "knowledge_unavailable")
+            load.return_value.search.return_value = {"items": ["长" * 25000]}
+            self.assertEqual(self.call()["code"], "knowledge_too_large")
 
 
 class OfflineTests(unittest.TestCase):

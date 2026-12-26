@@ -576,7 +576,8 @@ class AndroidInterfaceTests(unittest.TestCase):
             self.write_prepare_support(root)
             android.write_json(root / "assets/interface.json", self.fixture())
             excluded = [
-                "agent/maafgo_mcp.py", "resource/base/pipeline/.自动编队.mpe.json",
+                "agent/maafgo_mcp.py", "agent/maafgo_knowledge/guides.json",
+                "agent/maafgo_knowledge/fgo.py", "resource/base/pipeline/.自动编队.mpe.json",
                 "resource/base/pipeline/测试点击.json", "resource/base/pipeline/自动助战测试导航.json",
                 "resource/base/pipeline/自动编队测试导航.json", "resource/base/image/100130@0.png",
                 "resource/base/image/f_1001300.png", "resource/base/image/f_94003400.png",

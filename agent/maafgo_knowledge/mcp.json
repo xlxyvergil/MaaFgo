@@ -1,0 +1,68 @@
+[
+  {
+    "id": "mcp-start",
+    "title": "先确认授权，再用单次截图验连",
+    "keywords": ["MCP", "Codex", "配对", "截图", "连接", "只读", "授权", "入门", "配置"],
+    "tasks": ["截图"],
+    "summary": "在同一台 Windows 电脑上运行 MaaFGO 和助手。截图只保存到本机，不会把画面发给助手。",
+    "steps": [
+      "选好设备和区服，打开「设置 → AI 助手」选择授权标签页。默认只读。想执行时勾选「允许请求运行」，再点「开启并生成配置」。",
+      "Codex 用户点「复制 Codex 配置」，将整段合并到本机 ~/.codex/config.toml，保留其他服务。已有配置时同步替换 maafgo 和 maafgo.env 两节，保存后重连。",
+      "调用 get_context，取授权页 instances[].id，核对区服、连接状态及 allowRun。空标签页也能编排临时任务。",
+      "查 inspect_mxu_task，向 preview_run 提交示例里的 tasks 和实际 instance_id。只做预览时到此为止。",
+      "玩家要求运行且预览可执行时，用 plan_id 和唯一 request_id 调用 start_run。在 MaaFGO 核对设备和唯一的「截图」任务，点「允许本次运行」。用 get_run 查状态，成功后在安装目录 debug/screencap/ 找最新 PNG。"
+    ],
+    "example": [{"name": "截图"}],
+    "cautions": ["配置含本次密钥，不能发到聊天。重启 MaaFGO 后须重新授权并替换旧配置。切换标签页或权限前先点「撤销授权」。"],
+    "sources": ["docs/AI组队使用说明.md", "assets/tasks/截图.json", "agent/maafgo_mcp.py"]
+  },
+  {
+    "id": "mcp-format",
+    "title": "如何填写任务、选项和临时队列",
+    "keywords": ["任务格式", "参数", "写法", "编排", "编写任务", "任务队列", "单选", "多选", "子选项", "预览", "原队列", "临时标签页", "JSON", "tasks", "preview_run"],
+    "tasks": ["芥雏子学姐连续代打", "截图"],
+    "summary": "先查询当前 MXU 目录，再生成完整有序的 tasks 数组。示例是 3 场连续代打后截图，不吃苹果、不使用茶壶、不自动喂梦火。",
+    "steps": [
+      "用 get_context 取得 instance_id。用 inspect_mxu_task 先查任务，带 task 查选项，再带 option 查候选。按 total 翻页，按 parents 核对生效的父项。",
+      "每项只写 name 和可选的 options。优先用目录里的任务 name、选项 key 和候选 name。单选传候选名，多选传候选名数组，开关传布尔值，单输入传文本或数值，多输入传以输入名为键的对象。",
+      "向 preview_run 传 tasks 会安排临时队列，沿用授权页的设备、区服和全局设置，不复制原任务、前置动作或定时计划。临时页获准后才建立。",
+      "省略 tasks 会预览授权页当前勾选的队列，也包括「仅运行一次」任务。有额外前置动作时只能预览。请勿用空数组代替省略。"
+    ],
+    "example": [
+      {"name": "芥雏子学姐连续代打", "options": {"原生自动战斗次数": 3, "吃苹果": "none", "原生自动战斗是否使用茶壶": "No", "满羁绊自动喂梦火": false}},
+      {"name": "截图"}
+    ],
+    "cautions": ["示例仅展示格式，不能代替玩家意图。仅填写已启用的选项，密码留给玩家在本机填写。不要传 Pipeline 或覆盖字段。", "连续代打从助战、编队或战斗界面启动，消耗 AP。预览不检查实际游戏画面或账号库存。"],
+    "sources": ["agent/maafgo_mcp.py", "docs/AI组队使用说明.md", "assets/tasks/原生自动战斗.json"]
+  },
+  {
+    "id": "mcp-confirm",
+    "title": "预览、确认、停止和失败处理",
+    "keywords": ["风险", "停止", "取消", "拒绝", "超时", "运行进度", "未执行", "启动", "重试", "过期", "权限", "离线"],
+    "tasks": [],
+    "summary": "查询和预览不会开始运行。只有玩家明确要求执行、预览可启动且在桌面确认后才会运行。",
+    "steps": [
+      "核对任务顺序、默认选项、消耗和电脑操作。出现未要求的抽取、贩卖、圣晶石消耗或关机等操作时先询问。不能凭攻略授权。",
+      "每个计划最多启动一次，预览有效 2 分钟。awaiting_confirmation 表示等待玩家在 MXU 确认，最长 60 秒。超时或配置有变需重新预览。玩家拒绝后不要自行重试。",
+      "用 get_run 根据 run_id 查看进度。启动请求结果不明确时先核对状态，重试同一次请求要复用 request_id。当前场次不等于已结算场数。",
+      "玩家要求停止时，用 stop_run 停止对应运行或取消待确认申请，再用 get_run 查到终态。也可在 MaaFGO 主界面手动停止。"
+    ],
+    "cautions": ["撤销授权不会停止已提交的任务。", "未配对或客户端离线时，可按玩家要求用 instance_id=offline 查询公开项目目录和整理草稿。离线草稿没有启动权限，也不能校验设备和区服。"],
+    "sources": ["docs/AI组队使用说明.md", "agent/maafgo_mcp.py"]
+  },
+  {
+    "id": "fgo-lookup",
+    "title": "查 FGO 从者、技能、宝具、礼装和关卡",
+    "keywords": ["FGO", "图鉴", "职阶", "从者资料", "宝具", "技能资料", "昵称", "御主礼装", "关卡限制", "羁绊户口", "羁绊加成", "礼装效果", "lookup_fgo"],
+    "tasks": [],
+    "summary": "公开资料用 lookup_fgo 查。用名字或昵称找候选，按职阶、名称和图鉴编号辨别同名角色。内部 id 和游戏图鉴编号是不同字段。",
+    "steps": [
+      "从者用 kind=servant。先查 summary，有多个候选就请玩家确认，再把返回的 id 写成字符串传入 query。skills 查技能，np 查宝具，bond 查羁绊礼装适用条件。",
+      "想反查礼装适用的从者，使用 kind=servant、section=bond，query 填「兽科」或「来自NFF的爱」等已收录的户口或礼装名。保留各项灵基、灵衣条件。",
+      "概念礼装用 kind=equip、section=effects，例如搜「宝石翁」。区分普通效果和满破效果。御主礼装用 kind=mystic_code、section=skills。",
+      "关卡用 kind=quest、section=restrictions，例如「剑冠100++」。本地只收录冠位战和职阶限制，查询活动本的操作方法请用 search_maafgo_guide。"
+    ],
+    "cautions": ["资料缺失不能推断角色没有该效果。图鉴中的角色、技能版本和礼装不代表账号实际持有或当前练度，亦不证明国服实装或关卡正在开放。"],
+    "sources": ["agent/maafgo_knowledge/fgo.py", "agent/battle_editor/ai_team/knowledge/render.py", "agent/battle_editor/ai_team/bond_lookup.py", "agent/battle_editor/data/grand_quests.json"]
+  }
+]

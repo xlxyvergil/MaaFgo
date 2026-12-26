@@ -59,7 +59,23 @@ class MxuMcpPackageTests(unittest.TestCase):
             "agent": {"child_exec": "./python/python.exe", "child_args": ["-u", "./agent/main.py"]},
         }), encoding="utf-8")
 
+    def install_knowledge(self):
+        # No editor media, native framework, or local player data in this fixture.
+        for pattern in (
+            "maafgo_knowledge/*.json", "maafgo_knowledge/*.py", "battle_editor/*.py",
+            "battle_editor/ai_team/*.py", "battle_editor/ai_team/knowledge/*.py",
+            "battle_editor/data/*.json", "battle/core/special_skills.py", "battle/data/chaldea_roster.py",
+            "custom/bond_matcher.py", "custom/servant_list.json", "custom/bond_completion_costs.json",
+            "custom/equip_list.json", "custom/mystic_code_data.json", "chaldea/bbc_servant_ids.json",
+            "chaldea/servant_aliases.py", "utils/Chaldea/equip_names_CN.json", "inventory_lock.py", "support_ce.py",
+        ):
+            for src in (ROOT / "agent").glob(pattern):
+                target = self.root / src.relative_to(ROOT)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(src, target)
+
     def test_actual_stdio_from_an_unrelated_directory_without_pairing(self):
+        self.install_knowledge()
         real_run = subprocess.run
 
         def launch(command, **kwargs):
@@ -80,6 +96,7 @@ class MxuMcpPackageTests(unittest.TestCase):
         self.assertEqual(report["desktop_capability"], checker.CAPABILITY.decode())
         self.assertEqual(set(report["stdio"]["tools"]), checker.TOOLS)
         self.assertTrue(report["stdio"]["offline_preview"])
+        self.assertTrue(report["stdio"]["guide"] and report["stdio"]["fgo"])
         self.assertEqual(self.interface.read_bytes(), before)
 
     def test_missing_import_breaks_offline_preview_even_when_tools_are_discoverable(self):
@@ -145,13 +162,22 @@ class MxuMcpPackageTests(unittest.TestCase):
             checker.verify(self.root, "test")
 
     def test_incomplete_protocol_or_non_protocol_output_fails(self):
+        self.install_knowledge()
         valid = checker.check_stdio(sys.executable, self.script)
-        self.assertEqual(len(valid["tools"]), 6)
+        self.assertEqual(len(valid["tools"]), 8)
         source = self.script.read_text("utf-8")
         for edit in ('print("debug")\n' + source, source.replace('"inspect_mxu_task"', '"old"')):
             self.script.write_text(edit, encoding="utf-8")
             with self.assertRaises(ValueError):
                 checker.check_stdio(sys.executable, self.script)
+
+    def test_missing_knowledge_is_detected_even_with_all_tool_names(self):
+        with self.assertRaisesRegex(ValueError, "截图指南"):
+            checker.check_stdio(sys.executable, self.script)
+        self.install_knowledge()
+        (self.root / "agent/battle_editor/data/catalog.json").unlink()
+        with self.assertRaisesRegex(ValueError, "玛修"):
+            checker.check_stdio(sys.executable, self.script)
 
     def test_workflow_validates_the_renamed_executable_before_upload(self):
         workflow = (ROOT / ".github/workflows/install.yml").read_text("utf-8")

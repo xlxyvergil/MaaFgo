@@ -11,6 +11,7 @@ on:
       - "requirements-maafw.txt"
       - "assets/**"
       - "web/battle-editor/**"
+      - "agent/maafgo_knowledge/**"
       - "extras/support-ce/**"
       - "打开编队编辑器.cmd"
       - "**.py"

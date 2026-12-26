@@ -98,34 +98,37 @@ class AppleRefill:
         self.cn = title.best_result.text.strip().startswith("行")
         return image
 
-    def wait_before_rescan(self):
+    def wait_for_list(self, read):
+        """只重读画面，等待期间不重复滑动或选择道具。"""
         deadline = monotonic() + 3.0
-        remaining = deadline - monotonic()
-        while remaining > 0:
+        while True:
             if self.context.tasker.stopping:
                 raise RefillUnconfirmed("任务已停止")
-            sleep(min(0.1, remaining))
-            remaining = deadline - monotonic()
+            try:
+                return read()
+            except ListUnconfirmed:
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise
+                sleep(min(0.25, remaining))
 
-    def read_page_stock(self, apple, *, maximize, require_available=False):
-        try:
-            return self.read_stock(apple, maximize=maximize, require_available=require_available)
-        except ListUnconfirmed:
-            return self.rescan_stock(apple, maximize=maximize, require_available=require_available)
+    def read_page_stock(self, apple, *, maximize, require_found=False, require_available=False):
+        def read():
+            nonlocal require_found
+            image = self.list_frame()
+            try:
+                row = self.stock(apple, image, maximize=maximize)
+            except ListUnconfirmed:
+                # 已看到图标但库存不明，后续帧丢失图标也不能当作耗尽。
+                require_found = True
+                raise
+            if require_available and (row is None or row[0] == 0):
+                raise ListUnconfirmed(f"重新定位 {apple} 时库存未获确认")
+            if require_found and row is None:
+                raise ListUnconfirmed(f"未定位到 {apple}，无法确认库存")
+            return image, row
 
-    def rescan_stock(self, apple, *, maximize, require_available=False):
-        self.wait_before_rescan()
-        image, row = self.read_stock(apple, maximize=maximize, require_available=require_available)
-        if row is None:
-            raise ListUnconfirmed(f"未定位到 {apple}，无法确认库存")
-        return image, row
-
-    def read_stock(self, apple, *, maximize, require_available=False):
-        image = self.list_frame()
-        row = self.stock(apple, image, maximize=maximize)
-        if require_available and (row is None or row[0] == 0):
-            raise ListUnconfirmed(f"重新定位 {apple} 时库存未获确认")
-        return image, row
+        return self.wait_for_list(read)
 
     def stock(self, apple, image, *, maximize=False):
         """未定位返回 None。定位后返回 (库存, 点击框)，未读库存或灰显无点击框时对应项为 None。"""
@@ -176,11 +179,7 @@ class AppleRefill:
             order = (preferred, *(a for a in ORDINARY_APPLES if a != preferred))
         if depleted is None:
             depleted = set()
-        try:
-            self.list_frame()
-        except ListUnconfirmed:
-            self.wait_before_rescan()
-            self.list_frame()
+        self.wait_for_list(self.list_frame)
         frames = {}
         position = None
         for apple in order:
@@ -200,14 +199,23 @@ class AppleRefill:
                         if position != page:
                             self.task(page)
                             position = page
-                        frames[page], row = self.rescan_stock(apple, maximize=maximize)
+                        frames[page], row = self.read_page_stock(apple, maximize=maximize, require_found=True)
+                if row is None and custom and self.cn and apple == "copper" and page == "列表翻底":
+                    # 赤铜果实在国服最后一行，归顶后无法看到。复核列表，仍缺图标才补划一次。
+                    image, row = self.read_page_stock(apple, maximize=maximize)
+                    if row is None:
+                        mfaalog.info("[苹果接续] 未看到赤铜果实，重新翻到列表底部")
+                        self.task(page)
+                        image, row = self.read_page_stock(apple, maximize=maximize, require_found=True)
+                    position = page
+                    frames[page] = image
                 if row is not None:
                     break
             if row is None:
                 if not custom:
                     continue
                 page = position
-                frames[page], row = self.rescan_stock(apple, maximize=maximize)
+                frames[page], row = self.read_page_stock(apple, maximize=maximize, require_found=True)
             if row[0] == 0:
                 depleted.add(apple)
                 continue
