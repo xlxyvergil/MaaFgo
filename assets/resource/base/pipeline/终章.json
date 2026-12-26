@@ -1,18 +1,4 @@
 {
-  "终章-仓满关闭按钮": {
-    "doc": "复用搓丸子-关闭友情礼装仓满的底部居中关闭按钮。避开中间的强化、变还、灵基保管室以及连续出击的左右按钮。",
-    "recognition": {"type": "TemplateMatch", "param": {
-      "template": ["友情召唤/仓满关闭.png", "友情召唤/仓满关闭日服.png", "close_botton.png"],
-      "roi": [535, 503, 210, 132], "threshold": 0.92
-    }}
-  },
-  "终章-从者仓满模板": {
-    "doc": "国服终章进本实测首行为「从者数已超上限」。变还按钮只用于识别，配合首行区分仓满类型。实际点击仍取「终章-仓满关闭按钮」。",
-    "recognition": {"type": "And", "param": {"all_of": [
-      {"recognition": {"type": "TemplateMatch", "param": {"template": "CitLostbelt/终章-仓满变还.png", "roi": [260, 430, 170, 96], "threshold": 0.92}}},
-      {"recognition": {"type": "TemplateMatch", "param": {"template": "CitLostbelt/终章-从者数已超.png", "roi": [444, 117, 310, 108], "threshold": 0.9}}}
-    ]}}
-  },
   "终章-从者仓满提示文字": {
     "doc": "参考友情召唤-从者仓满检测。仅模板未命中时由自定义识别调用，避免预取 OCR。只接受同一行明确指向从者栏位或持有数的已满提示，排除礼装仓满正文中提到的从者、编队上限和羁绊上限。",
     "recognition": {"type": "OCR", "param": {
@@ -30,9 +16,9 @@
     "doc": "仅终章选关和终章原生周回启用。关闭后复核按钮消失。启用整理时，原生单场交给周回调度区分进本与结算。",
     "recognition": {"type": "And", "param": {
       "all_of": [
-        "终章-仓满关闭按钮",
+        "通用-仓满关闭按钮",
         {"recognition": {"type": "Or", "param": {"any_of": [
-          "终章-从者仓满模板",
+          "通用-从者仓满模板",
           {"recognition": {"type": "Custom", "param": {"custom_recognition": "servant_inventory_full"}}}
         ]}}}
       ],
@@ -50,13 +36,13 @@
   "终章-仓满整理": {
     "enabled": false,
     "attach": {"mode": "off"},
-    "recognition": {"type": "Or", "param": {"any_of": ["终章-仓满关闭按钮"]}},
+    "recognition": {"type": "Or", "param": {"any_of": ["通用-仓满关闭按钮"]}},
     "inverse": true,
     "action": {"type": "Custom", "param": {"custom_action": "finale_inventory_recover"}},
     "on_error": []
   },
   "终章-从者仓满停止": {
-    "recognition": {"type": "Or", "param": {"any_of": ["终章-仓满关闭按钮"]}},
+    "recognition": {"type": "Or", "param": {"any_of": ["通用-仓满关闭按钮"]}},
     "inverse": true,
     "action": {"type": "StopTask"},
     "focus": {"Node.Action.Starting": "从者背包已满，已停止周回。请腾出从者栏位后重试，或在「终章」的「从者背包满时」中选择强化从者或贩卖狗粮。"},
@@ -64,7 +50,7 @@
   },
   "终章-仓满交接": {
     "doc": "参考「原生自动战斗-失败出口」中断单场所有 JumpBack 回程，用本轮命中记录通知调度。不能用 StopTask，否则根任务停止后无法继续整理。仅在原生单场及整理后重新选关时覆盖使用。",
-    "recognition": {"type": "Or", "param": {"any_of": ["终章-仓满关闭按钮"]}},
+    "recognition": {"type": "Or", "param": {"any_of": ["通用-仓满关闭按钮"]}},
     "inverse": true,
     "next": ["原生自动战斗-失败出口"],
     "timeout": 1,
@@ -210,7 +196,7 @@
   "终章-补点遮挡": {
     "doc": "列表地名未读出时，左上关闭按钮或右侧 i 图标仍可证明列表已打开。助战、仓满和体力弹窗也禁止补点。",
     "recognition": {"type": "Or", "param": {"any_of": [
-      "主线-列表后退", "主线-副本列表信息", "助战选择-界面标题锚点", "终章-仓满关闭按钮", "全局-战前吃体力"
+      "主线-列表后退", "主线-副本列表信息", "助战选择-界面标题锚点", "通用-仓满关闭按钮", "全局-战前吃体力"
     ]}}
   },
   "终章-补点地点": {

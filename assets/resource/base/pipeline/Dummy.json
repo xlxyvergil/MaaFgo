@@ -35,10 +35,32 @@
         "next": [
             "全局-战前吃体力",
             "风暴罐不足",
+            "全局-关闭仓满",
             "全局-支援不存在",
             "风暴罐不足2",
             "其他异常"
         ]
+    },
+    "全局-关闭仓满": {
+        "recognition": {"type": "Or", "param": {"any_of": ["通用-仓满弹窗"]}},
+        "action": {"type": "Click", "param": {"target_offset": [20, 8, -40, -16]}},
+        "post_delay": 300, "timeout": 5000, "rate_limit": 200,
+        "next": ["全局-仓满结束任务"],
+        "on_error": [],
+        "focus": {
+            "Node.Action.Failed": "背包已满，未能点击「关闭」。请手动关闭提示，腾出相应栏位后重试。",
+            "Node.NextList.Failed": "点击「关闭」后仍能看到背包已满提示，无法继续当前任务。请手动关闭提示，腾出相应栏位后重试。"
+        }
+    },
+    "全局-仓满结束任务": {
+        "doc": "确认关闭后按风暴罐不足的方式停止当前任务及其 JumpBack 回程，保留后续队列。",
+        "recognition": {"type": "Or", "param": {"any_of": ["通用-仓满关闭按钮"]}},
+        "inverse": true,
+        "action": {"type": "StopTask"},
+        "focus": {
+            "Node.Action.Starting": "<span style=\"color: #FF0000;\">背包已满，已关闭提示并停止当前任务。请在游戏内腾出相应栏位后重试。</span>"
+        },
+        "on_error": []
     },
     "风暴罐不足": {
         "recognition": {

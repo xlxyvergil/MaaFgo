@@ -155,6 +155,7 @@ class OrdealCallEntry(CustomAction):
         _notify(context, f"「{quest}」从地图进本失败，正在回主界面并通过道具获取途径重试。", error=False)
         detail = context.run_task("回主界面", pipeline_override={
             "回主界面": {"on_error": [], "timeout": 4000},
+            "回主界面-继续返回": {"on_error": [], "timeout": 4000},
             "主界面判断-返回": {"max_hit": 8, "on_error": []},
             "有弹窗返回": {"max_hit": 4, "on_error": []},
             "Global_Null": {"next": [], "on_error": []},

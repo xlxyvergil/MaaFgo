@@ -222,7 +222,7 @@ class InterludeRunner(StoryRunner):
         self.ctx = original.clone()
         try:
             # 命中计数属于同一任务；每轮重置，并只在本次克隆中限制共享返回链。
-            home_nodes = ("回主界面", "主界面判断-main-ui", "主界面判断-返回",
+            home_nodes = ("回主界面", "回主界面-继续返回", "主界面判断-main-ui", "主界面判断-返回",
                           "回主界面的指引", "无弹窗", "有弹窗返回",
                           "判断是否要初始化", "初始化界面", "初始化完成")
             override = {}

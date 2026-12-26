@@ -540,6 +540,7 @@ class ExecuteServantUp(CustomAction):
             detail = self._context.run_task("回主界面", pipeline_override={
                 "主界面判断-返回": {"max_hit": 1},
                 "回主界面": {"on_error": []},
+                "回主界面-继续返回": {"on_error": []},
             })
         except Exception as e:
             mfaalog.warning(f"[强化从者] 回主界面 pipeline 异常: {e}")

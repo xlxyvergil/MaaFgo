@@ -97,14 +97,22 @@ _DEFAULT_RESET_HIT_NODES = [
 ]
 
 
-@AgentServer.custom_recognition("servant_inventory_full")
-class ServantInventoryFull(CustomRecognition):
+@AgentServer.custom_recognition("inventory_full_text")
+class InventoryFullText(CustomRecognition):
+    text_node = "通用-仓满提示文字"
+
     def analyze(self, context, argv):
         # And 先匹配关闭按钮。把 OCR 留在此处按需执行，避免批量 OCR 在每帧预取。
-        result = context.run_recognition("终章-从者仓满提示文字", argv.image)
+        result = context.run_recognition(self.text_node, argv.image)
         if result and result.hit:
-            return CustomRecognition.AnalyzeResult(box=result.box, detail="servant_inventory_full")
+            return CustomRecognition.AnalyzeResult(box=result.box, detail=argv.custom_recognition_name)
         return None
+
+
+@AgentServer.custom_recognition("servant_inventory_full")
+class ServantInventoryFull(InventoryFullText):
+    # 终章可能接着强化或贩卖，只接受从者仓满。
+    text_node = "终章-从者仓满提示文字"
 
 
 @AgentServer.custom_action("auto_battle_repeat")

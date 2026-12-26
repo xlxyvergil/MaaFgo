@@ -70,7 +70,7 @@ class MapNavigationFrameworkTests(FrameworkResources, unittest.TestCase):
         overrides = {name: dict(node) for name, node in self.task["pipeline_override"].items()}
         fast_nodes = (
             "地图导航", "地图导航-从主界面开始", "地图导航-选择目的地", "幕间-导航列表归位",
-            "回主界面", "主界面判断-main-ui", "主界面判断-返回", "回主界面的指引", "无弹窗",
+            "回主界面", "回主界面-继续返回", "主界面判断-main-ui", "主界面判断-返回", "回主界面的指引", "无弹窗",
             "有弹窗返回", "初始化界面",
         )
         for name in fast_nodes:
