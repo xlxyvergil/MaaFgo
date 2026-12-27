@@ -43,6 +43,51 @@ test('launcher project binding is carried by session, JSON, image and PNG reques
  });
 });
 
+test('deletion submits the displayed file and version once and verifies the reply',async()=>{
+ await withAPI('',async api=>{
+  const name='中文 方案.json',expectedHash='e'.repeat(64);
+  const calls:RequestInit[]=[];
+  let reply=()=>json({name,libraryWarning:'收藏记录未更新'});
+  globalThis.fetch=async(path,options)=>{
+   assert.equal(path,'/api/library/delete');
+   calls.push(options!);
+   return reply();
+  };
+  assert.deepEqual(await api.apiDeleteBattle(name,expectedHash),{name,libraryWarning:'收藏记录未更新'});
+  assert.equal(calls[0].method,'POST');
+  assert.deepEqual(JSON.parse(String(calls[0].body)),{name,expectedHash});
+  reply=()=>json({name:'同名队伍.json'});
+  await assert.rejects(api.apiDeleteBattle(name,expectedHash),/无法确认删除结果/);
+  reply=()=>json({error:{code:'file_conflict',message:'文件已变化'}},409);
+  await assert.rejects(api.apiDeleteBattle(name,expectedHash),/文件已变化/);
+  reply=()=>json({error:{code:'not_found'}},404);
+  await assert.rejects(api.apiDeleteBattle(name,expectedHash),/不支持删除方案/);
+  reply=()=>{throw new TypeError('Failed to fetch');};
+  await assert.rejects(api.apiDeleteBattle(name,expectedHash),/无法确认删除结果/);
+  assert.equal(calls.length,5,'a lost response must not trigger a second deletion');
+ });
+});
+
+test('draft deletion only targets the selected draft ID and hash and checks the response ID',async()=>{
+ await withAPI('',async api=>{
+  const id='window-a',expectedHash='b'.repeat(64);
+  let reply=()=>json({id});
+  globalThis.fetch=async(path,options)=>{
+   assert.equal(path,'/api/library/delete-draft');
+   assert.equal(options?.method,'POST');
+   assert.deepEqual(JSON.parse(String(options?.body)),{id,expectedHash});
+   return reply();
+  };
+  assert.deepEqual(await api.apiDeleteDraft(id,expectedHash),{id});
+  reply=()=>json({name:id});
+  await assert.rejects(api.apiDeleteDraft(id,expectedHash),/无法确认删除结果/);
+  reply=()=>json({id:'window-b'});
+  await assert.rejects(api.apiDeleteDraft(id,expectedHash),/无法确认删除结果/);
+  reply=()=>json({error:{code:'file_conflict',message:'草稿已更新'}},409);
+  await assert.rejects(api.apiDeleteDraft(id,expectedHash),/草稿已更新/);
+ });
+});
+
 test('direct opening pins first health identity and reconnects only to the same installation',async()=>{
  await withAPI('',async api=>{
   let currentProject=firstProject,sessionCount=0;
