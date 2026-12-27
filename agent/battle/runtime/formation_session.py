@@ -14,6 +14,7 @@ from uuid import uuid4
 from ..core.models import (Confidence, FormationSlot, InitialFormation, REQUIRED_FRAME_COUNT,
                            VERIFIED_FORMATION_SOURCE, CONTINUOUS_FORMATION_SOURCE,
                            DEFERRED_FORMATION_SLOT_REASON, UNCONFIGURED_RESERVE_REASON)
+from ..data.chaldea_roster import PlannedBondFormation
 from .bond_stop_state import bond_stops
 
 
@@ -43,6 +44,9 @@ class _Session:
     revision: int = 0
     snapshot: InitialFormation | None = None
     bond_snapshot: InitialFormation | None = None
+    # 方案不能作为实测快照，也不能触发连续出击的助战头像识别。
+    bond_plan: PlannedBondFormation | None = None
+    bond_plan_battle: int = 0
     collecting: bool = False
     frames: list[tuple[FormationSlot, ...]] = field(default_factory=list)
     error: str = ""
@@ -145,6 +149,9 @@ class FormationSessions:
                 self._invalidate(session, "unfinished_formation_update")
             if session.continuation is not None and battle != session.continuation_battle:
                 self._invalidate(session, "")
+            if session.bond_plan_battle != battle:
+                session.bond_plan = None
+                session.bond_plan_battle = 0
             if battle != session.battle:
                 session.formation_entered_at = None
                 session.restricted = battle == session.restricted_continuation_battle
@@ -152,16 +159,38 @@ class FormationSessions:
             session.battle = battle
 
     @staticmethod
-    def _invalidate(session: _Session, reason: str) -> None:
+    def _invalidate(session: _Session, reason: str, *, keep_bond_plan=False) -> None:
         session.revision += 1
         session.snapshot = None
         session.bond_snapshot = None
+        if not keep_bond_plan or reason:
+            session.bond_plan = None
+            session.bond_plan_battle = 0
         session.collecting = False
         session.frames.clear()
         session.capture_seed = ()
         session.continuation = None
         session.continuation_battle = 0
         session.error = reason
+
+    def set_bond_plan(self, task_id: int, token: str, plan: PlannedBondFormation) -> bool:
+        """仅首场直达战斗可建立备用记录。采集过编队的场次不得回退到方案。"""
+        with self._lock:
+            session = self._get(task_id, token)
+            if (not session.repeat or session.battle != 1 or session.error or session.collecting
+                    or session.snapshot or session.bond_snapshot or session.formation_entered_at is not None
+                    or session.restricted or session.support_fallback):
+                return False
+            session.bond_plan = plan
+            session.bond_plan_battle = 1
+            return True
+
+    def bond_plan(self, task_id: int, token: str) -> PlannedBondFormation | None:
+        with self._lock:
+            session = self._sessions.get(task_id)
+            if session and session.token == token and session.bond_plan_battle == session.battle:
+                return session.bond_plan
+            return None
 
     @staticmethod
     def _can_replace_support(snapshot: InitialFormation | None, battle: int) -> bool:
@@ -179,7 +208,10 @@ class FormationSessions:
             snapshot = session.snapshot or session.bond_snapshot
             eligible = (session.repeat and not session.error and not session.collecting
                         and self._can_replace_support(snapshot, session.battle))
-            self._invalidate(session, session.error or ("unfinished_capture" if session.collecting else ""))
+            self._invalidate(session, session.error or ("unfinished_capture" if session.collecting else ""),
+                             keep_bond_plan=True)
+            if session.bond_plan is not None:
+                session.bond_plan_battle = session.battle + 1
             bond_stops.clear_formation(task_id)
             if eligible:
                 session.continuation = snapshot
@@ -217,7 +249,8 @@ class FormationSessions:
             identified = (isinstance(servant_id, str) and servant_id.isdecimal()
                           and int(servant_id) > 0)
             error = session.error or ("unfinished_capture" if session.collecting else "")
-            self._invalidate(session, "" if fallback else error)
+            self._invalidate(session, "" if fallback else error,
+                             keep_bond_plan=not fallback and session.bond_plan_battle == session.battle)
             session.formation_entered_at = None
             session.support_fallback = fallback
             if previous is None or (servant_id is not None and not identified):

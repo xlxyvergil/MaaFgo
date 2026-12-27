@@ -1,5 +1,7 @@
 """Interpret empty slots and Laplace replay positions in Chaldea teams."""
 
+from dataclasses import dataclass
+
 SUPPORT_TYPES = {"friend", "fixed", "npc"}
 SUPPORT_STAR_MAP_FIELDS = {"starMapLevel": "星图等级", "grandStarMapLevel": "冠位星图等级"}
 SUPPORT_STAR_MAP_MAX_LEVEL = 9999
@@ -92,6 +94,49 @@ def is_empty_member(member: object) -> bool:
         isinstance(equip3, dict) and type(equip3.get("id")) is int and equip3["id"] > 0
         or isinstance(board, dict) and type(board.get("grandBondEquipSkillChange")) is bool
     )
+
+
+def formation_members(share: dict) -> tuple | None:
+    """保留原编队号位。前排和候补各占三格，不按战斗中实际登场顺序重排。"""
+    team = share.get("team")
+    if not isinstance(team, dict):
+        return None
+    groups = (team.get("onFieldSvts"), team.get("backupSvts"))
+    if not any(isinstance(group, list) for group in groups):
+        return None
+    members = []
+    for group in groups:
+        slots = group[:3] if isinstance(group, list) else []
+        members.extend(slots + [None] * (3 - len(slots)))
+    return tuple(members)
+
+
+@dataclass(frozen=True)
+class PlannedBondFormation:
+    """仅用于结算对号。未配置不代表游戏里是空位，也不提供实测从者身份。"""
+    servant_ids: tuple[str | None, ...]
+    support_slots: tuple[int, ...]
+
+    @classmethod
+    def from_share(cls, share: dict):
+        from .servant_identity import canonical_servant_id
+
+        members = formation_members(share)
+        if not members:
+            return None
+        ids, supports = [], []
+        for number, member in enumerate(members, 1):
+            if not isinstance(member, dict) or is_empty_member(member):
+                ids.append(None)
+                continue
+            role = str(member.get("supportType") or "").lower()
+            sid = canonical_servant_id(member.get("svtId"))
+            raw = member.get("svtId")
+            any_friend = role == "friend" and (raw is None or type(raw) is int and raw == 0)
+            if role in SUPPORT_TYPES and (sid or any_friend):
+                supports.append(number)
+            ids.append(sid if role in ("", "none") or role in SUPPORT_TYPES else None)
+        return cls(tuple(ids), tuple(supports))
 
 
 def laplace_team_order(share: dict, roster) -> tuple[tuple[int, ...], tuple[int, ...]] | None:

@@ -24,6 +24,7 @@ from battle.core.models import (
 )
 from battle.core.policy import StrategyProfile
 from battle.core.validator import skip_unusable_servant_skills
+from battle.data.chaldea_roster import PlannedBondFormation
 from battle.perception.bond_result import result_formation_order, result_slot_for_formation
 from battle.perception.frontline import FrontlineIdentity
 from battle.runtime.formation_session import FormationSessions, sessions, session_override, CONTINUE_NODE
@@ -151,9 +152,50 @@ class ContinuousFrontlineTests(unittest.TestCase):
 
 
 class ContinuationSessionTests(unittest.TestCase):
+    bond_plan = PlannedBondFormation(("100100", "200100", "300100", None, None, None), (2,))
+
     def setUp(self):
         self.store = FormationSessions()
         self.token = self.store.begin(1, repeat=True)
+
+    def test_bond_plan_follows_continuation_without_requesting_support_identity(self):
+        self.assertTrue(self.store.set_bond_plan(1, self.token, self.bond_plan))
+        for number in (2, 3):
+            self.assertFalse(self.store.prepare_continuation(1, self.token))
+            self.assertIsNone(self.store.bond_plan(1, self.token))
+            self.store.battle_started(1, self.token, number)
+            self.assertFalse(self.store.awaiting_continuous_support(1, self.token))
+            if number == 2:
+                self.store.support_selected(1, self.token, None)
+            else:
+                self.store.confirm_continuous_first_support(1, self.token)
+            self.assertEqual(self.store.bond_plan(1, self.token), self.bond_plan)
+            self.assertEqual(self.store.read(1, self.token), (None, number))
+            self.assertEqual(bond_stops.formation(1), ())
+
+    def test_bond_plan_is_discarded_when_formation_or_entry_changes(self):
+        self.addCleanup(bond_stops.finish, 1)
+        for operation in ("no_continue", "capture", "restricted", "fallback"):
+            with self.subTest(operation=operation):
+                token = self.store.begin(1, repeat=True)
+                self.assertTrue(self.store.set_bond_plan(1, token, self.bond_plan))
+                if operation == "no_continue":
+                    self.store.battle_started(1, token, 2)
+                elif operation == "capture":
+                    publish(self.store, 1, token)
+                elif operation == "restricted":
+                    self.store.mark_restricted(1, token)
+                else:
+                    self.store.set_support_fallback(1, token, True)
+                self.assertIsNone(self.store.bond_plan(1, token))
+                self.assertFalse(self.store.set_bond_plan(1, token, self.bond_plan))
+
+    def test_bond_plan_cannot_cross_sessions_with_the_same_task_id(self):
+        self.assertTrue(self.store.set_bond_plan(1, self.token, self.bond_plan))
+        current = self.store.begin(1, repeat=True)
+        self.assertIsNone(self.store.bond_plan(1, current))
+        self.assertTrue(self.store.set_bond_plan(1, current, self.bond_plan))
+        self.assertIsNone(self.store.bond_plan(1, self.token))
 
     def test_only_unique_support_slot_changes_including_reserve_and_duplicate_id(self):
         for support in (1, 3, 4, 6):
