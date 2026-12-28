@@ -812,16 +812,18 @@ class SupportAction(CustomAction):
                 f"（查找目录：{'/'.join(os.path.dirname(path) for path in tpl_paths)}）"
             )
             return False
-        # 锚点是礼装框左上角: 直接以锚点为左上角取 160x50 窗口(与礼装模板同量级),
-        # 固定尺度整卡匹配: 模板与卡面显示同尺寸, 不做缩放搜索
-        roi = _roi(img, bx, by, anchor[0], anchor[1], ce_size[0], ce_size[1])
-        if roi is None:
+        h, w = tpl.shape[:2]
+        if w > ce_size[0] or h > ce_size[1]:
+            mfaalog.warning(
+                f"[SupportAction] 礼装「{ce_name}」的模板尺寸（{w}x{h}）超过预设匹配窗口"
+                f"（{ce_size[0]}x{ce_size[1]}），无法识别该礼装。请将这条日志反馈给开发者。"
+            )
+            return False
+        # 屏幕边缘可能裁掉部分窗口，只有放不下完整模板时才静默跳过。
+        roi = _roi(img, bx, by, *anchor, *ce_size)
+        if roi is None or roi.shape[1] < w or roi.shape[0] < h:
             return False
         roi_gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
-        if tpl.shape[0] > roi_gray.shape[0] or tpl.shape[1] > roi_gray.shape[1]:
-            mfaalog.warning(f"[SupportAction] 礼装模板大于匹配窗口: {ce_name} "
-                            f"{tpl.shape[1]}x{tpl.shape[0]} > {ce_size[0]}x{ce_size[1]}")
-            return False
         _, score, _, (mx, my) = cv2.minMaxLoc(
             cv2.matchTemplate(roi_gray, tpl, cv2.TM_CCOEFF_NORMED))
         if ce_sub == "任意":
@@ -841,7 +843,6 @@ class SupportAction(CustomAction):
         # 右下角形态校验: 满破/非满破等仅右下角不同的礼装整卡主体相同得分均高,
         # 在最佳匹配位置取卡面右下角约30x30区域与模板右下角匹配。
         # 该标记很淡, 绝对分数不可靠, 故与同名的另一状态模板(满破<->非满破)比谁更像, 取高者定状态
-        h, w = tpl.shape[:2]
         s2 = min(CE_BR_SIZE, h, w)
         card_br = roi_gray[my + h - s2: my + h, mx + w - s2: mx + w]
         tpl_br = tpl[h - s2: h, w - s2: w]

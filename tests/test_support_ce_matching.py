@@ -77,6 +77,36 @@ class SupportCEMatchingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             self.assertFalse(self.matches(self.make_frame("满破"), "任意", directory))
 
+    def test_bottom_row_with_clipped_ce_is_skipped_silently(self):
+        frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+        for anchor in (support.CE_ANCHOR_NORMAL, support.CE_ANCHOR_GRAND[1]):
+            with self.subTest(anchor=anchor):
+                self.assertFalse(support.SupportAction()._match_ce(
+                    frame, str(self.ce_dir), 36, 584, self.ce_name, anchor, "满破"))
+                support.mfaalog.warning.assert_not_called()
+
+    def test_clipped_margin_still_allows_a_complete_ce(self):
+        frame = self.make_frame("满破")
+        h = support._imread(str(self.ce_dir / "满破" / self.ce_name)).shape[0]
+        bottom = self.origin[1] + support.CE_ANCHOR_NORMAL[1] + 3 + h
+        self.assertTrue(self.matches(frame[:bottom], "满破"))
+        support.mfaalog.warning.assert_not_called()
+
+    def test_ce_larger_than_configured_window_warns(self):
+        frame = self.make_frame("满破")
+        h, w = support._imread(str(self.ce_dir / "满破" / self.ce_name)).shape[:2]
+        for size in ((w - 1, h), (w, h - 1)):
+            with self.subTest(size=size):
+                support.mfaalog.warning.reset_mock()
+                self.assertFalse(support.SupportAction()._match_ce(
+                    frame, str(self.ce_dir), *self.origin, self.ce_name,
+                    support.CE_ANCHOR_NORMAL, "满破", ce_size=size))
+                support.mfaalog.warning.assert_called_once()
+                message = support.mfaalog.warning.call_args.args[0]
+                self.assertIn(self.ce_name, message)
+                self.assertIn(f"{w}x{h}", message)
+                self.assertIn(f"{size[0]}x{size[1]}", message)
+
     def run_chaldea_search(self, directory, limit_break, actual="满破"):
         equip = {"id": 9403520}  # 迦勒底午茶时光
         if limit_break is not None:
