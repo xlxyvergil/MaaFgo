@@ -22,12 +22,13 @@ from maa.event_sink import NotificationType
 from maa.tasker import TaskerEventSink
 
 import mfaalog
-from battle.data.chaldea_roster import rotation_enabled
+from battle.data.chaldea_roster import PlannedBondFormation, rotation_enabled
 from battle.perception.bond_result import (read_bond_page, read_bond_max, read_any_bond_max, read_bond_upgrade,
                                          read_max_on_bond_page,
                                          read_bond_nine, short_result_columns,
-                                         result_formation_order, result_slot_for_formation)
+                                         result_formation_order)
 from battle.runtime.bond_stop_state import BOND_PAGE_MISS_LIMIT, BondStop, bond_stops
+from battle.runtime.formation_session import context_session, sessions
 
 
 CONFIG_NODE = "原生自动战斗-羁绊停止配置"
@@ -141,8 +142,16 @@ def skip_bond_check_for_restricted_formation(context) -> None:
 
 
 def _latch_error(context, token, image, exc, *, latest_image=None) -> BondStop | None:
-    return bond_stops.latch(_root(context), token, reason="bond_check_unconfirmed",
-                            message=f"羁绊检查无法确认，已保留结算现场并停止：{exc}",
+    root = _root(context)
+    if str(exc) in {"bond_result_formation_missing", "bond_result_formation_incomplete"}:
+        mfaalog.diagnostic(f"[羁绊结算] 第{bond_stops.battle_number(root)}场无法确认出战编队：{exc}")
+        message = (
+            "未能完整记录本场出战编队，无法判断所选号位的从者是否已满羁绊。已停止任务并保留结算画面。"
+            "请先完成结算。若正在连续出击，请退出后重新选关，在编队确认界面启动任务"
+        )
+    else:
+        message = f"羁绊检查无法确认，已保留结算现场并停止：{exc}"
+    return bond_stops.latch(root, token, reason="bond_check_unconfirmed", message=message,
                             image=image, latest_image=latest_image)
 
 
@@ -258,17 +267,46 @@ def _inspect_max(context, token, image, mode, target_column, order):
     return _stop(context, token, image, "bond_max", f"{labels}羁绊MAX", positions=positions, columns=selected)
 
 
+def _planned_bond_order(plan: PlannedBondFormation, targets: tuple[int, ...]) -> tuple[int, ...]:
+    """只返回能按方案确定的连续结算栏。未知位置既不能当空位，也不能假定有人。"""
+    if not plan.support_slots:
+        raise ValueError("本场跳过了编队确认，导入的方案没有标记助战，无法确定羁绊结算栏。"
+                         "请在 Chaldea 或编队编辑器中将借用的一位从者标记为助战，重新导出并导入")
+    if len(plan.support_slots) != 1:
+        raise ValueError(f"导入的方案标记了{len(plan.support_slots)}位助战，无法确定羁绊结算栏。"
+                         "请在 Chaldea 或编队编辑器中只保留一位助战，重新导出并导入")
+    support = plan.support_slots[0]
+    unknown = tuple(i for i, sid in enumerate(plan.servant_ids, 1) if i != support and sid is None)
+    missing = tuple(i for i in targets if i in unknown)
+    if missing:
+        names = "、".join(f"{i}号位" for i in missing)
+        raise ValueError(f"本场跳过了编队确认，方案未配置{names}的从者，无法检查这些号位的羁绊。"
+                         "请在 Chaldea 或编队编辑器中补齐从者，重新导出并导入，或退出连续出击后从编队确认界面重试")
+    end = unknown[0] if unknown else 7
+    blocked = next((i for i in targets if i != support and i > end), None)
+    if blocked:
+        raise ValueError(f"方案未配置{end}号位的从者，无法确定{blocked}号位对应的羁绊结算栏。"
+                         "请退出连续出击，重新选关后在编队确认界面启动任务")
+    return tuple(i for i in range(1, end) if i != support)
+
+
 def _slot_mapping(context, target):
-    formation = bond_stops.formation(_root(context))
-    order = result_formation_order(formation)
-    if len(order) != 5:
-        raise ValueError("本场结算人数尚未适配，无法可靠判断所选号位。当前仅支持五名自有从者的号位识别；请保留截图反馈，或将“检查号位”改为全选后重试。")
-    if isinstance(target, tuple):
-        columns = tuple(i for i, slot in enumerate(order, 1) if slot in target)
-        if not columns:
-            raise ValueError("所选号位本场均为助战或空位，没有可检查的自有从者。请在“检查号位”中勾选本场自有从者所在号位后重试。")
-        return order, columns
-    return order, result_slot_for_formation(formation, target)
+    root = _root(context)
+    formation = bond_stops.formation(root)
+    targets = target if isinstance(target, tuple) else (target,)
+    plan = None
+    if not formation and _active_rotation(root) is None:
+        plan = sessions.bond_plan(*context_session(context))
+    if plan is not None:
+        order = _planned_bond_order(plan, targets)
+    else:
+        order = result_formation_order(formation)
+        if len(order) != 5:
+            raise ValueError("本场结算人数尚未适配，无法可靠判断所选号位。当前仅支持五名自有从者的号位识别；请保留截图反馈，或将“检查号位”改为全选后重试。")
+    columns = tuple(i for i, slot in enumerate(order, 1) if slot in targets)
+    if not columns:
+        raise ValueError("所选号位本场均为助战或空位，没有可检查的自有从者。请在“检查号位”中勾选本场自有从者所在号位后重试。")
+    return order, columns if isinstance(target, tuple) else columns[0]
 
 
 def _inspect_upgrade(context, token, image, rules, *, evidence_image=None, followup=False):

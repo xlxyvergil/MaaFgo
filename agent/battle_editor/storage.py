@@ -298,8 +298,8 @@ class BattleStorage:
                     summary = self._battle_summaries.get(key)
                     if summary is None:
                         raw = self._read(path)
-                        data = decode_json(raw)
                         row["hash"] = digest(raw)
+                        data = decode_json(raw)
                         summary = _battle_summary(data, file.stem) | {"hash": row["hash"]}
                     row.update(summary)
                     if (key is not None and len(summaries) < _SUMMARY_LIMIT
@@ -359,6 +359,63 @@ class BattleStorage:
         finally:
             temp.unlink(missing_ok=True)
 
+    def _backup_document(self, path: Path, raw: bytes) -> None:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+        backup = self.backup_dir / f"{path.stem}_{stamp}_{uuid.uuid4().hex[:8]}.json"
+        self._atomic(within(backup, self.backup_dir), raw, create=True)
+
+    def _read_for_delete(self, path: Path, expected_hash: str, kind: str) -> bytes:
+        # Unlike _path(), never follow an alias to a different library entry.
+        info = path.lstat()
+        directory = path.parent.relative_to(self.root).as_posix()
+        if (not stat.S_ISREG(info.st_mode) or info.st_nlink > 1
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or (resolved := path.resolve()) != path or resolved.name != path.name):
+            raise EditorError("unsafe_path", f"“{path.name}”不是独立的{kind}文件，已停止删除。请到 {directory} 核对文件及链接。", 403)
+        if info.st_size > MAX_JSON_BYTES:
+            raise EditorError("too_large", f"{kind}“{path.name}”超过 4 MiB，无法备份，未删除。请到 {directory} 核对原文件。", 413)
+        raw = path.read_bytes()
+        if digest(raw) != expected_hash:
+            raise EditorError("file_conflict", f"{kind}“{path.name}”的内容已变化，未删除。请点击“刷新”，核对后再删除。", 409)
+        return raw
+
+    def _delete_document(self, path: Path, expected_hash: str, kind: str) -> None:
+        # The caller holds the same lock used to save this kind of document.
+        if not isinstance(expected_hash, str) or not re.fullmatch("[0-9a-f]{64}", expected_hash):
+            raise EditorError("hash_required", f"无法核对{kind}是否已变化，未删除。请点击“刷新”后重新选择。")
+        try:
+            old = self._read_for_delete(path, expected_hash, kind)
+            if self.backup_dir.resolve() != self.backup_dir:
+                raise EditorError("unsafe_path", f"备份目录指向其他位置，未删除{kind}。请核对 config/BattleEditor/backups 目录及链接。", 403)
+            try:
+                self._backup_document(path, old)
+            except (OSError, EditorError) as exc:
+                raise EditorError("backup_failed", f"未能备份{kind}“{path.name}”，原文件未删除。"
+                                  "请检查 config/BattleEditor/backups 目录的写入权限和磁盘空间后重试。", 500) from exc
+            self._read_for_delete(path, expected_hash, kind)
+            path.unlink()
+        except FileNotFoundError as exc:
+            raise EditorError("delete_not_found", f"{kind}“{path.name}”已不存在。请点击“刷新”核对列表。", 404) from exc
+        except OSError as exc:
+            directory = path.parent.relative_to(self.root).as_posix()
+            raise EditorError("delete_failed", f"无法删除{kind}“{path.name}”。"
+                              f"请检查文件是否被占用、是否有 {directory} 的读写权限后重试。", 500) from exc
+
+    def delete_battle(self, name: str, expected_hash: str) -> dict:
+        if battle_name(name) != name:
+            raise EditorError("invalid_name", "待删除方案的文件名不完整。请点击方案库“刷新”后重新选择。")
+        with self.lock, _LIBRARY_LOCK:
+            self._delete_document(self.battle_dir / name, expected_hash, "方案")
+            result = {"name": name}
+            try:
+                library = self._read_library()
+                if library["files"].pop(os.path.normcase(name), None) is not None:
+                    self._write_library(library)
+            except EditorError:
+                result["libraryWarning"] = (f"已删除方案“{name}”，但未能清除收藏和创建时间记录。"
+                                            "请检查 config/BattleEditor/library.json 是否可读写，重新使用同名文件时请核对收藏状态。")
+            return result
+
     def save_battle(self, name: str, data: Any, expected_hash: str | None = None, *, create: bool = False) -> dict:
         raw = encode_json(data)
         with self.lock:
@@ -376,8 +433,7 @@ class BattleStorage:
                 if current_hash != expected_hash:
                     raise EditorError("file_conflict", "该文件已被其他窗口或程序修改，请重新载入或另存", 409, {"currentHash": current_hash})
                 self._remember_creation(path.name, path)
-                backup = within(self.backup_dir / (path.stem + "_" + datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "_" + uuid.uuid4().hex[:8] + ".json"), self.backup_dir)
-                self._atomic(backup, old, create=True)
+                self._backup_document(path, old)
                 if digest(self._read(path)) != current_hash:
                     raise EditorError("file_conflict", "备份时原文件又发生变化，请重新载入或另存", 409, {"currentHash": digest(self._read(path))})
             self._atomic(path, raw, create=create)
@@ -388,7 +444,7 @@ class BattleStorage:
     @staticmethod
     def _check_draft_id(draft_id: str) -> None:
         if not isinstance(draft_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", draft_id):
-            raise EditorError("invalid_draft_id", "草稿 ID 不合法")
+            raise EditorError("invalid_draft_id", "无法识别草稿的文件名。请在草稿列表点击“刷新”后重新选择。")
 
     def _draft_path(self, draft_id: str) -> Path:
         self._check_draft_id(draft_id)
@@ -398,12 +454,19 @@ class BattleStorage:
         with self._draft_lock:
             return decode_json(self._read(self._draft_path(draft_id)))
 
+    def delete_draft(self, draft_id: str, expected_hash: str) -> dict:
+        self._check_draft_id(draft_id)
+        with self._draft_lock:
+            self._delete_document(self.draft_dir / (draft_id + ".json"), expected_hash, "草稿")
+            return {"id": draft_id}
+
     def list_drafts(self) -> dict:
         drafts = []
         with self._draft_listing_lock:
             directory = within(self.draft_dir, self.root)
             summaries = {}
             for path in directory.glob("*.json"):
+                row = {"id": path.stem}
                 try:
                     self._check_draft_id(path.stem)
                     target, _, key = _listing_file(path, directory, self._draft_summaries)
@@ -413,12 +476,14 @@ class BattleStorage:
                         # handle protected from replacement only while open.
                         with self._draft_lock:
                             raw = self._read(target)
+                        row["hash"] = digest(raw)
                         meta = _draft_summary(decode_json(raw), path.stem)
-                    drafts.append(meta.copy())
+                    row.update(meta)
                     if key is not None and len(summaries) < _SUMMARY_LIMIT:
-                        summaries[key] = meta
+                        summaries[key] = row.copy()
                 except (EditorError, OSError):
-                    drafts.append({"id": path.stem, "error": "草稿损坏，原文件仍保留"})
+                    row["error"] = "草稿损坏，原文件仍保留"
+                drafts.append(row)
             self._draft_summaries = summaries
         drafts.sort(key=lambda d: d.get("savedAt") or "", reverse=True)
         return {"drafts": drafts}
@@ -437,7 +502,10 @@ class BattleStorage:
             current = self.read_draft(draft_id) if path.exists() else None
             current_revision = current.get("revision", 0) if current else 0
             if revision != current_revision:
-                raise EditorError("draft_conflict", "此草稿已更新，请恢复最新草稿或使用新的草稿 ID", 409, {"currentRevision": current_revision})
+                reason = "这份草稿已不存在" if current is None else "这份草稿的版本已变化"
+                raise EditorError("draft_conflict", f"{reason}，无法继续自动保存。"
+                                  "请在“检查与保存”中点击“下载保真 JSON”备份当前内容，再重新打开编辑器导入。", 409,
+                                  {"currentRevision": current_revision})
             item = {"id": draft_id, "revision": revision + 1, "savedAt": utc_now(), "data": payload["data"], "editorState": payload.get("editorState"), "sourceName": payload.get("sourceName"), "sourceHash": payload.get("sourceHash")}
             self._atomic(path, encode_json(item), create=current is None)
             return item

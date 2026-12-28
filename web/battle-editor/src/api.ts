@@ -17,6 +17,21 @@ export async function api<T=any>(path:string,method='GET',data?:any,signal?:Abor
  const res=await fetch(`/api${path}`,{method,headers:{...sessionHeaders(),...(data===undefined?{}:{'Content-Type':'application/json'})},body:data===undefined?undefined:JSON.stringify(data),signal,credentials:'same-origin',redirect:'error'});
  const body=await res.json();if(!res.ok)throw new ApiError(res.status,body);return body;
 }
+async function deleteLibraryFile(target:{name:string}|{id:string},expectedHash:string){
+ const draft='id' in target,kind=draft?'草稿':'方案';
+ const unconfirmed=`暂时无法确认删除结果。请点击“刷新”，核对${kind}是否还在。`;
+ let result:{name?:string;id?:string;libraryWarning?:string};
+ try{result=await api(draft?'/library/delete-draft':'/library/delete','POST',{...target,expectedHash});}
+ catch(cause){
+  if(!(cause instanceof ApiError))throw new Error(unconfirmed);
+  if(cause.code==='not_found')throw new Error(`当前运行的编辑器服务不支持删除${kind}。请保存草稿，点击“停止服务”后重新启动编辑器再试。`);
+  throw cause;
+ }
+ if(draft?result?.id!==target.id:result?.name!==target.name)throw new Error(unconfirmed);
+ return result;
+}
+export const apiDeleteBattle=(name:string,expectedHash:string)=>deleteLibraryFile({name},expectedHash);
+export const apiDeleteDraft=(id:string,expectedHash:string)=>deleteLibraryFile({id},expectedHash);
 export async function session(){
  token='';bindProjectFromUrl();
  const res=await fetch('/health',{cache:'no-store',credentials:'same-origin',redirect:'error'});

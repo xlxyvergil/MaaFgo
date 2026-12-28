@@ -1,7 +1,10 @@
 export type BattleLibraryItem={
  name:string;title?:string;servants?:(number|null)[];turnCount?:number;extraTurnCount?:number;
  modifiedAt?:string|null;createdAt?:string|null;createdAtSource?:'birthtime'|'firstSeen'|'unknown';
- favorite?:boolean;error?:string;
+ favorite?:boolean;error?:string;hash?:string;
+};
+export type DraftLibraryItem={
+ id:string;title?:string;savedAt?:string;sourceName?:string|null;revision?:number;hash?:string;error?:string;
 };
 export const BATTLE_LIBRARY_STORAGE_KEY='maafgo.battleEditor.library.v1';
 export const BATTLE_LIBRARY_SORT_OPTIONS=[

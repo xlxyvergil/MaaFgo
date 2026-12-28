@@ -395,6 +395,60 @@ class NativeStrategyDecisionTests(unittest.TestCase):
         self.assertEqual(_native_card_score(picks, state(cards), policy(brave_chain_weight=0)),
                          _native_card_score(picks, state(cards), policy(brave_chain_weight=100)))
 
+    def test_default_mighty_order_prefers_bqa_then_qab_then_qba(self):
+        cards = [face(1, Color.BUSTER), face(2, Color.ARTS), face(3, Color.QUICK)]
+        snapshot = state(cards)
+        for preset in ("balanced", "mighty"):
+            with self.subTest(preset=preset):
+                config = _parse_battle_policy(advanced_strategy_to_param({"preset": preset})).card
+
+                def score(order):
+                    picks = tuple(CardPick(Kind.SELECT_CARD, slot) for slot in order)
+                    return _native_card_score(picks, snapshot, config)
+
+                self.assertGreater(score((1, 3, 2)), score((3, 2, 1)))
+                self.assertGreater(score((3, 2, 1)), score((3, 1, 2)))
+                self.assertEqual([p.slot for p in RuleDecider(config).decide(snapshot).picks], [1, 3, 2])
+
+    def test_mighty_np_first_leaves_highest_remaining_color_last(self):
+        cards = [face(1, Color.BUSTER), face(2, Color.ARTS), face(3, Color.QUICK),
+                 face(4, Color.BUSTER), face(5, Color.ARTS)]
+        for preset in ("balanced", "mighty"):
+            config = _parse_battle_policy(advanced_strategy_to_param({"preset": preset}))
+            for color, second, last in ((Color.BUSTER, 3, 2), (Color.QUICK, 2, 1), (Color.ARTS, 3, 1)):
+                snapshot = state(cards, (NpCard(1, Confidence(1), color=color),),
+                                 servants=(servant(1, "100100", attacker=True),))
+                for plan in (None, planned([NP1, AUTO, AUTO])):
+                    with self.subTest(preset=preset, color=color, planned=plan is not None):
+                        picks = RuleDecider(config, plan).decide(snapshot).picks
+                        self.assertEqual(pairs(picks), [(Kind.SELECT_NP, 1), (Kind.SELECT_CARD, second),
+                                                        (Kind.SELECT_CARD, last)])
+
+    def test_mighty_uses_live_np_color_then_config(self):
+        config = policy(np_colors_by_slot=((1, Color.BUSTER),), mighty_chain_weight=32)
+        cards = [face(1, Color.BUSTER, 1), face(2, Color.ARTS, 1), face(3, Color.QUICK, 1)]
+        for observed, expected in ((Color.QUICK, (2, 1)), (None, (3, 2)), (Color.UNKNOWN, (3, 2))):
+            with self.subTest(observed=observed):
+                snapshot = state(cards, (NpCard(1, Confidence(1), color=observed),))
+                picks = RuleDecider(config).decide(snapshot).picks
+                self.assertEqual(tuple(p.slot for p in picks[1:]), expected)
+
+    def test_mighty_keeps_explicit_blue_after_red_np(self):
+        fixed_blue = {"svt": 0, "card": 0, "cardType": 1}
+        snapshot = state([face(1), face(2, Color.ARTS, 1), face(3, Color.QUICK)],
+                         (NpCard(1, Confidence(1), color=Color.BUSTER),))
+        picks = RuleDecider(policy(), planned([NP1, fixed_blue, AUTO])).decide(snapshot).picks
+        self.assertEqual(pairs(picks), [(Kind.SELECT_NP, 1), (Kind.SELECT_CARD, 2), (Kind.SELECT_CARD, 3)])
+
+    def test_mighty_order_respects_other_goals_custom_weights_and_legacy(self):
+        snapshot = state([face(1), face(2, Color.ARTS), face(3, Color.QUICK)])
+        for preset, expected in (("np", [1, 3, 2]), ("stars", [2, 1, 3]), ("legacy", [3, 2, 1])):
+            with self.subTest(preset=preset):
+                config = _parse_battle_policy(advanced_strategy_to_param({"preset": preset, "fillPriority": "chain"}))
+                self.assertEqual([p.slot for p in RuleDecider(config).decide(snapshot).picks], expected)
+        custom = policy(color_weights=((Color.ARTS, 100),))
+        self.assertEqual(RuleDecider(custom).decide(snapshot).picks[0].slot, 2)
+
     def test_np_color_is_unknown_and_never_invents_color_chain_bonus(self):
         for colors in ((Color.ARTS, Color.ARTS), (Color.ARTS, Color.QUICK)):
             with self.subTest(colors=colors):

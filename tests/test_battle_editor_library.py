@@ -67,6 +67,131 @@ class LibraryStorageTests(unittest.TestCase):
         self.assertIn("error", row)
         self.assertEqual(path.read_bytes(), b"not JSON")
 
+    def test_delete_backs_up_exact_bytes_and_only_forgets_the_selected_file(self):
+        path = self.fixture("方案 A.json")
+        other = self.fixture("方案 B.json")
+        original = path.read_bytes()
+        for item in (path, other):
+            self.store.set_favorite(item.name, True)
+        row = self.rows()[path.name]
+        draft = self.store.save_draft("editing", {
+            "revision": 0, "data": battle(), "sourceName": path.name, "sourceHash": row["hash"]})
+        self.assertEqual(self.store.delete_battle(path.name, row["hash"]), {"name": path.name})
+        self.assertFalse(path.exists())
+        backup, = self.store.backup_dir.glob("*.json")
+        self.assertEqual(backup.read_bytes(), original)
+        self.assertEqual(other.read_bytes(), original)
+        self.assertEqual(self.store.read_draft("editing"), draft)
+        metadata = json.loads((self.store.editor_dir / "library.json").read_bytes())
+        self.assertEqual(set(metadata["files"]), {os.path.normcase(other.name)})
+        self.assertTrue(self.rows()[other.name]["favorite"])
+        self.fixture(path.name)
+        self.assertFalse(self.rows()[path.name]["favorite"])
+
+    def test_damaged_script_can_be_deleted_by_its_listed_hash(self):
+        path = self.fixture("损坏.json", raw=b"not JSON")
+        row = self.rows()[path.name]
+        self.assertIn("error", row)
+        self.store.delete_battle(path.name, row["hash"])
+        self.assertFalse(path.exists())
+        self.assertEqual(next(self.store.backup_dir.glob("*.json")).read_bytes(), b"not JSON")
+
+    def test_delete_rejects_missing_or_stale_hash_and_inexact_names(self):
+        path = self.fixture("ABC.json")
+        old = self.rows()[path.name]["hash"]
+        path.write_bytes(b"changed")
+        for name in ("../outside.json", "..\\outside.json", "ABC", "abc.json", ".hidden.json"):
+            with self.subTest(name=name), self.assertRaises(EditorError):
+                self.store.delete_battle(name, digest(path.read_bytes()))
+        for value in (None, 1, "", old):
+            with self.subTest(value=value), self.assertRaises(EditorError) as error:
+                self.store.delete_battle(path.name, value)
+            self.assertEqual(error.exception.code, "file_conflict" if value == old else "hash_required")
+        self.assertEqual(path.read_bytes(), b"changed")
+        self.assertEqual(list(self.store.backup_dir.iterdir()), [])
+
+    def test_delete_never_resolves_a_link_to_another_battle(self):
+        target = self.fixture()
+        alias = self.store.battle_dir / "链接.json"
+        try:
+            alias.symlink_to(target)
+        except OSError:
+            # Windows accounts without symlink privileges can still create NTFS hard links.
+            try:
+                alias.hardlink_to(target)
+            except OSError:
+                self.skipTest("当前环境不支持符号链接或硬链接")
+        with self.assertRaises(EditorError) as error:
+            self.store.delete_battle(alias.name, digest(target.read_bytes()))
+        self.assertEqual(error.exception.code, "unsafe_path")
+        self.assertTrue(alias.samefile(target))
+        self.assertTrue(target.is_file())
+
+    def test_delete_aborts_on_backup_failure_or_late_file_change(self):
+        path = self.fixture()
+        self.store.set_favorite(path.name, True)
+        before = path.read_bytes()
+        with patch.object(self.store, "_atomic", side_effect=PermissionError()), self.assertRaises(EditorError) as error:
+            self.store.delete_battle(path.name, digest(before))
+        self.assertEqual(error.exception.code, "backup_failed")
+        self.assertEqual(path.read_bytes(), before)
+        backup = self.store._backup_document
+
+        def edit_during_backup(source, raw):
+            backup(source, raw)
+            source.write_bytes(b"new version")
+
+        with patch.object(self.store, "_backup_document", side_effect=edit_during_backup), self.assertRaises(EditorError) as error:
+            self.store.delete_battle(path.name, digest(before))
+        self.assertEqual(error.exception.code, "file_conflict")
+        self.assertEqual(path.read_bytes(), b"new version")
+        self.assertTrue(self.rows()[path.name]["favorite"])
+
+    def test_delete_warns_without_rewriting_corrupt_metadata(self):
+        path = self.fixture()
+        meta = self.store.editor_dir / "library.json"
+        meta.write_bytes(b"broken")
+        result = self.store.delete_battle(path.name, digest(path.read_bytes()))
+        self.assertIn("libraryWarning", result)
+        self.assertFalse(path.exists())
+        self.assertEqual(meta.read_bytes(), b"broken")
+
+    def test_draft_delete_keeps_same_named_battle_and_other_drafts(self):
+        path = self.fixture("Draft-ABC.json")
+        self.store.set_favorite(path.name, True)
+        before = path.read_bytes()
+        self.store.save_draft(path.stem, {"data": battle(), "sourceName": path.name, "revision": 0})
+        row = self.store.list_drafts()["drafts"][0]
+        raw = (self.store.draft_dir / path.name).read_bytes()
+        self.assertEqual(row["hash"], digest(raw))
+        other = self.store.save_draft("other", {"data": battle(), "sourceName": path.name, "revision": 0})
+        self.assertEqual(self.store.delete_draft(path.stem, row["hash"]), {"id": path.stem})
+        self.assertEqual(self.store.read_draft("other"), other)
+        self.assertEqual([d["id"] for d in self.store.list_drafts()["drafts"]], ["other"])
+        backup, = self.store.backup_dir.glob("*.json")
+        self.assertEqual(backup.read_bytes(), raw)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertTrue(self.rows()[path.name]["favorite"])
+
+    def test_draft_delete_rejects_aliases_and_protects_autosaves_in_both_orders(self):
+        self.store.save_draft("Draft", {"data": battle(), "revision": 0})
+        row = self.store.list_drafts()["drafts"][0]
+        for draft_id in ("draft", "../Draft", "Draft.json", "", None):
+            with self.subTest(draft_id=draft_id), self.assertRaises(EditorError):
+                self.store.delete_draft(draft_id, row["hash"])
+        current = self.store.save_draft("Draft", {"data": battle(), "revision": 1})
+        with self.assertRaises(EditorError) as conflict:
+            self.store.delete_draft("Draft", row["hash"])
+        self.assertEqual(conflict.exception.code, "file_conflict")
+        self.assertEqual(self.store.read_draft("Draft"), current)
+        self.assertEqual(list(self.store.backup_dir.iterdir()), [])
+        latest = self.store.list_drafts()["drafts"][0]
+        self.store.delete_draft("Draft", latest["hash"])
+        with self.assertRaises(EditorError) as stale:
+            self.store.save_draft("Draft", {"data": battle(), "revision": 2})
+        self.assertEqual(stale.exception.code, "draft_conflict")
+        self.assertEqual(self.store.list_drafts()["drafts"], [])
+
     def test_bad_names_missing_files_and_non_boolean_updates_do_not_write_metadata(self):
         self.fixture()
         for name in ("../outside.json", "..\\outside.json", "/outside.json", "a/b.json", "CON.json", ".private.json"):
@@ -239,6 +364,42 @@ class LibraryHTTPTests(unittest.TestCase):
                 status, _ = self.request(data={"name": self.name, "favorite": True}, **options)
                 self.assertIn(status, (403, 409))
         self.assertFalse((self.server.storage.editor_dir / "library.json").exists())
+
+    def test_delete_requires_trusted_session_and_matching_listed_hash(self):
+        route = "/api/library/delete"
+        row = self.request("/api/battles", method="GET")[1]["battles"][0]
+        data = {"name": row["name"], "expectedHash": row["hash"]}
+        for options in ({"token": False}, {"origin": "https://untrusted.invalid"}, {"project": "f" * 64}):
+            with self.subTest(options=options):
+                status, _ = self.request(route, method="POST", data=data, **options)
+                self.assertIn(status, (403, 409))
+        self.assertEqual(self.request(route, method="POST", data={"name": self.name})[0], 400)
+        self.assertEqual(self.request(route, method="POST", data=data | {"expectedHash": "0" * 64})[0], 409)
+        self.assertTrue(self.path.is_file())
+        self.assertEqual(self.request(route, method="POST", data=data), (200, {"name": self.name}))
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.request("/api/battles", method="GET")[1]["battles"], [])
+        status, result = self.request(route, method="POST", data=data)
+        self.assertEqual((status, result["error"]["code"]), (404, "delete_not_found"))
+        self.assertEqual(len(list(self.server.storage.backup_dir.glob("*.json"))), 1)
+
+    def test_damaged_draft_delete_requires_session_and_listed_hash(self):
+        route = "/api/library/delete-draft"
+        path = self.server.storage.draft_dir / "damaged.json"
+        path.write_bytes(b"broken")
+        row = self.request("/api/drafts", method="GET")[1]["drafts"][0]
+        self.assertIn("error", row)
+        data = {"id": row["id"], "expectedHash": row["hash"]}
+        for options in ({"token": False}, {"origin": "https://untrusted.invalid"}, {"project": "f" * 64}):
+            with self.subTest(options=options):
+                self.assertIn(self.request(route, method="POST", data=data, **options)[0], (403, 409))
+        self.assertEqual(self.request(route, method="POST", data={"id": row["id"]})[0], 400)
+        self.assertTrue(path.exists())
+        self.assertEqual(self.request(route, method="POST", data=data), (200, {"id": "damaged"}))
+        self.assertFalse(path.exists())
+        self.assertEqual(next(self.server.storage.backup_dir.glob("*.json")).read_bytes(), b"broken")
+        status, result = self.request(route, method="POST", data=data)
+        self.assertEqual((status, result["error"]["code"]), (404, "delete_not_found"))
 
     def test_bad_favorite_and_paths_are_rejected_without_rewriting_the_battle(self):
         before = self.path.read_bytes()

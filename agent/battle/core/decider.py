@@ -32,7 +32,17 @@ _GOAL_COLOR = {
     Goal.BUILD_NP: CardColor.ARTS,
     Goal.BUILD_STARS: CardColor.QUICK,
 }
-_SAME_COLOR_CHAIN_PRIORITY = {CardColor.BUSTER: 3, CardColor.ARTS: 2, CardColor.QUICK: 1}
+_DEFAULT_COLOR_WEIGHTS = {CardColor.BUSTER: 3, CardColor.ARTS: 2, CardColor.QUICK: 1}
+# 三色链已享受全部首卡加成。保留原默认最高位置分 19（绿蓝红的 10 + 4 + 3 + 2），
+# 只调整排列偏好，不与普通首尾卡加分叠加。蓝卡固定在首位时留红卡收尾。
+_MIGHTY_POSITION_SCORE = {
+    (CardColor.BUSTER, CardColor.QUICK, CardColor.ARTS): 19,
+    (CardColor.QUICK, CardColor.ARTS, CardColor.BUSTER): 18,
+    (CardColor.QUICK, CardColor.BUSTER, CardColor.ARTS): 17,
+    (CardColor.ARTS, CardColor.QUICK, CardColor.BUSTER): 16,
+    (CardColor.BUSTER, CardColor.ARTS, CardColor.QUICK): 14,
+    (CardColor.ARTS, CardColor.BUSTER, CardColor.QUICK): 13,
+}
 
 
 def _uses_native_card_fill(policy: CardPolicy) -> bool:
@@ -399,9 +409,9 @@ def _native_card_score(
             known_colors += int(card.color is not CardColor.UNKNOWN)
         else:
             card = nps[pick.slot]
-            # The same-colour preset uses the live card even after a colour change.
-            # Explicit ID/slot mappings remain the fallback and the legacy source.
-            observed = card.color if native.prefer_same_color and card.color is not CardColor.UNKNOWN else None
+            # 变色宝具以当前卡面为准，未识别时再按从者 ID、前排位置回退。
+            use_observed = native.prefer_same_color or policy.prefer_mighty_chain
+            observed = card.color if use_observed and card.color is not CardColor.UNKNOWN else None
             colors.append(observed or np_id_colors.get(card.owner_servant_id, np_slot_colors.get(card.servant_slot)))
             owners.append(card.servant_slot)
             identities.append(card.owner_servant_id)
@@ -423,15 +433,18 @@ def _native_card_score(
             same_color_priority = sum(card.can_attack and card.color is np_color for card in automatic)
         elif n == 3 and len(color_set) == 1 and all(
                 faces[pick.slot].can_attack for pick in picks if pick.kind is PrimitiveKind.SELECT_CARD):
-            same_color_priority = _SAME_COLOR_CHAIN_PRIORITY.get(colors[0], 0)
+            same_color_priority = _DEFAULT_COLOR_WEIGHTS.get(colors[0], 0)
         chain_priorities = (same_color_priority, *chain_priorities)
 
-    score = sum(weights.get(color, 0) * (n - pos) for pos, color in enumerate(colors))
     goal_color = _GOAL_COLOR.get(goal)
-    if n == 3 and None not in color_set:
-        if len(color_set) == 1:
+    mighty_position = _MIGHTY_POSITION_SCORE.get(tuple(colors)) if policy.prefer_mighty_chain else None
+    if mighty_position is not None and goal is Goal.FINISH_WAVE and weights == _DEFAULT_COLOR_WEIGHTS:
+        score = mighty_position + native.mighty_chain_weight
+    else:
+        score = sum(weights.get(color, 0) * (n - pos) for pos, color in enumerate(colors))
+        if n == 3 and len(color_set) == 1 and None not in color_set:
             score += native.same_color_chain_weight
-        elif color_set == {CardColor.BUSTER, CardColor.ARTS, CardColor.QUICK} and policy.prefer_mighty_chain:
+        elif mighty_position is not None:
             score += native.mighty_chain_weight
             if colors[-1] is goal_color:
                 score += 4.0
@@ -440,9 +453,9 @@ def _native_card_score(
                               CardColor.QUICK: CardColor.ARTS}.get(goal_color)
             if colors[0] is first_for_goal:
                 score += 3.0
-    if colors and goal_color is not None:
-        score += 3.0 if colors[0] is goal_color else 0.0
-        score += 2.0 if colors[-1] is goal_color else 0.0
+        if colors and goal_color is not None:
+            score += 3.0 if colors[0] is goal_color else 0.0
+            score += 2.0 if colors[-1] is goal_color else 0.0
     # Equal servant IDs can be two separate party members: Brave Chain needs
     # the same actual frontline instance (slot), never only equal IDs.
     if n == 3 and native.prefer_brave_chain and owners[0] is not None and len(set(owners)) == 1:

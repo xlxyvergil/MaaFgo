@@ -39,7 +39,8 @@ from battle.core.plan_parser import (_load_action_param, _parse_battle_policy,
                                     _parse_strategy_profile)
 from battle.core.policy import StrategyProfile
 from battle.data.chaldea_converter import convert_chaldea_actions_to_battle_plan
-from battle.data.chaldea_roster import is_empty_member, laplace_replay_slots, rotation_enabled
+from battle.data.chaldea_roster import (PlannedBondFormation, formation_members, is_empty_member,
+                                         laplace_replay_slots, rotation_enabled)
 from battle.data.servant_identity import canonical_servant_id
 from battle.runtime.runtime import (AutoBattleRuntime, BattleResult, STARTUP_FRONTLINE_PLAN_MISMATCH,
                                     STARTUP_FRONTLINE_UNCONFIRMED)
@@ -169,6 +170,26 @@ def warn_skipped_rotation(root, raw_param):
     _warn_ignored_rotation(root, share, skipped=True)
 
 
+def _remember_skipped_bond_formation(context, root, token, share):
+    """复用已经解析的方案和进本节点命中记录，不补拍编队或识别助战。"""
+    if not sessions.valid(root, token, repeat=True):
+        return
+    settings = (context.get_node_data(BOND_STOP_CONFIG_NODE) or {}).get("attach") or {}
+    mode = settings.get("native_bond_stop_mode")
+    if mode not in ("slot", "slots") or (mode == "slots" and all(
+            settings.get(f"native_bond_stop_slot_{i}") is True for i in range(1, 7))):
+        return
+    # 从战斗中途接管、进入过编队页但采集失败，都不能据方案推断出战位置。
+    support_nodes = ("助战action", "Chaldea助战action", "进本-选择助战")
+    if (context.get_hit_count("原生自动战斗_首场已在战斗") != 0
+            or context.get_hit_count("进本-队伍确认") != 0
+            or not any(context.get_hit_count(node) > 0 for node in support_nodes)):
+        return
+    plan = PlannedBondFormation.from_share(share)
+    if plan and sessions.set_bond_plan(root, token, plan):
+        mfaalog.diagnostic(f"[羁绊结算] 首场选择助战后直达战斗，保留方案号位供羁绊检查：{plan}")
+
+
 @AgentServer.custom_action("auto_battle")
 class AutoBattleAction(CustomAction):
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
@@ -208,7 +229,7 @@ class AutoBattleAction(CustomAction):
             if not rotation_overridden:
                 warn_skipped_rotation(root, param)
             param = {}
-            if continued_formation_reset:
+            if continued_formation_reset or (token and sessions.bond_plan(root, token) is not None):
                 initial_formation = None
                 sessions.skip_capture(root, token)
             mfaalog.warning("[auto_battle] 本场阵容有变动，使用高级策略及当前已确认的编队记录")
@@ -256,6 +277,14 @@ class AutoBattleAction(CustomAction):
                 sessions.invalidate(root, token, "chaldea_plan_failed")
             return CustomAction.RunResult(success=False)
         roster_servant_ids = _merge_rosters(initial_formation, chaldea_roster)
+        if (token and formation_battle == 1 and initial_formation is None and share is not None
+                and not battle_attach.get("native_battle_trial_profile")
+                and not support_fallback and not formation_reset and not context.tasker.stopping):
+            try:
+                _remember_skipped_bond_formation(context, root, token, share)
+            except (AttributeError, TypeError, ValueError, RuntimeError) as exc:
+                # 只在结算确实需要号位时提示，不能中断已经开始的战斗。
+                mfaalog.diagnostic(f"[羁绊结算] 无法建立备用编队：{exc}")
         preferred = strategy_attach.get("native_battle_preferred_attacker")
         frontline_preferred_servant_id = (
             canonical_servant_id(preferred)
@@ -812,17 +841,9 @@ def _build_plan_and_roster_from_share(
 
 def _roster_from_share(share: dict) -> tuple[str | None, ...] | None:
     """Extract six semantic formation slots from Chaldea BattleShareData."""
-    team = share.get("team")
-    if not isinstance(team, dict):
+    members = formation_members(share)
+    if members is None:
         return None
-    groups = (team.get("onFieldSvts"), team.get("backupSvts"))
-    if not any(isinstance(group, list) for group in groups):
-        return None
-    # 前排与候补各占三槽，空位不能让后续成员的位置前移。
-    members = []
-    for group in groups:
-        slots = group[:3] if isinstance(group, list) else []
-        members.extend(slots + [None] * (3 - len(slots)))
     return tuple(
         canonical_servant_id(member.get("svtId")) if isinstance(member, dict) else None
         for member in members

@@ -419,6 +419,104 @@ class BondActionSettlementTests(unittest.TestCase):
             self.assertFalse(session.pending)
 
 
+class PlannedBondTests(unittest.TestCase):
+    def setUp(self):
+        self.ctx = Context(mode="slots", root=8028)
+        self.config = self.ctx.nodes[action.CONFIG_NODE]["attach"]
+        self.config.update(native_bond_stop_slot_1=True, native_bond_stop_slot_3=True)
+        self.hits = {"助战action"}
+        self.ctx.get_hit_count.side_effect = lambda name: int(name in self.hits)
+        self.team = {"onFieldSvts": [{"svtId": 704000}, {"svtId": 2800100, "supportType": "friend"},
+                                     {"svtId": 1100300}], "backupSvts": [None] * 3}
+        self.root = self.ctx.root
+        bond_stops.begin(self.root)
+        self.token = sessions.begin(self.root, repeat=True)
+        self.ctx.override_pipeline(session_override(self.token))
+        self.addCleanup(sessions.finish, self.root, self.token)
+        self.addCleanup(bond_stops.finish, self.root)
+
+    def enter(self, **param):
+        argv = NS(node_name="原生自动战斗入口",
+                  custom_action_param={"chaldea_share": {"team": self.team, "actions": []}, **param})
+        with patch.object(battle, "AutoBattleRuntime") as runtime, patch.object(battle, "fetch_share_data") as fetch:
+            runtime.return_value.run.return_value = NS(ok=True, reason="fixture", turns=1)
+            self.assertTrue(battle.AutoBattleAction().run(self.ctx, argv).success)
+            self.assertIsNone(runtime.call_args.kwargs["initial_formation"])
+            fetch.assert_not_called()
+        self.ctx.run_recognition.assert_not_called()
+        self.ctx.run_task.assert_not_called()
+        self.assertIsNone(self.ctx.current)
+        return sessions.bond_plan(self.root, self.token)
+
+    def test_skip_maps_configured_front_only_and_preserves_existing_recognition_calls(self):
+        plan = self.enter()
+        self.assertEqual(plan.servant_ids, ("704000", "2800100", "1100300", None, None, None))
+        self.assertEqual(plan.support_slots, (2,))
+        self.assertEqual(bond_stops.formation(self.root), ())
+        self.ctx.run_recognition.side_effect = lambda name, image: NS(hit=name in ("羁绊结算-页面", "羁绊结算-第2栏MAX"))
+        result = action.inspect_bond_stop(self.ctx, frame())
+        self.assertEqual((result.reason, result.formation_slots, result.result_columns), ("bond_max", (3,), (2,)))
+        self.assertEqual([call.args[0] for call in self.ctx.run_recognition.call_args_list],
+                         ["羁绊结算-页面", "羁绊结算-页面"] + [f"羁绊结算-第{i}栏MAX" for i in range(1, 6)])
+
+    def test_selected_unknowns_stop_before_checking_even_known_members(self):
+        self.config.update(native_bond_stop_slot_2=True, native_bond_stop_slot_4=True, native_bond_stop_slot_6=True)
+        self.enter()
+        with patch.object(action, "read_bond_page", return_value=True):
+            result = action.inspect_bond_stop(self.ctx, frame())
+        self.assertEqual(result.reason, "bond_check_unconfirmed")
+        self.assertIn("4号位、6号位", result.message)
+        self.assertNotIn("5号位", result.message)
+        self.ctx.run_recognition.assert_not_called()
+
+    def test_unknown_before_target_blocks_upgrade_deferral(self):
+        self.team["backupSvts"][1] = {"svtId": 800100}
+        self.config["native_bond_stop_slot_5"] = True
+        bond_stops.battle_started(self.root, 1, another_battle_planned=True)
+        self.enter()
+        self.ctx.run_recognition.side_effect = lambda name, image: NS(hit=name == "羁绊结算-升级展示")
+        result = action.inspect_bond_stop(self.ctx, frame())
+        self.assertIn("4号位", result.message)
+        self.assertIn("5号位", result.message)
+        self.assertIsNone(bond_stops.deferred(self.root))
+
+    def test_support_must_be_unique_and_can_be_ce_only(self):
+        self.team["onFieldSvts"][1] = {"supportType": "friend", "svtId": 0}
+        self.enter()
+        with self.assertRaisesRegex(ValueError, "没有标记助战"):
+            action._slot_mapping(self.ctx, (1,))
+        self.team["onFieldSvts"][1]["ceId"] = 123
+        self.enter()
+        self.assertEqual(action._slot_mapping(self.ctx, 3)[1], 2)
+        with self.assertRaisesRegex(ValueError, "助战或空位"):
+            action._slot_mapping(self.ctx, (2,))
+        self.team["backupSvts"][2] = {"supportType": "npc", "svtId": 100100}
+        self.enter()
+        with self.assertRaisesRegex(ValueError, "标记了2位助战"):
+            action._slot_mapping(self.ctx, (1,))
+
+    def test_direct_takeover_capture_failure_and_reset_do_not_enable_plan(self):
+        for hits in (set(), {"进本-队伍确认", "助战action"}, {"原生自动战斗_首场已在战斗", "助战action"}):
+            with self.subTest(hits=hits):
+                self.hits = hits
+                self.assertIsNone(self.enter())
+        self.hits = {"Chaldea助战action"}
+        self.assertIsNone(self.enter(native_battle_formation_reset=True))
+        self.assertIsNotNone(self.enter())
+        self.assertIsNone(self.enter(native_battle_formation_reset=True))
+
+    def test_measured_slots_win_and_plan_never_supplies_flame_targets(self):
+        self.hits = {"进本-选择助战"}
+        bond_stops.battle_started(self.root, 1, another_battle_planned=True)
+        rotation = bond_stops.start_rotation(self.root, {}, flame_slots=(1,))
+        self.enter()
+        self.assertEqual(action._settings(self.ctx), ("all", 0, False))
+        self.assertFalse(rotation.previous_ids)
+        bond_stops.battle_started(self.root, 2, another_battle_planned=False)
+        bond_stops.set_formation(self.root, slots(support=4))
+        self.assertEqual(action._slot_mapping(self.ctx, (1, 3))[1], (1, 3))
+
+
 class GuardTests(unittest.TestCase):
     def setUp(self):
         tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -627,6 +725,24 @@ class GuardTests(unittest.TestCase):
                 self.assertEqual(result.reason, "bond_check_unconfirmed")
                 self.assertIn(expected, result.message)
                 self.assertIn("检查号位", result.message)
+
+    def test_missing_formation_explains_how_to_restart_without_guessing_slots(self):
+        ctx = self.multiselect((1, 3))
+        bond_stops.clear_formation(ctx.root)
+        with patch.object(action, "read_bond_max") as read, \
+             patch.object(action, "read_any_bond_max") as read_all, \
+             patch.object(action.mfaalog, "diagnostic") as diagnostic:
+            result = action.inspect_bond_stop(ctx, frame())
+        self.assertEqual(result.reason, "bond_check_unconfirmed")
+        self.assertIn("出战编队", result.message)
+        self.assertIn("所选号位", result.message)
+        self.assertIn("连续出击", result.message)
+        self.assertIn("重新选关", result.message)
+        self.assertIn("编队确认界面", result.message)
+        self.assertNotIn("bond_result_", result.display())
+        self.assertIn("bond_result_formation_incomplete", diagnostic.call_args.args[0])
+        read.assert_not_called()
+        read_all.assert_not_called()
 
     def test_partial_selection_upgrade_defers_then_checks_next_battle(self):
         ctx = self.multiselect((1, 6))
@@ -1083,6 +1199,8 @@ class GuardTests(unittest.TestCase):
         with patch.object(action, "read_bond_upgrade", return_value=True):
             result = action.inspect_bond_stop(ctx, frame(9))
         self.assertEqual(result.reason, "bond_check_unconfirmed")
+        self.assertIn("编队确认界面", result.message)
+        self.assertNotIn("bond_result_", result.display())
         self.assertIsNone(bond_stops.deferred(ctx.root))
 
     def test_selected_max_still_stops_before_upgrade_despite_remaining_battles(self):
