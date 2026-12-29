@@ -194,6 +194,7 @@ def _remember_skipped_bond_formation(context, root, token, share):
 class AutoBattleAction(CustomAction):
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
         root, token = context_session(context)
+        victory_signal = bond_stops.victory_signal(root)
         initial_formation, formation_battle, restricted = None, 1, False
         if token:
             try:
@@ -360,6 +361,8 @@ class AutoBattleAction(CustomAction):
 
         # 已确认胜利后立即交接结算，避免Pipeline默认延迟错过短暂羁绊页。
         if result.ok and result.reason == "victory":
+            if victory_signal is not None and not context.tasker.stopping:
+                victory_signal.set()
             inspect_victory_settlement(context, result, controller)
 
         # TODO(save_evidence)：失败时保存截图/状态证据

@@ -1564,12 +1564,16 @@ class OuterLoopTests(unittest.TestCase):
         for ok, reason in ((True, "victory"), (True, "defeat"), (False, "timeout")):
             with self.subTest(ok=ok, reason=reason):
                 ctx = Context(mode="off")
+                bond_stops.begin(ctx.root)
+                self.addCleanup(bond_stops.finish, ctx.root)
+                signal = bond_stops.battle_started(ctx.root, 1)
                 with patch.object(battle, "AutoBattleRuntime") as runtime, \
                      patch.object(battle, "inspect_victory_settlement") as handoff:
                     runtime.return_value.run.return_value = NS(ok=ok, reason=reason, turns=1)
                     result = battle.AutoBattleAction().run(ctx, NS(custom_action_param="{}", node_name="原生自动战斗入口"))
                 self.assertEqual(result.success, ok)
                 self.assertEqual(handoff.called, ok and reason == "victory")
+                self.assertEqual(signal.is_set(), ok and reason == "victory")
 
     def test_latched_stop_is_consumed_even_when_current_page_is_popup(self):
         ctx = Context()

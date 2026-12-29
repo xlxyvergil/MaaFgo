@@ -54,6 +54,13 @@ class StrengtheningFrameworkTests(FrameworkResources, unittest.TestCase):
     def fixture(self, name="cn_list.png"):
         return cv2.imdecode(np.fromfile(ROOT / "tests/fixtures/strengthening" / name, np.uint8), 1)
 
+    def test_lists_and_download_dialog_are_not_terminal(self):
+        def check(ctx):
+            runner = StrengtheningRunner(ctx)
+            for name in ("cn_list.png", "jp_list.png", "cn_download_error.png", "jp_formation_start.png"):
+                self.assertFalse(runner.reco("强化-结算终端", self.fixture(name)), name)
+        self.probe(self.fixture(), check)
+
     def test_jp_list_reads_discounted_and_regular_ap_without_defaulting_to_zero(self):
         image = self.fixture("jp_list.png")
         def check(ctx):

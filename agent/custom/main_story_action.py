@@ -1150,21 +1150,36 @@ class StoryRunner:
         finally:
             sessions.finish(root, token)
 
-    def settle(self):
+    def settle(self, *, terminal_check=None):
         deadline = self.clock() + self.timeout
         stable_return = 0
+        terminal_frames = 0
+        reward_advanced = False
         recovered = False
         while True:
             if self.clock() >= deadline:
                 if recovered or not _recover_touch_prompt(self):
                     raise StoryStopped("战后结算超时，未确认返回地图或副本列表")
                 recovered = True
+                terminal_frames = 0
                 stable_return = 0
                 deadline = self.clock() + self.timeout
             image = self.frame()
             if self.mode == "native":
                 check_settlement_bond_stop(self.ctx, image, controller=self.controller)
             self.failure(image)
+            # 仅强化调度启用。终端不是可继续选关的列表，不能和列表帧拼成两帧。
+            if terminal_check is not None and terminal_check(image):
+                stable_return = 0
+                terminal_frames += 1
+                if terminal_frames >= 2:
+                    if not reward_advanced:
+                        raise StoryStopped("已返回终端，但未确认本场战利品下一步或任务报酬，不计入完成数")
+                    self.check_stop()
+                    return "terminal"
+                self.pause(.8)
+                continue
+            terminal_frames = 0
             # 弹窗先处理，避免误认弹窗后透出的地图。
             handled = False
             upgrade = ("结算-羁绊升级继续",) if self.mode == "native" else ()
@@ -1173,6 +1188,8 @@ class StoryRunner:
                 result = self.reco(name, image)
                 if result:
                     self.action(name, result)
+                    if name == "作战成功_结束战斗":
+                        reward_advanced = True
                     handled = True
                     break
             if handled or self.interrupt(image):
@@ -1184,6 +1201,7 @@ class StoryRunner:
             reward = self.reco("主线-任务完成报酬", image)
             if reward:
                 self.action("主线-任务完成报酬", reward)
+                reward_advanced = True
                 stable_return = 0
                 self.pause(1)
                 continue

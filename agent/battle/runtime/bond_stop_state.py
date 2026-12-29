@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from threading import RLock
+from threading import Event, RLock
 from typing import Any
 from uuid import uuid4
 
@@ -71,6 +71,7 @@ class _Run:
     token: str
     owner: str = ""
     battle: int = 1
+    native_victory: Event | None = None
     formation: tuple[dict, ...] = ()
     formation_ids: dict[int, int] = field(default_factory=dict)
     checked_images: tuple[str, ...] = ()
@@ -169,13 +170,15 @@ class BondStopStates:
             return True
 
     def battle_started(self, root: int, battle: int, *, keep_formation=False,
-                       another_battle_planned: bool | None = None) -> None:
+                       another_battle_planned: bool | None = None) -> Event:
         with self._lock:
             self.ensure(root)
             run = self._runs[root]
             if run.stopped:
                 raise ValueError("bond-stop already latched")
             run.battle = battle
+            # 同一场号重试也换新信号，避免迟到的胜利回调确认下一场。
+            run.native_victory = Event()
             run.max_snapshot = None
             run.another_battle_planned = another_battle_planned
             run.deferred = None
@@ -189,6 +192,12 @@ class BondStopStates:
             if not keep_formation:
                 run.formation = ()
                 run.formation_ids.clear()
+            return run.native_victory
+
+    def victory_signal(self, root: int) -> Event | None:
+        with self._lock:
+            run = self._runs.get(root)
+            return run.native_victory if run else None
 
     def formation(self, root: int) -> tuple[dict, ...]:
         with self._lock:

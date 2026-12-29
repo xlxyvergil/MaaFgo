@@ -14,7 +14,7 @@ from strengthening_recognition import (
     last_strengthening_card_is_first, same_strengthening_cards, scan_strengthening,
     strengthening_card_layout,
 )
-from strengthening_action import StrengtheningRunner
+from strengthening_action import StrengtheningRunner, bond_stops
 from main_story_action import StoryStopped
 
 
@@ -290,3 +290,83 @@ class StrengtheningDispatchTests(unittest.TestCase):
             runner.run()
         runner.fight.assert_not_called()
         runner.locate.assert_not_called()
+
+
+class StrengtheningSettlementTests(unittest.TestCase):
+    HOME = {"强化-结算终端"}
+    LIST = {"强化-列表界面"}
+    LOOT = {"作战成功_结束战斗"}
+
+    def play(self, frames, *, victory=True, limit=3):
+        r = StrengtheningRunner.__new__(StrengtheningRunner)
+        r.completed = r.battles = 0
+        r.limit, r.timeout, r.mode = limit, 8, "native"
+        r._dialogue_choices = {}
+        r.tasker, r.controller = NS(stopping=False), object()
+        root = 1783029
+        bond_stops.begin(root)
+        self.addCleanup(bond_stops.finish, root)
+        r.ctx = NS(get_task_job=lambda: NS(job_id=root))
+        r.list_label = "强化任务"
+        r.list_path = "迦勒底之门 → 强化任务"
+        r.frame = Mock(side_effect=[{"进本-队伍确认"}, *frames])
+        r.clock = lambda: float(r.frame.call_count)
+        r.pause = Mock()
+        r.reco = lambda name, image: NS(hit=True) if name in image else None
+        r.fight = Mock(side_effect=lambda: bond_stops.victory_signal(root).set() if victory else None)
+        r.action, r.locate, r.enter, r.reset_restriction_state = Mock(), Mock(), Mock(), Mock()
+        r.interrupt = Mock(return_value=False)
+        with patch("main_story_action.check_settlement_bond_stop"):
+            try:
+                message = r.run()
+            except StoryStopped as exc:
+                message = str(exc)
+        self.assertEqual(r.completed, r.battles)
+        r.locate.assert_not_called()
+        r.enter.assert_not_called()
+        r.fight.assert_called_once()
+        return r, message
+
+    def test_next_then_two_terminal_frames_counts_once_and_stops_even_below_limit(self):
+        r, message = self.play([self.LOOT, self.HOME, self.HOME])
+        self.assertIn("返回终端", message)
+        self.assertEqual(r.completed, 1)
+        self.assertEqual([c.args[0] for c in r.action.call_args_list], ["作战成功_结束战斗"])
+        self.assertEqual(r.frame.call_count, 4)
+
+    def test_reward_only_is_also_evidence_but_terminal_and_list_cannot_be_combined(self):
+        r, message = self.play([{"主线-任务完成报酬"}, self.HOME, self.LIST, self.HOME, self.HOME])
+        self.assertEqual(r.completed, 1)
+        self.assertIn("返回终端", message)
+        self.assertEqual(r.frame.call_count, 6)
+        self.assertEqual([c.args[0] for c in r.action.call_args_list], ["主线-任务完成报酬"])
+
+    def test_normal_list_still_counts_and_stops_at_limit(self):
+        r, message = self.play([self.LOOT, self.LIST, self.LIST], limit=1)
+        self.assertEqual(r.completed, 1)
+        self.assertIn("达到挑战次数上限", message)
+
+    def test_no_credit_without_current_win_and_reward_or_on_disconnect(self):
+        for frames, victory, reason in (
+                ([self.HOME]*2, True, "未确认本场战利品"),
+                ([self.LOOT, self.HOME, self.HOME], False, "未确认本场原生战斗胜利"),
+                ([self.LOOT, self.HOME, self.HOME | {"进本-断网重连"}], True, "连接中断"),
+                ([self.LOOT, self.HOME | {"主线-结算界面"}], True, "同时命中"),
+                ([self.LOOT, self.HOME]+[set()]*8, True, "超时"),
+                ([{"主线-结算界面"}]*8, True, "超时")):
+            with self.subTest(reason=reason):
+                r, message = self.play(frames, victory=victory)
+                self.assertEqual(r.completed, 0)
+                self.assertIn(reason, message)
+                self.assertFalse(any(c.args[0] in ("进本-断网重连", "强化-结算终端") for c in r.action.call_args_list))
+
+    def test_reusing_task_and_battle_number_does_not_reuse_victory(self):
+        root = 1783029
+        self.addCleanup(bond_stops.finish, root)
+        previous = bond_stops.battle_started(root, 1)
+        current = bond_stops.battle_started(root, 1)
+        previous.set()
+        self.assertIs(bond_stops.victory_signal(root), current)
+        self.assertFalse(current.is_set())
+        bond_stops.begin(root)
+        self.assertIsNone(bond_stops.victory_signal(root))
