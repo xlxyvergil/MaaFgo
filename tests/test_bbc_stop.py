@@ -75,10 +75,14 @@ class BbcStopTests(unittest.TestCase):
         conn = SimpleNamespace(status=bbc.psutil.CONN_ESTABLISHED, laddr=server, raddr=peer)
         with patch.object(bbc.psutil, "Process") as process, patch.object(bbc.os.path, "samefile") as same:
             owner = process.return_value
+            owner.net_connections.return_value = [conn]
             same.return_value = False
             self.assertFalse(manager.connect_tcp())
             same.return_value = True
             owner.net_connections.return_value = [SimpleNamespace(status=conn.status, laddr=server, raddr=None)]
+            self.assertFalse(manager.connect_tcp())
+            owner.net_connections.return_value = [SimpleNamespace(status=conn.status, laddr=server,
+                                                                   raddr=("127.0.0.1", 49153))]
             self.assertFalse(manager.connect_tcp())
             owner.net_connections.side_effect = bbc.psutil.AccessDenied(42)
             self.assertFalse(manager.connect_tcp())
@@ -92,6 +96,41 @@ class BbcStopTests(unittest.TestCase):
             self.assertTrue(manager.connect_tcp())
             process.assert_called_with(42)
 
+    def test_overlapping_restart_and_restart_after_shutdown_do_not_launch(self):
+        manager = bbc.get_manager()
+        with manager._lifecycle_lock:
+            self.assertFalse(manager.restart_bbc_and_connect("auto", {}, 1))
+        self.assertTrue(manager.shutdown())
+        self.assertFalse(manager.restart_bbc_and_connect("auto", {}, 1))
+        bbc.subprocess.Popen.assert_not_called()
+
+    def test_cancel_during_start_cleans_up_child_before_connecting(self):
+        manager = bbc.get_manager()
+        child = Mock()
+        child.poll.return_value = None
+        stopped = bbc.threading.Event()
+
+        def launch():
+            manager._state["bbc_process"] = child
+            return child
+
+        with patch.object(manager, "_launch_bbc", side_effect=launch), \
+             patch.object(manager, "_wait_for_bbc_ready", side_effect=lambda **_: stopped.set() or True):
+            self.assertFalse(manager.restart_bbc_and_connect("auto", {}, 1, stopped.is_set))
+        child.terminate.assert_called_once_with()
+        self.sock.connect.assert_not_called()
+
+    def test_failed_shutdown_releases_listener_and_keeps_handle_for_retry(self):
+        manager = bbc.get_manager()
+        child = manager._state["bbc_process"] = Mock()
+        child.poll.return_value = None
+        child.terminate.side_effect = PermissionError()
+        self.assertFalse(bbc.stop_owned_bbc())
+        self.sock.close.assert_called_once_with()
+        self.assertIs(manager.find_bbc_process(), child)
+        child.poll.return_value = 0
+        self.assertTrue(bbc.stop_owned_bbc())
+
     def test_explicit_emulator_must_match_after_connect(self):
         manager = bbc.get_manager()
         args = {"index": 1, "path": "emu", "app_index": 0, "pkg": "game"}
@@ -102,6 +141,8 @@ class BbcStopTests(unittest.TestCase):
             with patch.object(manager, "send_command", side_effect=[{"success": True}, status]):
                 self.assertEqual(manager.connect_emulator("connect_mumu", args), ok)
         self.assertFalse(manager.check_emulator_params_match("connect_ld", {"path": "emu"}, {"ld_path": "emu"}))
+        self.assertFalse(manager.check_emulator_params_match("connect_ld", {"path": ""},
+                                                             {"ld_path": "", "emulator_index": 0}))
         self.assertFalse(manager.check_emulator_params_match("connect_adb", {"ip": "A"}, {"ip": "B"}))
 
 

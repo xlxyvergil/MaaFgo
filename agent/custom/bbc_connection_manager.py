@@ -46,6 +46,8 @@ class BbcConnectionManager:
             'bbc_process': None,  # BBC 进程对象
         }
         self._state_lock = threading.Lock()  # 状态锁
+        self._lifecycle_lock = threading.Lock()
+        self._closing = threading.Event()
         self._cmd_lock = threading.Lock()  # 命令锁：串行化TCP命令发送-接收事务，防止多线程交叉
         
         mfaalog.info(f"[BbcConnectionManager] 创建新实例, ID: {id(self)}, Event ID: {id(self._bbc_ready_event)}")
@@ -215,8 +217,9 @@ class BbcConnectionManager:
         
         if self.find_bbc_process() is None:
             return False
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock = None
         try:
+            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.settimeout(timeout)
             sock.connect((BBC_TCP_HOST, BBC_TCP_PORT))
             self._check_peer(sock)
@@ -228,7 +231,8 @@ class BbcConnectionManager:
             mfaalog.info(f"[BbcConnectionManager] TCP 连接成功 {BBC_TCP_HOST}:{BBC_TCP_PORT}")
             return True
         except Exception as e:
-            sock.close()
+            if sock is not None:
+                sock.close()
             mfaalog.error(f"[BbcConnectionManager] TCP 连接失败: {e}")
             return False
     
@@ -397,12 +401,14 @@ class BbcConnectionManager:
             return False
 
     def shutdown(self):
-        if not self._kill_bbc_process():
-            return False
-        with self._state_lock:
-            self._state['callback_listening'] = False
-            self._callback_server.close()
-        return True
+        self._closing.set()
+        with self._lifecycle_lock:
+            try:
+                return self._kill_bbc_process()
+            finally:
+                with self._state_lock:
+                    self._state['callback_listening'] = False
+                    self._callback_server.close()
 
     def _launch_bbc(self):
         """启动BBC进程"""
@@ -537,16 +543,25 @@ class BbcConnectionManager:
     # ==================== 完整重启流程 ====================
     
     def restart_bbc_and_connect(self, connect_cmd: str, connect_args: dict, max_retries: int = 5, stop_check: Optional[callable] = None) -> bool:
-        """重启 BBC 并连接模拟器（完整流程）
+        """同一实例只允许一次启动，停止时先取消启动再释放回调端口。"""
+        if not self._lifecycle_lock.acquire(blocking=False):
+            return False
+        try:
+            cancelled = lambda: self._closing.is_set() or bool(stop_check and stop_check())
+            success = self._restart(connect_cmd, connect_args, max_retries, cancelled)
+            if cancelled():
+                self._kill_bbc_process()
+                return False
+            return success
+        finally:
+            self._lifecycle_lock.release()
 
-        stop_check: 可选回调，每次循环迭代前调用，返回 True 表示应停止（如 MXU 停止任务），
-        此时立即中止重启流程并返回 False。
-        """
+    def _restart(self, connect_cmd, connect_args, max_retries, stop_check):
         mfaalog.info(f"[BbcConnectionManager] ========== 开始重启 BBC ==========")
         
         for attempt in range(1, max_retries + 1):
             # 停止检查：MXU post_stop 后立即中止，不再拉起 BBC
-            if stop_check is not None and stop_check():
+            if stop_check():
                 mfaalog.info("[BbcConnectionManager] 检测到停止信号，中止 BBC 重启流程")
                 return False
 
@@ -555,15 +570,13 @@ class BbcConnectionManager:
             # 清空本次尝试的消息队列和就绪事件
             mfaalog.info(f"[BbcConnectionManager] 清空消息队列和就绪事件 (尝试 {attempt})")
             self.clear_message_queue()
-            self._bbc_ready_event.clear()
-            self._bbc_ui_ready_event.clear()
-            
-            # 1. 杀掉旧进程
+
+            # 1. 终止本实例之前的进程
             mfaalog.info(f"[BbcConnectionManager] 终止旧BBC进程 (尝试 {attempt})")
             if not self._kill_bbc_process():
                 return False
             time.sleep(5)
-            if (stop_check and stop_check()) or not self._state['callback_listening']:
+            if stop_check() or not self._state['callback_listening']:
                 return False
             try:
                 with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
@@ -572,7 +585,11 @@ class BbcConnectionManager:
                 mfaalog.error(f"BBC 命令端口 {BBC_TCP_PORT} 不可用，请检查其他实例: {exc}")
                 return False
             
-            # 2. 启动新进程
+            # 清除旧进程退出期间收到的就绪通知。连接后仍须核对实际 TCP 对端。
+            if stop_check():
+                return False
+            self._bbc_ready_event.clear()
+            self._bbc_ui_ready_event.clear()
             bbc_proc = self._launch_bbc()
             if not bbc_proc:
                 mfaalog.error(f"[BbcConnectionManager] BBC进程启动失败 (尝试 {attempt})")
@@ -585,6 +602,8 @@ class BbcConnectionManager:
             # 3. 等待 BBC 就绪
             mfaalog.info("[BbcConnectionManager] 等待BBC就绪...")
             ready = self._wait_for_bbc_ready(timeout=30)
+            if stop_check():
+                return False
             if not ready:
                 mfaalog.warning(f"[BbcConnectionManager] BBC就绪超时 (尝试 {attempt})")
                 self._kill_bbc_process(bbc_proc)
@@ -596,7 +615,10 @@ class BbcConnectionManager:
             
             # 4. 建立 TCP 连接
             mfaalog.info("[BbcConnectionManager] BBC已就绪，建立TCP连接...")
-            if not self.connect_tcp(timeout=10):
+            connected = self.connect_tcp(timeout=10)
+            if stop_check():
+                return False
+            if not connected:
                 mfaalog.warning(f"[BbcConnectionManager] TCP连接失败 (尝试 {attempt})")
                 self._kill_bbc_process(bbc_proc)
                 if attempt < max_retries:
@@ -607,7 +629,10 @@ class BbcConnectionManager:
             
             # 5. 连接模拟器
             mfaalog.info("[BbcConnectionManager] 连接模拟器...")
-            if self.connect_emulator(connect_cmd, connect_args, timeout=30):
+            matched = self.connect_emulator(connect_cmd, connect_args, timeout=30)
+            if stop_check():
+                return False
+            if matched:
                 mfaalog.info("[BbcConnectionManager] BBC重启并连接成功")
                 return True
             else:
@@ -643,7 +668,7 @@ class BbcConnectionManager:
                 return False
             if connect_cmd == 'connect_mumu':
                 # MuMu: 检查 path, index, pkg, app_index
-                path_match = expected_args.get('path', '') == actual_params.get('mumu_path', '')
+                path_match = bool(expected_args.get('path')) and expected_args['path'] == actual_params.get('mumu_path', '')
                 index_match = expected_args.get('index', 0) == actual_params.get('emulator_index', 0)
                 pkg_match = expected_args.get('pkg', '') == actual_params.get('pkg', '')
                 app_index_match = expected_args.get('app_index', 0) == actual_params.get('app_index', 0)
@@ -651,7 +676,7 @@ class BbcConnectionManager:
             
             elif connect_cmd == 'connect_ld':
                 # LD: 检查 path, index
-                path_match = expected_args.get('path', '') == actual_params.get('ld_path', '')
+                path_match = bool(expected_args.get('path')) and expected_args['path'] == actual_params.get('ld_path', '')
                 index_match = expected_args.get('index', 0) == actual_params.get('emulator_index', 0)
                 return path_match and index_match
             
