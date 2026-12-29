@@ -288,7 +288,7 @@ class CardSubmissionTests(unittest.TestCase):
         detect.assert_called_once()
         runtime.executor.tap_top_right_close.assert_not_called()
 
-    def test_repeated_download_failures_do_not_extend_total_wait_timeout(self):
+    def test_persistent_download_failure_only_retries_once(self):
         runtime = self.runtime()
         runtime.ctx.run_recognition.return_value = NS(hit=True)
         clock = [0.0]
@@ -300,9 +300,82 @@ class CardSubmissionTests(unittest.TestCase):
              patch('battle.runtime.runtime.perception.detect_scene', return_value=Scene.UNKNOWN), \
              patch('battle.runtime.runtime.time.monotonic', side_effect=lambda: clock[0]):
             self.assertFalse(runtime._wait_turn_settled())
-        self.assertEqual(runtime.ctx.run_task.call_count, 3)
-        self.assertEqual(clock[0], 3)
+        self.assertEqual(runtime.ctx.run_task.call_count, 1)
+        self.assertEqual(clock[0], 1)
+        self.assertEqual(runtime._post_attack_failure_reason, "download_retry_stalled")
         runtime.executor.tap_top_right_close.assert_not_called()
+
+    def test_reappearing_disconnects_share_the_original_deadline_and_attempt_limit(self):
+        for deadline, attempts, reason in ((3, 1, "download_retry_timeout"), (30, 3, "download_retry_exhausted")):
+            with self.subTest(deadline=deadline):
+                rt = self.runtime()
+                rt.ctx.run_recognition.side_effect = [NS(hit=x) for x in [True, False, False] * 4]
+                now = [0.]
+                def advance(seconds):
+                    now[0] += seconds
+                def click(name):
+                    self.assertEqual(name, "战斗-出卡后下载重试")
+                    advance(1)
+                    return NS(status=NS(succeeded=True))
+                rt.ctx.run_task = Mock(side_effect=click)
+                with patch('battle.runtime.runtime._ANIMATION_TIMEOUT_S', deadline), \
+                        patch('battle.runtime.runtime.perception.detect_scene', return_value=Scene.UNKNOWN), \
+                        patch('battle.runtime.runtime.time.monotonic', side_effect=lambda: now[0]), \
+                        patch('battle.runtime.runtime.time.sleep', side_effect=advance):
+                    self.assertFalse(rt._wait_turn_settled())
+                self.assertEqual(rt.ctx.run_task.call_count, attempts)
+                self.assertEqual(rt._post_attack_failure_reason, reason)
+                self.assertLessEqual(now[0], deadline)
+                rt.executor.tap_top_right_close.assert_not_called()
+
+    def test_no_selection_resubmission_after_network_retry(self):
+        rt = self.runtime()
+        rt.ctx.run_recognition.side_effect = lambda *args: NS(hit=rt.ctx.run_recognition.call_count == 1)
+        rt.ctx.run_task = Mock(return_value=NS(status=NS(succeeded=True)))
+        now = [0.]
+        def advance(seconds):
+            now[0] += seconds
+        with patch('battle.runtime.runtime.perception.detect_scene',
+                   side_effect=[Scene.UNKNOWN] + [Scene.COMMAND_SELECTION] * 10), \
+                patch('battle.runtime.runtime.time.monotonic', side_effect=lambda: now[0]), \
+                patch('battle.runtime.runtime.time.sleep', side_effect=advance):
+            self.assertFalse(rt._wait_turn_settled())
+        self.assertEqual(rt._post_attack_failure_reason, "download_submission_unconfirmed")
+        rt.ctx.run_task.assert_called_once_with("战斗-出卡后下载重试")
+        rt.executor.tap_top_right_close.assert_not_called()
+
+    def test_panel_blocks_background_main_and_selection_before_input(self):
+        for scene in (Scene.MAIN_BATTLE, Scene.COMMAND_SELECTION):
+            with self.subTest(scene=scene):
+                rt = self.runtime()
+                rt._observe = Mock(return_value=BattleState(scene, Confidence(1), (), (), ()))
+                rt._decide = Mock()
+                rt.ctx.run_task = Mock()
+                with patch('battle.runtime.runtime.confirmation_panel', return_value=True):
+                    result = rt.run()
+                    self.assertFalse(rt._wait_until((Scene.COMMAND_SELECTION,), 3))
+                self.assertEqual(result.reason, "unconfirmed_battle_dialog")
+                rt._decide.assert_not_called()
+                rt.ctx.run_task.assert_not_called()
+                rt.executor.tap_top_right_close.assert_not_called()
+
+    def test_story_confirmation_requires_permission_and_cannot_repeat(self):
+        for enabled in (True, False):
+            with self.subTest(enabled=enabled):
+                rt = self.runtime()
+                rt.ctx.get_node_data = lambda node: {"enabled": enabled and node.startswith("跳过剧情")}
+                rt.ctx.run_recognition.side_effect = lambda node, frame: NS(hit=node == "战斗-复核已打开的剧情跳过")
+                rt.ctx.run_task = Mock(return_value=NS(status=NS(succeeded=True)))
+                with patch('battle.runtime.runtime.confirmation_panel', return_value=True), \
+                        patch('battle.runtime.runtime.perception.detect_scene', return_value=Scene.MAIN_BATTLE), \
+                        patch('battle.runtime.runtime.time.sleep'):
+                    self.assertFalse(rt._wait_turn_settled())
+                if enabled:
+                    rt.ctx.run_task.assert_called_once_with("战斗-复核已打开的剧情跳过")
+                else:
+                    rt.ctx.run_task.assert_not_called()
+                self.assertEqual(rt._post_attack_failure_reason, "unconfirmed_battle_dialog")
+                rt.executor.tap_top_right_close.assert_not_called()
 
     def test_other_waits_do_not_poll_or_click_download_retry(self):
         runtime = self.runtime()

@@ -38,6 +38,7 @@ from ..core.validator import (
 from ..execution.executor import Executor
 from ..data.servant_identity import ally_target_skills, canonical_servant_id, servant_name, servant_skill_has_no_target
 from ..perception import card_ready, perception
+from .dialogs import BattleDialogs, confirmation_panel
 from ..perception.config import (FRONTLINE_SLOTS, MIN_CARD_CONFIDENCE, MIN_NP_CONFIDENCE,
                                  SERVANT_SKILL_CD_NODE, card_region)
 from ..perception.frontline import FrontlineIdentity
@@ -328,6 +329,7 @@ class AutoBattleRuntime:
             self._wait_counts[key] += 1
 
     def run(self) -> BattleResult:
+        self._dialog_blocked = False
         counts = self._wait_counts = Counter()
         try:
             return self._run_battle()
@@ -383,6 +385,10 @@ class AutoBattleRuntime:
         while turns < self.profile.max_turns:
             self._turn_index = plan_turn
             state = self._observe(settle_main=True)
+            if (state.scene in (Scene.MAIN_BATTLE, Scene.COMMAND_SELECTION)
+                    and confirmation_panel(getattr(self, "_observation_image", None))):
+                mfaalog.error("[自动战斗] 战斗界面被未确认弹窗遮挡，保留画面停止。")
+                return BattleResult.fail("unconfirmed_battle_dialog", turns)
             if self.ctx.tasker.stopping:
                 return BattleResult.fail("stopped", turns)
             if self._startup_frontline_failure:
@@ -523,9 +529,13 @@ class AutoBattleRuntime:
                     if self._wait_until((Scene.COMMAND_SELECTION,), _OPEN_CARDS_TIMEOUT_S):
                         opened = True
                         break
+                    if self._dialog_blocked:
+                        return BattleResult.fail("unconfirmed_battle_dialog", turns)
                     # 竞态防护：技能覆盖层收尾时主界面模板会弱命中（如 0.82），
                     # 攻击点击被残留覆盖层吞掉。确认仍在主界面后重试点击。
                     img = self.controller.post_screencap().wait().get()
+                    if confirmation_panel(img):
+                        return BattleResult.fail("unconfirmed_battle_dialog", turns)
                     scene = perception.detect_scene(self.ctx, img)
                     reference = img
                     mfaalog.info(
@@ -641,6 +651,8 @@ class AutoBattleRuntime:
                         if self._reopen_unsubmitted_cards():
                             reselecting = True
                             continue
+                        if self._dialog_blocked:
+                            return BattleResult.fail("unconfirmed_battle_dialog", turns)
                         if self.ctx.tasker.stopping:
                             return BattleResult.fail("stopped", turns)
                     mfaalog.error(f"[AutoBattle] 出卡后等待失败: {reason}；保留当前画面停止。 turns={turns}")
@@ -681,6 +693,8 @@ class AutoBattleRuntime:
             mfaalog.info(f"[AutoBattle] Unknown scene, waiting up to {_UNKNOWN_TIMEOUT_S}s for known scene...")
             if not self._wait_until(_KNOWN_SCENES, _UNKNOWN_TIMEOUT_S):
                 mfaalog.info(f"[AutoBattle] Stuck in unknown scene for {_UNKNOWN_TIMEOUT_S}s. turns={turns}")
+                if self._dialog_blocked:
+                    return BattleResult.fail("unconfirmed_battle_dialog", turns)
                 return BattleResult.fail("stuck_unknown_scene", turns)
             mfaalog.info("[AutoBattle] Recovered from unknown scene, continuing")
 
@@ -2334,14 +2348,17 @@ class AutoBattleRuntime:
         if not enabled:
             return True
         mfaalog.info("[AutoBattle] 出卡后检测到剧情，处理跳过后继续等待战斗或结算")
+        verified, blocked = "战斗-复核已打开的剧情跳过", "战斗-跳过确认未核实"
         detail = self.ctx.run_task("战斗-出卡后剧情处理", pipeline_override={
-            name: {"next": ["跳过剧情-确认跳过", "跳过剧情-确认跳过-已消失"]},
-            "跳过剧情-确认跳过": {"next": ["战斗-剧情切换等待"]},
+            "战斗-出卡后剧情处理": {"next": [verified, blocked, name]},
+            name: {"next": [verified, "跳过剧情-确认跳过-已消失"], "on_error": []},
+            verified: {"post_delay": 0, "next": ["战斗-剧情切换等待"]},
             "跳过剧情-确认跳过-已消失": {
                 "next": ["战斗-剧情切换等待"], "on_error": []
             },
         })
-        ok = bool(detail and detail.status.succeeded and not self.ctx.tasker.stopping)
+        ok = bool(detail and detail.status.succeeded and not self.ctx.tasker.stopping
+                  and not any(getattr(node, "name", None) == blocked for node in (getattr(detail, "nodes", None) or ())))
         if not ok:
             mfaalog.error("[AutoBattle] 出卡后剧情处理失败，保留现场停止等待")
         return ok
@@ -2373,6 +2390,7 @@ class AutoBattleRuntime:
             scenes is _KNOWN_SCENES or waiting_for_cards)
         reopen_cards = False
         local_misses = 0
+        dialogs = BattleDialogs()
         while (now := time.monotonic()) < deadline:
             if self.ctx.tasker.stopping:
                 mfaalog.info("[AutoBattle] _wait_until() detected stop signal, aborting wait")
@@ -2380,6 +2398,11 @@ class AutoBattleRuntime:
             img = self.controller.post_screencap().wait().get()
             if img is None:
                 mfaalog.error("[AutoBattle] 等待界面时截图失败")
+                return False
+            panel = confirmation_panel(img) if (retry_download or waiting_for_cards or scenes is _KNOWN_SCENES) else False
+            if panel and not retry_download:
+                self._dialog_blocked = True
+                mfaalog.error("[自动战斗] 接管或选卡时发现未确认弹窗，停止操作。")
                 return False
             if check_entry_tutorial and self._advance_entry_tutorial(img):
                 reopen_cards = waiting_for_cards
@@ -2410,7 +2433,10 @@ class AutoBattleRuntime:
                 scene = (perception.detect_scene(self.ctx, img) if Scene.ORDER_CHANGE in scenes
                          else perception.detect_scene(self.ctx, img, check_order_change=False))
             local_misses = local_misses + 1 if local_only and scene is Scene.UNKNOWN else 0
-            if (handle_story and tap_close and scene in (Scene.UNKNOWN, Scene.VICTORY)
+            if panel:
+                # 背景中的攻击或选卡按钮不能证明弹窗已经关闭。
+                scene = Scene.UNKNOWN
+            if (handle_story and tap_close and not panel and scene in (Scene.UNKNOWN, Scene.VICTORY)
                     and self.bond_result_observer is not None):
                 self.bond_result_observer(self.ctx, img)
             if reopen_cards and scene is Scene.MAIN_BATTLE:
@@ -2458,7 +2484,12 @@ class AutoBattleRuntime:
                 if retry and retry.hit:
                     if self.ctx.tasker.stopping:
                         return False
-                    mfaalog.info("[AutoBattle] 出卡后检测到资源下载重试按钮，点击重试并继续等待下一回合")
+                    reason = dialogs.allow_retry(deadline)
+                    if reason:
+                        self._post_attack_failure_reason = reason
+                        mfaalog.error(f"[自动战斗] 下载重试未恢复（{reason}），保留当前画面。")
+                        return False
+                    mfaalog.info("[AutoBattle] 已检测到下载失败，重新核实正文与按钮后重试")
                     detail = self.ctx.run_task("战斗-出卡后下载重试")
                     if not detail or not detail.status.succeeded or self.ctx.tasker.stopping:
                         self._post_attack_failure_reason = "download_retry_failed"
@@ -2472,6 +2503,16 @@ class AutoBattleRuntime:
                     map_since = command_selection_since = None
                     command_selection_observations = 0
                     continue
+                status = dialogs.check_panel(self.ctx, img, deadline, panel, handle_story)
+                if status in ("wait", "story"):
+                    story_seen = story_seen or status == "story"
+                    map_since = command_selection_since = None
+                    command_selection_observations = 0
+                    continue
+                if status:
+                    self._post_attack_failure_reason = status
+                    mfaalog.error(f"[自动战斗] 弹窗未确认（{status}），保留画面停止。")
+                    return False
             if command_selection_timeout_s is not None and scene is Scene.COMMAND_SELECTION:
                 now = time.monotonic()
                 if command_selection_since is None:
@@ -2479,6 +2520,10 @@ class AutoBattleRuntime:
                 command_selection_observations += 1
                 if (command_selection_observations >= 2
                         and now - command_selection_since >= command_selection_timeout_s):
+                    if dialogs.attempts:
+                        self._post_attack_failure_reason = "download_submission_unconfirmed"
+                        mfaalog.error("[自动战斗] 下载重试后未能确认出卡结果，保留选卡画面，不再重选。")
+                        return False
                     self._post_attack_failure_reason = "card_selection_not_submitted"
                     mfaalog.warning("[AutoBattle] 三次出卡操作后仍持续停留在选卡界面，出卡未提交")
                     return False
@@ -2511,7 +2556,7 @@ class AutoBattleRuntime:
                 else:
                     map_since = None
             # 仅查过局部时暂不盲点，避免漏过异位的「下一步」。剧情由前面的分支处理。
-            if tap_close and not story_seen and not local_only:
+            if tap_close and not story_seen and not local_only and not dialogs.attempts:
                 self.executor.tap_top_right_close()
             if quick_return and now - started_at < _SKILL_POLL_WINDOW_S:
                 # 截图和识别计入周期；慢截图结束后直接复查停止状态和原超时。
@@ -2521,6 +2566,9 @@ class AutoBattleRuntime:
             else:
                 time.sleep(0.5)
         mfaalog.info(f"[AutoBattle] _wait_until() timed out")
+        if dialogs.blocked_frames:
+            self._post_attack_failure_reason = "unconfirmed_battle_dialog"
+            return False
         # 只在出卡等待自然超时时补查。停止、截图失败、剧情处理失败等提前返回不走这里。
         if handle_story and self._check_story_return_on_timeout():
             self._post_attack_returned_to_map = True
