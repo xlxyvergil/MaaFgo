@@ -201,7 +201,7 @@ class PresetFallbackHandoffTests(unittest.TestCase):
 
 
 class PresetFallbackActionIntegrationTests(unittest.TestCase):
-    def run_entry(self, flag, *, fail_default=False, param=None, first_failure='skill'):
+    def run_entry(self, flag, *, fail_default=False, param=None, first_failure='skill', required_np=2):
         ctx = context(flag)
         made = []
         servants = tuple(ServantState(slot=slot, confidence=Confidence(1), skills=(
@@ -234,7 +234,7 @@ class PresetFallbackActionIntegrationTests(unittest.TestCase):
             made.append(runtime)
             return runtime
         param = param or {'plan': {'turns': [{'servant_skills': [
-            {'servant_slot': 1, 'skill_index': 1}], 'np_order': [2]}]}}
+            {'servant_slot': 1, 'skill_index': 1}], 'np_order': [required_np]}]}}
         with patch.object(entry, 'context_session', return_value=(1, None)), \
              patch.object(entry, 'AutoBattleRuntime', side_effect=create), \
              patch.object(entry, 'recover_for_default_battle', return_value=True) as cleanup, \
@@ -272,8 +272,16 @@ class PresetFallbackActionIntegrationTests(unittest.TestCase):
         cleanup.assert_called_once()
         settle.assert_not_called()
 
-    def test_partial_card_failure_reserves_budget_and_default_clears_in_flight_after_settlement(self):
+    def test_missing_fixed_np_stops_before_selection_even_with_preset_fallback_enabled(self):
         result, made, cleanup, _settle = self.run_entry(True, first_failure='selection')
+        self.assertFalse(result.success)
+        self.assertEqual(len(made), 1)
+        made[0]._execute_selection.assert_not_called()
+        cleanup.assert_not_called()
+
+    def test_partial_card_failure_reserves_budget_and_default_clears_in_flight_after_settlement(self):
+        # Only NP 3 is present. Reach the actual click failure, not the missing-NP guard.
+        result, made, cleanup, _settle = self.run_entry(True, first_failure='selection', required_np=3)
         self.assertTrue(result.success)
         self.assertTrue(made[0]._selection_in_flight)
         self.assertFalse(made[1]._selection_in_flight)
@@ -292,7 +300,7 @@ class PresetFallbackActionIntegrationTests(unittest.TestCase):
         click_skill.assert_not_called()
 
     def test_error_after_the_preset_has_finished_does_not_restart_default_battle(self):
-        result, made, cleanup, _settle = self.run_entry(True, first_failure='after_plan')
+        result, made, cleanup, _settle = self.run_entry(True, first_failure='after_plan', required_np=3)
         self.assertFalse(result.success)
         self.assertEqual(len(made), 1)
         self.assertFalse(made[0]._has_active_plan())
