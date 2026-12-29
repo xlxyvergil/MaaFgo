@@ -63,6 +63,7 @@ _CONTINUOUS_FIRST_SUPPORT_READY_NODE = "连续出击-首个助战后进入战斗
 _SUPPORT_NODES = {_FIRST_SUPPORT_NODE, "助战action", "Chaldea助战action"}
 _REFRESH_BEFORE_SUPPORT = "连续出击-先刷新助战"
 _REFRESH_COMPLETE = "助战刷新-技能显示按钮"
+_REFILL_STOPS = ("全局-体力不足", "全局-苹果接续-无法确认", "全局-苹果接续-普通苹果耗尽")
 
 # 安全上限
 _MAX_BATTLE_COUNT = 999
@@ -206,6 +207,13 @@ class AutoBattleRepeatAction(CustomAction):
                 # 按钮区域的动效会让原来的静止检测一直等到 20 秒超时。
                 "作战成功_结束战斗": {"post_wait_freezes": 0, "post_delay": 500},
             })
+            # 5.16.1 的 StopTask 可让外层任务提前成功。仅在同关周回中改走失败出口，
+            # 保留节点的补体提示，由下方按本场是否已结算计数。
+            for name in _REFILL_STOPS:
+                battle_override[name] = {
+                    "action": {"type": "DoNothing"}, "next": ["原生自动战斗-失败出口"],
+                    "on_error": [], "post_delay": 0, "timeout": 1,
+                }
 
         success_count = 0
         last_refresh_at = 0
@@ -304,10 +312,8 @@ class AutoBattleRepeatAction(CustomAction):
 
             if bond_stops.get(root):
                 break
-            # 5.16.1 的 StopTask 可返回 succeeded 且 stopping 为假。
             # 点击连续出击后才补体力时，上场已结算。进本前补体力则不计场。
-            refill_stop = next((node for node in ("全局-苹果接续-无法确认", "全局-苹果接续-普通苹果耗尽")
-                                if context.get_hit_count(node) > 0), None)
+            refill_stop = next((node for node in _REFILL_STOPS if context.get_hit_count(node) > 0), None)
             if refill_stop:
                 if context.get_hit_count("连续出击_继续") > continued:
                     success_count += 1

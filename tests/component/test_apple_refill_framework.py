@@ -135,9 +135,32 @@ class AppleRefillFrameworkTests(FrameworkResources, unittest.TestCase):
                 tasker.post_task(entry, override).wait()
                 self.assertEqual(screen.clicks, [] if missing else [(840, 582)])
 
+    def test_no_ap_before_first_battle_does_not_count_as_a_win(self):
+        resource = self.resource("cn")
+        resource.register_custom_action("auto_battle_repeat", repeat_action.AutoBattleRepeatAction())
+        screen = ScreenController(np.zeros((720, 1280, 3), np.uint8))
+        self.assertTrue(screen.post_connection().wait().succeeded)
+        tasker = Tasker()
+        self.assertTrue(tasker.bind(resource, screen))
+        # 模拟进本时遇到补体弹窗，保留 JumpBack 和未启用苹果时的真实后继。
+        override = {
+            REPEAT: {"attach": {"battle_count": 1}},
+            "原生自动战斗调度": {"action": {"type": "DoNothing"}, "next": ["[JumpBack]全局-战前吃体力"],
+                                 "on_error": [], "timeout": 500},
+            "全局-战前吃体力": {"recognition": {"type": "DirectHit"}, "max_hit": 1},
+        }
+        with patch.object(repeat_action.mfaalog, "info") as info:
+            job = tasker.post_task(REPEAT, override).wait()
+        self.assertIn("end ok=False success_count=0/1", str(info.call_args_list))
+        self.assertTrue(job.status.failed)
+        self.assertFalse(screen.clicks)
+
     def test_apple_stop_does_not_start_empty_rounds(self):
-        for stop, settled in (("全局-苹果接续-无法确认", True), ("全局-苹果接续-普通苹果耗尽", False)):
-            with self.subTest(stop=stop):
+        for stop, settled in (
+            ("全局-苹果接续-无法确认", True), ("全局-苹果接续-普通苹果耗尽", False),
+            ("全局-体力不足", False), ("全局-体力不足", True),
+        ):
+            with self.subTest(stop=stop, settled=settled):
                 resource = self.resource("cn")
                 resource.register_custom_action("auto_battle_repeat", repeat_action.AutoBattleRepeatAction())
                 screen = ScreenController(np.zeros((720, 1280, 3), np.uint8))
@@ -155,7 +178,8 @@ class AppleRefillFrameworkTests(FrameworkResources, unittest.TestCase):
                     stop: fast,
                 }
                 with patch.object(repeat_action.mfaalog, "info") as info:
-                    tasker.post_task(REPEAT, override).wait()
+                    job = tasker.post_task(REPEAT, override).wait()
                 output = str(info.call_args_list)
                 self.assertIn(f"end ok=False success_count={2 if settled else 1}/12", output)
                 self.assertNotIn("=== Battle 3/", output)
+                self.assertTrue(job.status.failed)

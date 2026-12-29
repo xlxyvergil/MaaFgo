@@ -12,6 +12,30 @@ import auto_battle_repeat_action as repeat
 
 
 class RepeatWarningTests(unittest.TestCase):
+    def test_successful_child_with_no_ap_only_counts_a_settled_battle(self):
+        for settled in (False, True):
+            with self.subTest(settled=settled):
+                ctx = Mock()
+                ctx.tasker.stopping = False
+                ctx.get_task_job.return_value.job_id = 123
+                ctx.get_node_data.return_value = {}
+                hits = {"连续出击_继续": 1}  # 前一场命中不能当作本场结算。
+                ctx.get_hit_count.side_effect = lambda name: hits.get(name, 0)
+
+                def child(*args, **kwargs):
+                    hits["全局-体力不足"] = 1
+                    hits["连续出击_继续"] += int(settled)
+                    return SimpleNamespace(status=SimpleNamespace(succeeded=True, failed=False))
+
+                ctx.run_task.side_effect = child
+                argv = SimpleNamespace(node_name="原生自动战斗_多次入口", custom_action_param='{"battle_count":3}')
+                result = repeat.AutoBattleRepeatAction().run(ctx, argv)
+                self.assertFalse(result.success)
+                ctx.run_task.assert_called_once()
+                message = ctx.override_pipeline.call_args.args[0]["bbc弹窗信息输出"]["focus"]["Node.Recognition.Starting"]
+                self.assertIn(f"已完成 {int(settled)}/3 场", message)
+                self.assertIn("全局-体力不足", message)
+
     def test_support_refresh_interval_ignores_stale_input_when_disabled(self):
         self.assertEqual(repeat._support_refresh_interval({}), 0)
         self.assertEqual(repeat._support_refresh_interval({
