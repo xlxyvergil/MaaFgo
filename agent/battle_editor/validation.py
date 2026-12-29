@@ -27,6 +27,11 @@ except ImportError:
     )
 
 ORDER_CHANGE_IDS = {20, 210, 440}
+# 本地 catalog.json 的 npVariants 明示自身撤退或即死。毅力等效果可能改变结果，
+# 仅提醒核对，不能据此直接替换前排成员。
+CRANE_ID = 504600
+SELF_DEPARTURE_NPS = {CRANE_ID, 201300, 204100, 1102100, 704900, 205300, 705500}
+CHEN_GONG_ID = 504400
 MAX_VALIDATION_ISSUES = 200
 MAX_ACTIONS = 5000
 CARD_TYPES = {1: "arts", 2: "buster", 3: "quick", "1": "arts", "2": "buster", "3": "quick", "arts": "arts", "buster": "buster", "quick": "quick"}
@@ -412,8 +417,17 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
                    + [members[index] for index in backup] + [None] * (3 - len(backup)))
     initial_members = tuple(members)
 
+    def extra_opening(children, index):
+        if index < len(children) and isinstance(children[index], dict):
+            steps = children[index].get("actions")
+            if isinstance(steps, list):
+                return steps[:3]
+        return []
+
     def validate_children(children, path, loc, members, member_order, retired):
         # 主线不假设额外回合一定发生。只复制一次，依次检查同一分支的换人和退场。
+        resume = loc["actionIndex"] + 1
+        main_opening = actions[resume:resume + 3]
         for index, child in enumerate(children):
             child_path = f"{path}.maaExtraTurns[{index}]"
             label = f"第{summary['turns'] + 1}回合的额外回合 {index + 1}"
@@ -428,13 +442,14 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
             summary["actions"] += len(child_actions)
             unknown(child, {"actions", "delegate"}, child_path, **loc)
             previous_order = member_order.copy()
-            validate_sequence(child_actions, child.get("delegate"), members, member_order, retired, child_path + ".")
-            if previous_order != member_order and loc["actionIndex"] + 1 < len(actions):
+            validate_sequence(child_actions, child.get("delegate"), members, member_order, retired,
+                              child_path + ".", main_opening, extra_opening(children, index + 1))
+            if previous_order != member_order and main_opening:
                 warning(child_path, "extra_turn_roster_change",
                         f"{label}会改变阵容。后续主回合按跳过额外回合时的阵容预览，"
                         "请核对换人或退场后的技能、宝具和选卡位置。", **loc)
 
-    def validate_sequence(actions, delegate, members, member_order, retired, prefix=""):
+    def validate_sequence(actions, delegate, members, member_order, retired, prefix="", next_main=(), next_extra=()):
         swaps = []
         if delegate is not None:
             if not isinstance(delegate, dict):
@@ -541,6 +556,42 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
                 error(f"{prefix}delegate.{field}[{index}]", "special_choice_out_of_range",
                       "该选择值不在当前技能的菜单中，请重新选择该动作的技能效果。", **loc)
 
+        def check_np_departure(svt, path, loc, opening, turn=None):
+            if not opening or not _identified_member(members[svt]):
+                return
+            sid = canonical_id(members[svt]["svtId"])
+            if sid not in SELF_DEPARTURE_NPS and sid != CHEN_GONG_ID:
+                return
+            allies = {i for i in range(3) if i != svt and members[i]}
+            if sid in (CRANE_ID, CHEN_GONG_ID) and not allies:
+                return
+            if not any(members[i] and member_order[i] not in retired for i in range(3, 6)):
+                return
+            # 只认下一回合开头连续、绑定到当前退场者的标记。错绑仍由 retire 自身报错。
+            targets = allies if sid == CHEN_GONG_ID else {svt}
+            for step in opening:
+                if not isinstance(step, dict) or step.get("type") != "retire":
+                    break
+                slot = step.get("svt")
+                actor = step.get("actor")
+                if (type(slot) is int and slot in targets and _identified_member(actor)
+                        and _identified_member(members[slot]) and type(actor.get("initialSlot")) is int
+                        and actor["initialSlot"] == member_order[slot]
+                        and canonical_id(actor["svtId"]) == canonical_id(members[slot]["svtId"])):
+                    return
+            if sid == CHEN_GONG_ID:
+                detail = "陈宫宝具可能令另一名队友退场，请核对实际退场者"
+            else:
+                detail = (f"前排第 {svt + 1} 位释放宝具后可能退场"
+                          f"（svt={svt}，actor.initialSlot={member_order[svt]}，svtId={members[svt]['svtId']}）")
+            if turn is None:
+                advice = "若实际进入此额外回合并发生递补，请核对后续主线的阵容、技能与出卡顺序。"
+            else:
+                advice = f"若有候补递补，请在{turn}技能前添加「从者退场」(retire)，绑定退场者并核对出卡顺序。"
+            if sid == CRANE_ID:
+                advice += "鹤小姐撤退后会回到候补，退场标记会将她移出后续阵容，若需再次上场请另行核对。"
+            warning(path, "missing_np_retirement", f"{detail}。{advice}", **loc)
+
         trailing_skill = False
         trailing_skill_start = None
         no_np_turns: list[tuple[int, int, str]] = []
@@ -550,6 +601,7 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
                 error(path, "invalid_action", "动作必须是对象", **loc)
                 continue
             unknown(action, {"type", "svt", "skill", "attacks", "options", "actor", "maaExtraTurns"}, path, **loc)
+            children = []
             if "maaExtraTurns" in action:
                 try:
                     children = extra_turns_of(action, is_extra=bool(prefix))
@@ -663,6 +715,8 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
                     error(path + ".attacks", "too_many_cards", "当前执行器每回合最多支持三张出卡意图", **loc)
                 seen_np = set()
                 seen_cards = set()
+                following = next_main if prefix else actions[ai + 1:ai + 4]
+                extra = next_extra if prefix else extra_opening(children, 0)
                 for ci, card in enumerate(attacks):
                     cp = f"{path}.attacks[{ci}]"
                     if not isinstance(card, dict):
@@ -715,6 +769,9 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
                         if type(svt) is int:
                             if svt in seen_np:
                                 error(cp, "duplicate_np", "同一回合不能重复指定同一槽位的宝具", **loc)
+                            elif 0 <= svt <= 2:
+                                check_np_departure(svt, cp, loc, following, None if prefix else "下一主回合")
+                                check_np_departure(svt, cp, loc, extra, "下一个额外回合")
                             seen_np.add(svt)
                         if card.get("card") is not None and (type(card["card"]) is not int or card["card"] != -1):
                             error(cp + ".card", "invalid_np_card", "标准宝具 card 为 -1", **loc)
