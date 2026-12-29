@@ -74,6 +74,9 @@
 !fixtures/strengthening/jp_list_after_completion.png
 !fixtures/strengthening/jp_support_start.png
 !fixtures/strengthening/jp_formation_start.png
+# Synthetic title strips for the terminal recognition test.
+!fixtures/strengthening/cn_terminal_title.png
+!fixtures/strengthening/jp_terminal_title.png
 # Anonymous forced-dialogue options and the real enabled SKIP button.
 !fixtures/main_story/
 !fixtures/main_story/cn_mictlan_*.png
