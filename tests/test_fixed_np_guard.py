@@ -73,6 +73,20 @@ class FixedOrderTests(unittest.TestCase):
                     result, _ = self.execute((first, self.second) if first else (self.second,), plan=plan)
                     self.assertEqual(result.reason, "planned_np_unconfirmed")
 
+    def test_apparent_match_must_survive_comparison_to_bench_and_other_frontliners(self):
+        wrong = replace(self.first, owner_servant_id="505200")
+        weak = replace(self.first, owner_confidence=Confidence(.73, "composed_card"))
+        sealed = replace(self.first, available=False, blocked_reason="sealed_or_cannot_act")
+        for card, reason in ((wrong, "planned_np_identity_mismatch"), (weak, "planned_np_unconfirmed"),
+                             (sealed, "planned_np_unconfirmed"), (None, "planned_np_unconfirmed")):
+            with self.subTest(card=card):
+                review = (card, self.second) if card else (self.second,)
+                with patch.object(perception, "recheck_np_owners", return_value=review) as check:
+                    result, run = self.execute((self.first, self.second))
+                self.assertEqual(result.reason, reason)
+                check.assert_called_once_with(run.ctx, self.frame, ROSTER, ROSTER, {1, 2})
+                self.assertEqual(run.roster_servant_ids, ROSTER)
+
     def test_low_score_rechecks_latest_whole_frame_including_second_np_seal(self):
         run = AutoBattleRuntime(NS(tasker=NS(stopping=False)), Mock(), RuleDecider(plan=self.plan),
                                 StrategyProfile(), roster_servant_ids=ROSTER)
@@ -91,7 +105,8 @@ class FixedOrderTests(unittest.TestCase):
     def test_confirmed_np_order_including_face_placeholder_and_unrelated_weak_face(self):
         turn = TurnPlan(card_sequence=(PlannedCard(NP, 2), PlannedCard(FACE, 0), PlannedCard(NP, 1)))
         faces = (replace(self.faces[0], confidence=Confidence(.1)), *self.faces[1:])
-        result, run = self.execute((self.first, self.second), plan=BattlePlan((turn,)), faces=faces)
+        with patch.object(perception, "recheck_np_owners", return_value=(self.first, self.second)):
+            result, run = self.execute((self.first, self.second), plan=BattlePlan((turn,)), faces=faces)
         self.assertTrue(result.ok)
         picks = run._execute_selection.call_args.args[0].picks
         self.assertEqual((picks[0], picks[2]), (CardPick(NP, 2), CardPick(NP, 1)))
@@ -107,13 +122,17 @@ class FixedOrderTests(unittest.TestCase):
         run._execute_selection = Mock(return_value=True)
         run._wait_turn_settled = Mock(return_value=True)
         run._post_attack_returned_to_map = False
-        self.assertTrue(run.run().ok)
+        run._observation_image = self.frame
+        with patch.object(perception, "recheck_np_owners", return_value=(self.second,)) as check:
+            self.assertTrue(run.run().ok)
+        check.assert_called_once_with(run.ctx, self.frame, ROSTER, ROSTER, {2})
         run._execute_selection.assert_called_once()
         self.assertEqual(run._execute_selection.call_args.args[0].picks[0], CardPick(NP, 2))
 
     def test_order_mismatch_stops_even_when_both_nps_are_present(self):
         action = BattleAction(None, (CardPick(NP, 2), CardPick(NP, 1), CardPick(FACE, 1)))
-        result, _ = self.execute((self.first, self.second), action=action)
+        with patch.object(perception, "recheck_np_owners", return_value=(self.first, self.second)):
+            result, _ = self.execute((self.first, self.second), action=action)
         self.assertEqual(result.reason, "planned_np_order_mismatch")
 
     def test_legacy_auto_fill_requires_confirmed_unavailability_not_absence(self):

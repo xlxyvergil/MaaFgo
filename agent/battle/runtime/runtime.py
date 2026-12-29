@@ -301,6 +301,13 @@ class AutoBattleRuntime:
                 and (canonical_servant_id(card.owner_servant_id) is not None
                      or not self.roster_servant_ids[card.servant_slot - 1]))
 
+    def _recheck_np_owners(self, slots):
+        image = getattr(self, "_observation_image", None)
+        candidates = tuple(dict.fromkeys((*self.candidate_servant_ids, *self.roster_servant_ids)))
+        if image is None or not any(candidates):
+            return ()
+        return perception.recheck_np_owners(self.ctx, image, self.roster_servant_ids, candidates, slots)
+
     def _fixed_np_failure(self, state, required):
         """用补拍结果区分身份冲突和宝具未确认，不根据卡面自动变更成员。"""
         expected = {slot: canonical_servant_id(self.roster_servant_ids[slot - 1]) for slot in required}
@@ -316,19 +323,25 @@ class AutoBattleRuntime:
                 return "planned_np_identity_mismatch"
             if card.available and not card.blocked_reason:
                 missing.remove(slot)
-        if not missing:
+        # 已知槽位的首轮识别只比较预期从者。即使首轮高分，也须与本场其他候选竞争。
+        # 首轮有缺项时仅复核缺项以区分身份冲突和未确认，不能凭复核结果补放。
+        review = missing or {slot for slot, owner in expected.items() if owner}
+        if not review:
             return None
-        image = getattr(self, "_observation_image", None)
-        candidates = self.candidate_servant_ids or self.roster_servant_ids
-        if image is not None and any(candidates):
-            for card in perception.recheck_np_owners(self.ctx, image, self.roster_servant_ids, candidates, missing):
-                slot = card.servant_slot
-                seen = canonical_servant_id(card.owner_servant_id)
-                mfaalog.diagnostic(f"[英灵选卡] 同帧复核宝具{slot} 预期={expected[slot]} "
-                                   f"识别={seen} 可用={card.available} 分数={card.confidence.value:.3f}")
-                if expected[slot] and seen and expected[slot] != seen and card.owner_confidence.passes(MIN_NP_CONFIDENCE):
-                    return "planned_np_identity_mismatch"
-        return "planned_np_unconfirmed"
+        verified = set()
+        for card in self._recheck_np_owners(review):
+            slot = card.servant_slot
+            seen = canonical_servant_id(card.owner_servant_id)
+            mfaalog.diagnostic(f"[英灵选卡] 同帧复核宝具{slot} 预期={expected[slot]} "
+                               f"识别={seen} 可用={card.available} 分数={card.confidence.value:.3f}")
+            if not card.owner_confidence.passes(MIN_NP_CONFIDENCE):
+                continue
+            if expected[slot] and seen and expected[slot] != seen:
+                return "planned_np_identity_mismatch"
+            if (seen and seen == expected[slot] and self._np_observed(card)
+                    and card.available and not card.blocked_reason):
+                verified.add(slot)
+        return None if not missing and verified == review else "planned_np_unconfirmed"
 
     def _decide(self, state):
         if self._extra and self._extra.current is not None:

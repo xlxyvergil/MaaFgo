@@ -443,7 +443,7 @@ def _detect_crit_percent(context, img, ui_slot: int) -> int | None:
 
 
 def recheck_np_owners(context, img, roster, candidates, slots):
-    """只对未确认的列重新比较本场所有候选，使用原帧的卡面及封印标志。"""
+    """对指定宝具列重新比较本场所有候选，使用原帧的卡面及封印标志。"""
     front = tuple(None if i in slots else sid for i, sid in enumerate(roster[:3], 1))
     reader = ComposedCardRecognizer.for_context(context)
     matches = reader.detect_np(img, front, candidate_servant_ids=candidates)
