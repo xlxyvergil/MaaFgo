@@ -34,9 +34,21 @@ class NoticeRoutingTests(unittest.TestCase):
         with self.assertRaisesRegex(StoryStopped, "停止重复"):
             r.interrupt({name})
         self.assertFalse(r.interrupt(set()))
+        with self.assertRaisesRegex(StoryStopped, "停止重复"):
+            r.interrupt({name})
+        self.assertFalse(r.interrupt(set()))
+        self.assertFalse(r.interrupt(set()))
         self.assertTrue(r.interrupt({name}))
         self.assertEqual(c.actions, [(name, {}), (name, {})])
         self.assertEqual((r.completed, r.battles), (0, 0))
+
+    def test_partial_notice_blocks_generic_actions_even_on_confirmed_page(self):
+        r, c = runner(config={"server": "cn", "auto_handle_restrictions": True})
+        c.nodes["资源包配置"]["attach"]["loaded_resource_package"] = "cn"
+        for evidence in ({"主线-迪拜观光通知正文"}, {"主线-迪拜通知底板", "主线-迪拜地图标题"}):
+            with self.assertRaisesRegex(StoryStopped, "迪拜弹窗"):
+                r.interrupt(evidence | {"进本-编队提示-点击开始"}, entering=True, confirmed_page="进本-队伍确认")
+        self.assertEqual((c.actions, c.tasks), ([], []))
 
     def test_notice_before_visible_map_during_settlement(self):
         name = "主线-右上公告关闭"
