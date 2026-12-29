@@ -561,7 +561,7 @@ class BondPlanner:
             if chosen is None: continue
             sid = int(chosen['id'])
             member = copy.deepcopy(roster[slot] or {})
-            member.update({'svtId':sid,'supportType':'none','skillLvs':[10,10,10],'appendLvs':[0,0,0,0,0]})
+            member.update({'svtId':sid,'supportType':'none','appendLvs':[0,0,0,0,0]})
             if chosen.get('_editorForm'):
                 form = chosen['_editorForm']
                 member.update({'limitCount':form['limitCount'], 'skillIds':list(form['skillIds']), 'tdId':form['tdId']})
