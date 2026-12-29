@@ -410,6 +410,10 @@ def _read_crit_percents(context, img, cards: Tuple[CommandCard, ...]) -> Tuple[C
 
 
 def _detect_crit_percent(context, img, ui_slot: int) -> int | None:
+    if hasattr(img, "to_numpy"):
+        img = img.to_numpy()
+    if getattr(img, "shape", ()) != (720, 1280, 3) or ui_slot not in range(1, 6):
+        return None
     star = config.FACE_CRIT_STAR_NODE
     slot_x = config.FACE_CRIT_STAR_X[ui_slot - 1]
     badge = context.run_recognition(star, img, {
@@ -418,13 +422,20 @@ def _detect_crit_percent(context, img, ui_slot: int) -> int | None:
     if badge is None:
         return None
     if not badge.hit:
-        return 0  # 0% 不显示星形徽标
-    if badge.best_result.score < .80:
+        # Zero hides the star. A blank transition or a near-match isn't evidence of zero.
+        area = img[395:535, (ui_slot-1)*256+50:(ui_slot-1)*256+205]
+        if not area.size or area.std() < 15 or any(
+                h.score >= .50 for h in (getattr(badge, "all_results", None) or ())):
+            return None
+        return 0
+    if not badge.best_result or not .60 <= badge.best_result.score <= 1:
         return None
     x, y, w, h = badge.box
     x += w // 2 + 16
     y += h // 2 - 28
     width, height = 106, 47
+    if x < 10 or y < 0 or x + 108 > img.shape[1] or y + height > img.shape[0]:
+        return None
     strip = img[y:y + height, x:x + width]
     low = strip.min(axis=2)
     # 金色滚动数字即使恰好经过整十，也不能作为最终暴击率。
@@ -432,14 +443,57 @@ def _detect_crit_percent(context, img, ui_slot: int) -> int | None:
         return None
 
     node = config.FACE_CRIT_PERCENT_NODE
-    result = context.run_recognition(node, img, {
-        node: {"recognition": {"param": {"roi": [x, y, width, height]}}},
-    })
-    if not result or not result.hit or not result.best_result:
+    values = []
+    strong_reads = 0
+    for dx, dy, w, h in ((0, 0, width, height), (-10, 0, 116, 42), (-7, 1, 115, 41)):
+        result = context.run_recognition(node, img, {
+            node: {"recognition": {"param": {"roi": [x+dx, y+dy, w, h]}}},
+        })
+        if not result or not result.hit or not result.best_result:
+            continue
+        text = result.best_result.text
+        match = re.fullmatch(r"([1-9]0|100)%", text)
+        if not match:
+            continue
+        value = int(match[1])
+        if values and value != values[0]:
+            return None
+        if dx == 0 and badge.best_result.score >= .80:
+            return value
+        score = getattr(result.best_result, "score", 0)
+        if score >= .93:
+            values.append(value)
+        # A weaker star needs corroboration. Two high-confidence crops already
+        # agree, so the third, almost identical crop would add no new evidence.
+        if score >= .99:
+            strong_reads += 1
+            if strong_reads == 2:
+                return value
+    if len(values) >= 2:
+        return values[0]
+    # A small star glint can split "10%" into "1.0%". Never strip punctuation
+    # to guess the number. Re-read two contrast renderings of this exact crop.
+    if low.std() < 30:
         return None
-    if not (match := re.fullmatch(r"([1-9]0|100)%", result.best_result.text)):
-        return None
-    return int(match[1])
+    import cv2
+    import numpy as np
+    for floor in (90, 110):
+        plane = np.clip((low.astype(np.int16) - floor) * 2, 0, 255).astype(np.uint8)
+        # At 720p a bright portrait edge can protrude into the gap below the
+        # last two digits. Suppress just that gap on the retry, never the text.
+        plane[36:, 38:46] = 0
+        crop = cv2.cvtColor(cv2.resize(plane, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC),
+                            cv2.COLOR_GRAY2BGR)
+        retry = context.run_recognition(node, crop, {
+            node: {"recognition": {"param": {"roi": [0, 0, width*2, height*2]}}},
+        })
+        if not retry or not retry.hit or not retry.best_result or retry.best_result.score < .95:
+            return None
+        match = re.fullmatch(r"([1-9]0|100)%", retry.best_result.text)
+        if not match or (values and int(match[1]) != values[0]):
+            return None
+        values.append(int(match[1]))
+    return values[0]
 
 
 def _detect_np(context, img, servant_slot: int, owner=None) -> Optional[NpCard]:

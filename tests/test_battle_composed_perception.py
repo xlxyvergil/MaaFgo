@@ -85,7 +85,7 @@ class ComposedPerceptionTests(unittest.TestCase):
         text = result(True, '100%')
         ctx = NS(run_recognition=Mock(side_effect=[result(), badge, badge, text]))
 
-        self.assertEqual(perception._detect_crit_percent(ctx, image, 1), 0)
+        self.assertIsNone(perception._detect_crit_percent(ctx, image, 1))
         image[358:405, 67:173] = (25, 185, 255)
         self.assertIsNone(perception._detect_crit_percent(ctx, image, 1))
         self.assertEqual(ctx.run_recognition.call_count, 2)
@@ -96,6 +96,61 @@ class ComposedPerceptionTests(unittest.TestCase):
         ctx.run_recognition.assert_called_with(node, image, {
             node: {'recognition': {'param': {'roi': [67, 358, 106, 47]}}},
         })
+
+    def test_crit_fallback_uses_same_frame_and_does_not_vote_away_conflict(self):
+        image = np.full((720, 1280, 3), 220, np.uint8)
+        image[460:525, :, :] = 0
+        for index, x in ((1, 42), (5, 1071)):
+            badge = NS(hit=True, best_result=NS(score=.76), box=(x, 370, 19, 27))
+            for first, second, expected in (("100%", "100%", 100), ("10%", "10%", 10),
+                                            ("10%", "100%", None), ("100%", "?", None)):
+                ctx = NS(run_recognition=Mock(side_effect=[badge, result(), result(True, first), result(True, second)]))
+                self.assertEqual(perception._detect_crit_percent(ctx, image, index), expected)
+                self.assertTrue(all(c.args[1] is image for c in ctx.run_recognition.call_args_list))
+        ctx = NS(run_recognition=Mock(return_value=result()))
+        self.assertEqual(perception._detect_crit_percent(ctx, image, 5), 0)
+        ctx.run_recognition.return_value = NS(hit=False, all_results=[NS(score=.54)])
+        self.assertIsNone(perception._detect_crit_percent(ctx, image, 5))
+
+    def test_weak_star_can_skip_third_ocr_only_after_two_strong_matches(self):
+        image = np.full((720, 1280, 3), 220, np.uint8)
+        badge = NS(hit=True, best_result=NS(score=.76), box=(42, 370, 19, 27))
+        for first_score, second_text, expected, calls in (
+                (.99, '20%', 20, 3), (.99, '30%', None, 3), (.98, '20%', None, 4)):
+            first = result(True, '20%')
+            first.best_result.score = first_score
+            reads = [badge, first, result(True, second_text), result(True, '30%')]
+            ctx = NS(run_recognition=Mock(side_effect=reads))
+            self.assertEqual(perception._detect_crit_percent(ctx, image, 1), expected)
+            self.assertEqual(ctx.run_recognition.call_count, calls)
+
+    def test_crit_retry_masks_only_the_glint_under_the_digit_gap(self):
+        image = np.zeros((720, 1280, 3), np.uint8)
+        strip = image[358:405, 67:173]
+        strip[12:36, 20:65] = 230
+        strip[36:41, 31:52] = 230
+        original = image.copy()
+        badge = NS(hit=True, best_result=NS(score=.96), box=(42, 373, 19, 27))
+        reads = [badge, result(True, '6.0%'), result(), result(), result(True, '60%'), result(True, '60%')]
+        ctx = NS(run_recognition=Mock(side_effect=reads))
+        self.assertEqual(perception._detect_crit_percent(ctx, image, 1), 60)
+        for call in ctx.run_recognition.call_args_list[-2:]:
+            crop = call.args[1]
+            self.assertTrue((crop[76, 82] == 0).all())
+            self.assertTrue((crop[76, [68, 98]] > 200).all())
+            self.assertTrue((crop[66, 82] > 200).all())
+        np.testing.assert_array_equal(image, original)
+
+    def test_crit_glint_needs_two_clear_readings_not_punctuation_removal(self):
+        image = np.zeros((720, 1280, 3), np.uint8)
+        image[358:405:2, 67:173] = 220
+        badge = NS(hit=True, best_result=NS(score=.99), box=(42, 373, 19, 27))
+        for final, expected in (("10%", 10), ("100%", None), ("1.0%", None)):
+            reads = [badge, result(True, "1.0%"), result(), result(), result(True, "10%"), result(True, final)]
+            ctx = NS(run_recognition=Mock(side_effect=reads))
+            self.assertEqual(perception._detect_crit_percent(ctx, image, 1), expected)
+            for call in ctx.run_recognition.call_args_list[-2:]:
+                self.assertEqual(call.args[1].shape, (94, 212, 3))
 
     def test_authoritative_np_absence_cannot_be_overridden_by_target_or_border(self):
         state, ctx = harness()
