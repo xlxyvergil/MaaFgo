@@ -190,6 +190,7 @@ class AutoBattleRuntime:
     _last_skipped_extra_turn: int | None = None
     # 最近的主界面截图和同帧已读出的状态。技能返回时仅保存截图，按需核对施法者。
     _skill_frontline_observation: tuple[BattleState | None, object | None] = (None, None)
+    _dialog_blocked = False
     _wait_counts: Counter[str] | None = None
 
     def __init__(self, context, controller, decider: Decider, profile: StrategyProfile,
@@ -332,7 +333,11 @@ class AutoBattleRuntime:
         self._dialog_blocked = False
         counts = self._wait_counts = Counter()
         try:
-            return self._run_battle()
+            result = self._run_battle()
+            if self._dialog_blocked:
+                # 不能让预设失败回退流程重试被确认框遮挡的输入。
+                return BattleResult.fail("unconfirmed_battle_dialog", result.turns)
+            return result
         finally:
             self._wait_counts = None
             mfaalog.diagnostic(
@@ -385,8 +390,8 @@ class AutoBattleRuntime:
         while turns < self.profile.max_turns:
             self._turn_index = plan_turn
             state = self._observe(settle_main=True)
-            if (state.scene in (Scene.MAIN_BATTLE, Scene.COMMAND_SELECTION)
-                    and confirmation_panel(getattr(self, "_observation_image", None))):
+            if self._dialog_blocked or (state.scene in (Scene.MAIN_BATTLE, Scene.COMMAND_SELECTION)
+                                        and confirmation_panel(getattr(self, "_observation_image", None))):
                 mfaalog.error("[自动战斗] 战斗界面被未确认弹窗遮挡，保留画面停止。")
                 return BattleResult.fail("unconfirmed_battle_dialog", turns)
             if self.ctx.tasker.stopping:
@@ -862,6 +867,9 @@ class AutoBattleRuntime:
 
     def _advance_entry_tutorial(self, image) -> bool:
         if image is None or self.ctx.tasker.stopping:
+            return False
+        if confirmation_panel(image):
+            self._dialog_blocked = True
             return False
         node = "进本-战斗教程前进"
         result = self.ctx.run_recognition(node, image)
@@ -2129,7 +2137,7 @@ class AutoBattleRuntime:
             if self._wait_until(return_scenes, min(return_timeout, _PLANNED_SKILL_RETURN_TIMEOUT_S),
                                 skill_wait=True, check_skill_overlays=True, quick_return=True, skill_cd_node=cd_node):
                 return True
-            if self.ctx.tasker.stopping:
+            if self.ctx.tasker.stopping or self._dialog_blocked:
                 return False
             self._skill_frontline_observation = observation
             self._count_wait("recoveries")
@@ -2399,10 +2407,10 @@ class AutoBattleRuntime:
             if img is None:
                 mfaalog.error("[AutoBattle] 等待界面时截图失败")
                 return False
-            panel = confirmation_panel(img) if (retry_download or waiting_for_cards or scenes is _KNOWN_SCENES) else False
+            panel = confirmation_panel(img)
             if panel and not retry_download:
                 self._dialog_blocked = True
-                mfaalog.error("[自动战斗] 接管或选卡时发现未确认弹窗，停止操作。")
+                mfaalog.error("[自动战斗] 等待战斗界面时发现未确认弹窗，停止操作。")
                 return False
             if check_entry_tutorial and self._advance_entry_tutorial(img):
                 reopen_cards = waiting_for_cards

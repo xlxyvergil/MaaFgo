@@ -1,4 +1,6 @@
 """真实框架执行既有剧情节点，验证恢复战斗/地图以及配置隔离。"""
+import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -67,8 +69,18 @@ class PostAttackStoryTests(framework.FrameworkResources, unittest.TestCase):
         overrides['战斗-剧情切换等待']={'post_delay':0}
         # The blank controller simulates the confirmation text separately from
         # the Yes button. Keep the compound check and its real click target.
-        overrides['战斗-复核已打开的剧情跳过'] = {'recognition': {'type': 'And', 'param': {
-            'all_of': ['跳过剧情-确认跳过', SKIP, QUESTION], 'box_index': 0}}}
+        path = Path(__file__).resolve().parents[2] / "assets/resource/base/pipeline/自动战斗_感知.json"
+        node = "战斗-复核已打开的剧情跳过"
+        recognition = json.loads(path.read_text(encoding="utf-8"))[node]["recognition"]
+        self.assertEqual(recognition["type"], "And")
+        parts = recognition["param"]["all_of"]
+        self.assertEqual(parts[:2], ["跳过剧情-确认跳过", SKIP])
+        self.assertEqual(recognition["param"]["box_index"], 0)
+        patterns = parts[2]["recognition"]["param"]["expected"]
+        self.assertTrue(any(re.search(pattern, "是否跳过该段剧情？") for pattern in patterns))
+        self.assertFalse(any(re.search(pattern, "是否撤退？") for pattern in patterns))
+        parts[2] = QUESTION
+        overrides[node] = {"recognition": recognition}
         resource.override_pipeline(overrides)
         report = {}
         class Probe(CustomAction):

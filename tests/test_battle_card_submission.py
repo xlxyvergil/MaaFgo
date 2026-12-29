@@ -359,6 +359,19 @@ class CardSubmissionTests(unittest.TestCase):
                 rt.ctx.run_task.assert_not_called()
                 rt.executor.tap_top_right_close.assert_not_called()
 
+    def test_panel_blocks_skill_return_order_change_and_tutorial(self):
+        for scene in (Scene.MAIN_BATTLE, Scene.ORDER_CHANGE):
+            with self.subTest(scene=scene):
+                rt = self.runtime()
+                rt.ctx.run_action = Mock()
+                rt.ctx.run_recognition.return_value = NS(hit=True)
+                with patch("battle.runtime.runtime.confirmation_panel", return_value=True):
+                    self.assertFalse(rt._advance_entry_tutorial(object()))
+                    self.assertFalse(rt._wait_until((scene,), 3, skill_wait=True))
+                self.assertTrue(rt._dialog_blocked)
+                rt.ctx.run_recognition.assert_not_called()
+                rt.ctx.run_action.assert_not_called()
+
     def test_story_confirmation_requires_permission_and_cannot_repeat(self):
         for enabled in (True, False):
             with self.subTest(enabled=enabled):
