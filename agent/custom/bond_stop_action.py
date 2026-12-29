@@ -1,6 +1,8 @@
 """战后羁绊检查与结算截图。普通出卡等待仅观察已有帧，不触发停止或重进。"""
 from __future__ import annotations
 
+from concurrent.futures import Future
+from threading import Event, Thread
 import hashlib
 import html
 import os
@@ -420,6 +422,36 @@ def _poll_wait(context, token, node):
     return True
 
 
+_UPGRADE_CAPTURE_TIMEOUT = 4.0
+
+
+def _capture_upgrade_frame(controller):
+    """远端截图作业本身可能阻塞。超时后丢弃迟到结果，不再读控制器缓存。"""
+    reply = Future()
+    abandoned = Event()
+
+    def receive():
+        try:
+            job = controller.post_screencap().wait()
+            if abandoned.is_set():
+                return
+            if getattr(job, "succeeded", True) is False:
+                raise RuntimeError("羁绊复核截图失败")
+            if not abandoned.is_set():
+                reply.set_result(job.get())
+        except Exception as exc:
+            reply.set_exception(exc)
+
+    Thread(target=receive, daemon=True, name="bond-upgrade-frame").start()
+    try:
+        return reply.result(timeout=_UPGRADE_CAPTURE_TIMEOUT)
+    except TimeoutError as exc:
+        abandoned.set()
+        raise TimeoutError("羁绊复核截图超时") from exc
+    except Exception as exc:
+        raise RuntimeError(f"羁绊复核截图失败，{exc}") from exc
+
+
 def _after_upgrade(context, token, image, rules, pending, controller):
     """Do not let a later page, a transition, or another banner count as a negative."""
     root = _root(context)
@@ -475,9 +507,10 @@ def _after_upgrade(context, token, image, rules, pending, controller):
         if not _poll_wait(context, token, wait_node):
             return None
         try:
-            current = controller.post_screencap().wait().get()
-            if current is None:
+            captured = _capture_upgrade_frame(controller)
+            if captured is None:
                 break
+            current = captured
         except (RuntimeError, TimeoutError) as exc:
             mfaalog.warning(f"[羁绊复核] 取帧失败：{exc}")
             break

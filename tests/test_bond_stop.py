@@ -800,6 +800,44 @@ class GuardTests(unittest.TestCase):
             self.assertIsNone(bond_stops.upgrade_continuation(ctx.root))
             self.assertTrue(bond_stops.observation_complete(ctx.root))
 
+    def test_timed_out_upgrade_capture_cannot_supply_a_late_frame(self):
+        from threading import Event
+        ctx = Context(mode="all")
+        token = bond_stops.begin(ctx.root)
+        bond_stops.battle_started(ctx.root, 1, another_battle_planned=True)
+        bond_stops.defer(ctx.root, token, message="升级遮挡", image=frame(4))
+        release, returned = Event(), Event()
+        job = Mock()
+
+        def wait():
+            release.wait(2)
+            returned.set()
+            return job
+
+        job.wait.side_effect = wait
+        controller = Mock()
+        controller.post_screencap.return_value = job
+        try:
+            with patch.object(action, "_UPGRADE_CAPTURE_TIMEOUT", .1), \
+                    patch.object(action, "read_any_bond_max", return_value=False), \
+                    patch.object(action, "read_bond_upgrade", return_value=False):
+                stopped = action.inspect_bond_stop(ctx, frame(2), controller=controller)
+            self.assertFalse(returned.is_set())
+            self.assertEqual(stopped.reason, "bond_upgrade_unconfirmed")
+            self.assertIsNone(bond_stops.upgrade_continuation(ctx.root))
+        finally:
+            release.set()
+        self.assertTrue(returned.wait(1))
+        controller.post_screencap.assert_called_once()
+        job.get.assert_not_called()
+
+    def test_failed_capture_never_reads_cached_pixels(self):
+        job = Mock(succeeded=False)
+        job.wait.return_value = job
+        with self.assertRaises(RuntimeError):
+            action._capture_upgrade_frame(NS(post_screencap=lambda: job))
+        job.get.assert_not_called()
+
     def test_unreadable_after_upgrade_does_not_release_next_battle(self):
         ctx = Context(mode="all")
         bond_stops.battle_started(ctx.root, 1, another_battle_planned=True)
