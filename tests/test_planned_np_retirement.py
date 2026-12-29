@@ -64,6 +64,16 @@ class RetirementWarnings(unittest.TestCase):
             with self.subTest(data=data):
                 self.assertEqual(self.warnings(data), [])
 
+    def test_first_live_reserve_must_be_identifiable_and_distinct(self):
+        data = share([attack(0), attack(1)])
+        for reserve in ({"supportType": "friend", "equip1": {"id": 9400340}},
+                        {"supportType": "friend", "svtId": ROSTER[0]}):
+            with self.subTest(reserve=reserve):
+                data["team"]["backupSvts"][0] = reserve
+                self.assertEqual(self.warnings(data), [])
+        data["team"]["backupSvts"][0] = None
+        self.assertEqual(len(self.warnings(data)), 1)
+
     def test_only_corresponding_retirements_before_first_skill_count(self):
         other = retire(1, ROSTER[1])
         self.assertEqual(len(self.warnings(share([attack(0), other, attack(0)]))), 1)

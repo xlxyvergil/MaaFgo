@@ -556,6 +556,9 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
                 error(f"{prefix}delegate.{field}[{index}]", "special_choice_out_of_range",
                       "该选择值不在当前技能的菜单中，请重新选择该动作的技能效果。", **loc)
 
+        def next_reserve():
+            return next((i for i in range(3, 6) if members[i] and member_order[i] not in retired), None)
+
         def check_np_departure(svt, path, loc, opening, turn=None):
             if not opening or not _identified_member(members[svt]):
                 return
@@ -563,19 +566,27 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
             if sid not in SELF_DEPARTURE_NPS and sid != CHEN_GONG_ID:
                 return
             allies = {i for i in range(3) if i != svt and members[i]}
+            # 图鉴 504601「当场上的己方只剩1骑时无法撤退」，候补不计入场上人数。
             if sid in (CRANE_ID, CHEN_GONG_ID) and not allies:
                 return
-            if not any(members[i] and member_order[i] not in retired for i in range(3, 6)):
+            incoming = next_reserve()
+            if incoming is None or not _identified_member(members[incoming]):
+                return
+            # 与 retire 一样只看首位存活候补，身份不明或同名时无法确认递补。
+            targets = allies if sid == CHEN_GONG_ID else {svt}
+            replacement_id = canonical_id(members[incoming]["svtId"])
+            targets = {i for i in targets if _identified_member(members[i])
+                       and canonical_id(members[i]["svtId"]) != replacement_id}
+            if not targets:
                 return
             # 只认下一回合开头连续、绑定到当前退场者的标记。错绑仍由 retire 自身报错。
-            targets = allies if sid == CHEN_GONG_ID else {svt}
             for step in opening:
                 if not isinstance(step, dict) or step.get("type") != "retire":
                     break
                 slot = step.get("svt")
                 actor = step.get("actor")
                 if (type(slot) is int and slot in targets and _identified_member(actor)
-                        and _identified_member(members[slot]) and type(actor.get("initialSlot")) is int
+                        and type(actor.get("initialSlot")) is int
                         and actor["initialSlot"] == member_order[slot]
                         and canonical_id(actor["svtId"]) == canonical_id(members[slot]["svtId"])):
                     return
@@ -679,7 +690,7 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
                 if not _identified_member(members[svt]):
                     error(path, "empty_retirement_actor", "退场标记需要明确的当前前排从者", **loc)
                     continue
-                incoming = next((i for i in range(3, 6) if members[i] and member_order[i] not in retired), None)
+                incoming = next_reserve()
                 if incoming is None:
                     error(path, "no_retirement_replacement", "退场后没有存活候补可以递补，请先配置候补从者。", **loc)
                     continue
