@@ -84,6 +84,7 @@ class _Run:
     check_skipped: bool = False
     restricted: bool = False
     panel_checked: bool = False
+    upgrade_levels: set[tuple[int, int] | None] = field(default_factory=set)
     consecutive_page_misses: int = 0
     rotation: BondRotation | None = None
     rotation_notice_sent: bool = False
@@ -180,6 +181,7 @@ class BondStopStates:
             run.another_battle_planned = another_battle_planned
             run.deferred = None
             run.final_upgrade = None
+            run.upgrade_levels.clear()
             run.observation_started_at = None
             run.observation_completed = False
             run.check_skipped = False
@@ -381,6 +383,28 @@ class BondStopStates:
             if not run or run.stopped is not None:
                 return None
             return run.deferred or run.final_upgrade
+
+    def record_upgrade(self, root: int, token: str, levels: tuple[int, int] | None) -> None:
+        """Retain every distinct pair, including unreadable panels, until this check ends."""
+        with self._lock:
+            if self.valid(root, token):
+                self._runs[root].upgrade_levels.add(levels)
+
+    def upgrade_levels(self, root: int) -> set[tuple[int, int] | None]:
+        with self._lock:
+            run = self._runs.get(root)
+            return run.upgrade_levels.copy() if run else set()
+
+    def finish_upgrade_check(self, root: int, token: str) -> None:
+        """Only a recheck in this settlement can release the continuation guard."""
+        with self._lock:
+            if self.valid(root, token):
+                run = self._runs[root]
+                if run.stopped is None:
+                    run.deferred = run.final_upgrade = None
+                    run.upgrade_levels.clear()
+                    run.observation_completed = True
+                    run.panel_checked = False
 
     def continue_last_upgrade(self, root: int, token: str, *, message: str,
                               image=None, latest_image=None) -> BondStop | None:

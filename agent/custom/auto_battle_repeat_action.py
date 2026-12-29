@@ -44,7 +44,7 @@ import mfaalog
 import finale_inventory
 from battle.runtime.formation_session import session_override, sessions
 from battle.runtime.bond_stop_state import BOND_GOAL_REASONS, bond_stops
-from bond_stop_action import save_bond_stop
+from bond_stop_action import save_bond_stop, stop_unresolved_upgrade
 from battle.data.chaldea_roster import rotation_enabled
 
 # pipeline 节点名
@@ -302,6 +302,7 @@ class AutoBattleRepeatAction(CustomAction):
                 mfaalog.error(f"[auto_battle_repeat] Battle {current} {last_error}")
                 break
 
+            stop_unresolved_upgrade(context)
             if bond_stops.get(root):
                 break
             # 5.16.1 的 StopTask 可返回 succeeded 且 stopping 为假。

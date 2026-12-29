@@ -87,7 +87,8 @@ class BondStopAgentTests(unittest.TestCase):
             self.assertTrue(controller.post_connection().wait().succeeded)
             tasker = Tasker()
             self.assertTrue(tasker.bind(resource, controller))
-            client = AgentClient()
+            # Match the native runner's transport, including Windows installations.
+            client = AgentClient.create_tcp(0)
             client.set_timeout(5000)
             self.assertTrue(client.bind(resource))
             with (directory / "agent.log").open("w", encoding="utf-8") as log:
@@ -125,10 +126,10 @@ class BondStopAgentTests(unittest.TestCase):
             self.assertNotIn("access violation", output)
             return result
 
-    def test_negative_result_is_not_rechecked_in_a_later_agent_callback(self):
+    def test_later_callback_checks_its_own_frame_without_another_wait_window(self):
         result = self.run_case("negative")
         self.assertEqual(result["guard_reason"], "")
-        self.assertEqual(result["reads"]["guard"], 0)
+        self.assertEqual(result["reads"]["guard"], 1)
         self.assertTrue(result["tail"])
 
     def test_max_appearing_inside_the_observation_window_stops_before_tail(self):
@@ -137,11 +138,11 @@ class BondStopAgentTests(unittest.TestCase):
         self.assertEqual(result["reads"]["guard"], 2)
         self.assertFalse(result["tail"])
 
-    def test_changed_frame_with_late_max_does_not_restart_completed_window(self):
+    def test_late_max_stops_without_restarting_completed_window(self):
         result = self.run_case("late_max")
-        self.assertEqual(result["guard_reason"], "")
-        self.assertEqual(result["reads"]["guard"], 0)
-        self.assertTrue(result["tail"])
+        self.assertEqual(result["guard_reason"], "bond_max")
+        self.assertEqual(result["reads"]["guard"], 1)
+        self.assertFalse(result["tail"])
 
     def test_new_battle_clears_completion_and_checks_max_again(self):
         result = self.run_case("next_battle_max")

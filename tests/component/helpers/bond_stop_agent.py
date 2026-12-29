@@ -34,7 +34,7 @@ def save():
 def read_max(context, image):
     report["reads"][phase] += 1
     return (phase == "guard" and scenario in {"window_max", "late_max", "next_battle_max"}
-            and report["reads"][phase] >= 2)
+            and report["reads"][phase] >= (1 if scenario == "late_max" else 2))
 
 
 # 明确模拟正常羁绊页及MAX，截图和观察间隔由真实框架执行。
