@@ -90,6 +90,27 @@ class GrandSupportRowsTests(unittest.TestCase):
                 self.assertEqual(action._swipe.call_count, 1)
                 self.assertTrue(all(call.args[3] == 188 for call in action._match_ce.call_args_list))
 
+    def test_diagnostics_reset_rejections_and_timings_on_refresh(self):
+        missed, normal, hit = frame("grand"), frame("normal"), frame("grand")
+
+        def setup(action, ctx):
+            action._match_ce = Mock(side_effect=lambda img, *args: img is hit[0])
+
+        action, ctx = self.search([missed, missed], [normal, normal], [hit, hit], setup=setup)
+        reports = [c.args[0] for c in support.mfaalog.diagnostic.call_args_list if "查找统计" in c.args[0]]
+        self.assertEqual(ctx.entries, ["助战刷新"])
+        self.assertEqual(len(reports), 2)
+        self.assertIn("'页面': 2", reports[0])
+        self.assertIn("'礼装未通过': 2", reports[0])
+        self.assertIn("'非冠位或未确认': 2", reports[0])
+        self.assertIn("'刷新':", reports[0])
+        self.assertIn("'滑动与稳定':", reports[0])
+        self.assertNotIn("礼装未通过", reports[1])
+        self.assertNotIn("'刷新':", reports[1])
+        self.assertIn("轮次=2 结果=选中", reports[1])
+        self.assertIn("'有效帧': 2", reports[1])
+        action._tap.assert_called_once()
+
     def test_first_page_and_refreshed_page_can_both_be_normal(self):
         normal, hit = frame("normal"), frame("grand")
         action, ctx = self.search([normal, normal], [normal, normal], [hit, hit])
