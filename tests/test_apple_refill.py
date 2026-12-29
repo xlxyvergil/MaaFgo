@@ -64,20 +64,20 @@ class AppleRefillTests(unittest.TestCase):
         inventory.consume.assert_not_called()
         self.assertEqual(inventory.task.call_args.args, ("普通苹果耗尽",))
 
-    def test_stock_distinguishes_zero_and_unreadable(self):
+    def test_stone_stock_distinguishes_zero_and_unreadable(self):
         icon = SimpleNamespace(box=[320, 271, 110, 101])
-        refill = SimpleNamespace(cn=False, recognize=Mock(side_effect=[
+        refill = SimpleNamespace(recognize=Mock(side_effect=[
             icon, SimpleNamespace(best_result=SimpleNamespace(text="１，３１１個所持")),
             icon, SimpleNamespace(best_result=SimpleNamespace(text="0个持有")),
             icon, None,
         ]))
-        self.assertEqual(AppleRefill.stock(refill, "gold", None)[0], 1311)
-        self.assertEqual(AppleRefill.stock(refill, "gold", None)[0], 0)
+        self.assertEqual(AppleRefill.stock(refill, "colorful", None)[0], 1311)
+        self.assertEqual(AppleRefill.stock(refill, "colorful", None)[0], 0)
         with self.assertRaises(RefillUnconfirmed):
-            AppleRefill.stock(refill, "gold", None)
+            AppleRefill.stock(refill, "colorful", None)
 
     @staticmethod
-    def cn_list():
+    def apple_list():
         image = np.zeros((720, 1280, 3), dtype=np.uint8)
         image[603:632, 548:595] = (220, 218, 217)
         image[603:632, 683:730] = (220, 218, 217)
@@ -90,8 +90,8 @@ class AppleRefillTests(unittest.TestCase):
             image[y+48:y+101, 440:960] = lower
         return image
 
-    def test_cn_close_button_is_independent_of_translucent_footer(self):
-        image = self.cn_list()
+    def test_close_button_is_independent_of_translucent_footer(self):
+        image = self.apple_list()
         # 旧实拍与 QP 本报错截图中，按钮左侧的半透明底栏颜色不同。
         for footer, button in (
             ((103, 81, 56), (213, 212, 211)),
@@ -105,16 +105,16 @@ class AppleRefillTests(unittest.TestCase):
                 self.assertTrue(apple_row_disabled(image, 296, 8))
                 self.assertTrue(apple_row_disabled(image, 442, 8))
 
-    def test_cn_close_button_requires_both_sides_even_with_loose_row_tolerance(self):
+    def test_close_button_requires_both_sides_even_with_loose_row_tolerance(self):
         for x in (548, 683):
             with self.subTest(x=x):
-                image = self.cn_list()
+                image = self.apple_list()
                 image[603:632, x:x + 47] = (195, 194, 193)
                 with self.assertRaisesRegex(ListUnconfirmed, "关闭"):
                     apple_row_disabled(image, 148, 32)
 
     def test_rescan_after_swiping_only_when_the_list_cannot_be_read(self):
-        image = self.cn_list()
+        image = self.apple_list()
         # 淡入到 40% 时，可用行恰好与灰显配色相似，不能跳到下一个苹果。
         partial = (image * 0.4).astype(np.uint8)
         for frames, should_consume, expected_wait in (
@@ -179,7 +179,7 @@ class AppleRefillTests(unittest.TestCase):
                 self.assertEqual([call.args for call in refill.task.call_args_list],
                                  [("列表归顶",), ("列表翻底",)])
 
-    def test_cn_copper_rechecks_bottom_without_returning_to_gold(self):
+    def test_copper_rechecks_bottom_without_returning_to_gold(self):
         top, partial, bottom = {"gold": 8}, {"blue": 5}, {"copper": 12}
         for frames, swipes, success in (
             ([bottom], 1, True),
@@ -190,7 +190,6 @@ class AppleRefillTests(unittest.TestCase):
         ):
             with self.subTest(frames=len(frames)):
                 inv = self.inventory(top, bottom)
-                inv.cn = True
                 inv.list_frame = Mock(side_effect=[top, *frames])
                 with simulated_time() as waits:
                     if success:
@@ -207,7 +206,6 @@ class AppleRefillTests(unittest.TestCase):
         for recovered in (True, False):
             with self.subTest(recovered=recovered), simulated_time() as waits:
                 inv = self.inventory({"gold": 8}, {"copper": 12})
-                inv.cn = True
                 inv.stock = Mock(side_effect=chain(
                     [ListUnconfirmed("持有数量未读清"), None],
                     repeat((12, ["copper"]) if recovered else None),
@@ -223,7 +221,12 @@ class AppleRefillTests(unittest.TestCase):
                 inv.task.assert_called_once_with("列表翻底")
 
     def test_disabled_copper_and_blue_fall_through_without_stock_ocr(self):
-        image = self.cn_list()
+        for title in ("行动力回复", "AP回復"):
+            with self.subTest(title=title):
+                self.check_disabled_rows(title)
+
+    def check_disabled_rows(self, title):
+        image = self.apple_list()
         inv = AppleRefill(Mock(), 8)
         inv.context.tasker.stopping = False
         inv.controller.post_screencap().wait().get.return_value = image
@@ -232,7 +235,7 @@ class AppleRefillTests(unittest.TestCase):
 
         def recognize(name, frame, **params):
             if name == "列表":
-                return SimpleNamespace(best_result=SimpleNamespace(text="行动力回复"))
+                return SimpleNamespace(best_result=SimpleNamespace(text=title))
             self.assertEqual(name, "道具图标")
             return SimpleNamespace(box=[320, positions[params["template"]], 107, 101])
 
@@ -255,10 +258,40 @@ class AppleRefillTests(unittest.TestCase):
         inv.refill("custom", order=order, maximize=True, depleted=depleted)
         inv.consume.assert_called_once_with("blue", [320, 296, 107, 101])
 
-    def test_cn_normal_rows_and_uncertain_frames(self):
+    def test_jp_long_description_and_shifted_rows_do_not_trigger_stock_ocr(self):
+        image = self.apple_list()
         inv = AppleRefill(Mock(), 8)
-        inv.cn = True
-        image = self.cn_list()
+        inv.context.tasker.stopping = False
+        inv.controller.post_screencap().wait().get.return_value = image
+        # 日服实拍的回复说明会占用蓝色背景右侧，翻底后赤铜果实的位置也会随滑动距离变化。
+        image[110:566] = 0
+        for apple, y in (("gold", 271), ("silver", 418), ("blue", 253), ("copper", 399)):
+            with self.subTest(apple=apple):
+                image[y+8:y+36, 620:760] = (218, 234, 241)
+                image[y+58:y+90, 850:945] = 255
+                image[y+94:y+101, 850:945] = (162, 143, 108)
+                box = [320, y, 107, 101]
+                inv.recognize = Mock(side_effect=[
+                    SimpleNamespace(best_result=SimpleNamespace(text="AP回復")), SimpleNamespace(box=box),
+                ])
+                self.assertEqual(inv.stock(apple, inv.list_frame()), (None, box))
+                self.assertEqual(inv.recognize.call_count, 2)
+
+    def test_maximize_requires_copper_stock_on_both_servers(self):
+        inv = AppleRefill(Mock(), 8)
+        image = self.apple_list()
+        box = [320, 148, 107, 101]
+        for text in ("１，３１１個所持", "1,311个持有"):
+            with self.subTest(text=text):
+                inv.recognize = Mock(side_effect=[
+                    SimpleNamespace(box=box), SimpleNamespace(best_result=SimpleNamespace(text=text)),
+                ])
+                self.assertEqual(inv.stock("copper", image, maximize=True), (1311, box))
+                self.assertEqual(inv.recognize.call_args.args[0], "持有数量")
+
+    def test_normal_rows_and_uncertain_frames(self):
+        inv = AppleRefill(Mock(), 8)
+        image = self.apple_list()
         box = [320, 148, 107, 101]
         icon = SimpleNamespace(box=box)
         for apple in ("gold", "silver", "copper", "blue"):
@@ -325,6 +358,9 @@ class AppleRefillTests(unittest.TestCase):
                          [PREFIX + "核对固定数量并确认", PREFIX + "拉满铜苹果"])
         pattern = override[PREFIX + "消耗全部库存"]["recognition"]["param"]["expected"]
         self.assertRegex("赤铜果实的消耗数：2个", pattern)
+        self.assertRegex("赤銅の果実の消費数：2個", pattern)
+        self.assertNotRegex("青銅の果実の消費数：2個", pattern)
+        self.assertNotRegex("赤銅の果実の消費数：12個", pattern)
         for text in ("赤铜果实的消耗数：12个", "赤铜果实的消耗数：1个", "青铜果实的消耗数：2个", "2个持有"):
             self.assertNotRegex(text, pattern)
 
@@ -348,13 +384,27 @@ class AppleRefillTests(unittest.TestCase):
         AppleRefill.refill(inv, "custom", order=())
         self.assertEqual(inv.task.call_args.args, ("普通苹果耗尽",))
 
+    def test_single_copper_limit_excludes_other_quantities_and_items(self):
+        pipeline = json.loads((ROOT / "assets/resource/base/pipeline/苹果接续.json").read_text(encoding="utf-8"))
+        maximum = pipeline[PREFIX + "最大数量为一"]["recognition"]["param"]["expected"]
+        amount = pipeline[PREFIX + "消耗一个铜苹果"]["recognition"]["param"]["expected"]
+        for text in ("1", "１"):
+            self.assertRegex(text, maximum)
+        for text in ("11", "12", "１2", "10"):
+            self.assertNotRegex(text, maximum)
+        for text in ("赤铜果实的消耗数：1个", "赤銅の果実の消費数：1個"):
+            self.assertRegex(text, amount)
+        for text in ("赤铜果实的消耗数：11个", "赤銅の果実の消費数：12個", "青銅の果実の消費数：1個"):
+            self.assertNotRegex(text, amount)
+
     def test_maximum_requires_slider_and_confirmation(self):
         refill = SimpleNamespace(task=Mock())
         AppleRefill.consume(refill, "copper", [320, 420, 107, 101], maximize=True)
         override = refill.task.call_args.args[1]
         pipeline = json.loads((ROOT / "assets/resource/base/pipeline/苹果接续.json").read_text(encoding="utf-8"))
-        swipe = pipeline[override[PREFIX + "选择道具"]["next"][0]]
-        self.assertEqual(swipe["action"]["type"], "Swipe")
-        confirm = pipeline[swipe["next"][0]]
+        plus = pipeline[override[PREFIX + "选择道具"]["next"][0]]
+        self.assertEqual(plus["recognition"]["param"]["all_of"],
+                         [PREFIX + "确认文字", PREFIX + "决定按钮", PREFIX + "滑块左端"])
+        confirm = pipeline[plus["next"][0]]
         self.assertEqual(confirm["recognition"]["param"]["all_of"],
                          [PREFIX + "确认文字", PREFIX + "决定按钮", PREFIX + "滑块右端"])
