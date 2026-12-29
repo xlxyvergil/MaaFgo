@@ -73,6 +73,8 @@ _SKILL_ANIM_TIMEOUT_S = 60.0        # 施放技能后动画结束回到主界面
 # 将首帧提前到 800ms，前 2s 以 100ms 为周期，超过后沿用普通轮询间隔。
 _SKILL_SETTLE_MS = 800
 _SKILL_POLL_S = 0.1
+_SKILL_NORMAL_POLL_S = 0.5
+_SKILL_MIN_IDLE_S = 0.2
 # 国服终章在 50ms 保护下仍出现孔明一技能未弹出选人框，额外留一个轮询周期观察漏触率。
 _SKILL_RETURN_GUARD_S = 0.15
 _SKILL_POLL_WINDOW_S = 2.0 - _SKILL_SETTLE_MS / 1000
@@ -2513,9 +2515,16 @@ class AutoBattleRuntime:
             # 仅查过局部时暂不盲点，避免漏过异位的「下一步」。剧情由前面的分支处理。
             if tap_close and not story_seen and not local_only:
                 self.executor.tap_top_right_close()
-            if quick_return and now - started_at < _SKILL_POLL_WINDOW_S:
-                # 截图和识别计入周期；慢截图结束后直接复查停止状态和原超时。
-                remaining = _SKILL_POLL_S - (time.monotonic() - now)
+            if skill_wait and scenes == (Scene.MAIN_BATTLE,):
+                # 仅在未命中主界面时抵扣本帧开销。首帧前的动画等待、返回后的
+                # 点击保护和换人流程均不变。慢帧或超时不能延长原等待上限。
+                finished = time.monotonic()
+                elapsed = finished - now
+                if quick_return and now - started_at < _SKILL_POLL_WINDOW_S:
+                    delay = _SKILL_POLL_S - elapsed
+                else:
+                    delay = max(_SKILL_MIN_IDLE_S, _SKILL_NORMAL_POLL_S - elapsed)
+                remaining = min(delay, deadline - finished)
                 if remaining > 0:
                     time.sleep(remaining)
             else:
