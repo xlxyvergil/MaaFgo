@@ -29,6 +29,7 @@ from maa.agent.agent_server import AgentServer
 from maa.context import Context
 from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
+from maa.pipeline import JOCR
 
 _CUSTOM_DIR = os.path.dirname(os.path.abspath(__file__))
 _AGENT_DIR = os.path.dirname(_CUSTOM_DIR)
@@ -244,6 +245,8 @@ EMPTY_SLOT_CORE_X_END_RATIO = 0.88
 EMPTY_SLOT_CORE_Y_START_RATIO = 0.08
 EMPTY_SLOT_CORE_Y_END_RATIO = 0.36
 FORMATION_CONFIRM_ROI = (724, 583, 232, 101)
+FORMATION_COST_ROI = (915, 671, 154, 43)
+FORMATION_COST_ALERT_ROI = (516, 108, 245, 50)
 FORMATION_CONFIRM_DELAY_SECONDS = 1.0
 FORMATION_CONFIRM_APPEAR_TIMEOUT_SECONDS = platform_timeout(3.0, 4.0)
 SELECT_PAGE_SCALE_ROI = (2, 598, 110, 122)
@@ -2631,6 +2634,45 @@ class AutoFormationFromChaldea(CustomAction):
                 f"identity_score={actual.get('identity_score', 0.0):.3f}"
             )
 
+    def _formation_ocr_line(self, image, roi):
+        detail = self.context.run_recognition_direct(
+            "OCR", JOCR(roi=self._scale_roi(roi), only_rec=True, threshold=.90), image
+        )
+        lines = [re.sub(r"\s+", "", result.text) for result in (detail.all_results if detail else ())
+                 if result.score >= .90 and result.text]
+        return lines[0] if len(lines) == 1 else ""
+
+    def _check_formation_cost(self, *, after_save=False):
+        """编辑页与超限弹窗都保留右下方总消耗。红字或明确拒绝时绝不继续。"""
+        image = self._shot()
+        if image is None:
+            raise ValueError("formation_cost_unconfirmed: 未能获取编队画面")
+        marker = self._match_template(image, getattr(self, "edit_marker", None), (1030, 610, 250, 110))
+        editing = marker is not None and marker[0] >= .80
+        alert = after_save and "超过消耗上限" in self._formation_ocr_line(image, FORMATION_COST_ALERT_ROI)
+        if after_save and not (editing or alert):
+            return  # 已离开编辑页，其他画面的数字或红色按钮均不能用作 COST 证据。
+        raw = self._formation_ocr_line(image, FORMATION_COST_ROI)
+        match = re.fullmatch(r"(\d{1,3})[/／](\d{1,3})", raw)
+        cost = tuple(map(int, match.groups())) if match else None
+        if alert or (cost and cost[1] > 0 and cost[0] > cost[1]):
+            amount = f"{cost[0]}/{cost[1]}" if cost and cost[0] > cost[1] > 0 else "读数未核实"
+            omitted = [str(i + 1) for i, item in enumerate(getattr(self, "expected", ()))
+                       if item.get("kind") == "LOCAL" and not item.get("grand_svt")
+                       and not item.get("equip_id") and not item.get("empty_equip")]
+            hint = ""
+            if omitted:
+                hint = (f"第{'、'.join(omitted)}位未指定礼装，可能沿用旧装备。"
+                        "请核对这些位置的礼装和队伍总消耗。")
+            raise ValueError(f"formation_cost_exceeded: 编队 COST {amount} 超过消耗上限，停止出击。{hint}")
+        # 国服超限时仅分子变红。数字被遮挡或 OCR 丢位时仍须停在当前页。
+        x, y, width, height = self._scale_roi(FORMATION_COST_ROI)
+        numerator = image[y:y + height, x:x + width * 45 // 100]
+        if editing and numerator.size:
+            blue, green, red = cv2.split(numerator)
+            if np.mean((red > 155) & (green < 70) & (blue < 70)) >= .04:
+                raise ValueError("formation_cost_unconfirmed: 编队 COST 显示红字，读数未核实，停止出击")
+
     def _confirm_formation_change_if_present(self):
         """点击“编队决定”后，按需确认游戏的二次确认弹窗。"""
         # 明确等待弹窗动画完成；不要依赖 pipeline 的 post_delay，以免该节点被
@@ -2642,12 +2684,15 @@ class AutoFormationFromChaldea(CustomAction):
             FORMATION_CONFIRM_APPEAR_TIMEOUT_SECONDS,
             FORMATION_CONFIRM_ROI,
         )
+        # 先排除消耗超限弹窗，避免误点确认。
+        self._check_formation_cost(after_save=True)
         if result is None:
             mfaalog.info("[自动编队] 编队决定后未出现二次确认弹窗")
             return
         mfaalog.diagnostic(f"[自动编队] 命中编队二次确认决定，分数={result[0]:.3f}")
         self.controller.post_click(*result[1]).wait()
         time.sleep(FORMATION_CONFIRM_DELAY_SECONDS)
+        self._check_formation_cost(after_save=True)
 
     def _log_layout(self, title, current):
         def describe(item):
@@ -2684,6 +2729,8 @@ class AutoFormationFromChaldea(CustomAction):
         return "failed"
 
     def _run_pipeline(self, name):
+        if name == "自动编队-编队决定":
+            self._check_formation_cost()
         try:
             if name == "自动编队-打开配置":
                 # Context 共用 max_hit 计数；每次打开配置都应有完整的有限重试预算。
