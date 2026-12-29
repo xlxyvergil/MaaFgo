@@ -12242,7 +12242,7 @@
                 },
                 {
                     "name": "support-ce:9311680",
-                    "label": "时间的终点",
+                    "label": "时刻的终点",
                     "pipeline_override": {
                         "助战action": {
                             "attach": {
@@ -25916,7 +25916,7 @@
                 },
                 {
                     "name": "support-ce:9311680",
-                    "label": "时间的终点",
+                    "label": "时刻的终点",
                     "pipeline_override": {
                         "助战action": {
                             "attach": {

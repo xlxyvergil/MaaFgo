@@ -226,6 +226,7 @@ class BundledEquipFilterTests(unittest.TestCase):
         curated = json.loads(curated_path.read_text(encoding="utf-8"))["equips"]
         self.assertEqual(set(index["equips"]), {row["id"] for row in curated})
         self.assertEqual(len(index["equips"]), 1182)
+        self.assertTrue({"9409020", "9809590"}.isdisjoint(index["equips"]))
         self.assertTrue({"9312700", "9312710"}.isdisjoint(index["equips"]))
         for eid, owner in (("9312720", 306500), ("9312730", 506100)):
             bond_ce = index["equips"][eid]

@@ -125,6 +125,17 @@
               }
             }
           }
+        },
+        {
+          "name": "魅族服",
+          "label": "魅族服",
+          "pipeline_override": {
+            "启动bbc": {
+              "attach": {
+                "mumu_pkg": "com.bilibili.fgo.mz"
+              }
+            }
+          }
         }
       ]
     }

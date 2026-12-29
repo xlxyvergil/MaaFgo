@@ -1014,6 +1014,32 @@ class BundledCatalogTests(unittest.TestCase):
             self.assertNotIn(eid, local_by_id)
             self.assertFalse(equips[eid]["recognizable"])
 
+    def test_cn_lord_logres_and_new_year_equips(self):
+        catalog = build_catalog(ROOT)
+        logres = next(s for s in catalog["servants"] if s["id"] == 106500)
+        self.assertEqual((logres["collectionNo"], logres["name"]), (461, "领主洛格雷斯"))
+        self.assertEqual(logres["np"]["name"], "如斯，誓约胜利之剑")
+        cards = json.loads((ROOT / "agent/battle_editor/data/np_cards.json").read_text(encoding="utf-8"))
+        regions = cards["servants"]["106500"]["regions"]
+        for region, pack in (("CN", "cn"), ("JP", "base")):
+            asset = regions[region]["nps"]["106501"]["asset"]
+            self.assertEqual(asset, f"{pack}:_composition/np/106500/card_servant_np.png")
+        self.assertEqual(regions["CN"]["nps"]["106501"]["name"], logres["np"]["name"])
+
+        equips = {e["id"]: e for e in catalog["equips"]}
+        for eid, name in ((9311670, "向着约定的未来"), (9409000, "黎明"), (9409010, "愿望"),
+                          (9311690, "阿特拉斯的护佑"), (9311680, "时刻的终点")):
+            with self.subTest(equip=eid):
+                self.assertEqual(equips[eid]["name"], name)
+                self.assertTrue(equips[eid]["recognizable"])
+                self.assertFalse(equips[eid]["common"])
+                self.assertTrue((ROOT / "extras/support-ce/sources" / f"f_{eid}0.png").is_file())
+        self.assertEqual(equips[9311680]["filters"]["bondOwner"], logres["id"])
+        self.assertEqual(equips[9311670]["filters"]["bondOwner"], 800100)
+        for eid in (9409020, 9809590):
+            self.assertFalse(equips[eid]["recognizable"])
+            self.assertFalse((ROOT / f"extras/support-ce/sources/f_{eid}0.png").exists())
+
     def test_cn_solomon_and_his_bond_equip(self):
         catalog = build_catalog(ROOT)
         solomon = next(s for s in catalog["servants"] if s["id"] == 2801200)

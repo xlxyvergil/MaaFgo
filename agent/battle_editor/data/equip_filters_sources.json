@@ -7,11 +7,11 @@
       "dataVer": 2691,
       "dateVer": 1793264400
     },
-    "curatedSha256": "857bf2325233ff7e049aa85fcff61da54ce959fc1a0e4c81c9a1244bae17bcc1",
+    "curatedSha256": "8b457155b3d0323a7b08ba9ebe70c04ea91925e58af2c53d3a9bf1d1156608d9",
     "niceEquipSha256": "f573c926b40e18c18f9e71d7c6005b9b468e07d5f4b1813bb8b5d81eae193ed2"
   },
   "curatedCount": 1182,
-  "indexSha256": "f68e9f8fb89798642f2aed235a90b73d1ebf970f2af7c022b48fb87e3fceed46",
+  "indexSha256": "76365fd561af7728196ae5e1b7c75e8335d7380207a8afd6dae1960bb6cb91e8",
   "sources": [
     {
       "file": "JP_info.json",
@@ -842,6 +842,48 @@
           "url": "https://api.atlasacademy.io/nice/CN/equip/9311660",
           "sha256": "feb8de031bff658cb9ab8a11db569a727db4d0f11c7a87212a0798cd5704c7c8",
           "bytes": 6471
+        }
+      ]
+    },
+    {
+      "date": "2026-12-29",
+      "equipIds": [
+        9311670,
+        9409000,
+        9409010,
+        9311690,
+        9311680
+      ],
+      "sources": [
+        {
+          "file": "incremental-20261229/CN-equip-9311670.json",
+          "url": "https://api.atlasacademy.io/nice/CN/equip/9311670",
+          "sha256": "006cb0c49f2e75660b795dd9e4d9f896367c33c304351f4087e6d85f57179366",
+          "bytes": 6949
+        },
+        {
+          "file": "incremental-20261229/CN-equip-9409000.json",
+          "url": "https://api.atlasacademy.io/nice/CN/equip/9409000",
+          "sha256": "3d40e243e6aeb67f2d21993a7903cc5e7081863e9cd1b99319b9fa2529cfd4ab",
+          "bytes": 10075
+        },
+        {
+          "file": "incremental-20261229/CN-equip-9409010.json",
+          "url": "https://api.atlasacademy.io/nice/CN/equip/9409010",
+          "sha256": "fd23de6c33352ee5558552bac4b6277452178f3a81534b61205e38bac65e2354",
+          "bytes": 10413
+        },
+        {
+          "file": "incremental-20261229/CN-equip-9311690.json",
+          "url": "https://api.atlasacademy.io/nice/CN/equip/9311690",
+          "sha256": "ed8f6cefdc0ce72a5efd90f052df25e528366b06b0f86c22f0bc098e4774935e",
+          "bytes": 5642
+        },
+        {
+          "file": "incremental-20261229/CN-equip-9311680.json",
+          "url": "https://api.atlasacademy.io/nice/CN/equip/9311680",
+          "sha256": "cd950a11817c456a93c81199c5dcc5d3aaf5fe5bc78c311e315d08f63bffa135",
+          "bytes": 6962
         }
       ]
     }
