@@ -96,20 +96,29 @@ class GrandSupportRowsTests(unittest.TestCase):
         def setup(action, ctx):
             action._match_ce = Mock(side_effect=lambda img, *args: img is hit[0])
 
-        action, ctx = self.search([missed, missed], [normal, normal], [hit, hit], setup=setup)
+        with patch.object(support.time, "perf_counter", side_effect=(i / 10 for i in range(100))):
+            action, ctx = self.search([missed, missed], [normal, normal], [hit, hit], setup=setup)
         reports = [c.args[0] for c in support.mfaalog.diagnostic.call_args_list if "查找统计" in c.args[0]]
         self.assertEqual(ctx.entries, ["助战刷新"])
         self.assertEqual(len(reports), 2)
         self.assertIn("'页面': 2", reports[0])
         self.assertIn("'礼装未通过': 2", reports[0])
         self.assertIn("'非冠位或未确认': 2", reports[0])
-        self.assertIn("'刷新':", reports[0])
-        self.assertIn("'滑动与稳定':", reports[0])
+        self.assertIn("'刷新': 100", reports[0])
+        self.assertIn("'滑动与稳定': 100", reports[0])
         self.assertNotIn("礼装未通过", reports[1])
         self.assertNotIn("'刷新':", reports[1])
         self.assertIn("轮次=2 结果=选中", reports[1])
         self.assertIn("'有效帧': 2", reports[1])
         action._tap.assert_called_once()
+        self.assertEqual(action._tap.call_args.args[1:], (624, 284))
+
+    def test_failed_phase_is_timed_and_reported(self):
+        with patch.object(support.time, "perf_counter", side_effect=[0, .1, .35]):
+            stats = support._SearchRound()
+            stats.begin("刷新")
+            stats.log(1, "中断")
+        self.assertIn("'刷新': 250", support.mfaalog.diagnostic.call_args.args[0])
 
     def test_first_page_and_refreshed_page_can_both_be_normal(self):
         normal, hit = frame("normal"), frame("grand")

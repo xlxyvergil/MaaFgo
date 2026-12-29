@@ -228,9 +228,19 @@ class _SearchRound:
         self.started = time.perf_counter()
         self.counts = Counter()
         self.seconds = Counter()
+        self.phase = None
+        self.since = self.started
+
+    def begin(self, phase):
+        # 切换时结算上一段，异常出口由 finally 内的 log 结算。
+        now = time.perf_counter()
+        if self.phase:
+            self.seconds[self.phase] += now - self.since
+        self.phase, self.since = phase, now
 
     def log(self, index, outcome):
-        elapsed = time.perf_counter() - self.started
+        self.begin(None)
+        elapsed = self.since - self.started
         times = {key: round(value * 1000) for key, value in self.seconds.items()}
         mfaalog.diagnostic(f"[SupportAction] 查找统计 轮次={index} 结果={outcome} "
                            f"总耗时ms={round(elapsed*1000)} 分项ms={times} 计数={dict(self.counts)}")
@@ -1424,18 +1434,28 @@ class SupportAction(CustomAction):
             return None
         return _NpcSupportPage(tuple(centers), np.stack(portraits), _support_scroll_thumb(image))
 
+    def _npc_swipe(self, controller, start, end, stats):
+        stats.begin("滑动与稳定")
+        stats.counts["滑动"] += 1
+        try:
+            if not self._swipe(controller, *start, *end, SWIPE_DURATION):
+                return False
+            time.sleep(SWIPE_SETTLE)
+            return True
+        finally:
+            stats.begin("NPC复核")
+
     def _read_npc_support_page(self, context, controller, detector):
         if context.tasker.stopping:
             return None
         image = self._shot_base(controller)
         return self._npc_support_fingerprint(context, image, detector.detect(image)) if image is not None else None
 
-    def _rewind_npc_support(self, context, controller, detector, scan, swipes):
+    def _rewind_npc_support(self, context, controller, detector, scan, swipes, stats):
         page = scan.last
         for _ in range(swipes + 1):
-            if context.tasker.stopping or not self._swipe(controller, *SWIPE_END, *SWIPE_START, SWIPE_DURATION):
+            if context.tasker.stopping or not self._npc_swipe(controller, SWIPE_END, SWIPE_START, stats):
                 return False
-            time.sleep(SWIPE_SETTLE)
             previous, page = page, self._read_npc_support_page(context, controller, detector)
             if page is None:
                 return False
@@ -1443,7 +1463,7 @@ class SupportAction(CustomAction):
                 return page.matches(scan.first)  # 排除从列表中部开始查找。
         return False
 
-    def _check_npc_support_mix(self, context, controller, detector, max_swipes):
+    def _check_npc_support_mix(self, context, controller, detector, max_swipes, stats):
         """已筛选的职阶栏只能用于初判，改用跨栏列表确认是否存在普通助战。"""
         detail = context.run_task("助战选择-切换混合栏")
         if context.tasker.stopping or detail is None or not detail.status.succeeded:
@@ -1457,9 +1477,8 @@ class SupportAction(CustomAction):
 
         # 切换页签可能保留滚动位置，先用可辨认的同一组条目确认已经回到顶端。
         for _ in range(max_swipes):
-            if context.tasker.stopping or not self._swipe(controller, *SWIPE_END, *SWIPE_START, SWIPE_DURATION):
+            if context.tasker.stopping or not self._npc_swipe(controller, SWIPE_END, SWIPE_START, stats):
                 return False
-            time.sleep(SWIPE_SETTLE)
             previous, page = page, self._read_npc_support_page(context, controller, detector)
             if page is None:
                 return False
@@ -1471,14 +1490,13 @@ class SupportAction(CustomAction):
         scan = _NpcSupportScan()
         scan.observe(page)
         for swipes in range(1, max_swipes + 1):
-            if context.tasker.stopping or not self._swipe(controller, *SWIPE_START, *SWIPE_END, SWIPE_DURATION):
+            if context.tasker.stopping or not self._npc_swipe(controller, SWIPE_START, SWIPE_END, stats):
                 return False
-            time.sleep(SWIPE_SETTLE)
             scan.observe(self._read_npc_support_page(context, controller, detector))
             if not scan.only_npcs:
                 return False
             if scan.at_bottom:
-                return self._rewind_npc_support(context, controller, detector, scan, swipes)
+                return self._rewind_npc_support(context, controller, detector, scan, swipes, stats)
         return False
 
     def _select_first_npc_support(self, context, root, token):
@@ -1715,18 +1733,16 @@ class SupportAction(CustomAction):
                 nonlocal original_tab
                 if context.tasker.stopping:
                     return _PageResult.NO_MATCH
-                stats.counts["页面"] += 1
-                started = time.perf_counter()
                 frames = self._shot_frames(controller, detector)
-                stats.seconds["取帧与检测"] += time.perf_counter() - started
-                stats.counts["有效帧"] += len(frames)
-                stats.counts["检测行"] += sum(len(boxes) for _, boxes in frames)
                 if not frames:
                     if npc_scan is not None:
                         npc_scan.observe(None)
                     mfaalog.error("[SupportAction] 截图失败")
                     return _PageResult.NO_MATCH
 
+                stats.begin("筛选与操作")
+                stats.counts["有效帧"] += len(frames)
+                stats.counts["检测行"] += sum(len(boxes) for _, boxes in frames)
                 # NPC 列表判定只做一次: 两帧重复观察会提前得出「已经到底」的结论。
                 primary_img, primary_boxes = frames[0]
                 npc_page = None
@@ -1812,12 +1828,18 @@ class SupportAction(CustomAction):
                 if skill_boxes:
                     origins = title_origins(candidates[0][3])
                     if not origins:
+                        stats.counts["技能标题区域不全"] += len(candidates)
                         return _PageResult.NO_MATCH
                     active_img = self._ensure_skill_view(context, controller, skill_dir, origins, "active", img)
                     if active_img is None:
+                        stats.counts["技能视图未确认"] += len(candidates)
                         return _PageResult.NO_MATCH
                     if active_img is not img:
-                        rows = candidate_rows(active_img, detector.detect(active_img))
+                        stats.begin("取帧与检测")
+                        boxes = detector.detect(active_img)
+                        stats.counts["检测行"] += len(boxes)
+                        stats.begin("筛选与操作")
+                        rows = candidate_rows(active_img, boxes)
                         origins = title_origins(rows)
                         candidates = [(row, evidence, active_img, rows)
                                       for row, evidence in eligible_rows(active_img, rows)]
@@ -1843,12 +1865,14 @@ class SupportAction(CustomAction):
 
                 if passive_candidates:
                     if not origins:
+                        stats.counts["技能标题区域不全"] += len(passive_candidates)
                         return _PageResult.NO_MATCH
                     # 本页候选共用同一张已识别为「追加技能」的截图，保持原来的列表顺序。
                     mfaalog.diagnostic(f"[SupportAction] 批量检查本页 {len(passive_candidates)} 个候选的追加技能")
                     passive_img = self._ensure_skill_view(
                         context, controller, skill_dir, origins, "passive", img)
                     if passive_img is None:
+                        stats.counts["追加视图未确认"] += len(passive_candidates)
                         return _PageResult.NO_MATCH
                     for row, face_evidence in passive_candidates:
                         bx, by, *_ = row
@@ -1860,8 +1884,11 @@ class SupportAction(CustomAction):
                         if support_type == "grand" and not self._is_grand_row(passive_img, px, py):
                             stats.counts["追加视图冠位未确认"] += 1
                             continue
-                        if all(top <= py + offset_y and py + offset_y + height <= bottom
-                               for _, offset_y, _, height in passive_boxes) and self._match_passive(passive_img, px, py, passive):
+                        if not all(top <= py + dy and py + dy + h <= bottom
+                                   for _, dy, _, h in passive_boxes):
+                            stats.counts["追加技能区域不全"] += 1
+                            continue
+                        if self._match_passive(passive_img, px, py, passive):
                             selected = (row, face_evidence, passive_img)
                             break
                         stats.counts["追加技能未通过"] += 1
@@ -1888,10 +1915,10 @@ class SupportAction(CustomAction):
             refresh_count = 0
             stats = _SearchRound()
             while True:
-                started = time.perf_counter()
-                before = stats.seconds["取帧与检测"]
+                stats.counts["页面"] += 1
+                stats.begin("取帧与检测")
                 page = try_match()
-                stats.seconds["筛选与操作"] += time.perf_counter() - started - (stats.seconds["取帧与检测"] - before)
+                stats.begin("筛选与操作")
                 if page is _PageResult.SELECTED:
                     outcome = "选中"
                     return CustomAction.RunResult(success=True)
@@ -1899,10 +1926,11 @@ class SupportAction(CustomAction):
                     mfaalog.info("[SupportAction] 检测到任务停止信号, 中断助战查找")
                     return CustomAction.RunResult(success=False)
                 if npc_scan is not None and npc_scan.at_bottom and original_tab is not None:
+                    stats.begin("NPC复核")
                     if original_tab == CLASS_TABS["MIX"]:
-                        confirmed = self._rewind_npc_support(context, controller, detector, npc_scan, swipe_count)
+                        confirmed = self._rewind_npc_support(context, controller, detector, npc_scan, swipe_count, stats)
                     else:
-                        confirmed = self._check_npc_support_mix(context, controller, detector, max_swipes_before_refresh)
+                        confirmed = self._check_npc_support_mix(context, controller, detector, max_swipes_before_refresh, stats)
                         if not confirmed and not context.tasker.stopping:
                             for _ in range(3):
                                 self._tap(controller, *original_tab)
@@ -1925,9 +1953,8 @@ class SupportAction(CustomAction):
                         mfaalog.info("[SupportAction] 连续两帧确认当前页只有普通助战，提前刷新助战列表")
                     else:
                         mfaalog.info(f"[SupportAction] 连续{max_swipes_before_refresh}次滑动未匹配, 执行{REFRESH_TASK}")
-                    started = time.perf_counter()
+                    stats.begin("刷新")
                     detail = context.run_task(REFRESH_TASK)
-                    stats.seconds["刷新"] += time.perf_counter() - started
                     if context.tasker.stopping:
                         return CustomAction.RunResult(success=False)
                     if detail is None or not detail.status.succeeded:
@@ -1944,14 +1971,13 @@ class SupportAction(CustomAction):
                         npc_scan = _NpcSupportScan()
                     continue
 
-                started = time.perf_counter()
+                stats.begin("滑动与稳定")
+                stats.counts["滑动"] += 1
                 swipe_ok = self._swipe(controller, *SWIPE_START, *SWIPE_END, SWIPE_DURATION)
                 if npc_scan is not None and swipe_ok is False:
                     npc_scan.observe(None)
                 swipe_count += 1
                 time.sleep(SWIPE_SETTLE)   # 等列表惯性滚动结束, 画面稳定后再识别
-                stats.counts["滑动"] += 1
-                stats.seconds["滑动与稳定"] += time.perf_counter() - started
                 mfaalog.info(f"[SupportAction] 第 {swipe_count} 次滑动, 重新识别")
         except ValueError as e:
             mfaalog.error(f"[SupportAction] {e}")
