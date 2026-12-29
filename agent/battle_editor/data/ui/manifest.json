@@ -4,7 +4,7 @@
   "sourceLabel": "用户本地 FGO 整包及 Atlas Academy 原始图片缓存；仅供 MaaFGO 本地界面使用，版权归原权利方",
   "sources": {
     "catalog.json": {
-      "sha256": "87b08c0840c10293b1a6d9d61fd933c12f38d009b4e298d30490b36975ca2e0a"
+      "sha256": "fc78558f5a3d9f421892ce5d55a37a574dd8259b6a30c8b54ceaa244dba8de96"
     },
     "JP_nice_servant.json": {
       "sha256": "f0c3cf65d9f54e512b45bedaf6ca349884b826f9ebed7425a2cfad877d9d3697"
@@ -61,6 +61,10 @@
     "incremental/CN_servant_2801200": {
       "url": "https://api.atlasacademy.io/nice/CN/servant/2801200",
       "sha256": "4b98e4c517001c6cb1f350a1e5060099f0484e4c9443b49c1f6e4cdd93dfb2b3"
+    },
+    "incremental/CN_servant_106500": {
+      "url": "https://api.atlasacademy.io/nice/CN/servant/106500",
+      "sha256": "fa29d75e2cba5aa810c9c39c08acbb0c6eece8f203fd318f375c03e325f63280"
     }
   },
   "files": {
@@ -50898,19 +50902,19 @@
         {
           "id": 2583650,
           "num": 1,
-          "name": "フィニス・ドラコーン EX",
+          "name": "Finis Dracon EX",
           "icon": "skill_00607.png"
         },
         {
           "id": 2584550,
           "num": 2,
-          "name": "レックス・ミロワール A",
+          "name": "Rex Miroir A",
           "icon": "skill_00300.png"
         },
         {
           "id": 2585148,
           "num": 3,
-          "name": "エニス・グイトリン -",
+          "name": "Ynys Gutrin -",
           "icon": "skill_00419.png"
         }
       ],

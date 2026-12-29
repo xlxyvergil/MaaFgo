@@ -20098,7 +20098,8 @@
         "bonus": 0,
         "target": "",
         "effect_desc": ""
-      }
+      },
+      "bondOwner": 800100
     },
     {
       "id": "9409000",
@@ -20160,7 +20161,7 @@
     {
       "id": "9311680",
       "collection_no": 2539,
-      "name": "时间的终点",
+      "name": "时刻的终点",
       "rarity": 4,
       "important": 0,
       "images": [
@@ -20174,7 +20175,8 @@
         "bonus": 0,
         "target": "",
         "effect_desc": ""
-      }
+      },
+      "bondOwner": 106500
     },
     {
       "id": "9409030",

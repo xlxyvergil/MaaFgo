@@ -36338,7 +36338,7 @@
         },
         {
           "name": "9311670",
-          "label": "2533. 約束の未来へ（4星）[9311670]",
+          "label": "2533. 向着约定的未来（4星）[9311670]",
           "pipeline_override": {
             "执行搓丸子": {
               "attach": {
@@ -36347,7 +36347,7 @@
             }
           },
           "icon": "resource/base/image/EquipFaces/team/f_93116700.png",
-          "description": "約束の未来へ · ID 9311670\n\n<img src=\"resource/base/image/EquipFaces/team/f_93116700.png\" width=\"79\" alt=\"約束の未来へ\" />"
+          "description": "向着约定的未来 · ID 9311670\n\n<img src=\"resource/base/image/EquipFaces/team/f_93116700.png\" width=\"79\" alt=\"向着约定的未来\" />"
         },
         {
           "name": "9409000",
@@ -36364,7 +36364,7 @@
         },
         {
           "name": "9409010",
-          "label": "2535. 願い事（4星）[9409010]",
+          "label": "2535. 愿望（4星）[9409010]",
           "pipeline_override": {
             "执行搓丸子": {
               "attach": {
@@ -36373,7 +36373,7 @@
             }
           },
           "icon": "resource/base/image/EquipFaces/team/f_94090100.png",
-          "description": "願い事 · ID 9409010\n\n<img src=\"resource/base/image/EquipFaces/team/f_94090100.png\" width=\"79\" alt=\"願い事\" />"
+          "description": "愿望 · ID 9409010\n\n<img src=\"resource/base/image/EquipFaces/team/f_94090100.png\" width=\"79\" alt=\"愿望\" />"
         },
         {
           "name": "9409020",
@@ -36388,7 +36388,7 @@
         },
         {
           "name": "9311690",
-          "label": "2537. アトラスの守り（4星）[9311690]",
+          "label": "2537. 阿特拉斯的护佑（4星）[9311690]",
           "pipeline_override": {
             "执行搓丸子": {
               "attach": {
@@ -36397,11 +36397,11 @@
             }
           },
           "icon": "resource/base/image/EquipFaces/team/f_93116900.png",
-          "description": "アトラスの守り · ID 9311690\n\n<img src=\"resource/base/image/EquipFaces/team/f_93116900.png\" width=\"79\" alt=\"アトラスの守り\" />"
+          "description": "阿特拉斯的护佑 · ID 9311690\n\n<img src=\"resource/base/image/EquipFaces/team/f_93116900.png\" width=\"79\" alt=\"阿特拉斯的护佑\" />"
         },
         {
           "name": "9809590",
-          "label": "2538. 概念礼装EXPカード：わたしの小さなウマ（4星）[9809590]",
+          "label": "2538. 概念礼装经验卡：我的小马（4星）[9809590]",
           "pipeline_override": {
             "执行搓丸子": {
               "attach": {
@@ -36412,7 +36412,7 @@
         },
         {
           "name": "9311680",
-          "label": "2539. 刻の終わり（4星）[9311680]",
+          "label": "2539. 时刻的终点（4星）[9311680]",
           "pipeline_override": {
             "执行搓丸子": {
               "attach": {
@@ -36421,11 +36421,11 @@
             }
           },
           "icon": "resource/base/image/EquipFaces/team/f_93116800.png",
-          "description": "刻の終わり · ID 9311680\n\n<img src=\"resource/base/image/EquipFaces/team/f_93116800.png\" width=\"79\" alt=\"刻の終わり\" />"
+          "description": "时刻的终点 · ID 9311680\n\n<img src=\"resource/base/image/EquipFaces/team/f_93116800.png\" width=\"79\" alt=\"时刻的终点\" />"
         },
         {
           "name": "9311700",
-          "label": "2540. ファーストミッション当日（4星）[9311700]",
+          "label": "2540. 首次任务当天（4星）[9311700]",
           "pipeline_override": {
             "执行搓丸子": {
               "attach": {
@@ -38404,7 +38404,7 @@
         },
         {
           "name": "9312600",
-          "label": "2709. 祝花の汀（4星）[9312600]",
+          "label": "2709. 祝花之汀（4星）[9312600]",
           "pipeline_override": {
             "执行搓丸子": {
               "attach": {

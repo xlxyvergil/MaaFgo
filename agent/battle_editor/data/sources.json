@@ -1096,6 +1096,77 @@
         }
       ],
       "method": "Append JP costume templates and command portrait for Amakusa Shirou (Santa)."
+    },
+    {
+      "date": "2026-12-29",
+      "servantIds": [
+        106500
+      ],
+      "equipIds": [
+        9311670,
+        9409000,
+        9409010,
+        9311690,
+        9311680
+      ],
+      "sourceOnlyEquipIds": [
+        9809590,
+        9311700,
+        9311710,
+        9311720,
+        9312600
+      ],
+      "sources": [
+        {
+          "url": "https://api.atlasacademy.io/nice/CN/servant/106500",
+          "sha256": "fa29d75e2cba5aa810c9c39c08acbb0c6eece8f203fd318f375c03e325f63280"
+        },
+        {
+          "url": "https://api.atlasacademy.io/nice/JP/servant/106500",
+          "sha256": "54cf747b2bff8f11ce3dcf9d22b86ff9bc9a53066897eac2da1a01349a30a704"
+        },
+        {
+          "url": "https://api.atlasacademy.io/nice/CN/equip/9311670",
+          "sha256": "006cb0c49f2e75660b795dd9e4d9f896367c33c304351f4087e6d85f57179366"
+        },
+        {
+          "url": "https://api.atlasacademy.io/nice/CN/equip/9409000",
+          "sha256": "3d40e243e6aeb67f2d21993a7903cc5e7081863e9cd1b99319b9fa2529cfd4ab"
+        },
+        {
+          "url": "https://api.atlasacademy.io/nice/CN/equip/9409010",
+          "sha256": "fd23de6c33352ee5558552bac4b6277452178f3a81534b61205e38bac65e2354"
+        },
+        {
+          "url": "https://api.atlasacademy.io/nice/CN/equip/9311690",
+          "sha256": "ed8f6cefdc0ce72a5efd90f052df25e528366b06b0f86c22f0bc098e4774935e"
+        },
+        {
+          "url": "https://api.atlasacademy.io/nice/CN/equip/9809590",
+          "sha256": "53485633025b311e703f488afadc163ce3db6b8778b58837c305287d2695e787"
+        },
+        {
+          "url": "https://api.atlasacademy.io/nice/CN/equip/9311680",
+          "sha256": "cd950a11817c456a93c81199c5dcc5d3aaf5fe5bc78c311e315d08f63bffa135"
+        },
+        {
+          "url": "https://api.atlasacademy.io/nice/CN/equip/9311700",
+          "sha256": "400908e16c25f948ef3b29abbfb281591ff1f46a8d84dffbc87f8f342b3fb86f"
+        },
+        {
+          "url": "https://api.atlasacademy.io/nice/CN/equip/9311710",
+          "sha256": "0f666949b3412bf130b0af715e364eea497657f117685ef70cb980b38e3257dd"
+        },
+        {
+          "url": "https://api.atlasacademy.io/nice/CN/equip/9311720",
+          "sha256": "4073f6bc5b2c6a0de7470ed4c9ca2f87024bb4c08a2c4b1224bd6b546d92d326"
+        },
+        {
+          "url": "https://api.atlasacademy.io/nice/CN/equip/9312600",
+          "sha256": "742d2701a6308b9a8b939b90dd61407c47301b6572df6a6d9472005d817d2d8b"
+        }
+      ],
+      "method": "Localize Lord Logres and CN campaign equipment. Resolve two bond equipment owners."
     }
   ],
   "incrementalSources": [
