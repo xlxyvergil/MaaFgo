@@ -37,7 +37,7 @@ if _AGENT_DIR not in sys.path:
     sys.path.insert(0, _AGENT_DIR)
 
 from chaldea import fetch_share_data
-from battle.data.chaldea_roster import SUPPORT_TYPES, is_empty_member
+from battle.data.chaldea_roster import SUPPORT_TYPES, is_empty_member, requires_empty_equip
 from mystic_code import extract_mystic_code_id, ensure_mystic_code
 from platform_waits import is_android, platform_timeout
 from resource_package import resolve_resource_package
@@ -562,6 +562,7 @@ class AutoFormationFromChaldea(CustomAction):
                 self._log_support_identity_if_possible(current)
                 if not self._ensure_mystic_code(allow_change=True, confirmed_frame=confirmed_frame):
                     return CustomAction.RunResult(success=False)
+                self._verify_empty_equips()
                 self._publish_verified_layout(current)
                 mfaalog.diagnostic("[自动编队] 确认页站位及所需礼装已匹配，跳过配置变更")
                 return CustomAction.RunResult(success=True)
@@ -643,6 +644,7 @@ class AutoFormationFromChaldea(CustomAction):
                     return CustomAction.RunResult(success=False)
             else:
                 mfaalog.info("[自动编队] 已关闭自动编成礼装，跳过礼装阶段")
+            self._verify_empty_equips()
             if not self._run_pipeline("自动编队-编队决定"):
                 self._fail("formation_confirm_failed: 未能点击编队决定")
                 return CustomAction.RunResult(success=False)
@@ -651,6 +653,7 @@ class AutoFormationFromChaldea(CustomAction):
             # auto_equip 选项；自动编队只要指定了御主礼装，就必须更换并复核。
             if not self._ensure_mystic_code(allow_change=True):
                 return CustomAction.RunResult(success=False)
+            self._verify_empty_equips()
             self._publish_verified_layout(current)
             mfaalog.info("[自动编队] 编队完成，已点击编队决定")
             return CustomAction.RunResult(success=True)
@@ -692,6 +695,19 @@ class AutoFormationFromChaldea(CustomAction):
             except ValueError:
                 pass  # 任务已结束/停止，不得重建其会话。
             self._formation_update = None
+
+    def _verify_empty_equips(self):
+        indices = [i for i, item in enumerate(self.expected) if item.get("empty_equip")]
+        if not indices:
+            return
+        # 手动编队及关闭自动换装时只核验，不进入仓库。多个空槽共用同一对截图。
+        for attempt in range(2):
+            if attempt:
+                time.sleep(SCREENSHOT_SETTLE_SECONDS)
+            image = self._shot()
+            for index in indices:
+                if not self._is_empty_equip_slot(image, index):
+                    raise ValueError(f"empty_equip_unconfirmed: 未核实第{index + 1}位礼装为空，请卸下该位礼装后重试")
 
     def _publish_verified_layout(self, layout):
         """layout 必须来自最终实际复核，不能以 expected 填补未知位置。"""
@@ -763,6 +779,7 @@ class AutoFormationFromChaldea(CustomAction):
             raw_slots.extend(slots + [None] * (3 - len(slots)))
         expected = []
         for index, item in enumerate(raw_slots):
+            empty_equip = isinstance(item, dict) and requires_empty_equip(item)
             if is_empty_member(item):
                 expected.append({
                     "kind": "EMPTY", "svt_id": None, "equip_id": None,
@@ -800,6 +817,7 @@ class AutoFormationFromChaldea(CustomAction):
             canonical_id = int(servant["id"]) if servant is not None else svt_id
             expected.append({
                 "kind": "LOCAL", "svt_id": canonical_id, "equip_id": equip_id,
+                **({"empty_equip": True} if empty_equip else {}),
                 "equip_limit_break": equip_limit_break, "grand_svt": grand_svt,
                 "slot": index,
             })
@@ -1224,6 +1242,8 @@ class AutoFormationFromChaldea(CustomAction):
                     or (actual["kind"] != "EMPTY" and not actual.get("svt_id"))):
                 return False
             equip_id = expected.get("equip_id")
+            if expected.get("empty_equip") and not self._is_empty_equip_slot(image, index):
+                return False
             # 与 _replace_equips 一致，普通冠位从者只核对身份和位置，沿用游戏内冠位礼装。
             if not self.auto_equip or actual["kind"] != "LOCAL" or expected.get("grand_svt") or not equip_id:
                 continue
@@ -1557,7 +1577,7 @@ class AutoFormationFromChaldea(CustomAction):
 
         candidate_indices = [
             index for index, item in enumerate(self.expected)
-            if item["kind"] == "LOCAL" and item["svt_id"] == actual_id
+            if item["kind"] == "LOCAL" and item["svt_id"] == actual_id and not item.get("empty_equip")
         ]
         if not candidate_indices:
             return self._fail(
@@ -2065,7 +2085,7 @@ class AutoFormationFromChaldea(CustomAction):
         hsv = cv2.cvtColor(region, cv2.COLOR_BGR2HSV)
         saturated_ratio = float(np.mean(hsv[:, :, 1] > 60))
         return (
-            gray_std <= EMPTY_EQUIP_STD_MAX
+            2.0 <= gray_std <= EMPTY_EQUIP_STD_MAX
             and saturated_ratio <= EMPTY_EQUIP_SATURATED_RATIO_MAX
         )
 
@@ -2188,9 +2208,8 @@ class AutoFormationFromChaldea(CustomAction):
     def _replace_equips(self):
         """在从者全部完成后逐槽补齐概念礼装。
 
-        助战的礼装由助战提供，不能在本地队伍中替换；Chaldea 的空槽和未携带
-        礼装的本地从者也没有任何操作目标。数据库或图片资源不覆盖的礼装按用户
-        要求只输出日志并继续执行。
+        助战及冠位礼装不动。仅在自有从者明确要求空槽时卸下旧礼装。
+        未指定礼装的旧作业继续沿用现有礼装。
         """
         # 先在编队页对所有可匹配的礼装做连续帧校验。若全部已正确，绝不能为了
         # “确认”而进入任一礼装选择页：后者会重置筛选状态，也增加误选风险。
@@ -2213,7 +2232,19 @@ class AutoFormationFromChaldea(CustomAction):
                         f"跳过全部冠位礼装配置（equip1={equip_id}）"
                     )
                 continue
-            if expected["kind"] != "LOCAL" or not equip_id:
+            if expected["kind"] != "LOCAL":
+                continue
+            if not equip_id:
+                if expected.get("empty_equip"):
+                    image = self._shot()
+                    if image is None:
+                        return self._fail("自动编队无法读取空礼装槽")
+                    if self._is_empty_equip_slot(image, index):
+                        if not self._wait_for_empty_equip_slot(index):
+                            return self._fail(f"第{index + 1}位礼装空槽无法连续确认")
+                    elif self._unequip_relocatable_equip(index) != "released":
+                        return self._fail(f"自动编队未能清空第{index + 1}位的旧礼装")
+                    correct_slots.add(index)
                 continue
             if expected.get("equip_status") != "ready":
                 continue
@@ -2668,7 +2699,8 @@ class AutoFormationFromChaldea(CustomAction):
         if self._run_pipeline(name):
             if self._wait_for(self._in_formation_edit, 5.0):
                 return "edit"
-        elif recover and not self.context.tasker.stopping:
+        elif (recover and not self.context.tasker.stopping
+              and not any(item.get("empty_equip") for item in getattr(self, "expected", ()))):
             root, token = context_session(self.context)
             if sessions.valid(root, token) and self.context.get_hit_count(name) >= 3:
                 image = self._shot()
@@ -2821,6 +2853,7 @@ class ValidateFormationFromChaldea(AutoFormationFromChaldea):
                     mfaalog.info("[手动编队] 从者身份与位置均匹配，已保存当前编队")
                 else:
                     mfaalog.info("[手动编队] 从者身份与位置均匹配，直接进入战斗")
+                self._verify_empty_equips()
                 self._publish_verified_layout(current)
                 return CustomAction.RunResult(success=True)
 
@@ -2857,6 +2890,7 @@ class ValidateFormationFromChaldea(AutoFormationFromChaldea):
                 return CustomAction.RunResult(success=False)
             if not self._save_manual_formation():
                 return CustomAction.RunResult(success=False)
+            self._verify_empty_equips()
             self._publish_verified_layout(current)
             mfaalog.info("[手动编队] 从者换位完成并已保存编队")
             return CustomAction.RunResult(success=True)
@@ -2917,6 +2951,7 @@ class ValidateFormationFromChaldea(AutoFormationFromChaldea):
         return self._fail(f"{problem}方案中{'，'.join(missing_servants)}。{retry}")
 
     def _save_manual_formation(self):
+        self._verify_empty_equips()
         if not self._run_pipeline("自动编队-编队决定"):
             self._fail("manual_formation_reorder_failed: 未能点击编队决定")
             return False
