@@ -12,6 +12,18 @@ import auto_battle_repeat_action as repeat
 
 
 class RepeatWarningTests(unittest.TestCase):
+    def test_previous_refill_stops_do_not_interrupt_a_new_run(self):
+        ctx = Mock()
+        ctx.tasker.stopping = False
+        ctx.get_task_job.return_value.job_id = 124
+        ctx.get_node_data.return_value = {}
+        hits = {name: 1 for name in repeat._REFILL_STOPS}
+        ctx.get_hit_count.side_effect = lambda name: hits.get(name, 0)
+        ctx.run_task.return_value = SimpleNamespace(status=SimpleNamespace(succeeded=True, failed=False))
+        argv = SimpleNamespace(node_name="原生自动战斗_多次入口", custom_action_param='{"battle_count":1}')
+        self.assertTrue(repeat.AutoBattleRepeatAction().run(ctx, argv).success)
+        ctx.run_task.assert_called_once()
+
     def test_successful_child_with_no_ap_only_counts_a_settled_battle(self):
         for settled in (False, True):
             with self.subTest(settled=settled):
@@ -19,11 +31,11 @@ class RepeatWarningTests(unittest.TestCase):
                 ctx.tasker.stopping = False
                 ctx.get_task_job.return_value.job_id = 123
                 ctx.get_node_data.return_value = {}
-                hits = {"连续出击_继续": 1}  # 前一场命中不能当作本场结算。
+                hits = {"连续出击_继续": 1, "全局-体力不足": 1}
                 ctx.get_hit_count.side_effect = lambda name: hits.get(name, 0)
 
                 def child(*args, **kwargs):
-                    hits["全局-体力不足"] = 1
+                    hits["全局-体力不足"] += 1
                     hits["连续出击_继续"] += int(settled)
                     return SimpleNamespace(status=SimpleNamespace(succeeded=True, failed=False))
 

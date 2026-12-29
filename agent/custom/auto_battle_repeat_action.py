@@ -303,6 +303,8 @@ class AutoBattleRepeatAction(CustomAction):
                 if refresh_due:
                     _schedule_support_refresh(context, round_override, support_entry)
                 continued = context.get_hit_count("连续出击_继续")
+                # 同一上下文可保留上一次周回的命中，只比较这次单场子任务的增量。
+                refill_before = {node: context.get_hit_count(node) for node in _REFILL_STOPS}
                 refreshes_before = context.get_hit_count(_REFRESH_COMPLETE) if refresh_interval else 0
                 detail = context.run_task(entry, pipeline_override=round_override)
             except Exception as e:
@@ -313,7 +315,8 @@ class AutoBattleRepeatAction(CustomAction):
             if bond_stops.get(root):
                 break
             # 点击连续出击后才补体力时，上场已结算。进本前补体力则不计场。
-            refill_stop = next((node for node in _REFILL_STOPS if context.get_hit_count(node) > 0), None)
+            refill_stop = next((node for node, before in refill_before.items()
+                                if context.get_hit_count(node) > before), None)
             if refill_stop:
                 if context.get_hit_count("连续出击_继续") > continued:
                     success_count += 1
