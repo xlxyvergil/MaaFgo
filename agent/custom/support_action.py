@@ -1445,18 +1445,27 @@ class SupportAction(CustomAction):
         finally:
             stats.begin("NPC复核")
 
-    def _read_npc_support_page(self, context, controller, detector):
+    def _read_npc_support_page(self, context, controller, detector, stats, *, require_mix=False):
         if context.tasker.stopping:
             return None
-        image = self._shot_base(controller)
-        return self._npc_support_fingerprint(context, image, detector.detect(image)) if image is not None else None
+        stats.begin("取帧与检测")
+        try:
+            image = self._shot_base(controller)
+            if image is None or (require_mix and _active_support_tab(image) != CLASS_TABS["MIX"]):
+                return None
+            boxes = detector.detect(image)
+            stats.counts["有效帧"] += 1
+            stats.counts["检测行"] += len(boxes)
+        finally:
+            stats.begin("NPC复核")
+        return self._npc_support_fingerprint(context, image, boxes)
 
     def _rewind_npc_support(self, context, controller, detector, scan, swipes, stats):
         page = scan.last
         for _ in range(swipes + 1):
             if context.tasker.stopping or not self._npc_swipe(controller, SWIPE_END, SWIPE_START, stats):
                 return False
-            previous, page = page, self._read_npc_support_page(context, controller, detector)
+            previous, page = page, self._read_npc_support_page(context, controller, detector, stats)
             if page is None:
                 return False
             if page.at_top and page.matches(previous):
@@ -1468,10 +1477,7 @@ class SupportAction(CustomAction):
         detail = context.run_task("助战选择-切换混合栏")
         if context.tasker.stopping or detail is None or not detail.status.succeeded:
             return False
-        image = self._shot_base(controller)
-        if _active_support_tab(image) != CLASS_TABS["MIX"]:
-            return False
-        page = self._npc_support_fingerprint(context, image, detector.detect(image))
+        page = self._read_npc_support_page(context, controller, detector, stats, require_mix=True)
         if page is None:
             return False
 
@@ -1479,7 +1485,7 @@ class SupportAction(CustomAction):
         for _ in range(max_swipes):
             if context.tasker.stopping or not self._npc_swipe(controller, SWIPE_END, SWIPE_START, stats):
                 return False
-            previous, page = page, self._read_npc_support_page(context, controller, detector)
+            previous, page = page, self._read_npc_support_page(context, controller, detector, stats)
             if page is None:
                 return False
             if page.at_top and page.matches(previous):
@@ -1492,7 +1498,7 @@ class SupportAction(CustomAction):
         for swipes in range(1, max_swipes + 1):
             if context.tasker.stopping or not self._npc_swipe(controller, SWIPE_START, SWIPE_END, stats):
                 return False
-            scan.observe(self._read_npc_support_page(context, controller, detector))
+            scan.observe(self._read_npc_support_page(context, controller, detector, stats))
             if not scan.only_npcs:
                 return False
             if scan.at_bottom:
