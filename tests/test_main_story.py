@@ -702,6 +702,24 @@ class RoutingTests(unittest.TestCase):
             self.assertEqual(r.enter(NS(box=[1, 1, 1, 1])), "battle")
         self.assertEqual([n for n, _ in c.actions], [NEXT])
 
+    def test_native_return_cannot_discard_pending_upgrade(self):
+        from bond_stop_action import BondStopReached, CONFIG_NODE, bond_stops
+
+        r, c = runner([MAP, MAP])
+        r.mode = "native"
+        c.nodes[CONFIG_NODE] = {"attach": {"native_bond_stop_mode": "all"}}
+        root = c.get_task_job().job_id
+        token = bond_stops.begin(root)
+        self.addCleanup(bond_stops.finish, root)
+        bond_stops.battle_started(root, 1, another_battle_planned=True)
+        bond_stops.defer(root, token, message="升级遮挡")
+        with patch("main_story_action.check_settlement_bond_stop"), patch("main_story_action.save_bond_stop") as save:
+            with self.assertRaises(BondStopReached) as stopped:
+                r.settle()
+        self.assertEqual(stopped.exception.result.reason, "bond_upgrade_unconfirmed")
+        save.assert_called_once_with(c)
+        self.assertEqual(c.actions, [])
+
     def test_settlement_returns_to_map_or_panel_without_home(self):
         for screen in [MAP, PANEL]:
             with self.subTest(screen=screen):

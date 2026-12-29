@@ -440,6 +440,11 @@ def _after_upgrade(context, token, image, rules, pending, controller):
             stopped = _inspect_max(context, token, current, mode, columns, order)
             if stopped or bond_stops.check_skipped(root):
                 return stopped
+            rotation = _active_rotation(root)
+            if rotation is not None and rotation.max_seen:
+                # 已登记回编队核对，不能把这次 MAX 当作未确认而撤销换人或梦火。
+                bond_stops.finish_upgrade_check(root, token)
+                return None
             required = None
             if mode in {"slot", "slots"}:
                 required = (columns,) if isinstance(columns, int) else columns
@@ -496,10 +501,12 @@ def stop_unresolved_upgrade(context):
         return
     mode, _, _ = _settings(context)
     rotation = _active_rotation(root)
-    if mode != "off" and (rotation is None or rotation.stop_slots):
-        bond_stops.latch(root, bond_stops.ensure(root), reason="bond_upgrade_unconfirmed",
-                         message="本场升级后的满绊检查尚未完成，不进入下一场。",
-                         image=pending.image, latest_image=pending.latest_image)
+    if mode != "off" and (rotation is None or not rotation.max_seen):
+        return bond_stops.latch(
+            root, bond_stops.ensure(root), reason="bond_upgrade_unconfirmed",
+            message="本场升级后的满绊检查尚未完成，不进入下一场。",
+            image=pending.image, latest_image=pending.latest_image,
+        )
 
 
 def inspect_bond_stop(context, image, *, controller=None, pre_upgrade_image=None) -> BondStop | None:
@@ -528,6 +535,7 @@ def inspect_bond_stop(context, image, *, controller=None, pre_upgrade_image=None
             return _after_upgrade(context, token, image, rules, pending, controller)
         if pending is not None or bond_stops.observation_complete(root):
             # 同场可先出现升级再露出 MAX，也可先见 MAX 再出现升级。仅复用回调帧，不重开观察窗口。
+            track_rotation = pending is not None and rotation is not None and mode != "off"
             if mode == "off":
                 save_visible_bond_max(context, image)
             elif read_bond_page(context, image):
@@ -535,6 +543,15 @@ def inspect_bond_stop(context, image, *, controller=None, pre_upgrade_image=None
                 stopped = _inspect_max(context, token, image, mode, columns, order)
                 if stopped:
                     return stopped
+                if track_rotation:
+                    if rotation.max_seen:
+                        bond_stops.finish_upgrade_check(root, token)
+                    else:
+                        required = columns if mode == "slots" else None
+                        visible = not read_bond_upgrade(context, image) and visible_result_row(context, image, required)
+                        bond_stops.observe_rotation_row(root, token, visible)
+            elif track_rotation:
+                bond_stops.observe_rotation_row(root, token, False)
             # 同场可能还有迟到或第二位从者的升级展示，不重开观察窗口或重复读已检查的弹窗。
             if strict and read_bond_upgrade(context, image):
                 return _inspect_upgrade(context, token, image, rules)[1]

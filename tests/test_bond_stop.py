@@ -220,6 +220,35 @@ class BondActionSettlementTests(unittest.TestCase):
             self.hits.update(("羁绊结算-升级展示", "羁绊结算-升级到9"))
         return action.inspect_bond_stop(self.ctx, frame())
 
+    def test_rotation_needs_consecutive_clear_frames_and_blocks_unresolved_upgrades(self):
+        for finish in (False, True):
+            with self.subTest(finish=finish):
+                self.start(swap=(2,))
+                bond_stops.defer(self.ctx.root, self.token, message="升级遮挡", image=frame(4))
+                clear = {"羁绊结算-页面", "羁绊结算-第2栏卡底"}
+                for hits in (clear, {"羁绊结算-升级展示"}, clear):
+                    self.hits = hits
+                    self.assertIsNone(action.inspect_bond_stop(self.ctx, frame()))
+                    self.assertIsNotNone(bond_stops.upgrade_continuation(self.ctx.root))
+                if finish:
+                    self.assertIsNone(action.inspect_bond_stop(self.ctx, frame()))
+                    self.assertIsNone(bond_stops.upgrade_continuation(self.ctx.root))
+                    self.assertIsNone(action.stop_unresolved_upgrade(self.ctx))
+                else:
+                    self.assertEqual(action.stop_unresolved_upgrade(self.ctx).reason, "bond_upgrade_unconfirmed")
+
+    def test_rotation_without_stop_slots_rechecks_max_after_upgrade(self):
+        rotation = self.start(swap=(2,))
+        self.hits.add("羁绊结算-升级展示")
+        self.assertIsNone(action.inspect_bond_stop(self.ctx, frame(4)))
+        self.assertIsNotNone(bond_stops.upgrade_continuation(self.ctx.root))
+        self.assertIsNone(self.inspect(2))
+        self.assertTrue(rotation.max_seen)
+        self.assertEqual(rotation.max_slots, (2,))
+        self.assertIsNone(bond_stops.upgrade_continuation(self.ctx.root))
+        action.stop_unresolved_upgrade(self.ctx)
+        self.assertIsNone(bond_stops.get(self.ctx.root))
+
     def test_confirmed_stop_only_slot_precedes_every_action_without_reentry(self):
         self.config.update(native_bond_stop_mode="all")
         session = self.start(flame=(1, 2), swap=(2, 5))
@@ -1665,6 +1694,20 @@ class OuterLoopTests(unittest.TestCase):
         with patch.object(action, "read_bond_page", return_value=False) as page:
             self.assertIs(action.inspect_bond_stop(ctx, frame(9)), existing)
         page.assert_not_called()
+
+    def test_repeat_does_not_start_another_battle_with_an_unresolved_upgrade(self):
+        ctx = Context()
+
+        def child(*args, **kwargs):
+            bond_stops.defer(ctx.root, bond_stops.ensure(ctx.root), message="升级遮挡", image=frame())
+            return NS(status=NS(succeeded=True, failed=False), entry=args[0])
+
+        ctx.run_task.side_effect = child
+        with patch.object(repeat, "save_bond_stop", side_effect=lambda c: bond_stops.get(c.root)):
+            result = repeat.AutoBattleRepeatAction().run(ctx, NS(custom_action_param='{"battle_count":3}'))
+        self.assertFalse(result.success)
+        self.assertEqual(ctx.run_task.call_count, 1)
+        self.assertIn("本场升级后的满绊检查尚未完成", str(ctx.nodes["bbc弹窗信息输出"]))
 
     def test_repeat_succeeded_child_stop_never_starts_next_battle(self):
         ctx = Context()

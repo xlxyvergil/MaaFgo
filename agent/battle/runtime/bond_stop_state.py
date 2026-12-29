@@ -85,6 +85,7 @@ class _Run:
     restricted: bool = False
     panel_checked: bool = False
     upgrade_levels: set[tuple[int, int] | None] = field(default_factory=set)
+    rotation_row_visible: bool = False
     consecutive_page_misses: int = 0
     rotation: BondRotation | None = None
     rotation_notice_sent: bool = False
@@ -182,6 +183,7 @@ class BondStopStates:
             run.deferred = None
             run.final_upgrade = None
             run.upgrade_levels.clear()
+            run.rotation_row_visible = False
             run.observation_started_at = None
             run.observation_completed = False
             run.check_skipped = False
@@ -395,6 +397,17 @@ class BondStopStates:
             run = self._runs.get(root)
             return run.upgrade_levels.copy() if run else set()
 
+    def observe_rotation_row(self, root: int, token: str, visible: bool) -> None:
+        """换人回调每次只消费当前帧，遮挡或转场会中断连续计数。"""
+        with self._lock:
+            if not self.valid(root, token):
+                return
+            run = self._runs[root]
+            if visible and run.rotation_row_visible:
+                self.finish_upgrade_check(root, token)
+            else:
+                run.rotation_row_visible = visible
+
     def finish_upgrade_check(self, root: int, token: str) -> None:
         """Only a recheck in this settlement can release the continuation guard."""
         with self._lock:
@@ -403,6 +416,7 @@ class BondStopStates:
                 if run.stopped is None:
                     run.deferred = run.final_upgrade = None
                     run.upgrade_levels.clear()
+                    run.rotation_row_visible = False
                     run.observation_completed = True
                     run.panel_checked = False
 

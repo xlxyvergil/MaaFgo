@@ -12,7 +12,8 @@ from battle.runtime import BATTLE_ENTRY_TIMEOUT_S
 from battle.runtime.formation_session import (context_session, restriction_entry_override,
                                                session_override, sessions)
 from battle.runtime.bond_stop_state import BOND_GOAL_REASONS, bond_stops
-from bond_stop_action import (BondStopReached, check_settlement_bond_stop,
+from bond_stop_action import (BondStopReached, check_settlement_bond_stop, save_bond_stop,
+                              stop_unresolved_upgrade,
                               skip_bond_check_for_restricted_formation)
 
 
@@ -1190,6 +1191,9 @@ class StoryRunner:
             if self.panel(image) or self.on_map(image):
                 stable_return += 1
                 if stable_return >= 2:
+                    if self.mode == "native" and (pending := stop_unresolved_upgrade(self.ctx)):
+                        save_bond_stop(self.ctx)
+                        raise BondStopReached(pending)
                     return
             else:
                 stable_return = 0
