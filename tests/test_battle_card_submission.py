@@ -319,7 +319,8 @@ class CardSubmissionTests(unittest.TestCase):
                     return NS(status=NS(succeeded=True))
                 rt.ctx.run_task = Mock(side_effect=click)
                 with patch('battle.runtime.runtime._ANIMATION_TIMEOUT_S', deadline), \
-                        patch('battle.runtime.runtime.perception.detect_scene', return_value=Scene.UNKNOWN), \
+                        patch('battle.runtime.runtime.perception.detect_scene',
+                              side_effect=[Scene.UNKNOWN, Scene.COMMAND_SELECTION, Scene.COMMAND_SELECTION] * 4), \
                         patch('battle.runtime.runtime.time.monotonic', side_effect=lambda: now[0]), \
                         patch('battle.runtime.runtime.time.sleep', side_effect=advance):
                     self.assertFalse(rt._wait_turn_settled())
@@ -327,6 +328,17 @@ class CardSubmissionTests(unittest.TestCase):
                 self.assertEqual(rt._post_attack_failure_reason, reason)
                 self.assertLessEqual(now[0], deadline)
                 rt.executor.tap_top_right_close.assert_not_called()
+
+    def test_two_unknown_frames_do_not_authorize_the_same_retry_again(self):
+        rt = self.runtime()
+        rt.ctx.run_recognition.side_effect = [NS(hit=x) for x in [True, False, False, True]]
+        rt.ctx.run_task = Mock(return_value=NS(status=NS(succeeded=True)))
+        with patch("battle.runtime.runtime.perception.detect_scene", return_value=Scene.UNKNOWN), \
+                patch("battle.runtime.runtime.time.sleep"):
+            self.assertFalse(rt._wait_turn_settled())
+        self.assertEqual(rt._post_attack_failure_reason, "download_retry_stalled")
+        rt.ctx.run_task.assert_called_once_with("战斗-出卡后下载重试")
+        rt.executor.tap_top_right_close.assert_not_called()
 
     def test_no_selection_resubmission_after_network_retry(self):
         rt = self.runtime()
@@ -371,6 +383,63 @@ class CardSubmissionTests(unittest.TestCase):
                 self.assertTrue(rt._dialog_blocked)
                 rt.ctx.run_recognition.assert_not_called()
                 rt.ctx.run_action.assert_not_called()
+
+    @staticmethod
+    def dialog_runtime(*frames):
+        ctx = NS(tasker=NS(stopping=False), run_recognition=Mock(), run_action=Mock(), run_task=Mock())
+        controller = Mock()
+        controller.post_screencap.return_value.wait.return_value.get.side_effect = frames
+        controller.post_click.return_value.wait.return_value.succeeded = True
+        return AutoBattleRuntime(ctx, controller, NS(plan=None), StrategyProfile())
+
+    def test_entry_panel_precedes_tutorial_recognition_and_click(self):
+        rt = self.dialog_runtime(object())
+        rt._entry_tutorial_pending = True
+        with patch("battle.runtime.runtime.confirmation_panel", return_value=True), \
+                patch.object(rt, "_advance_entry_tutorial", wraps=rt._advance_entry_tutorial) as advance:
+            self.assertEqual(rt._observe(settle_main=True).scene, Scene.UNKNOWN)
+        advance.assert_not_called()
+        rt.ctx.run_action.assert_not_called()
+        rt.ctx.run_recognition.assert_not_called()
+
+    def test_panel_appearing_during_tutorial_recognition_vetoes_input(self):
+        clear, covered = object(), object()
+        rt = self.dialog_runtime(covered)
+        rt.ctx.run_recognition.return_value = NS(hit=True, box=(10, 20, 50, 10))
+        with patch("battle.runtime.runtime.confirmation_panel", side_effect=lambda image: image is covered):
+            self.assertFalse(rt._advance_entry_tutorial(clear))
+        rt.ctx.run_action.assert_not_called()
+        self.assertTrue(rt._dialog_blocked)
+
+    def test_each_battle_tap_checks_a_fresh_frame_including_multi_step_inputs(self):
+        clear, covered = object(), object()
+        for action in ("cards", "master", "swap"):
+            with self.subTest(action=action), patch("battle.execution.executor.is_android", return_value=False), \
+                    patch("battle.runtime.runtime.confirmation_panel", side_effect=lambda image: image is covered), \
+                    patch("battle.runtime.runtime.time.sleep"):
+                rt = self.dialog_runtime(clear, covered)
+                if action == "cards":
+                    picks = tuple(CardPick(PrimitiveKind.SELECT_CARD, i) for i in (1, 2, 3))
+                    self.assertFalse(rt._execute_selection(BattleAction(None, picks)))
+                elif action == "master":
+                    self.assertFalse(rt.executor.cast_master_skill(1))
+                else:
+                    self.assertFalse(rt.executor.order_change(1, 4))
+                self.assertTrue(rt._dialog_blocked)
+                self.assertEqual(rt.controller.post_click.call_count, 1)
+                self.assertEqual(rt.controller.post_screencap.call_count, 2)
+
+    def test_android_and_desktop_inputs_stop_on_panel_or_missing_frame(self):
+        covered = np.zeros((720, 1280, 3), np.uint8)
+        covered[80:637, 175:1105] = 180
+        for image in (covered, None):
+            for android in (True, False):
+                with self.subTest(android=android, missing=image is None), \
+                        patch("battle.execution.executor.is_android", return_value=android):
+                    rt = self.dialog_runtime(image)
+                    self.assertFalse(rt.executor.open_command_cards())
+                    rt.controller.post_click.assert_not_called()
+                    rt.ctx.run_task.assert_not_called()
 
     def test_story_confirmation_requires_permission_and_cannot_repeat(self):
         for enabled in (True, False):

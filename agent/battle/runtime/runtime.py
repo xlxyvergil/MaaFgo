@@ -244,7 +244,7 @@ class AutoBattleRuntime:
             )
         self._frontline_checks_left = _STARTUP_FRONTLINE_ATTEMPTS
         self._frontline_recovery_attempts: Counter[int] = Counter()
-        self.executor = Executor(context, controller)
+        self.executor = Executor(context, controller, input_guard=self._battle_input_clear)
         self._selection_cards = ()
         self._selection_in_flight = False
 
@@ -573,6 +573,8 @@ class AutoBattleRuntime:
                     if reason != "known_hand":
                         return BattleResult.fail(f"opening_hand_{reason}", turns)
                     if ready:
+                        if not self._battle_input_clear():
+                            return BattleResult.fail("opening_hand_return_failed", turns)
                         detail = self.ctx.run_task("战斗_选卡返回主界面")
                         if not (detail and detail.status.succeeded):
                             return BattleResult.fail("opening_hand_return_failed", turns)
@@ -865,6 +867,24 @@ class AutoBattleRuntime:
         action = RuleDecider(recovery).decide(state)
         return replace(action, rationale_tag="opening_hand:wait_without_skills_or_np")
 
+    def _battle_input_clear(self) -> bool:
+        """Recognition and planning can outlive the observed frame. Veto each pending battle input."""
+        if self._dialog_blocked or self.ctx.tasker.stopping:
+            return False
+        frame = self.controller.post_screencap().wait().get()
+        if frame is None or confirmation_panel(frame):
+            self._dialog_blocked = True
+            mfaalog.error("[自动战斗] 点击前截图失败或出现未确认弹窗，停止操作。")
+            return False
+        return not self.ctx.tasker.stopping
+
+    def _handle_entry_frame(self, image) -> bool:
+        """A blocked observation must not reach tutorial recognition or battle planning."""
+        if confirmation_panel(image):
+            self._dialog_blocked = True
+            return True
+        return self._advance_entry_tutorial(image) or self._dialog_blocked
+
     def _advance_entry_tutorial(self, image) -> bool:
         if image is None or self.ctx.tasker.stopping:
             return False
@@ -875,16 +895,19 @@ class AutoBattleRuntime:
         result = self.ctx.run_recognition(node, image)
         if not result or not result.hit:
             return False
-        if not self.ctx.tasker.stopping:
-            action = self.ctx.run_action(node, result.box)
-            if action and action.success:
-                mfaalog.info("[AutoBattle] 已点击战斗教程的“前进”，继续确认战斗画面")
+        if not self._battle_input_clear():
+            return False
+        action = self.ctx.run_action(node, result.box)
+        if action and action.success:
+            mfaalog.info("[AutoBattle] 已点击战斗教程的“前进”，继续确认战斗画面")
         return True
 
     def _reopen_unsubmitted_cards(self) -> bool:
         if self.ctx.tasker.stopping:
             return False
         mfaalog.warning("[AutoBattle] 出卡未提交，尝试返回并重新选卡（本回合仅一次）")
+        if not self._battle_input_clear():
+            return False
         # 与开局等牌共用区服选卡识别、返回动作和主界面确认。
         detail = self.ctx.run_task("战斗_选卡返回主界面")
         if not (detail and detail.status.succeeded) or self.ctx.tasker.stopping:
@@ -911,7 +934,7 @@ class AutoBattleRuntime:
         captured_at = time.monotonic()
         img = self.controller.post_screencap().wait().get()
         check_entry_tutorial = settle_main and getattr(self, "_entry_tutorial_pending", False)
-        if check_entry_tutorial and self._advance_entry_tutorial(img):
+        if check_entry_tutorial and self._handle_entry_frame(img):
             return BattleState(Scene.UNKNOWN, Confidence(0.0), (), (), ())
         scene, score = perception._detect_scene(self.ctx, img) if settle_main else (None, 0.0)
         confirmed_at = (previous_confirmation[1] if previous_confirmation
@@ -972,7 +995,7 @@ class AutoBattleRuntime:
                     mfaalog.diagnostic(f"[AutoBattle] MAIN_BATTLE detected; waiting {remaining:.2f}s before observation")
                     time.sleep(remaining)
                 img = self.controller.post_screencap().wait().get()
-                if check_entry_tutorial and self._advance_entry_tutorial(img):
+                if check_entry_tutorial and self._handle_entry_frame(img):
                     return BattleState(Scene.UNKNOWN, Confidence(0.0), (), (), ())
         elif scene is Scene.COMMAND_SELECTION:
             deadline = (confirmed_at if confirmed_at is not None else time.monotonic()) + _COMMAND_CARD_SETTLE_S
@@ -2416,6 +2439,8 @@ class AutoBattleRuntime:
                 reopen_cards = waiting_for_cards
                 time.sleep(0.5)
                 continue
+            if self._dialog_blocked:
+                return False
             # 普通出卡后优先查右下角。连续两次未识别到场景或接近超时时，全屏查找异位按钮。
             local_only = local_victory and local_misses < 2 and time.monotonic() + 1.5 < deadline
             if skill_wait:
@@ -2511,7 +2536,8 @@ class AutoBattleRuntime:
                     map_since = command_selection_since = None
                     command_selection_observations = 0
                     continue
-                status = dialogs.check_panel(self.ctx, img, deadline, panel, handle_story)
+                status = dialogs.check_panel(self.ctx, img, deadline, panel, handle_story,
+                                             clear_scene=scene is Scene.COMMAND_SELECTION)
                 if status in ("wait", "story"):
                     story_seen = story_seen or status == "story"
                     map_since = command_selection_since = None
@@ -2572,6 +2598,9 @@ class AutoBattleRuntime:
                 if remaining > 0:
                     time.sleep(remaining)
             else:
+                if self._dialog_blocked:
+                    self._post_attack_failure_reason = "unconfirmed_battle_dialog"
+                    return False
                 time.sleep(0.5)
         mfaalog.info(f"[AutoBattle] _wait_until() timed out")
         if dialogs.blocked_frames:

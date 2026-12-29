@@ -48,7 +48,7 @@ class BattleDialogs:
         self.clear_frames = self.blocked_frames = 0
         return None
 
-    def check_panel(self, ctx, image, deadline, panel, handle_story):
+    def check_panel(self, ctx, image, deadline, panel, handle_story, *, clear_scene):
         if ctx.tasker.stopping:
             return "stopped"
         if panel:
@@ -76,7 +76,8 @@ class BattleDialogs:
             time.sleep(min(.25, max(0., deadline - time.monotonic())))
             return "wait"
         self.blocked_frames = 0
-        self.clear_frames += 1
+        # 连续漏识别按钮和面板不等于已恢复。只接受明确识别到的战斗场景。
+        self.clear_frames = self.clear_frames + 1 if clear_scene else 0
         if self.clear_frames >= 2:
             self.story_confirmed = False
         return None
