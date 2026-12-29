@@ -1577,7 +1577,7 @@ class AutoFormationFromChaldea(CustomAction):
 
         candidate_indices = [
             index for index, item in enumerate(self.expected)
-            if item["kind"] == "LOCAL" and item["svt_id"] == actual_id
+            if item["kind"] == "LOCAL" and item["svt_id"] == actual_id and not item.get("empty_equip")
         ]
         if not candidate_indices:
             return self._fail(
@@ -1587,8 +1587,6 @@ class AutoFormationFromChaldea(CustomAction):
         target_index = (
             support_index if support_index in candidate_indices else candidate_indices[0]
         )
-        if self.expected[target_index].get("empty_equip"):
-            return self._fail(f"第{target_index + 1}位要求空礼装槽，不能由助战替代")
         self.expected[target_index]["kind"] = "SUPPORT"
         mfaalog.info(
             f"[自动编队] 助战替代生效：svtId={actual_id}，"

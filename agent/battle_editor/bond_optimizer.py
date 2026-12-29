@@ -20,9 +20,9 @@ try:
 except ImportError:
     from inventory_lock import inventory_lock
 try:
-    from ..battle.data.chaldea_roster import is_empty_member
+    from ..battle.data.chaldea_roster import is_empty_member, requires_empty_equip
 except ImportError:
-    from battle.data.chaldea_roster import is_empty_member
+    from battle.data.chaldea_roster import is_empty_member, requires_empty_equip
 try:
     from support_ce import resolve_external_image
 except ModuleNotFoundError:
@@ -313,6 +313,12 @@ class BondPlanner:
             if rows is None: rows = []
             if not isinstance(rows, list) or len(rows) > 3 or any(x is not None and not isinstance(x, dict) for x in rows):
                 raise EditorError('bond_team_invalid', '编队必须是六个有效槽位')
+            for member in rows:
+                if member is not None and "maaEmptyEquip" in member:
+                    try:
+                        requires_empty_equip(member)
+                    except ValueError as exc:
+                        raise EditorError("invalid_empty_equip", str(exc)) from exc
             rows = [None if is_empty_member(member) else member for member in rows]
             if any(m is not None and (
                 (_id(m.get('svtId')) is None and not (

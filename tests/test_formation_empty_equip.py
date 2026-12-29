@@ -100,7 +100,8 @@ class ExplicitEmptyEquipTests(unittest.TestCase):
     def test_bond_completion_cannot_refill_or_move_a_protected_empty_slot(self):
         a = CompleteBondFormation()
         a.sx = a.sy = 1.
-        a.expected = self.action.expected
+        a.expected = a._build_expected(team(maaEmptyEquip=True))
+        self.assertTrue(a.expected[2]["empty_equip"])
         a._grand_fixed_equips = Mock(return_value=[])
         a._unequip_slot = Mock()
         layout = [{"kind": "EMPTY"}, {"kind": "SUPPORT"}, {"kind": "LOCAL"}]
@@ -109,6 +110,17 @@ class ExplicitEmptyEquipTests(unittest.TestCase):
         self.assertEqual(a._last_classified_empty_protected_slots, {2})
         self.assertEqual(a._clear_unspecified_equips(layout, [], [], {}), ([], [], {}))
         a._unequip_slot.assert_not_called()
+
+    def test_support_substitution_excludes_only_the_protected_candidate(self):
+        a = self.action
+        a.use_support_substitution = True
+        own = {"kind": "LOCAL", "svt_id": 100}
+        a.expected = [dict(own, empty_equip=True), own.copy()]
+        current = [{"kind": "SUPPORT", "svt_id": 100}, own.copy()]
+        self.assertTrue(a._configure_support_target(current, 0))
+        self.assertEqual([m["kind"] for m in a.expected], ["LOCAL", "SUPPORT"])
+        a.expected = [dict(own, empty_equip=True)]
+        self.assertFalse(a._configure_support_target(current, 0))
 
     def test_read_only_equip_mode_refuses_to_save_an_occupied_slot(self):
         a = f.ValidateFormationFromChaldea()

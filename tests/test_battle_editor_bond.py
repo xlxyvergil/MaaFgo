@@ -99,6 +99,13 @@ class BondEditorTests(unittest.TestCase):
                     if bonus['equipId'] in (10, 20):
                         self.assertIs(bonus['limitBreak'], True)
 
+    def test_optimizer_rejects_empty_slot_with_conflicting_equip(self):
+        for key, value in (('equip1', {'id': 50}), ('ceId', 50)):
+            data = self.data()
+            data['team']['onFieldSvts'][0] = {'svtId': 100, 'maaEmptyEquip': True, key: value}
+            with self.assertRaises(EditorError):
+                self.planner().optimize(data, {})
+
     def test_modify_equips_respects_explicit_empty_slot(self):
         data = self.data()
         member = data['team']['onFieldSvts'][0]
