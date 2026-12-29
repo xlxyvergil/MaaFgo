@@ -18,6 +18,7 @@ if _AGENT_DIR not in sys.path:
     sys.path.insert(0, _AGENT_DIR)
 
 from battle.runtime.formation_session import context_session, sessions
+from resource_package import resolve_resource_package
 
 
 CONFIG_NODE = "原生战斗-茶壶配置"
@@ -64,9 +65,8 @@ def story_item_override(context):
     if mode == "skip":
         return {}
     if mode == "auto":
-        package = (context.get_node_data("资源包配置") or {}).get("attach") or {}
         tea = (context.get_node_data(CONFIG_NODE) or {}).get("attach") or {}
-        if package.get("loaded_resource_package") != "cn" or tea.get("use_teapot") is not False:
+        if tea.get("use_teapot") is not False or resolve_resource_package(context, caller="风暴罐") != "cn":
             return {}
     # These routes normally jump directly to identity capture, bypassing the item guard.
     return {

@@ -67,6 +67,23 @@ class StormPodTests(unittest.TestCase):
         del old.nodes[tea.CONFIG_NODE]
         self.assertEqual(tea.story_item_override(old), {})
 
+    def test_auto_uses_legacy_config_only_when_loaded_layer_is_absent(self):
+        old = context("auto")
+        package = old.nodes["资源包配置"]["attach"] = {"resource_package": "cn"}
+        protected = tea.story_item_override(context(False))
+        self.assertEqual(tea.story_item_override(old), protected)
+        del old.nodes[tea.POD_CONFIG_NODE]
+        self.assertEqual(tea.story_item_override(old), protected)
+        package["loaded_resource_package"] = "base"
+        self.assertEqual(tea.story_item_override(old), {})
+        package.update(resource_package="base", loaded_resource_package="cn")
+        self.assertEqual(tea.story_item_override(old), protected)
+        package["loaded_resource_package"] = "unknown"
+        with self.assertRaises(ValueError):
+            tea.story_item_override(old)
+        del old.nodes[tea.CONFIG_NODE]
+        self.assertEqual(tea.story_item_override(old), {})
+
     def test_mxu_no_option_guards_both_restricted_shortcuts_and_does_not_change_tea(self):
         opts = json.loads((ROOT / "assets/options/原生自动战斗是否使用茶壶.json").read_bytes())["option"]
         key = "原生自动战斗风暴罐保护"

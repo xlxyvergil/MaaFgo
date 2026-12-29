@@ -113,5 +113,8 @@ class StormPodFrameworkTests(unittest.TestCase):
                     entry: {"recognition": {"type": "DirectHit"}, "action": {"type": "DoNothing"}},
                 })
                 self.assertTrue(result.status.failed)
+                visited = [node.name for node in result.nodes]
+                self.assertIn("风暴罐-限制编队未核实", visited, (entry, visited))
+                self.assertNotIn("编队身份-采集", visited)
                 self.assertEqual(controller.clicks, [])
         self.probe(check)
