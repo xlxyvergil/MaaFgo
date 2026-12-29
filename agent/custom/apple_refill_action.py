@@ -1,5 +1,6 @@
 import re
 import unicodedata
+from threading import Lock
 from time import monotonic, sleep
 
 import numpy as np
@@ -21,6 +22,8 @@ APPLE_NAMES = {
 STOCK = re.compile(r"([0-9]+(?:,[0-9]{3})*)\s*[个個]\s*(?:持有|所持)")
 PREFIX = "全局-苹果接续-"
 MIN_STOCK_CONFIDENCE = .96
+# 同进程的保底操作从两次新帧检查到单个确认串行执行，不能依赖旧的列表缓存。
+_RESERVE_LOCK = Lock()
 
 
 class RefillUnconfirmed(Exception):
@@ -160,8 +163,8 @@ class AppleRefill:
             # CN 720p: at the top the gold and silver icons begin at y=271/418.
             # Run detection as well as recognition, confined to the current row.
             count = self.recognize("持有数量", image, roi=[775, max(105, y - 8), 214, 59],
-                                   only_rec=False, threshold=MIN_STOCK_CONFIDENCE, expected="^" + STOCK.pattern + "$")
-            if (not count or len(count.filtered_results) != 1 or not count.best_result
+                                   only_rec=False, threshold=MIN_STOCK_CONFIDENCE)
+            if (not count or len(count.filtered_results or ()) != 1 or not count.best_result
                     or not MIN_STOCK_CONFIDENCE <= count.best_result.score <= 1):
                 raise RefillUnconfirmed(f"{apple} 持有数量不明确，已停止补体")
         else:
@@ -184,7 +187,7 @@ class AppleRefill:
                 sleep(.2)
             row = self.stock(apple, self.list_frame(), verify_count=True)
             if (self.cn != region or not row or row[1] != box or type(row[0]) is not int
-                    or not 1 <= row[0] <= 999999):
+                    or not 0 <= row[0] <= 999999):
                 raise RefillUnconfirmed(f"{apple} 位置或库存未确认")
             readings.append(row[0])
         if readings[0] != readings[1]:
@@ -200,7 +203,8 @@ class AppleRefill:
             if maximize or apple not in ORDINARY_APPLES:
                 raise RefillUnconfirmed("库存保底仅支持单个普通苹果")
             if self.cn:
-                expected = rf"^(?:消耗\s*1\s*个\s*{name}|{name}的消耗数\s*[:：]\s*1\s*个)$"
+                expected = (rf"^(?:消耗\s*[1１]\s*个\s*{name}(?:[，,]\s*回复行动力[。.]?)?"
+                            rf"|{name}的消耗数\s*[:：]\s*[1１]\s*个)$")
             else:
                 expected = rf"^(?:{name}を\s*1\s*個消費.*|{name}の消費数\s*[:：]\s*1\s*個)$"
         mfaalog.info(f"[苹果接续] 核对并使用 {apple}")
@@ -282,9 +286,10 @@ class AppleRefill:
                 mfaalog.info(f"[苹果接续] {apple} 列表行灰显，本次跳过")
                 continue
             if reserves is not None:
-                if not self.verify_reserve(apple, row[1], reserves[apple]):
-                    continue
-                self.consume(apple, row[1], protected=True)
+                with _RESERVE_LOCK:
+                    if not self.verify_reserve(apple, row[1], reserves[apple]):
+                        continue
+                    self.consume(apple, row[1], protected=True)
             elif maximize and apple == "copper" and row[0] > 1:
                 self.consume(apple, row[1], maximize=True, stock=row[0])
             else:

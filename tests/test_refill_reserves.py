@@ -44,6 +44,7 @@ class ReserveTests(unittest.TestCase):
             return SimpleNamespace(box=box)
         self.assertEqual(name, "持有数量")
         self.assertFalse(params["only_rec"])
+        self.assertNotIn("expected", params)  # 全角数字须先 NFKC 规范化再校验。
         self.assertGreaterEqual(params["threshold"], .96)
         self.positions.append(params["roi"])
         value = self.readings.pop(0)
@@ -62,8 +63,12 @@ class ReserveTests(unittest.TestCase):
         self.assertEqual(self.refill.list_frame.call_count, 4)
         name, override = self.refill.task.call_args.args
         self.assertEqual(name, "选择道具")
+        self.assertEqual([c.args[0] for c in self.refill.task.call_args_list], ["列表归顶", "选择道具"])
+        self.assertEqual(override[PREFIX+"选择道具"]["action"]["param"]["target"], [320, 271, 110, 101])
         params = override[PREFIX+"确认文字"]["recognition"]["param"]
         self.assertRegex("消耗1个黄金果实", params["expected"])
+        self.assertRegex("消耗1个黄金果实，回复行动力。", params["expected"])
+        self.assertNotRegex("消耗11个黄金果实，回复行动力。", params["expected"])
         for bad in ("消耗11个黄金果实", "消耗2个黄金果实", "消耗1个圣晶石", "消耗1个白银果实"):
             self.assertFalse(re.search(params["expected"], bad))
 
@@ -72,10 +77,19 @@ class ReserveTests(unittest.TestCase):
         self.run_list()
         self.assertEqual(self.positions[-2:], [[775, 410, 214, 59]] * 2)
         override = self.refill.task.call_args.args[1]
+        self.assertEqual([c.args[0] for c in self.refill.task.call_args_list], ["列表归顶", "选择道具"])
+        self.assertEqual(override[PREFIX+"选择道具"]["action"]["param"]["target"], [321, 418, 106, 99])
         pattern = override[PREFIX+"确认文字"]["recognition"]["param"]["expected"]
         self.assertRegex("白银果实的消耗数：1个", pattern)
         self.assertNotRegex("白银果实的消耗数：2个", pattern)
         self.assertNotRegex("白银果实的消耗数：11个", pattern)
+
+    def test_two_zero_readings_skip_gold_and_normalize_full_width_stock(self):
+        self.readings = ["0个持有"] * 2 + ["１，００１个持有", "1001个持有"]
+        self.run_list()
+        self.assertEqual([c.args[0] for c in self.refill.task.call_args_list], ["列表归顶", "选择道具"])
+        override = self.refill.task.call_args.args[1]
+        self.assertEqual(override[PREFIX+"选择道具"]["action"]["param"]["target"], [321, 418, 106, 99])
 
     def test_both_protected_stop_without_selecting(self):
         self.readings = ["99个持有"] * 2 + ["100个持有"] * 2
@@ -84,7 +98,7 @@ class ReserveTests(unittest.TestCase):
 
     def test_missing_or_conflicting_stock_never_falls_through(self):
         for values, score in ((["101个持有", "102个持有"], .999), (["101个持有", None], .999),
-                              (["持有101"], .999), (["0个持有"], .999), (["101个持有"], .8)):
+                              (["持有101"], .999), (["0个持有", "1个持有"], .999), (["101个持有"], .8)):
             self.readings, self.score = values, score
             self.refill.task.reset_mock()
             with self.assertRaises(RefillUnconfirmed):
@@ -92,6 +106,7 @@ class ReserveTests(unittest.TestCase):
             self.refill.task.assert_called_once_with("列表归顶")
 
     def test_only_custom_single_ordinary_apples_can_use_reserves(self):
+        self.limits.update(colorful=0, copper=0)
         for order, maximize in ((("colorful",), False), (("gold",), True), (("blue",), False)):
             with self.assertRaises(RefillUnconfirmed):
                 self.refill.refill("custom", order=order, maximize=maximize, reserves=self.limits)
