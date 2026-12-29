@@ -2642,6 +2642,16 @@ class AutoFormationFromChaldea(CustomAction):
                  if result.score >= .90 and result.text]
         return lines[0] if len(lines) == 1 else ""
 
+    def _cost_red(self, image, roi, *, numerator=False):
+        x, y, width, height = self._scale_roi(roi)
+        if numerator:
+            width = width * 45 // 100
+        area = image[y:y + height, x:x + width]
+        if not area.size:
+            return False
+        blue, green, red = cv2.split(area)
+        return np.mean((red > 155) & (green < 70) & (blue < 70)) >= .04
+
     def _check_formation_cost(self, *, after_save=False):
         """编辑页与超限弹窗都保留右下方总消耗。红字或明确拒绝时绝不继续。"""
         image = self._shot()
@@ -2650,7 +2660,9 @@ class AutoFormationFromChaldea(CustomAction):
         marker = self._match_template(image, getattr(self, "edit_marker", None), (1030, 610, 250, 110))
         editing = marker is not None and marker[0] >= .80
         alert = after_save and "超过消耗上限" in self._formation_ocr_line(image, FORMATION_COST_ALERT_ROI)
-        if after_save and not (editing or alert):
+        # 拒绝弹窗可能遮住编辑标记。标题和消耗分子同时为红色时，即使标题 OCR 失败也要复核。
+        red_cost = self._cost_red(image, FORMATION_COST_ROI, numerator=True)
+        if after_save and not (editing or alert or (red_cost and self._cost_red(image, FORMATION_COST_ALERT_ROI))):
             return  # 已离开编辑页，其他画面的数字或红色按钮均不能用作 COST 证据。
         raw = self._formation_ocr_line(image, FORMATION_COST_ROI)
         match = re.fullmatch(r"(\d{1,3})[/／](\d{1,3})", raw)
@@ -2665,13 +2677,8 @@ class AutoFormationFromChaldea(CustomAction):
                 hint = (f"第{'、'.join(omitted)}位未指定礼装，可能沿用旧装备。"
                         "请核对这些位置的礼装和队伍总消耗。")
             raise ValueError(f"formation_cost_exceeded: 编队 COST {amount} 超过消耗上限，停止出击。{hint}")
-        # 国服超限时仅分子变红。数字被遮挡或 OCR 丢位时仍须停在当前页。
-        x, y, width, height = self._scale_roi(FORMATION_COST_ROI)
-        numerator = image[y:y + height, x:x + width * 45 // 100]
-        if editing and numerator.size:
-            blue, green, red = cv2.split(numerator)
-            if np.mean((red > 155) & (green < 70) & (blue < 70)) >= .04:
-                raise ValueError("formation_cost_unconfirmed: 编队 COST 显示红字，读数未核实，停止出击")
+        if red_cost and (editing or after_save):
+            raise ValueError("formation_cost_unconfirmed: 编队 COST 显示红字，读数未核实，停止出击")
 
     def _confirm_formation_change_if_present(self):
         """点击“编队决定”后，按需确认游戏的二次确认弹窗。"""
@@ -2729,7 +2736,7 @@ class AutoFormationFromChaldea(CustomAction):
         return "failed"
 
     def _run_pipeline(self, name):
-        if name == "自动编队-编队决定":
+        if name in {"自动编队-编队决定", "羁绊补齐-编队决定"}:
             self._check_formation_cost()
         try:
             if name == "自动编队-打开配置":

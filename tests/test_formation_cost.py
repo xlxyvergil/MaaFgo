@@ -52,6 +52,19 @@ class FormationCostTests(unittest.TestCase):
         self.assertTrue(a._run_pipeline("自动编队-编队决定"))
         self.assertEqual(a.context.run_task.call_args_list, [call("自动编队-编队决定")])
 
+    def test_bond_save_and_unreadable_rejection_are_guarded(self):
+        a = self.action
+        a._formation_ocr_line = Mock(return_value="124/117")
+        with self.assertRaisesRegex(ValueError, "formation_cost_exceeded"):
+            a._run_pipeline("羁绊补齐-编队决定")
+        a.context.run_task.assert_not_called()
+        self.occupied[680:702, 920:950] = (0, 0, 245)
+        self.occupied[115:141, 540:718] = (0, 0, 245)
+        a._formation_ocr_line.return_value = ""
+        with self.assertRaisesRegex(ValueError, "formation_cost_unconfirmed"):
+            a._check_formation_cost(after_save=True)
+        a.controller.post_click.assert_not_called()
+
     def test_other_page_with_red_buttons_and_digits_is_not_a_cost_warning(self):
         a = self.action
         a._match_template = Mock(return_value=(.59, (1160, 660)))
