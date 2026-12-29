@@ -86,6 +86,8 @@ _ENEMY_TARGET_READY_TIMEOUT_S = platform_timeout(5.0, 20.0)   # 动画收尾后�
 _SPECIAL_SKILL_GROUP_BY_ROOT = {group.root: group for group in SPECIAL_SKILL_GROUPS}
 
 _TERMINAL_OR_MAIN = (Scene.MAIN_BATTLE, Scene.VICTORY, Scene.DEFEAT)
+_ATTACK_SCENES = (Scene.COMMAND_SELECTION, *_TERMINAL_OR_MAIN)
+_FACE_OCR_INTERVAL_S = 2.0
 _KNOWN_SCENES = (Scene.MAIN_BATTLE, Scene.COMMAND_SELECTION, Scene.ORDER_CHANGE, Scene.VICTORY, Scene.DEFEAT)
 _SWAP_SKILL_RETURN_SCENES = (Scene.ORDER_CHANGE, Scene.MAIN_BATTLE)
 
@@ -190,6 +192,7 @@ class AutoBattleRuntime:
     # 最近的主界面截图和同帧已读出的状态。技能返回时仅保存截图，按需核对施法者。
     _skill_frontline_observation: tuple[BattleState | None, object | None] = (None, None)
     _wait_counts: Counter[str] | None = None
+    _face_attack_submitted = False
 
     def __init__(self, context, controller, decider: Decider, profile: StrategyProfile,
                  battle_policy: BattlePolicy | None = None, *,
@@ -602,6 +605,8 @@ class AutoBattleRuntime:
                 mfaalog.info(f"[AutoBattle] Decided Action: {action}")
                 
                 verdict = validate_card_action(action, state, self.profile)
+                # 后续补位可能通过二次校验，只承认首次校验就通过的原手牌。
+                confirmed_hand = verdict.ok and not glare_slots and not reselecting
                 if not verdict.ok and verdict.fatal:
                     mfaalog.info(f"[AutoBattle] Card action rejected: {verdict.reason}")
                     return BattleResult.fail(
@@ -632,6 +637,8 @@ class AutoBattleRuntime:
                 if not self._execute_selection(action):
                     mfaalog.info("[AutoBattle] Execution failed (confirmation error).")
                     return BattleResult.fail("selection_confirm_failed", turns)
+                if not confirmed_hand:
+                    self._face_attack_submitted = False
                 mfaalog.info("[AutoBattle] Picks executed, waiting for attack animation to settle...")
                 # 选完第 3 张自动发动 -> 等动画结束
                 if not self._wait_turn_settled():
@@ -1383,6 +1390,7 @@ class AutoBattleRuntime:
         mfaalog.info(f"[AutoBattle] action: {action}")
 
     def _execute_selection(self, action) -> bool:
+        self._face_attack_submitted = False
         picks = self._normalize_picks_for_execution(
             action.picks,
             blocked_face_slots={card.ui_slot for card in self._selection_cards if not card.can_attack},
@@ -1412,6 +1420,8 @@ class AutoBattleRuntime:
                 return False
             if index < len(picks) - 1:
                 time.sleep(_PICK_DELAY_S)
+        self._face_attack_submitted = (len(picks) == 3 and picks == tuple(action.picks)
+                                       and all(p.kind is PrimitiveKind.SELECT_CARD for p in picks))
         return True
 
     def _normalize_picks_for_execution(self, picks, *, blocked_face_slots=()) -> tuple[CardPick, ...]:
@@ -2369,6 +2379,10 @@ class AutoBattleRuntime:
         command_selection_since = None
         command_selection_observations = 0
         waiting_for_cards = scenes == (Scene.COMMAND_SELECTION,)
+        face_wait = False
+        if scenes is _TERMINAL_OR_MAIN and handle_story and retry_download:
+            face_wait, self._face_attack_submitted = self._face_attack_submitted, False
+        next_fallback = started_at
         check_entry_tutorial = getattr(self, "_entry_tutorial_pending", False) and (
             scenes is _KNOWN_SCENES or waiting_for_cards)
         reopen_cards = False
@@ -2387,6 +2401,9 @@ class AutoBattleRuntime:
                 continue
             # 普通出卡后优先查右下角。连续两次未识别到场景或接近超时时，全屏查找异位按钮。
             local_only = local_victory and local_misses < 2 and time.monotonic() + 1.5 < deadline
+            # 普攻演出仅间隔检查任务完成和剧情。逐帧保留选卡、主界面、胜负和网络检测。
+            light_frame = (face_wait and not story_seen
+                           and time.monotonic() < min(next_fallback, deadline - 1.5))
             if skill_wait:
                 self._count_wait("skill_frames")
                 if now < full_check_at:
@@ -2404,6 +2421,9 @@ class AutoBattleRuntime:
                 scene = perception.detect_scene(self.ctx, img, only=targets)
                 if self.ctx.tasker.stopping:
                     return False
+            elif light_frame:
+                self._count_wait("face_light_frames")
+                scene = perception.detect_scene(self.ctx, img, only=_ATTACK_SCENES)
             elif local_only:
                 scene = perception.detect_scene(self.ctx, img, check_order_change=False, local_victory=True)
             else:
@@ -2468,6 +2488,7 @@ class AutoBattleRuntime:
                         )
                         return False
                     # 重试只是恢复下载，不代表回合结束；重新截图确认目标场景。
+                    face_wait = False
                     # 保留原等待截止时间，持续断线仍按本次动画等待上限停止。
                     map_since = command_selection_since = None
                     command_selection_observations = 0
@@ -2487,6 +2508,11 @@ class AutoBattleRuntime:
                 continue
             command_selection_since = None
             command_selection_observations = 0
+            if light_frame:
+                time.sleep(0.5)
+                continue
+            if face_wait:
+                next_fallback = now + _FACE_OCR_INTERVAL_S
             if handle_story and scene is Scene.UNKNOWN:
                 handled = self._handle_post_attack_story(img)
                 if handled is False:
