@@ -386,7 +386,7 @@ class AutoBattleRepeatAction(CustomAction):
         if stopped:
             # 羁绊奖励页会在常规计数前停止。仅计入本场的结算，复核停止仍按失败返回。
             settled = stopped.reason in BOND_GOAL_REASONS or stopped.reason in {
-                "bond_upgrade_unconfirmed", "bond_cap_review",
+                "bond_upgrade_unconfirmed", "bond_cap_review", "bond_check_unconfirmed",
             }
             if settled and stopped.battle == success_count + 1:
                 success_count += 1
