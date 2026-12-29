@@ -137,3 +137,67 @@ class EmptyFrameTests(unittest.TestCase):
         self.assertEqual(settle.call_args.args[0], "战斗_选卡展开等待")
         self.assertIs(build.call_args.args[1], self.frame)
         self.assertEqual(self.job.get.call_count, 3)
+
+    def test_wave_retry_recovers_empty_array_without_repeating_delay_node(self):
+        original = object()
+        self.runner._observation_image = original
+        self.job.get.side_effect = [self.empty, self.frame]
+        self.detect.return_value = Scene.COMMAND_SELECTION
+        with patch("battle.perception.wave.read_battle_wave", side_effect=[None, (2, 3)]) as read, \
+                patch.object(self.ctx, "run_task", return_value=NS(status=NS(succeeded=True))) as delay:
+            self.assertEqual(self.runner._confirm_wave(Scene.COMMAND_SELECTION), (2, 3))
+        delay.assert_called_once_with("战斗_轮次重拍等待")
+        self.assertIs(read.call_args.args[1], self.frame)
+        self.assertIs(self.detect.call_args.args[1], self.frame)
+        self.assertEqual(self.job.get.call_count, 2)
+
+    def test_startup_retry_checks_only_the_recovered_frame(self):
+        original = object()
+        state = BattleState(Scene.MAIN_BATTLE, Confidence(1), (), (), ())
+        self.job.get.side_effect = [self.empty, self.frame]
+        self.detect.return_value = Scene.MAIN_BATTLE
+        with patch.object(runtime.perception, "occupied_frontline_slots", side_effect=[(), (1,)]) as slots, \
+                patch.object(self.runner, "_match_frontline_catalog", return_value={1: NS(servant_id="100100")}), \
+                patch.object(runtime.perception, "build", return_value=state), \
+                patch.object(self.runner, "_apply_frontline_matches", return_value=state):
+            self.runner._identify_unmatched_startup_frontline(state, original, False)
+        self.assertIs(slots.call_args.args[1], self.frame)
+        self.assertIs(self.runner._observation_image, self.frame)
+        self.assertEqual(self.job.get.call_count, 2)
+
+    def test_enemy_target_does_not_read_empty_frame(self):
+        self.job.get.side_effect = [None, self.frame]
+        with patch.object(runtime.perception, "observe_enemy_target") as read:
+            self.runner._observe_enemy_target(2)
+        self.assertIs(read.call_args.args[1], self.frame)
+        self.assertEqual(self.job.get.call_count, 2)
+
+    def test_settle_deadline_does_not_allow_a_late_empty_frame_retry(self):
+        for use_default, deadline in ((False, 0), (False, 1), (True, 1)):
+            with self.subTest(use_default=use_default, deadline=deadline):
+                self.now = 0
+                self.job.get.reset_mock()
+                self.job.get.side_effect = [self.empty, self.frame]
+
+                def wait(*args, **kwargs):
+                    self.now = deadline
+                    return NS(status=NS(succeeded=True))
+
+                with patch.object(self.ctx, "run_task", side_effect=wait) as settle, \
+                        self.assertRaisesRegex(RuntimeError, "battle_screencap_timeout"):
+                    self.runner._settle_command_cards(self.frame, deadline, {}, (None,) * 3,
+                                                       use_default_wait=use_default)
+                self.assertEqual(settle.call_count, int(deadline > 0))
+                self.job.get.assert_called_once()
+                self.sleep.assert_not_called()
+
+    def test_retry_requested_after_settle_deadline_needs_no_third_frame(self):
+        self.runner._scene_confirmation = (Scene.COMMAND_SELECTION, 0)
+        self.now = runtime._COMMAND_CARD_SETTLE_S - .05
+        self.job.get.side_effect = [None, self.frame, self.empty]
+        terminal = BattleState(Scene.VICTORY, Confidence(1), (), (), ())
+        with patch.object(runtime.perception, "_detect_scene", return_value=(Scene.COMMAND_SELECTION, 1)), \
+                patch.object(runtime.perception, "build", return_value=terminal) as build:
+            self.assertIs(self.runner._observe(settle_main=True).scene, Scene.VICTORY)
+        self.assertIs(build.call_args.args[1], self.frame)
+        self.assertEqual(self.job.get.call_count, 2)
