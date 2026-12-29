@@ -78,8 +78,10 @@ class BondEditorTests(unittest.TestCase):
         self.assertEqual(members[0]['skillLvs'], [6, 9, 10])
         fillers = [member for member in members[1:] if member]
         self.assertEqual(len(fillers), 4)
-        for member in fillers:
-            self.assertNotIn('skillLvs', member)
+        from agent.chaldea.bbc_formatter import _convert_svt_info
+        for i, member in enumerate(fillers, 1):
+            self.assertEqual(member['skillLvs'], [0, 0, 0])
+            self.assertEqual(_convert_svt_info(member, i, i < 3).skill_lvs, [0, 0, 0])
 
     def test_preserves_all_existing_data_and_commits_only_new_slots(self):
         data=self.data(); before=copy.deepcopy(data)

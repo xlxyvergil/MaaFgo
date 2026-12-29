@@ -562,6 +562,8 @@ class BondPlanner:
             sid = int(chosen['id'])
             member = copy.deepcopy(roster[slot] or {})
             member.update({'svtId':sid,'supportType':'none','appendLvs':[0,0,0,0,0]})
+            # BBC 转换器会将缺失的技能等级补成全满，0 表示不要求。
+            member.setdefault('skillLvs', [0, 0, 0])
             if chosen.get('_editorForm'):
                 form = chosen['_editorForm']
                 member.update({'limitCount':form['limitCount'], 'skillIds':list(form['skillIds']), 'tdId':form['tdId']})
