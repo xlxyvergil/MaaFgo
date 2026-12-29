@@ -44,7 +44,7 @@ class GrandSupportRowsTests(unittest.TestCase):
         for name in ("info", "diagnostic", "warning", "error"):
             self.enterContext(patch.object(support.mfaalog, name))
 
-    def search(self, *pages, package="cn", mode="grand", fallback=False, setup=None, **settings):
+    def search(self, *pages, package="cn", mode="grand", fallback=False, setup=None, success=True, **settings):
         ctx = Context(enabled=fallback)
         ctx.attach.update(class_name="any", ce_bond="any",
                           **{"冠位助战-1号礼装-满破": "", "冠位助战-2号礼装-满破": ""})
@@ -63,7 +63,7 @@ class GrandSupportRowsTests(unittest.TestCase):
             setup(action, ctx)
         param = {"source_mode": "chaldea"} if mode == "chaldea" else {"support_type": mode}
         result = action.run(ctx, NS(node_name="助战action", custom_action_param=json.dumps(param)))
-        self.assertTrue(result.success, support.mfaalog.error.call_args)
+        self.assertEqual(result.success, success, support.mfaalog.error.call_args)
         return action, ctx
 
     def test_mixed_page_checks_own_header_even_without_any_other_requirement(self):
@@ -89,6 +89,67 @@ class GrandSupportRowsTests(unittest.TestCase):
                 self.assertEqual(ctx.entries, ["助战刷新"])
                 self.assertEqual(action._swipe.call_count, 1)
                 self.assertTrue(all(call.args[3] == 188 for call in action._match_ce.call_args_list))
+
+    def test_diagnostics_reset_rejections_and_timings_on_refresh(self):
+        missed, normal, hit = frame("grand"), frame("normal"), frame("grand")
+
+        def setup(action, ctx):
+            action._match_ce = Mock(side_effect=lambda img, *args: img is hit[0])
+
+        with patch.object(support.time, "perf_counter", side_effect=(i / 10 for i in range(100))):
+            action, ctx = self.search([missed, missed], [normal, normal], [hit, hit], setup=setup)
+        reports = [c.args[0] for c in support.mfaalog.diagnostic.call_args_list if "查找统计" in c.args[0]]
+        self.assertEqual(ctx.entries, ["助战刷新"])
+        self.assertEqual(len(reports), 2)
+        self.assertIn("'页面': 2", reports[0])
+        self.assertIn("'礼装未通过': 2", reports[0])
+        self.assertIn("'非冠位或未确认': 2", reports[0])
+        self.assertIn("'刷新': 100", reports[0])
+        self.assertIn("'滑动与稳定': 100", reports[0])
+        self.assertNotIn("礼装未通过", reports[1])
+        self.assertNotIn("'刷新':", reports[1])
+        self.assertIn("轮次=2 结果=选中", reports[1])
+        self.assertIn("'有效帧': 2", reports[1])
+        action._tap.assert_called_once()
+        self.assertEqual(action._tap.call_args.args[1:], (624, 284))
+
+    def test_failed_phase_is_timed_and_reported(self):
+        now = [0.]
+
+        def fail_refresh(name):
+            self.assertEqual(name, support.REFRESH_TASK)
+            now[0] += .25
+            raise RuntimeError("refresh failed")
+
+        def setup(action, ctx):
+            ctx.run_task = fail_refresh
+
+        normal = frame("normal")
+        with patch.object(support.time, "perf_counter", side_effect=lambda: now[0]):
+            action, _ = self.search([normal, normal], success=False, setup=setup)
+        report = support.mfaalog.diagnostic.call_args.args[0]
+        self.assertIn("结果=中断", report)
+        self.assertIn("'刷新': 250", report)
+        action._tap.assert_not_called()
+
+    def test_npc_rewind_reports_swipe_and_detection_separately(self):
+        action, ctx = support.SupportAction(), Context()
+        page = NS(at_top=True, matches=Mock(return_value=True))
+        action._swipe = Mock(return_value=True)
+        action._shot_base = Mock(return_value=object())
+        action._npc_support_fingerprint = Mock(return_value=page)
+        detector = NS(detect=Mock(return_value=[object(), object()]))
+        with patch.object(support.time, "perf_counter", side_effect=[0, 0, .3, .4, .6, .65, .8]):
+            stats = support._SearchRound()
+            stats.begin("NPC复核")
+            self.assertTrue(action._rewind_npc_support(ctx, ctx.tasker.controller, detector,
+                                                       NS(last=page, first=page), 1, stats))
+            stats.log(1, "选中")
+        self.assertEqual(stats.counts["滑动"], 1)
+        self.assertEqual(stats.counts["检测行"], 2)
+        self.assertAlmostEqual(stats.seconds["滑动与稳定"], .1)
+        self.assertAlmostEqual(stats.seconds["取帧与检测"], .05)
+        self.assertAlmostEqual(stats.seconds["NPC复核"], .65)
 
     def test_first_page_and_refreshed_page_can_both_be_normal(self):
         normal, hit = frame("normal"), frame("grand")
