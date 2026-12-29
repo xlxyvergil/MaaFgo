@@ -8,6 +8,7 @@
         {
           "name": "Yes",
           "label": "使用",
+          "option": ["原生自动战斗风暴罐保护"],
           "pipeline_override": {
             "原生战斗-茶壶配置": {
               "attach": {"use_teapot": true}
@@ -19,6 +20,7 @@
         {
           "name": "No",
           "label": "不使用",
+          "option": ["原生自动战斗风暴罐保护"],
           "pipeline_override": {
             "原生战斗-茶壶配置": {
               "attach": {"use_teapot": false}
@@ -30,6 +32,7 @@
         {
           "name": "Skip",
           "label": "不检测",
+          "option": ["原生自动战斗风暴罐保护"],
           "pipeline_override": {
             "原生战斗-茶壶配置": {
               "attach": {"use_teapot": "skip"}
@@ -37,6 +40,33 @@
             "原生战斗-校验茶壶": {"pre_delay": 0, "post_delay": 0},
             "原生战斗-兜底校验茶壶": {"pre_delay": 0, "post_delay": 0}
           }
+        }
+      ]
+    },
+    "原生自动战斗风暴罐保护": {
+      "type": "select",
+      "label": "风暴罐自动使用",
+      "description": "关闭时单独核验风暴罐，无法确认则停止。沿用游戏设置时若游戏内开关已开启，出击可能消耗风暴罐。不会主动开启。",
+      "default_case": "Auto",
+      "cases": [
+        {
+          "name": "Auto",
+          "label": "国服主线和强化本不使用茶壶时关闭，其他沿用游戏",
+          "pipeline_override": {"原生战斗-风暴罐配置": {"attach": {"use_storm_pod": "auto"}}}
+        },
+        {
+          "name": "No",
+          "label": "关闭并核验",
+          "pipeline_override": {
+            "原生战斗-风暴罐配置": {"attach": {"use_storm_pod": false}},
+            "进本-限制编队直接开战": {"next": ["风暴罐-限制编队未核实"], "on_error": []},
+            "进本-限制编队确认开始": {"next": ["风暴罐-限制编队未核实"], "on_error": []}
+          }
+        },
+        {
+          "name": "Skip",
+          "label": "不检测，沿用游戏设置",
+          "pipeline_override": {"原生战斗-风暴罐配置": {"attach": {"use_storm_pod": "skip"}}}
         }
       ]
     }

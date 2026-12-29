@@ -16,6 +16,8 @@ from strengthening_recognition import (
 
 
 class StrengtheningRunner(StoryRunner):
+    rank_up = True
+
     def __init__(self, context, *, clock=time.monotonic, sleep=time.sleep):
         isolated = context.clone()
         isolated.override_pipeline({"主线-配置": {"attach": {

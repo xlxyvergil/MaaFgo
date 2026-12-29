@@ -141,6 +141,7 @@ def map_swipes(context):
 
 class StoryRunner:
     task_name = "自动推主线"
+    rank_up = False
 
     def __init__(self, context, *, clock=time.monotonic, sleep=time.sleep):
         self.ctx = context
@@ -1116,6 +1117,11 @@ class StoryRunner:
         try:
             override = session_override(token)
             override.update(restriction_entry_override(self.ctx, enabled=self.auto_handle_restrictions))
+            if type(self) is StoryRunner or self.rank_up:
+                from teapot_action import story_item_override
+                for name, setting in story_item_override(self.ctx).items():
+                    # 保留已禁用的限制编队入口。
+                    override.setdefault(name, {}).update(setting)
             # 幕间、强化等共用战斗入口，但返回界面不同。只在本关的主线副本中启用补查。
             if type(self) is StoryRunner:
                 override["主线-出卡超时返回检查"] = {"enabled": True}
