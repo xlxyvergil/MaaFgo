@@ -54,6 +54,7 @@ from formation_action import (
 )
 from chaldea import fetch_share_data
 import mfaalog
+from bond_rotation_inspect import detail_press
 from platform_waits import platform_timeout
 
 
@@ -1749,10 +1750,7 @@ class CompleteBondFormation(AutoFormationFromChaldea):
         target = [int(round(x + width / 2)), int(round(y + height / 2)), 1, 1]
         self.context.override_pipeline({
             "羁绊补齐-打开从者详情": {
-                "action": {
-                    "type": "LongPress",
-                    "param": {"target": target, "duration": 3000},
-                }
+                "action": detail_press(getattr(self, "controller", None), target, 3000)
             }
         })
         self._focus_user(f"正在确认从者羁绊：{servant['name']}")

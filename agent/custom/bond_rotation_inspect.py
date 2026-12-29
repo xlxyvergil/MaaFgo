@@ -5,6 +5,7 @@ import re
 import unicodedata
 
 import numpy as np
+from maa.define import MaaAdbInputMethodEnum
 from maa.pipeline import JOCR
 
 import mfaalog
@@ -95,14 +96,28 @@ def _flame_entry(context, image, anchor):
     return left + 33, top + 8, 32, 10
 
 
-def _open(context, slot, *, confirm):
+def detail_press(controller, target, duration=None):
+    """AdbShell 会把 LongPress 降级成单击。用同点滑动保持按压，避免误选从者。"""
+    info = getattr(controller, "info", None)
+    if (isinstance(info, dict) and info.get("type") == "adb"
+            and info.get("input_methods") == MaaAdbInputMethodEnum.AdbShell):
+        # 起终点必须固定，不能让框架分别在矩形内随机取点。
+        point = [*target[:2], 1, 1]
+        return {"type": "Swipe", "param": {"begin": point, "end": point, "duration": duration or 3000}}
+    params = {"target": target}
+    if duration is not None:
+        params["duration"] = duration
+    return {"type": "LongPress", "param": params}
+
+
+def _open(context, slot, *, confirm, controller):
     from formation_action import SLOT_ROIS
 
     x, y, w, h = SLOT_ROIS[slot - 1]
     target = [round(x + w / 2), round(y + h / 2), 1, 1]
     error = f"未能打开{slot}号位的从者详情，无法检查羁绊。请确认该位置是自有从者，且长按头像能打开详情后重试。"
     _step(context, _OPEN_CONFIRM if confirm else _OPEN, error,
-          {"action": {"type": "LongPress", "param": {"target": target}}})
+          {"action": detail_press(controller, target)})
 
 
 def _close(context, slot, *, confirm):
@@ -175,7 +190,7 @@ def inspect_bonds(context, slots: list[int], *, controller=None, confirm=False) 
         _step(context, _EDIT, "未能确认编队编辑页，无法长按从者检查羁绊。请确认点击“变更配置”能进入显示“决定”的编辑页后重试。")
     result = {}
     for slot in dict.fromkeys(slots):
-        _open(context, slot, confirm=confirm)
+        _open(context, slot, confirm=confirm, controller=controller)
         level, limit = _observe(context, controller, slot, confirm=confirm)
         _close(context, slot, confirm=confirm)
         mfaalog.info(f"[羁绊检查] {slot}号位羁绊 {level}/{limit}")
@@ -189,7 +204,7 @@ def open_flame_detail(context, controller, slot, level: int | None) -> tuple[int
     if level is not None and (type(level) is not int or not 10 <= level < 15):
         raise ValueError(f"无法为{slot}号位使用梦火。请检查该从者是否已满羁绊且上限在 10 至 14 级。")
     _step(context, _CONFIRM, "未能确认队伍确认页，无法安全使用梦火。请返回显示开始任务按钮的编队后重试。")
-    _open(context, slot, confirm=True)
+    _open(context, slot, confirm=True, controller=controller)
     return _observe(context, controller, slot, confirm=True, opening=True, allow_missing=level is None)
 
 
