@@ -30,6 +30,7 @@ _SUPPORT_NODES = ("进本-选择助战", *_CUSTOM_SUPPORT_NODES)
 _SUPPORT_RETRY_DELAY = 4.0
 _SUPPORT_CHECK = "助战交接-复核"
 _SUPPORT_MISS = "助战交接-未命中"
+_QUEST_STARTS = ("主线-纯剧情任务开始", "进本-编队提示-点击开始", "进本-点击任务开始")
 _FORMATION_POPUP_FEATURES = {
     "进本-编成条件提示": "进本-编成条件提示特征",
     "进本-自动编队确认": "进本-自动编队确认特征",
@@ -619,7 +620,7 @@ class StoryRunner:
                 self._last_dubai_notice = None
         return False
 
-    def _dubai_notice(self, image):
+    def _dubai_notice(self, image, *, entering=False):
         """只处理国服迪拜的已知通知，不能让其余确认框进入通用开始按钮分支。"""
         if type(self) is not StoryRunner or self.config.get("server") != "cn":
             return False
@@ -635,6 +636,10 @@ class StoryRunner:
         if panel or button or notice:
             title = self.reco("主线-迪拜地图标题", image)
             if not title and not notice:
+                # 底板、关闭按钮本身不专属于迪拜。与开始按钮同时出现时不能按背景进本。
+                if (entering and any(self.reco(name, image) for name in _QUEST_STARTS)
+                        and not (panel and not single and self.reco("主线-迪拜战前编队提示", image))):
+                    raise StoryStopped("迪拜弹窗与开始按钮同时出现，未能确认正文，已保留现场。")
                 if self._last_dubai_notice == node:
                     raise StoryStopped("迪拜弹窗仍在，无法确认正文，已停止重复操作。")
                 return self._dubai_absent()
@@ -665,7 +670,7 @@ class StoryRunner:
 
     def interrupt(self, image, *, entering=False, forming=False, confirmed_page=None):
         """已识别事件才操作；剧情跳过分帧确认，避免切换中重复点击。"""
-        if self._dubai_notice(image):
+        if self._dubai_notice(image, entering=entering):
             return True
         formation_stage = entering or forming
         if formation_stage and self._handle_restricted_formation(
@@ -747,7 +752,7 @@ class StoryRunner:
                 names.insert(0, "进本-编成条件提示")
                 names.insert(2, "进本-战斗教程前进")
         if entering:
-            quest_starts = ["主线-纯剧情任务开始", "进本-编队提示-点击开始", "进本-点击任务开始"]
+            quest_starts = list(_QUEST_STARTS)
             names = quest_starts + names if self.auto_handle_restrictions else names + quest_starts
         for name in names:
             result = self.reco(_FORMATION_POPUP_FEATURES.get(name, name), image)
