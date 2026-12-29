@@ -453,7 +453,7 @@ class BondPlanner:
                 if locked and eid:
                     locked_equip_ids.add(eid)
                     if contributes: fixed.append(existing)
-                elif not grand:
+                elif not grand and member.get('maaEmptyEquip') is not True:
                     equip_slots.append(slot)
         if len(used_ids) > 5:
             raise EditorError('bond_team_invalid', '最多规划五名自有从者')

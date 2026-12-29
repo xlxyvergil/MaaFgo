@@ -63,6 +63,25 @@ def is_star_map_level(value: object) -> bool:
     return type(value) is int and 0 <= value <= SUPPORT_STAR_MAP_MAX_LEVEL
 
 
+def requires_empty_equip(member: dict) -> bool:
+    """缺少 equip1 或旧版 ceId 一律保留原语义。只有显式要求才清空礼装。"""
+    value = member.get("maaEmptyEquip")
+    if value is None or value is False:
+        return False
+    if value is not True:
+        raise ValueError("maaEmptyEquip 必须是布尔值")
+    if (member.get("supportType") not in (None, "none") or member.get("grandSvt")
+            or type(member.get("svtId")) is not int or member["svtId"] <= 0):
+        raise ValueError("只有自有非冠位从者可以要求空礼装槽")
+    if member.get("ceId") not in (None, 0) or any(
+            equip is not None and (not isinstance(equip, dict) or equip.get("id") not in (None, 0)
+                                   or equip.get("candidates"))
+            for equip in (member.get(key) for key in ("equip1", "equip2", "equip3"))):
+        raise ValueError("要求空礼装槽时请移除已指定的礼装，或取消 maaEmptyEquip")
+    return True
+
+
+
 def is_empty_member(member: object) -> bool:
     """A friend role with explicit search criteria still occupies a slot."""
     if member is None:

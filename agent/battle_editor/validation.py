@@ -15,7 +15,7 @@ try:  # Both packaged ``battle_editor`` and repository ``agent.battle_editor``.
     from ..battle.data.support_forms import OLGA_ID, support_form_for
     from ..battle.data.chaldea_roster import (
         INACTIVE_GRAND_FILTER_ONLY, SUPPORT_STAR_MAP_FIELDS, is_empty_member, is_star_map_level, laplace_team_order, support_class_filter,
-        validate_rotation,
+        requires_empty_equip, validate_rotation,
     )
 except ImportError:
     from battle.core.advanced_strategy import default_advanced_strategy, validate_advanced_strategy
@@ -23,7 +23,7 @@ except ImportError:
     from battle.data.support_forms import OLGA_ID, support_form_for
     from battle.data.chaldea_roster import (
         INACTIVE_GRAND_FILTER_ONLY, SUPPORT_STAR_MAP_FIELDS, is_empty_member, is_star_map_level, laplace_team_order, support_class_filter,
-        validate_rotation,
+        requires_empty_equip, validate_rotation,
     )
 
 ORDER_CHANGE_IDS = {20, 210, 440}
@@ -196,7 +196,7 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
     supports = 0
     servant_keys = {"svtId", "limitCount", "transformVal", "skillLvs", "skillIds", "appendLvs", "tdId", "tdLv", "lv", "atkFou", "hpFou", "fixedAtk", "fixedHp", "ceId", "ceLimitBreak", "ceLv", "equip1", "equip2", "equip3", "supportType", "cardStrengthens", "commandCodeIds", "disabledExtraSkills", "allowedExtraSkills", "customPassives", "customPassiveLvs", "grandSvt", "classBoardData"}
     servant_keys.update(SUPPORT_STAR_MAP_FIELDS)
-    servant_keys.add("supportClassFilter")
+    servant_keys.update(("supportClassFilter", "maaEmptyEquip"))
     for group in ("onFieldSvts", "backupSvts"):
         raw_slots = team.get(group)
         if not isinstance(raw_slots, list) or len(raw_slots) != 3:
@@ -205,6 +205,11 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
         for index in range(3):
             slot = index + (0 if group == "onFieldSvts" else 3)
             member = slots[index] if index < len(slots) else None
+            if isinstance(member, dict) and "maaEmptyEquip" in member:
+                try:
+                    requires_empty_equip(member)
+                except ValueError as exc:
+                    error(f"team.{group}[{index}].maaEmptyEquip", "invalid_empty_equip", str(exc), slot=slot)
             if is_empty_member(member):
                 member = None
             members.append(member if isinstance(member, dict) else None)

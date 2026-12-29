@@ -321,6 +321,8 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                 return self._abort_safe(
                     "bond_completion_select_verify_failed: 冠位礼装入口识别失败"
                 )
+            if any(self.expected[slot].get("empty_equip") for slot in self.grand_equip_slots):
+                return self._abort_safe("bond_completion_final_mismatch: 要求空礼装槽的从者实际为冠位")
             self.equip_probe_slots = [
                 slot for slot in self.equip_probe_slots
                 if slot not in self.grand_equip_slots
@@ -338,7 +340,7 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                 return self._abort_safe("bond_completion_final_mismatch: Chaldea 保护礼装不匹配")
             if self.empty_protected_equip_slots:
                 mfaalog.warning(
-                    "[羁绊补齐] Chaldea 指定礼装当前为空，按保护槽保留且不参与补齐：槽位"
+                    "[羁绊补齐] 以下礼装槽保持为空，不参与补齐：槽位"
                     + "、".join(
                         str(slot + 1) for slot in sorted(self.empty_protected_equip_slots)
                     )
@@ -598,7 +600,7 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                 equips.append(f"equip:{self.added_equips[slot]['id']}")
                 continue
             expected_equip = self.expected[slot].get("equip_id")
-            if expected_equip:
+            if expected_equip or self.expected[slot].get("empty_equip"):
                 if slot in self.empty_protected_equip_slots:
                     equips.append("empty")
                 else:
@@ -1295,6 +1297,7 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                 state["kind"] in {"EMPTY", "SUPPORT"}
                 or slot in getattr(self, "grand_equip_slots", set())
                 or self.expected[slot].get("equip_id")
+                or self.expected[slot].get("empty_equip")
                 or slot in empty
             ):
                 continue
@@ -1376,6 +1379,13 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                 continue
             if slot in getattr(self, "grand_equip_slots", set()):
                 continue
+            if self.expected[slot].get("empty_equip"):
+                if not self._is_empty_equip_slot(image, slot):
+                    if report_errors:
+                        mfaalog.error(f"[羁绊补齐] 第{slot + 1}位要求空礼装槽，当前无法确认")
+                    return None, [], [], {}
+                empty_protected.add(slot)
+                continue
             protected_id = self.expected[slot].get("equip_id")
             if protected_id:
                 match = self._match_equip_id(image, protected_id, slot)
@@ -1430,6 +1440,7 @@ class CompleteBondFormation(AutoFormationFromChaldea):
             if state["kind"] not in {"EMPTY", "SUPPORT"}
             and slot not in getattr(self, "grand_equip_slots", set())
             and not self.expected[slot].get("equip_id")
+            and not self.expected[slot].get("empty_equip")
             and slot not in empty
         ]
         for slot in modifiable:
@@ -2715,9 +2726,9 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                 item["kind"] == "LOCAL"
                 and item["slot"] not in getattr(self, "grand_equip_slots", set())
                 and not item.get("grand_svt")
-                and item.get("equip_id")
+                and (item.get("equip_id") or item.get("empty_equip"))
             ):
-                if item["slot"] in getattr(self, "empty_protected_equip_slots", set()):
+                if item.get("empty_equip") or item["slot"] in getattr(self, "empty_protected_equip_slots", set()):
                     if not self._is_empty_equip_slot(image, item["slot"]):
                         return False
                 else:
