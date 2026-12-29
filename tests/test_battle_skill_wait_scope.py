@@ -68,14 +68,21 @@ class SkillWaitScopeTests(unittest.TestCase):
             with self.subTest(quick=quick, duration=duration):
                 runtime, _ = make_runtime()
                 runtime.ctx.run_recognition.return_value = NS(hit=False)
-                with patch.object(battle_runtime.time, "monotonic", side_effect=[0, 0, duration, .051]), \
-                        patch.object(battle_runtime.time, "sleep") as sleep:
+                now = [0.]
+                def capture():
+                    now[0] += duration
+                    return object()
+
+                def advance(seconds):
+                    now[0] += seconds
+
+                runtime.controller.post_screencap.return_value.wait.return_value.get.side_effect = capture
+                with patch.object(battle_runtime.time, "monotonic", side_effect=lambda: now[0]), \
+                        patch.object(battle_runtime.time, "sleep", side_effect=advance) as sleep:
                     self.assertFalse(runtime._wait_until((Scene.MAIN_BATTLE,), .05, skill_wait=True,
                                                          quick_return=quick))
-                if idle:
-                    self.assertAlmostEqual(sleep.call_args.args[0], idle)
-                else:
-                    sleep.assert_not_called()
+                self.assertEqual(sleep.call_count, int(idle > 0))
+                self.assertAlmostEqual(now[0], duration + idle)
                 runtime.controller.post_screencap.assert_called_once_with()
                 runtime.ctx.run_task.assert_not_called()
 
