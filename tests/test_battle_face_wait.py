@@ -8,8 +8,8 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
-from battle.core.enums import PrimitiveKind, Scene
-from battle.core.models import BattleAction, CardPick
+from battle.core.enums import CardColor, PrimitiveKind, Scene
+from battle.core.models import BattleAction, BattleState, CardPick, CommandCard, Confidence
 from battle.core.policy import StrategyProfile
 from battle.runtime.runtime import AutoBattleRuntime
 
@@ -21,7 +21,7 @@ MAIN = "战斗_主界面"
 
 
 class AttackWait(unittest.TestCase):
-    def wait(self, frames, *, np_slot=1, guard=True, timeout=30, faces=None, local=False):
+    def wait(self, frames, *, np_slot=1, guard=True, timeout=30, faces=None, local=False, unavailable_np=False):
         index = iter(range(len(frames)))
         clock = [0.]
         reads, closes = [], []
@@ -50,8 +50,21 @@ class AttackWait(unittest.TestCase):
                 patch("battle.runtime.runtime.time.monotonic", side_effect=lambda: clock[0]), \
                 patch("battle.runtime.runtime.perception.supports_local_victory", return_value=local), \
                 patch("battle.runtime.runtime._ANIMATION_TIMEOUT_S", timeout):
-            self.assertTrue(rt._execute_selection(BattleAction(None, picks)))
-            ok = rt._wait_turn_settled()
+            action = BattleAction(None, picks)
+            if unavailable_np:
+                # Keep validation, NP replacement, submission and animation polling on the real run path.
+                hand = BattleState(Scene.COMMAND_SELECTION, Confidence(1), tuple(
+                    CommandCard(i, CardColor.BUSTER, None, Confidence(1)) for i in range(1, 6)), (), ())
+                rt._observe = Mock(side_effect=[hand, BattleState(Scene.VICTORY, Confidence(1), (), (), ())])
+                rt._decide = Mock(return_value=action)
+                with patch.object(rt, "_replace_unavailable_np_picks", wraps=rt._replace_unavailable_np_picks) as swap:
+                    result = rt.run()
+                swap.assert_called_once_with(action, hand)
+                self.assertEqual(result.reason, "victory")
+                ok = result.ok
+            else:
+                self.assertTrue(rt._execute_selection(action))
+                ok = rt._wait_turn_settled()
         return ok, rt, lambda name: [f for f, n in reads if n == name], closes
 
     def test_face_attack_only_throttles_fallback_ocr_not_battle_markers(self):
@@ -119,7 +132,15 @@ class AttackWait(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(seen(COMPLETE), [0, 1])
 
-    def test_invalid_np_replaced_by_face_card_uses_regular_polling(self):
+    def test_unavailable_np_replaced_during_battle_keeps_full_polling(self):
+        ok, rt, seen, _ = self.wait([set()] * 3 + [{"战斗_胜利"}], unavailable_np=True)
+        self.assertTrue(ok)
+        rt.executor.select_np.assert_not_called()
+        self.assertEqual([c.args[0] for c in rt.executor.select_card.call_args_list], [2, 3, 1])
+        self.assertEqual(seen(COMPLETE), [0, 1, 2])
+        self.assertEqual(seen(SKIP), [0, 1, 2])
+
+    def test_out_of_range_np_normalization_keeps_full_polling(self):
         ok, rt, seen, _ = self.wait([set()] * 3 + [{MAIN}], np_slot=4)
         self.assertTrue(ok)
         rt.executor.select_np.assert_not_called()
