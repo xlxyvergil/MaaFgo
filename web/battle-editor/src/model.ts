@@ -289,7 +289,11 @@ export function appendSkillAt(servant:Servant|undefined,index:number):Json|undef
  const list=servant?.appendSkills;
  return list?.find(s=>s.num===index+1)??list?.find((s,i)=>s.num==null&&i===index);
 }
-export function makeCard(svt:number|'any',type:number|'np',roster:any[],catalog:Catalog,used:Json[]=[],explicitIndex?:number):Json {
+export function isNativeColorOnly(card?:Json):boolean {
+ return card?.isTD===false&&!Object.hasOwn(card,'card')&&!isAnyServantAttackCard(card)&&!isAutoAttackCard(card)
+  &&Number.isInteger(card.svt)&&card.svt>=0&&card.svt<3;
+}
+export function makeCard(svt:number|'any',type:number|'np',roster:any[],catalog:Catalog,used:Json[]=[],explicitIndex?:number,previous?:Json):Json {
  if(svt==='any'){
   if(type==='np')return {anyServant:true,isTD:true};
   if(![1,2,3].includes(type))throw new Error('请选择红卡、蓝卡、绿卡或宝具。');
@@ -297,6 +301,10 @@ export function makeCard(svt:number|'any',type:number|'np',roster:any[],catalog:
  }
  if(!Number.isInteger(svt)||svt<0||svt>=3||!hasServantIdentity(roster[svt]))throw new Error('请先为这个前排位置选择从者。');
  if(type==='np'){if(used.some(c=>c?.svt===svt&&c?.isTD))throw new Error('同一回合不能重复指定同一位从者的宝具。');return {svt,isTD:true,card:-1};}
+ if(explicitIndex===undefined&&isNativeColorOnly(previous)){
+  if(![1,2,3].includes(type))throw new Error('请选择红卡、蓝卡、绿卡或宝具。');
+  return {svt,isTD:false,cardType:type};
+ }
  const cards=servantFor(catalog,roster[svt]?.svtId,roster[svt])?.cards;
  if(explicitIndex!==undefined){
   if(!cards||cards.length!==5)throw new Error('缺少该从者的完整五张牌组元数据，无法指定牌组卡。');

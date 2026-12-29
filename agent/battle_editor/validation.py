@@ -723,7 +723,11 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
                     else:
                         summary["cards"] += 1
                         index = card.get("card")
-                        if type(index) is not int or not 0 <= index <= 4:
+                        # 旧版原生方案可按从者和颜色选普通卡。不推算牌组索引，也不放过显式 null。
+                        by_color = "card" not in card and card.get("isTD") is False
+                        if by_color:
+                            warning(cp, "native_color_only", "保留按从者和颜色选择的普通卡意图，未指定牌组索引", **loc)
+                        elif type(index) is not int or not 0 <= index <= 4:
                             error(cp + ".card", "invalid_deck_index", "面卡 card 必须是从者五张牌组的索引 0–4，不能用屏幕位置代替", **loc)
                         elif type(svt) is int and 0 <= svt <= 2:
                             card_key = (svt, index)
@@ -733,7 +737,7 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
                         color = card_color(card.get("cardType"))
                         if color is None:
                             error(cp + ".cardType", "unsupported_card_color", "当前执行器只支持 Arts=1、Buster=2、Quick=3 及历史对应字符串", **loc)
-                        if type(svt) is int and 0 <= svt <= 2 and members[svt]:
+                        if not by_color and type(svt) is int and 0 <= svt <= 2 and members[svt]:
                             member_id = members[svt].get("svtId")
                             meta = by_id.get(member_id, {}) if type(member_id) is int else {}
                             deck = meta.get("cards")
