@@ -493,6 +493,9 @@ class AutoBattleRuntime:
                     return BattleResult.fail("stopped", turns)
                 if resolved != plan_turn:
                     plan_turn = self._turn_index = resolved
+                    if scene is Scene.COMMAND_SELECTION and self._fixed_np_positions():
+                        # 波次推进后，之前的观察只为上一组补刀等过宝具。按新计划重新取完整手牌。
+                        continue
                     if not self._has_active_plan() and scene is Scene.MAIN_BATTLE:
                         # 走出最后一组后再按通用策略观察前排和真实 CD。
                         continue
@@ -642,7 +645,7 @@ class AutoBattleRuntime:
                                        if card.available and card.servant_slot not in glare_slots
                                        and card.confidence.passes(MIN_NP_CONFIDENCE)),
                     )
-                required_positions = self._fixed_np_positions(selection_state) if waiting_action is None else {}
+                required_positions = self._fixed_np_positions(selection_state)
                 if required_positions:
                     failure = self._fixed_np_failure(selection_state, required_positions.values())
                     if failure:

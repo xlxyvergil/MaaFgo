@@ -79,11 +79,12 @@ class FixedOrderTests(unittest.TestCase):
         hand = BattleState(Scene.COMMAND_SELECTION, Confidence(1), self.faces,
                            (replace(self.first, confidence=Confidence(.79)), self.second), ())
         latest = replace(hand, np_cards=(self.first, replace(self.second, available=False)))
-        with patch.object(perception, "build", return_value=latest), patch("battle.runtime.runtime.time.sleep"), \
+        with patch.object(perception, "build", return_value=latest) as build, patch("battle.runtime.runtime.time.sleep"), \
                 patch("battle.runtime.runtime.time.monotonic", side_effect=[0, 1]):
             _, result = run._wait_planned_np(self.frame, hand, {}, {1, 2}, 1)
         self.assertIs(result, latest)
         run.controller.post_screencap.assert_called_once()
+        build.assert_called_once_with(run.ctx, run.controller.post_screencap.return_value.wait.return_value.get.return_value)
         with patch.object(perception, "recheck_np_owners", return_value=()):
             self.assertEqual(self.execute(result.np_cards)[0].reason, "planned_np_unconfirmed")
 
@@ -94,6 +95,21 @@ class FixedOrderTests(unittest.TestCase):
         self.assertTrue(result.ok)
         picks = run._execute_selection.call_args.args[0].picks
         self.assertEqual((picks[0], picks[2]), (CardPick(NP, 2), CardPick(NP, 1)))
+
+    def test_advancing_wave_reobserves_cards_for_the_new_plan(self):
+        plan = BattlePlan((TurnPlan(np_order=(1,)), TurnPlan(np_order=(2,))))
+        run = AutoBattleRuntime(NS(tasker=NS(stopping=False)), Mock(), RuleDecider(plan=plan),
+                                StrategyProfile(), roster_servant_ids=ROSTER)
+        first = BattleState(Scene.COMMAND_SELECTION, Confidence(1), self.faces, (self.first,), ())
+        second = replace(first, np_cards=(self.second,))
+        run._resolve_wave = Mock(side_effect=[1, 1])
+        run._observe = Mock(side_effect=[first, second, BattleState(Scene.VICTORY, Confidence(1), (), (), ())])
+        run._execute_selection = Mock(return_value=True)
+        run._wait_turn_settled = Mock(return_value=True)
+        run._post_attack_returned_to_map = False
+        self.assertTrue(run.run().ok)
+        run._execute_selection.assert_called_once()
+        self.assertEqual(run._execute_selection.call_args.args[0].picks[0], CardPick(NP, 2))
 
     def test_order_mismatch_stops_even_when_both_nps_are_present(self):
         action = BattleAction(None, (CardPick(NP, 2), CardPick(NP, 1), CardPick(FACE, 1)))
