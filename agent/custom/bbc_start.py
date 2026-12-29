@@ -9,7 +9,7 @@ _custom_dir = os.path.dirname(os.path.abspath(__file__))
 if _custom_dir not in sys.path:
     sys.path.insert(0, _custom_dir)
 
-from bbc_connection_manager import get_manager
+from bbc_connection_manager import get_manager, stop_owned_bbc
 import mfaalog
 
 
@@ -18,6 +18,7 @@ class StartBbc(CustomAction):
     """检测BBC状态并传递参数给Manager进行启动/连接"""
 
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
+        manager = None
         try:
             # 从 Context 获取节点数据
             node_data = context.get_node_data("启动bbc")
@@ -103,6 +104,8 @@ class StartBbc(CustomAction):
                     else:
                         mfaalog.warning(f"[StartBbc] 无法获取连接状态: {conn_result}")
                     
+                    if context.tasker.stopping:
+                        return CustomAction.RunResult(success=False)
                     if emulator_ready:
                         mfaalog.info("[StartBbc] 模拟器已就绪，无需重复连接")
                         return CustomAction.RunResult(success=True)
@@ -123,7 +126,7 @@ class StartBbc(CustomAction):
                 stop_check=lambda: context.tasker.stopping,
             )
             
-            if success:
+            if success and not context.tasker.stopping:
                 mfaalog.info("[StartBbc] BBC启动并连接成功")
                 return CustomAction.RunResult(success=True)
             else:
@@ -133,3 +136,6 @@ class StartBbc(CustomAction):
         except Exception as e:
             mfaalog.error(f"[StartBbc] 异常: {e}")
             return CustomAction.RunResult(success=False)
+        finally:
+            if manager is not None and context.tasker.stopping:
+                stop_owned_bbc(expected=manager)

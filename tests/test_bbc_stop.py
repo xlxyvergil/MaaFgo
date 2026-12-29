@@ -119,6 +119,76 @@ class BbcStopTests(unittest.TestCase):
             self.assertFalse(manager.restart_bbc_and_connect("auto", {}, 1, stopped.is_set))
         child.terminate.assert_called_once_with()
         self.sock.connect.assert_not_called()
+        self.sock.close.assert_called_once()
+        self.assertIsNone(bbc._manager_instance)
+
+    def test_cancellation_before_launch_never_stops_the_next_manager(self):
+        old = bbc.get_manager()
+        self.assertFalse(old.restart_bbc_and_connect("auto", {}, 1, lambda: True))
+        self.sock.close.assert_called_once_with()
+        bbc.subprocess.Popen.assert_not_called()
+        current = bbc.get_manager()
+        self.assertIsNot(old, current)
+        self.assertTrue(bbc.stop_owned_bbc(expected=old))
+        self.assertIs(bbc.get_manager(), current)
+        self.assertTrue(current.get_state()["callback_listening"])
+        self.sock.close.assert_called_once_with()
+
+    def test_cancel_during_device_connect_releases_both_channels(self):
+        manager = bbc.get_manager()
+        stopped = bbc.threading.Event()
+        child = Mock()
+        child.poll.return_value = None
+
+        def launch():
+            manager._state["bbc_process"] = child
+            return child
+
+        def connect(*args, **kwargs):
+            manager._tcp_sock = Mock()
+            manager._state["connected"] = True
+            stopped.set()
+            return True
+
+        with patch.object(manager, "_launch_bbc", side_effect=launch), \
+             patch.object(manager, "_wait_for_bbc_ready", return_value=True), \
+             patch.object(manager, "connect_tcp", return_value=True), \
+             patch.object(manager, "connect_emulator", side_effect=connect):
+            self.assertFalse(manager.restart_bbc_and_connect("auto", {}, 1, stopped.is_set))
+        child.terminate.assert_called_once_with()
+        self.assertFalse(manager.get_state()["connected"])
+        self.assertFalse(manager.get_state()["callback_listening"])
+        self.assertIsNone(bbc._manager_instance)
+
+    def test_readiness_ignores_unverified_callbacks_and_checks_child_listener(self):
+        manager = bbc.get_manager()
+        child = manager._state["bbc_process"] = Mock(pid=42)
+        child.poll.return_value = None
+        client = Mock()
+        listener = Mock()
+        def accept():
+            if listener.accept.call_count == 2:
+                manager._state["callback_listening"] = False
+            return client, None
+
+        listener.accept.side_effect = accept
+        with patch.object(manager, "_recv_all", side_effect=[
+                b"\0\0\0\x1a", b'{"event":"server_started"}',
+                b"\0\0\0\x1d", b'{"event":"disclaimer_closed"}']):
+            manager._permanent_callback_loop(listener)
+        self.assertFalse(manager._message_queue)
+        address = (bbc.BBC_TCP_HOST, bbc.BBC_TCP_PORT)
+        correct = SimpleNamespace(status=bbc.psutil.CONN_LISTEN, laddr=address)
+        other = SimpleNamespace(status=bbc.psutil.CONN_LISTEN, laddr=(bbc.BBC_TCP_HOST, 123))
+        with patch.object(bbc.psutil, "Process") as process, patch.object(bbc.os.path, "samefile", return_value=True):
+            owner = process.return_value
+            owner.net_connections.side_effect = [[other], [correct]]
+            self.assertTrue(manager._wait_for_bbc_ready(timeout=2))
+            self.assertEqual(owner.net_connections.call_count, 2)
+            process.assert_called_with(42)
+        with patch.object(manager, "send_command", return_value={"success": True}) as command:
+            self.assertTrue(manager._wait_for_bbc_ui_ready(timeout=2))
+            self.assertEqual(command.call_args.args[0], "get_ui_status")
 
     def test_failed_shutdown_releases_listener_and_keeps_handle_for_retry(self):
         manager = bbc.get_manager()
