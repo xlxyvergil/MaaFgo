@@ -13,7 +13,9 @@ from maa.agent.agent_server import AgentServer
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "agent/custom"))
 with patch.object(AgentServer, "custom_action", lambda name: lambda cls: cls):
-    from apple_refill_action import AppleRefill, ListUnconfirmed, PREFIX, RefillUnconfirmed, priority_order
+    from apple_refill_action import (
+        AppleRefill, ListUnconfirmed, PREFIX, RefillUnconfirmed, apple_row_disabled, priority_order,
+    )
 
 
 @contextmanager
@@ -77,7 +79,8 @@ class AppleRefillTests(unittest.TestCase):
     @staticmethod
     def cn_list():
         image = np.zeros((720, 1280, 3), dtype=np.uint8)
-        image[582:617, 490:520] = (110, 86, 55)
+        image[603:632, 548:595] = (220, 218, 217)
+        image[603:632, 683:730] = (220, 218, 217)
         for y, upper, lower in (
             (148, (217, 234, 241), (162, 144, 109)),
             (296, (87, 94, 96), (65, 57, 44)),
@@ -87,9 +90,33 @@ class AppleRefillTests(unittest.TestCase):
             image[y+48:y+101, 440:960] = lower
         return image
 
+    def test_cn_close_button_is_independent_of_translucent_footer(self):
+        image = self.cn_list()
+        # 旧实拍与 QP 本报错截图中，按钮左侧的半透明底栏颜色不同。
+        for footer, button in (
+            ((103, 81, 56), (213, 212, 211)),
+            ((105, 81, 52), (218, 217, 216)),
+            ((138, 95, 49), (220, 218, 217)),
+        ):
+            with self.subTest(footer=footer):
+                image[582:617, 490:520] = footer
+                image[603:632, 548:595] = image[603:632, 683:730] = button
+                self.assertFalse(apple_row_disabled(image, 148, 8))
+                self.assertTrue(apple_row_disabled(image, 296, 8))
+                self.assertTrue(apple_row_disabled(image, 442, 8))
+
+    def test_cn_close_button_requires_both_sides_even_with_loose_row_tolerance(self):
+        for x in (548, 683):
+            with self.subTest(x=x):
+                image = self.cn_list()
+                image[603:632, x:x + 47] = (195, 194, 193)
+                with self.assertRaisesRegex(ListUnconfirmed, "关闭"):
+                    apple_row_disabled(image, 148, 32)
+
     def test_rescan_after_swiping_only_when_the_list_cannot_be_read(self):
         image = self.cn_list()
-        partial = image // 2
+        # 淡入到 40% 时，可用行恰好与灰显配色相似，不能跳到下一个苹果。
+        partial = (image * 0.4).astype(np.uint8)
         for frames, should_consume, expected_wait in (
             ([image], True, 0),
             ([None, partial, image], True, 0.5),
@@ -111,7 +138,7 @@ class AppleRefillTests(unittest.TestCase):
                         refill.refill("custom", order=("silver",))
                         refill.consume.assert_called_once_with("silver", box)
                     else:
-                        with self.assertRaisesRegex(RefillUnconfirmed, "苹果列表底栏颜色异常"):
+                        with self.assertRaisesRegex(ListUnconfirmed, "关闭"):
                             refill.refill("custom", order=("silver",))
                         refill.consume.assert_not_called()
 

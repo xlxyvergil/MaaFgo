@@ -39,13 +39,14 @@ def apple_row_disabled(image, y, tolerance):
         raise ListUnconfirmed("苹果列表行不完整")
     # 翻底时银、蓝、铜图标顶边分别为 148、296、442。采样名称右侧和回复量右侧。
     # 国服 PNG/JPEG 实测中位数跨帧偏差不超过 2，灰显约为正常亮度的 40%。
-    # 容差可通过执行节点 attach.row_color_tolerance 调整。用底栏排除整屏变暗，
-    # 即使所有苹果都灰显，也不需要依赖另一个可用行。
-    def matches(patch, bgr):
-        return np.max(np.abs(np.median(patch, axis=(0, 1)) - bgr)) <= tolerance
+    def matches(patch, bgr, limit=tolerance):
+        return np.max(np.abs(np.median(patch, axis=(0, 1)) - bgr)) <= limit
 
-    if not matches(image[582:617, 490:520], [110, 86, 55]):
-        raise ListUnconfirmed("苹果列表底栏颜色异常")
+    # 半透明底栏会透出关卡背景。用「关闭」文字两侧的按钮底色排除整屏变暗，
+    # 独立于苹果行容差，避免把淡入中的可用行误判为灰显。
+    for x in (548, 683):
+        if not matches(image[603:632, x:x + 47], [217, 216, 215], limit=8):
+            raise ListUnconfirmed("未能确认「关闭」按钮正常显示，无法判断苹果是否可用。请等「行动力回复」窗口完整显示后重试。")
     upper = image[y + 8:y + 36, 620:760]
     lower = image[y + 58:y + 90, 850:945]
     if matches(upper, [218, 234, 241]) and matches(lower, [162, 143, 109]):
