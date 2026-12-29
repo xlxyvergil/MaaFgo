@@ -788,6 +788,20 @@ class RoutingTests(unittest.TestCase):
         r.fight()
         self.assertEqual(c.tasks, [("bbc战斗", {"执行BBC任务": {"attach": {"run_count": 1, "battle_type": 0}}})])
 
+    def test_cn_story_and_strengthening_guard_pods_without_reenabling_restricted_entry(self):
+        for kind in (StoryRunner, StrengtheningRunner):
+            with self.subTest(runner=kind):
+                r, _ = runner([{"进本-战斗主界面已出现"}], runner_type=kind)
+                r.auto_handle_restrictions = False
+                r.ctx.nodes["资源包配置"] = {"attach": {"loaded_resource_package": "cn"}}
+                r.ctx.nodes["原生战斗-茶壶配置"] = {"attach": {"use_teapot": False}}
+                r._fight_current()
+                installed = r.ctx.override
+                self.assertIs(installed["原生战斗-风暴罐配置"]["attach"]["use_storm_pod"], False)
+                entry = installed["进本-限制编队直接开战"]
+                self.assertIs(entry["enabled"], False)
+                self.assertEqual(entry["next"], ["风暴罐-限制编队未核实"])
+
     def test_native_sessions_are_fresh_and_cleaned_on_failure(self):
         r, c = runner([{"进本-战斗主界面已出现"}])
         tokens = []

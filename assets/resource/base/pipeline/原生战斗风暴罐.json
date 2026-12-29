@@ -1,0 +1,79 @@
+{
+  "原生战斗-风暴罐配置": {
+    "doc": "false 要求确认关闭，skip 明确沿用游戏。auto 仅在国服原生主线和强化本选择不使用茶壶时继承关闭。没有开启风暴罐的动作。",
+    "attach": {"use_storm_pod": "auto"}
+  },
+  "风暴罐-限制编队未核实": {
+    "focus": {"Node.Action.Starting": "限制编队跳过了风暴罐核验，已保留现场并停止。请手动核对道具自动使用设定。"},
+    "action": {"type": "DoNothing"},
+    "next": ["原生自动战斗-失败出口"],
+    "timeout": 1,
+    "on_error": []
+  },
+  "风暴罐-外层已开启": {
+    "recognition": {"type": "And", "param": {"all_of": [
+      "茶壶-识别编队页", "茶壶-识别风暴罐",
+      {"recognition": {"type": "TemplateMatch", "param": {
+        "template": "battle/teapot/bar_toggle_on.png", "roi": [840, 640, 95, 80], "threshold": 0.90
+      }}}
+    ]}}
+  },
+  "风暴罐-外层已关闭": {
+    "recognition": {"type": "And", "param": {"all_of": [
+      "茶壶-识别编队页", "茶壶-识别风暴罐",
+      {"recognition": {"type": "TemplateMatch", "param": {
+        "template": "battle/teapot/bar_toggle_off.png", "roi": [840, 640, 95, 80], "threshold": 0.90
+      }}}
+    ]}}
+  },
+  "风暴罐-直接设为关闭": {
+    "next": ["风暴罐-外层开启状态请求关闭"], "timeout": 4000, "on_error": []
+  },
+  "风暴罐-外层开启状态请求关闭": {
+    "doc": "等交替栏重新出现风暴罐且开关仍为开才点击。只允许一次请求；实际响应可能为双道具弹窗。",
+    "recognition": {"type": "And", "param": {"all_of": ["风暴罐-外层已开启"]}},
+    "action": {"type": "Click", "param": {"target": [884, 678, 1, 1]}},
+    "pre_delay": 0, "post_delay": 700, "next": [], "on_error": []
+  },
+  "风暴罐-识别双道具弹窗": {
+    "doc": "国服茶壶弹窗识别已联合标题与右侧茶壶图标。再核实左侧风暴罐图标，不能仅凭左侧按钮操作。",
+    "recognition": {"type": "And", "param": {"all_of": [
+      "茶壶-识别弹窗",
+      {"recognition": {"type": "TemplateMatch", "param": {
+        "template": "battle/teapot/bar_storm_icon.png", "roi": [418, 365, 81, 70], "threshold": 0.90
+      }}}
+    ]}}
+  },
+  "风暴罐-弹窗已开启": {
+    "recognition": {"type": "And", "param": {"all_of": [
+      "风暴罐-识别双道具弹窗",
+      {"recognition": {"type": "TemplateMatch", "param": {
+        "template": "battle/teapot/toggle_on.png", "roi": [525, 365, 80, 85], "threshold": 0.90
+      }}}
+    ]}}
+  },
+  "风暴罐-弹窗已关闭": {
+    "recognition": {"type": "And", "param": {"all_of": [
+      "风暴罐-识别双道具弹窗",
+      {"recognition": {"type": "TemplateMatch", "param": {
+        "template": "battle/teapot/toggle_off.png", "roi": [525, 365, 80, 85], "threshold": 0.90
+      }}}
+    ]}}
+  },
+  "风暴罐-弹窗设为关闭": {
+    "next": ["风暴罐-弹窗开启状态请求关闭"], "timeout": 3000, "on_error": []
+  },
+  "风暴罐-弹窗开启状态请求关闭": {
+    "recognition": {"type": "And", "param": {"all_of": ["风暴罐-弹窗已开启"]}},
+    "action": {"type": "Click", "param": {"target": [563, 404, 1, 1]}},
+    "pre_delay": 0, "post_delay": 700, "next": [], "on_error": []
+  },
+  "风暴罐-关闭设定弹窗": {
+    "next": ["风暴罐-确认关闭后退出弹窗"], "timeout": 3000, "on_error": []
+  },
+  "风暴罐-确认关闭后退出弹窗": {
+    "recognition": {"type": "And", "param": {"all_of": ["风暴罐-弹窗已关闭"]}},
+    "action": {"type": "Click", "param": {"target": [640, 564, 1, 1]}},
+    "pre_delay": 0, "post_delay": 700, "next": [], "on_error": []
+  }
+}
