@@ -116,10 +116,22 @@ class ForecastTests(unittest.TestCase):
         self.assertEqual(result["members"][0]["gross"], (1200 * 6 + 50) * 4)
         self.assertEqual(self.calculate(data, bondBase=0)["summary"]["gross"], 0)
 
+    def test_cap_below_bond_15_cannot_trigger_bonus_or_split_every_run(self):
+        result = self.calculate(runs=10, slots={"1": {"remaining": 100, "to15": 101}})
+        self.assertEqual(result["members"][0]["effective"], 100)
+        self.assertIsNone(result["members"][0]["reached15At"])
+        self.assertEqual([s["bond15Percent"] for s in result["segments"]], [0, 0])
+
+    def test_inventory_disabled_does_not_open_catalog_or_planner_inventory(self):
+        with patch("agent.battle_editor.catalog.inventory_lock", side_effect=AssertionError), \
+                patch("agent.battle_editor.bond_optimizer.read_inventory", side_effect=AssertionError):
+            planner = BondPlanner(ROOT, use_inventory=False)
+            result = forecast_bond(planner, party(), {"bondBase": 1000, "useInventory": False})
+        self.assertEqual(result, self.calculate())
+
     def test_rejects_invalid_data_and_options(self):
         invalid = [{"runs": True}, {"runs": 1000}, {"teaRuns": 2}, {"teaMultiplier": 4},
                    {"frontBonus": 1}, {"slots": {"2": {}}}, {"slots": {"3": {}}},
-                   {"slots": {"1": {"remaining": 100, "to15": 101}}},
                    {"slots": {"1": {"remaining": False}}}, {"slots": {"4": {"typo": 1}}},
                    {"eventPercent": -1}, {"bonus": 20}]
         for options in invalid:

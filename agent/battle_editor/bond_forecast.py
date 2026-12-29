@@ -86,8 +86,6 @@ def _progress(planner, identity, overrides, use_inventory, warnings):
     if level is not None and level >= 15:
         to15 = 0
     to15 = overrides.get("to15", to15)
-    if to15 is not None and remaining is not None and to15 > remaining:
-        raise EditorError("bond_option_invalid", "距15绊点数大于距当前上限点数，请核对号位或关闭库存进度。")
     return extra, remaining, to15
 
 
@@ -106,7 +104,9 @@ def _project(rows, settings):
             points = matcher._bond_points(row["basePoints"], rate, row["flatPoints"]) if settings["bondBase"] else 0
             raw = points * multiplier
             gains.append(raw)
-            for threshold in (row["remaining"], row["to15"]):
+            room, to15 = row["remaining"], row["to15"]
+            # 尚未开放到 15 绊时，超过当前上限的进度本次无法触发。
+            for threshold in (room, to15 if room is None or to15 is None or to15 <= room else None):
                 if raw and threshold is not None and threshold > row["effective"]:
                     span = min(span, (threshold - row["effective"] + raw - 1) // raw)
         per_slot = []

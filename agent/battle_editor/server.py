@@ -210,7 +210,9 @@ class EditorHTTPServer(ThreadingHTTPServer):
     def forecast_bond(self, data, options):
         from .bond_forecast import forecast_bond
         from .bond_optimizer import BondPlanner
-        return forecast_bond(BondPlanner(self.root, self.catalog()), data, options)
+        use_inventory = not (isinstance(options, dict) and options.get("useInventory") is False)
+        planner = BondPlanner(self.root, self.catalog() if use_inventory else None, use_inventory=use_inventory)
+        return forecast_bond(planner, data, options)
 
     def import_capture_inventory(self, raw):
         from .inventory_storage import save_capture_inventory

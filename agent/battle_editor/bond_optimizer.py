@@ -184,11 +184,12 @@ def _bond_breakdown(servants, equips, bond_base, front_supports, *, front_bonus=
 
 
 class BondPlanner:
-    def __init__(self, project_root, catalog=None):
+    def __init__(self, project_root, catalog=None, *, use_inventory=True):
         self.root = Path(project_root).resolve()
         if catalog is None:
-            from .catalog import build_catalog
-            catalog = build_catalog(self.root)
+            from .catalog import build_catalog, build_initial_catalog
+            catalog = (build_catalog(self.root) if use_inventory else
+                       build_initial_catalog(self.root, include_inventory=False))
         self.catalog = catalog
         self.public = {s['id']:s for s in catalog.get('servants', [])}
         self.canonical = {int(alias):s['id'] for s in self.public.values()
@@ -200,7 +201,8 @@ class BondPlanner:
             self.equips = self._database('equip', costs.get('equips') or {})
         except (OSError, ValueError, UnicodeError, EditorError) as error:
             raise EditorError('bond_data_missing', f'羁绊规划资料不可用：{error}', 503) from error
-        inventory = read_inventory(self.root)
+        inventory = (read_inventory(self.root) if use_inventory else
+                     {key: ({"available": False}, {}) for key in ("servants", "equips")})
         self.servant_status, self.owned_servants = inventory['servants']
         self.equip_status, self.owned_equips = inventory['equips']
         # The UI has additional atlas thumbnails which the recognition catalog
