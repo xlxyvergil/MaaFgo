@@ -1,6 +1,5 @@
 import os
 import sys
-import time
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.context import Context
@@ -11,7 +10,6 @@ if _custom_dir not in sys.path:
     sys.path.insert(0, _custom_dir)
 
 from bbc_connection_manager import get_manager
-from bbc_process_utils import is_bbc_process
 import mfaalog
 
 
@@ -115,16 +113,10 @@ class StartBbc(CustomAction):
                 else:
                     mfaalog.warning("[StartBbc] Manager未连接，将重启BBC进程")
             
-            # 步骤2: Kill掉所有BBC进程（清理残留窗口）
-            mfaalog.info("[StartBbc] 步骤2: 清理所有BBC进程...")
-            self._kill_all_bbc_processes()
             if context.tasker.stopping:
                 mfaalog.info("[StartBbc] 检测到任务停止信号，中止 BBC 启动")
                 return CustomAction.RunResult(success=False)
-            time.sleep(2)
-            
-            # 步骤3: 调用Manager的完整重启流程
-            mfaalog.info("[StartBbc] 步骤3: 调用Manager重启BBC并连接模拟器...")
+            # 只允许管理器重启本实例的子进程。
             # 传入停止检查回调：MXU 点停止（post_stop）后立即中止，不再拉起 BBC
             success = manager.restart_bbc_and_connect(
                 connect_cmd, connect_args, max_retries=5,
@@ -141,28 +133,3 @@ class StartBbc(CustomAction):
         except Exception as e:
             mfaalog.error(f"[StartBbc] 异常: {e}")
             return CustomAction.RunResult(success=False)
-    
-    def _kill_all_bbc_processes(self):
-        """强制终止所有BBC相关进程"""
-        try:
-            import psutil
-            killed_count = 0
-            
-            for proc in psutil.process_iter(['pid', 'name', 'cmdline']):
-                try:
-                    name = proc.info.get('name') or ''
-                    cmdline = proc.info.get('cmdline') or []
-                    if is_bbc_process(name, cmdline):
-                        mfaalog.info(f"[StartBbc] 终止进程: PID={proc.pid}, cmdline={cmdline}")
-                        proc.kill()
-                        killed_count += 1
-                except (psutil.NoSuchProcess, psutil.AccessDenied):
-                    continue
-            
-            if killed_count > 0:
-                mfaalog.info(f"[StartBbc] 已终止 {killed_count} 个BBC进程")
-            else:
-                mfaalog.info("[StartBbc] 未发现BBC进程")
-                
-        except Exception as e:
-            mfaalog.error(f"[StartBbc] 终止进程时异常: {e}")
