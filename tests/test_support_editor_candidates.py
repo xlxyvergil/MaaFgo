@@ -261,6 +261,18 @@ class ChaldeaCandidateExecutionTests(unittest.TestCase):
         self.assertEqual(self.action._match_ce.call_count, 6)   # 三个候选 × 两帧各判一次
         self.action._tap.assert_not_called()
 
+    def test_grand_last_choice_runs_and_overflow_is_rejected(self):
+        choices = [{'id': i} for i in range(2, 33)]
+        self.item.update(grandSvt=True, equip1={'id': 1, 'candidates': choices})
+        self.action._match_ce.side_effect = lambda _image, _dir, _x, _y, name, *_: name == '礼装32.png'
+        self.assertTrue(validate_battle(share(self.item))['valid'])
+        self.assertTrue(self.run_search().success)
+        self.action._tap.assert_called_once()
+        choices.append({'id': 33})
+        with self.assertRaisesRegex(ValueError, '32'):
+            criteria(share(self.item))
+        self.assertIn('too_many_equip_candidates', {i['code'] for i in validate_battle(share(self.item))['issues']})
+
     def test_grand_each_cell_needs_its_own_or_match(self):
         self.item.update(grandSvt=True, equip3={'id': 404, 'candidates': [
             {'id': 505, 'limitBreak': True}]}, classBoardData={'grandBondEquipSkillChange': False})

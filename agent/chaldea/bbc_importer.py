@@ -12,6 +12,11 @@ import json
 import re
 from pathlib import Path
 
+try:
+    from ..battle.data.chaldea_roster import equip_choice_limit
+except ImportError:
+    from battle.data.chaldea_roster import equip_choice_limit
+
 from .servant_types import MYSTIC_CODE_ID_TO_BBC_SN, ORDER_CHANGE_MYSTIC_CODE_IDS
 
 
@@ -141,8 +146,9 @@ def _equip_ids(value: object, equips: dict, *, grand: bool = False) -> tuple[lis
         if isinstance(raw, list):
             if not raw:
                 continue
-            if grand and len(raw) > 3:
-                raise BbcImportError(f"助战礼装第 {index + 1} 格超过 3 个候选，无法完整导入；请先减少候选")
+            limit = equip_choice_limit(grand, index + 1)
+            if grand and len(raw) > limit:
+                raise BbcImportError(f"助战礼装第 {index + 1} 格超过 {limit} 个候选，无法完整导入；请先减少候选")
             if not grand and len(raw) > 1:
                 warnings.append(f"BBC 普通助战第 {index + 1} 组在实战仅检测首个礼装，已按其实际逻辑导入；该组后续 {len(raw) - 1} 个候选不会在 BBC 中执行")
             choices = raw if grand else raw[:1]
@@ -158,8 +164,9 @@ def _equip_ids(value: object, equips: dict, *, grand: bool = False) -> tuple[lis
                     result[target].append(ids[0])
             else:
                 warnings.append(f"助战礼装“{name}”无法唯一匹配 Chaldea 礼装 ID，未导入")
-        if len(result[target]) > 3:
-            raise BbcImportError(f"助战礼装第 {target + 1} 格超过 3 个可执行候选，无法完整导入；请先减少候选")
+        limit = equip_choice_limit(grand, target + 1)
+        if len(result[target]) > limit:
+            raise BbcImportError(f"助战礼装第 {target + 1} 格超过 {limit} 个可执行候选，无法完整导入；请先减少候选")
     return result, warnings
 
 

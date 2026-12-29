@@ -7,6 +7,11 @@ Chaldea BattleShareData → BBchannel settings JSON 转换逻辑
 import logging
 from typing import Optional, Dict, List, Tuple, Any, Union
 
+try:
+    from ..battle.data.chaldea_roster import equip_choice_limit
+except ImportError:
+    from battle.data.chaldea_roster import equip_choice_limit
+
 from .servant_types import (
     SupportType, ServantInfo, MysticCodeInfo, TeamFormation,
     ORDER_CHANGE_MYSTIC_CODE_IDS,
@@ -105,8 +110,9 @@ def _candidate_assist_settings(team_data: dict) -> Optional[dict]:
         if not isinstance(raw, dict):
             raise ValueError(f"BBC 导出的 {key} 必须是礼装对象")
         alternatives = raw.get("candidates") or []
-        if not isinstance(alternatives, list) or len(alternatives) > 2:
-            raise ValueError(f"BBC 导出的 {key} 最多支持 3 个礼装候选")
+        limit = equip_choice_limit(grand, number)
+        if not isinstance(alternatives, list) or len(alternatives) >= limit:
+            raise ValueError(f"BBC 导出的 {key} 最多支持 {limit} 个礼装候选")
         primary = dict(raw)
         if number == 1:
             # Resolve aliases per field, as native support does. Null IDs may

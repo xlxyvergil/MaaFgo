@@ -182,3 +182,13 @@ test('all dragged CE fields are detached before either side changes',()=>{
  assert.equal(canStartEquipDrag(data,at(0)),false);assert.equal(swapEquipRequirements(data,at(0),at(1)),false);
  delete a.equip1.future.unsupported;assert.deepEqual(data,before);
 });
+
+test('grand groups cannot overflow a normal support slot in either direction',()=>{
+ const choices={id:1,candidates:[{id:2},{id:3},{id:4}]};
+ const data:Json={team:{onFieldSvts:[{supportType:'friend',grandSvt:true,equip1:choices},
+  {supportType:'friend',equip1:{id:5}},null],backupSvts:[]}};
+ assert.equal(canDropEquipDrag(data,at(0),at(1)),false);
+ assert.equal(canDropEquipDrag(data,at(1),at(0)),false);
+ assert.equal(swapEquipRequirements(data,at(0),at(0,'equip3')),true);
+ assert.deepEqual(data.team.onFieldSvts[0].equip3,choices);
+});

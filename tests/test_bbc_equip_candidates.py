@@ -96,11 +96,29 @@ class BbcEquipCandidateTests(unittest.TestCase):
         self.assertEqual(share['team']['onFieldSvts'][2]['equip1'], {'id': 1})
         self.assertTrue(any('not in catalog' in message for message in warnings))
 
-    def test_more_than_three_candidates_or_groups_is_explicitly_rejected(self):
-        for source in [config(assistEquip=['CE A'] * 4),
-                       config(assistMode='冠位助战', assistEquip=[['CE A', 'CE B', 'CE C', 'CE D'], None, None])]:
-            with self.subTest(source=source), self.assertRaisesRegex(BbcImportError, '3'):
-                self.convert(source)
+    def test_three_cells_but_four_or_more_choices_per_grand_cell(self):
+        with self.assertRaisesRegex(BbcImportError, '3'):
+            self.convert(config(assistEquip=['CE A'] * 4))
+        share, _ = self.convert(config(assistMode='冠位助战',
+                                       assistEquip=[['CE A', 'CE B', 'CE C', 'CE D'], None, None]))
+        cell = share['team']['onFieldSvts'][2]['equip1']
+        self.assertEqual([c["id"] for c in cell['candidates']], [2, 3, 4])
+        with self.assertRaisesRegex(BbcImportError, '32'):
+            self.convert(config(assistMode='冠位助战', assistEquip=[['CE A'] * 33]))
+
+    def test_grand_choices_roundtrip_both_slots_and_keep_bond_slot_single(self):
+        choices = ['CE A', 'CE B', 'CE C', 'CE D']
+        data, _ = self.convert(config(assistMode='冠位助战', fullEquip=1,
+                                      assistEquip=[choices, None, choices[::-1]]))
+        exported = self.export(data)
+        self.assertEqual(exported['assistEquip'], [choices, None, choices[::-1]])
+        self.assertEqual(exported['fullEquip'], 1)
+        restored, _ = self.convert(exported)
+        for key in ('equip1', 'equip3'):
+            self.assertEqual(restored['team']['onFieldSvts'][2][key], data['team']['onFieldSvts'][2][key])
+        for groups in ([None, ['CE A', 'CE B'], None], [None] * 4):
+            with self.assertRaises(BbcImportError):
+                self.convert(config(assistMode='冠位助战', assistEquip=groups))
 
     def test_single_equipment_structure_stays_unchanged(self):
         share, _ = self.convert(config(assistEquip='CE A', fullEquip=1))
