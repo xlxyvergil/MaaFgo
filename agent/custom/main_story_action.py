@@ -168,6 +168,7 @@ class StoryRunner:
             raise ValueError("战败重进次数无法读取。请将“战败重进次数上限”设为1至9后重试。")
         self._defeat_retries = 0
         self._dialogue_choices = {}
+        self._last_dubai_notice = None
         self._spirit_stones_used = 0
         self.reset_restriction_state()
 
@@ -610,6 +611,49 @@ class StoryRunner:
                 return name, label, choice
         return None
 
+    def _dubai_notice(self, image):
+        """只处理国服迪拜的已知通知，不能让其余确认框进入通用开始按钮分支。"""
+        if type(self) is not StoryRunner or self.config.get("server") != "cn":
+            return False
+        package = (self.ctx.get_node_data("资源包配置") or {}).get("attach", {})
+        if package.get("loaded_resource_package") != "cn":
+            return False
+        panel = self.reco("主线-迪拜通知底板", image)
+        single = self.reco("主线-迪拜通知单按钮", image)
+        node = "主线-迪拜观光通知关闭"
+        button = self.reco(node, image) if single else None
+        # 局部亮色也可能来自地图。底板遮挡时仅对实际读到关闭的候选保留保护。
+        if panel or button:
+            title = self.reco("主线-迪拜地图标题", image)
+            notice = self.reco("主线-迪拜观光通知正文", image)
+            if not title and not notice:
+                self._last_dubai_notice = None
+                return False
+            if (panel and title and not notice and not single
+                    and self.reco("主线-迪拜战前编队提示", image)):
+                # 只在原有 entering 分支由进本节点复核并操作，地图定位及结算不点击开始。
+                self._last_dubai_notice = None
+                return False
+            if not (panel and title and notice and single):
+                raise StoryStopped("迪拜弹窗未确认为特别观光开放通知，已保留现场，请手动核对。")
+            if not button or len(getattr(button, "all_results", None) or ()) != 1:
+                raise StoryStopped("迪拜观光通知未确认唯一的关闭按钮，已保留现场。")
+            x, y, w, h = button.box
+            if not (610 <= x + w / 2 <= 670 and 545 <= y + h / 2 <= 580):
+                raise StoryStopped("迪拜观光通知的关闭按钮位置异常，已保留现场。")
+        else:
+            node = "主线-迪拜计数提升继续"
+            button = self.reco(node, image)
+            if not button:
+                self._last_dubai_notice = None
+                return False
+        if self._last_dubai_notice == node:
+            raise StoryStopped("迪拜通知点击后仍未消失，已停止重复操作，请手动核对。")
+        self.action(node, button)
+        self._last_dubai_notice = node
+        self.pause(1)
+        return True
+
     def interrupt(self, image, *, entering=False, forming=False, confirmed_page=None):
         """已识别事件才操作；剧情跳过分帧确认，避免切换中重复点击。"""
         formation_stage = entering or forming
@@ -683,6 +727,8 @@ class StoryRunner:
             self.ctx.clear_hit_count("跳过剧情-点击跳过")
             self.action("跳过剧情-点击跳过", result)
             self.skip_confirm_until = self.clock() + 4
+            return True
+        if confirmed_page is None and self._dubai_notice(image):
             return True
         # run_action 不执行 next；必须调用实际关闭叶子，不能调用仅分发的父节点。
         names = ["主线-右上公告关闭", "进本-普通告知弹窗关闭"]

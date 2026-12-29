@@ -1,4 +1,93 @@
 {
+  "主线-迪拜通知底板": {
+    "doc": "仅作快速筛选。通用蓝色弹窗仍须核对右上地图名、解锁通知四行全文及底部唯一按钮。",
+    "recognition": {"type": "And", "param": {"all_of": [
+      {"recognition": {"type": "ColorMatch", "param": {
+        "roi": [214, 125, 70, 40], "method": 4, "lower": [27, 55, 100], "upper": [112, 134, 180], "count": 2100
+      }}},
+      {"recognition": {"type": "ColorMatch", "param": {
+        "roi": [993, 330, 70, 40], "method": 4, "lower": [16, 59, 122], "upper": [87, 141, 210], "count": 2100
+      }}}
+    ]}}
+  },
+  "主线-迪拜地图标题": {
+    "doc": "海滩实拍会在都市与迪拜之间读出一个空格。仍须完整匹配整行标题。",
+    "recognition": {"type": "OCR", "param": {
+      "roi": [840, 3, 409, 58], "only_rec": true, "expected": ["^幸福累计都市 ?迪拜$"], "threshold": 0.93
+    }}
+  },
+  "主线-迪拜战前编队提示": {
+    "doc": "第5节战前编队确认。完整正文和双按钮同帧命中后交回原进本流程。此节点没有点击动作。",
+    "recognition": {"type": "And", "param": {"all_of": [
+      {"sub_name": "cn/主线公告弹窗/主线-迪拜战前编队提示/OCR1", "recognition": {"type": "OCR", "param": {
+        "roi": [440, 268, 397, 48], "only_rec": true, "expected": ["^将在战斗前进行编队[。.]?$"], "threshold": 0.95
+      }}},
+      {"sub_name": "cn/主线公告弹窗/主线-迪拜战前编队提示/OCR2", "recognition": {"type": "OCR", "param": {
+        "roi": [570, 230, 142, 49], "only_rec": true, "expected": ["^该关卡$"], "threshold": 0.95
+      }}},
+      {"sub_name": "cn/主线公告弹窗/主线-迪拜战前编队提示/OCR3", "recognition": {"type": "OCR", "param": {
+        "roi": [496, 343, 284, 50], "only_rec": true, "expected": ["^是否开始关卡[？?]$"], "threshold": 0.95
+      }}},
+      {"sub_name": "cn/主线公告弹窗/主线-迪拜战前编队提示/OCR4", "recognition": {"type": "OCR", "param": {
+        "roi": [386, 535, 103, 52], "only_rec": true, "expected": ["^取消$"], "threshold": 0.95
+      }}},
+      {"sub_name": "cn/主线公告弹窗/主线-迪拜战前编队提示/OCR5", "recognition": {"type": "OCR", "param": {
+        "roi": [787, 536, 104, 51], "only_rec": true, "expected": ["^开始$"], "threshold": 0.95
+      }}}
+    ]}}
+  },
+  "主线-迪拜观光通知正文": {
+    "doc": "只认特别观光关卡开放通知。每行都要命中，避免识别到列表、进本或指令纹章替换提示。",
+    "recognition": {"type": "And", "param": {"all_of": [
+      {"sub_name": "cn/主线公告弹窗/主线-迪拜观光通知正文/OCR1", "recognition": {"type": "OCR", "param": {
+        "roi": [463, 259, 346, 42], "only_rec": true, "expected": ["^出现了特别观光关卡[。.]?$"], "threshold": 0.93
+      }}},
+      {"sub_name": "cn/主线公告弹窗/主线-迪拜观光通知正文/OCR2", "recognition": {"type": "OCR", "param": {
+        "roi": [470, 222, 340, 49], "only_rec": true, "expected": ["^在「.+」$"], "threshold": 0.93
+      }}},
+      {"sub_name": "cn/主线公告弹窗/主线-迪拜观光通知正文/OCR3", "recognition": {"type": "OCR", "param": {
+        "roi": [464, 321, 345, 43], "only_rec": true, "expected": ["^通关特别观光关卡[，,]?$"], "threshold": 0.93
+      }}},
+      {"sub_name": "cn/主线公告弹窗/主线-迪拜观光通知正文/OCR4", "recognition": {"type": "OCR", "param": {
+        "roi": [466, 358, 345, 43], "only_rec": true, "expected": ["^提升幸福计数值吧[！!]?$"], "threshold": 0.93
+      }}}
+    ]}}
+  },
+  "主线-迪拜通知单按钮": {
+    "doc": "单按钮实拍白底超过一万像素。取消与开始分列时，中间区域仅约四千像素。",
+    "recognition": {"type": "ColorMatch", "param": {
+      "roi": [520, 535, 245, 55], "method": 4, "lower": [210, 210, 210], "upper": [255, 255, 255], "count": 8000
+    }}
+  },
+  "主线-迪拜观光通知关闭": {
+    "doc": "只由主线调度在同帧核实标题和正文后执行。检查完整按钮行，要求唯一识别框位于中间。",
+    "recognition": {"type": "OCR", "param": {
+      "roi": [210, 510, 856, 91], "expected": ["^关闭$"], "threshold": 0.95
+    }},
+    "action": {"type": "Click"},
+    "post_delay": 500,
+    "next": [], "on_error": []
+  },
+  "主线-迪拜计数提升继续": {
+    "doc": "仅在计数提升标题、心形框内数值和底部触屏提示同帧出现时点击提示。数字仍滚动时无提示，不操作。",
+    "recognition": {"type": "And", "param": {"box_index": 3, "all_of": [
+      {"recognition": {"type": "ColorMatch", "param": {
+        "roi": [450, 44, 415, 58], "method": 4, "lower": [180, 20, 70], "upper": [255, 160, 210], "count": 4000
+      }}},
+      {"sub_name": "cn/主线公告弹窗/主线-迪拜计数提升继续/OCR1", "recognition": {"type": "OCR", "param": {
+        "roi": [456, 42, 413, 68], "only_rec": true, "expected": ["^幸福计数器计数提升[！!]?$"], "threshold": 0.93
+      }}},
+      {"sub_name": "cn/主线公告弹窗/主线-迪拜计数提升继续/OCR2", "recognition": {"type": "OCR", "param": {
+        "roi": [775, 313, 270, 126], "expected": ["^[0-9]{1,5}$"], "threshold": 0.95
+      }}},
+      {"sub_name": "cn/主线公告弹窗/主线-迪拜计数提升继续/OCR3", "recognition": {"type": "OCR", "param": {
+        "roi": [475, 606, 340, 83], "expected": ["^请点击游戏界面$"], "threshold": 0.95
+      }}}
+    ]}},
+    "action": {"type": "Click"},
+    "post_delay": 500,
+    "next": [], "on_error": []
+  },
   "主线-右上公告关闭": {
     "doc": "国服正式节点。2026-10-30主线进度公告实图裁剪；仅匹配右上角菱形叉号，不依赖活动名称。主线interrupt在地图识别前调用，识别后点击并重拍；区别于底部关闭按钮的进本-普通告知弹窗关闭。",
     "recognition": {
