@@ -19,7 +19,8 @@
                         "苹果优先级2",
                         "苹果优先级3",
                         "苹果优先级4",
-                        "铜苹果一次拉满"
+                        "铜苹果一次拉满",
+                        "苹果库存保底"
                     ],
                     "pipeline_override": {
                         "全局-战前吃体力": {
@@ -156,6 +157,30 @@
                 {"name": "gold", "label": "金苹果", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot4": "gold"}}}},
                 {"name": "none", "label": "不使用", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"slot4": "none"}}}}
             ]
+        },
+        "苹果库存保底": {
+            "type": "switch",
+            "label": "苹果库存保底",
+            "description": "开启后仅单个使用普通苹果，忽略铜苹果拉满设置。达到保留量就尝试下一档，库存或单次用量无法确认时停止。",
+            "default_case": "No",
+            "cases": [
+                {"name": "No", "label": "关闭", "pipeline_override": {"全局-苹果接续-执行": {"attach": {"reserve_enabled": false}}}},
+                {"name": "Yes", "label": "开启", "option": ["苹果保留量"], "pipeline_override": {"全局-苹果接续-执行": {"attach": {"reserve_enabled": true}}}}
+            ]
+        },
+        "苹果保留量": {
+            "type": "input",
+            "label": "各类苹果至少保留",
+            "inputs": [
+                {"name": "gold", "label": "金苹果", "default": "0", "pipeline_type": "int", "verify": "^[0-9]{1,6}$"},
+                {"name": "silver", "label": "银苹果", "default": "0", "pipeline_type": "int", "verify": "^[0-9]{1,6}$"},
+                {"name": "copper", "label": "铜苹果", "default": "0", "pipeline_type": "int", "verify": "^[0-9]{1,6}$"},
+                {"name": "blue", "label": "青苹果（蓝苹果）", "default": "0", "pipeline_type": "int", "verify": "^[0-9]{1,6}$"}
+            ],
+            "pipeline_override": {"全局-苹果接续-执行": {"attach": {
+                "reserve_gold": "{gold}", "reserve_silver": "{silver}",
+                "reserve_copper": "{copper}", "reserve_blue": "{blue}"
+            }}}
         },
         "铜苹果一次拉满": {
             "type": "switch",
