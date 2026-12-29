@@ -412,8 +412,16 @@ def _read_crit_percents(context, img, cards: Tuple[CommandCard, ...]) -> Tuple[C
 def _detect_crit_percent(context, img, ui_slot: int) -> int | None:
     if hasattr(img, "to_numpy"):
         img = img.to_numpy()
-    if getattr(img, "shape", ()) != (720, 1280, 3) or ui_slot not in range(1, 6):
+    shape = getattr(img, "shape", ())
+    if len(shape) != 3 or shape[2] not in (3, 4) or ui_slot not in range(1, 6):
         return None
+    if not shape[0] or shape[0] * 16 != shape[1] * 9:
+        return None
+    if shape[2] == 4:
+        img = img[:, :, :3].copy()
+    if shape[:2] != (720, 1280):
+        import cv2
+        img = cv2.resize(img, (1280, 720), interpolation=cv2.INTER_AREA)
     star = config.FACE_CRIT_STAR_NODE
     slot_x = config.FACE_CRIT_STAR_X[ui_slot - 1]
     badge = context.run_recognition(star, img, {
@@ -424,7 +432,8 @@ def _detect_crit_percent(context, img, ui_slot: int) -> int | None:
     if not badge.hit:
         # Zero hides the star. A blank transition or a near-match isn't evidence of zero.
         area = img[395:535, (ui_slot-1)*256+50:(ui_slot-1)*256+205]
-        if not area.size or area.std() < 15 or any(
+        badge_area = img[329:431, slot_x - 30:slot_x + 31]
+        if area.std() < 15 or badge_area.std() < 10 or any(
                 h.score >= .50 for h in (getattr(badge, "all_results", None) or ())):
             return None
         return 0
@@ -443,6 +452,7 @@ def _detect_crit_percent(context, img, ui_slot: int) -> int | None:
         return None
 
     node = config.FACE_CRIT_PERCENT_NODE
+    observed = None
     values = []
     strong_reads = 0
     for dx, dy, w, h in ((0, 0, width, height), (-10, 0, 116, 42), (-7, 1, 115, 41)):
@@ -456,8 +466,9 @@ def _detect_crit_percent(context, img, ui_slot: int) -> int | None:
         if not match:
             continue
         value = int(match[1])
-        if values and value != values[0]:
+        if observed is not None and value != observed:
             return None
+        observed = value
         if dx == 0 and badge.best_result.score >= .80:
             return value
         score = getattr(result.best_result, "score", 0)
@@ -490,9 +501,10 @@ def _detect_crit_percent(context, img, ui_slot: int) -> int | None:
         if not retry or not retry.hit or not retry.best_result or retry.best_result.score < .95:
             return None
         match = re.fullmatch(r"([1-9]0|100)%", retry.best_result.text)
-        if not match or (values and int(match[1]) != values[0]):
+        if not match or (observed is not None and int(match[1]) != observed):
             return None
-        values.append(int(match[1]))
+        observed = int(match[1])
+        values.append(observed)
     return values[0]
 
 

@@ -108,6 +108,8 @@ class ComposedPerceptionTests(unittest.TestCase):
                 self.assertEqual(perception._detect_crit_percent(ctx, image, index), expected)
                 self.assertTrue(all(c.args[1] is image for c in ctx.run_recognition.call_args_list))
         ctx = NS(run_recognition=Mock(return_value=result()))
+        self.assertIsNone(perception._detect_crit_percent(ctx, image, 5))
+        image[330:360, 1051:1112] = 80
         self.assertEqual(perception._detect_crit_percent(ctx, image, 5), 0)
         ctx.run_recognition.return_value = NS(hit=False, all_results=[NS(score=.54)])
         self.assertIsNone(perception._detect_crit_percent(ctx, image, 5))
@@ -123,6 +125,17 @@ class ComposedPerceptionTests(unittest.TestCase):
             ctx = NS(run_recognition=Mock(side_effect=reads))
             self.assertEqual(perception._detect_crit_percent(ctx, image, 1), expected)
             self.assertEqual(ctx.run_recognition.call_count, calls)
+
+    def test_weak_read_can_veto_a_different_number_after_normalization(self):
+        for shape in ((720, 1280, 4), (540, 960, 3)):
+            image = np.full(shape, 220, np.uint8)
+            badge = NS(hit=True, best_result=NS(score=.76), box=(42, 370, 19, 27))
+            low = result(True, "10%")
+            low.best_result.score = .9
+            ctx = NS(run_recognition=Mock(side_effect=[badge, low, result(True, "100%"), result(True, "100%")]))
+            self.assertIsNone(perception._detect_crit_percent(ctx, image, 1))
+            self.assertEqual(ctx.run_recognition.call_count, 3)
+            self.assertEqual(ctx.run_recognition.call_args.args[1].shape, (720, 1280, 3))
 
     def test_crit_retry_masks_only_the_glint_under_the_digit_gap(self):
         image = np.zeros((720, 1280, 3), np.uint8)
