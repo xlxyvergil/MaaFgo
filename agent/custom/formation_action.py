@@ -2640,6 +2640,8 @@ class AutoFormationFromChaldea(CustomAction):
         )
         lines = [re.sub(r"\s+", "", result.text) for result in (detail.all_results if detail else ())
                  if result.score >= .90 and result.text]
+        if roi == FORMATION_COST_ALERT_ROI and "超过消耗上限" in lines:
+            return "超过消耗上限"
         return lines[0] if len(lines) == 1 else ""
 
     def _cost_red(self, image, roi, *, numerator=False):
@@ -2652,13 +2654,21 @@ class AutoFormationFromChaldea(CustomAction):
         blue, green, red = cv2.split(area)
         return np.mean((red > 155) & (green < 70) & (blue < 70)) >= .04
 
-    def _check_formation_cost(self, *, after_save=False):
+    @classmethod
+    def check_restricted_cost(cls, context):
+        """限制编队由 Pipeline 直接点击决定，复用普通编队的保存前校验。"""
+        guard = cls()
+        guard.context = context
+        guard.controller = context.tasker.controller
+        guard._check_formation_cost(restricted=True)
+
+    def _check_formation_cost(self, *, after_save=False, restricted=False):
         """编辑页与超限弹窗都保留右下方总消耗。红字或明确拒绝时绝不继续。"""
-        image = self._shot()
+        image = self._init_scale() if restricted else self._shot()
         if image is None:
             raise ValueError("formation_cost_unconfirmed: 未能获取编队画面")
         marker = self._match_template(image, getattr(self, "edit_marker", None), (1030, 610, 250, 110))
-        editing = marker is not None and marker[0] >= .80
+        editing = restricted or (marker is not None and marker[0] >= .80)
         alert = after_save and "超过消耗上限" in self._formation_ocr_line(image, FORMATION_COST_ALERT_ROI)
         # 拒绝弹窗可能遮住编辑标记。标题和消耗分子同时为红色时，即使标题 OCR 失败也要复核。
         red_cost = self._cost_red(image, FORMATION_COST_ROI, numerator=True)

@@ -435,7 +435,8 @@ class EntryRoutingTests(unittest.TestCase):
         for support in ("进本-选择助战", "助战action", "Chaldea助战action"):
             with self.subTest(support=support):
                 seen = self.run_graph(self.entry_graph(support), "进本流程",
-                                      [{support}, {popup, formation}, {"自动编队-编队决定"}, {formation}])
+                                      [{support}, {popup, formation}, {"进本-限制编队决定"},
+                                       {"自动编队-编队决定"}, {formation}])
                 self.assertEqual(seen.count(popup), 1)
                 self.assertEqual(seen.count("自动编队-编队决定"), 1)
                 self.assertLess(seen.index(popup), seen.index("进本-限制编队决定"))
@@ -503,7 +504,8 @@ class EntryRoutingTests(unittest.TestCase):
         notice, auto, decide, formation = ("进本-编成条件提示", "进本-自动编队确认",
                                            "自动编队-编队决定", "进本-队伍确认")
         for support in ("进本-选择助战", "助战action", "Chaldea助战action"):
-            for order in ((notice, auto, decide), (auto, decide, notice), (notice,)):
+            guard = "进本-限制编队决定"
+            for order in ((notice, auto, guard, decide), (auto, guard, decide, notice), (notice,)):
                 with self.subTest(support=support, order=order):
                     screens = [{support}] + [{n} for n in order] + [{formation}]
                     seen = self.run_graph(self.entry_graph(support), "进本流程", screens)

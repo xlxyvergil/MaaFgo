@@ -5,7 +5,7 @@ from unittest.mock import Mock, call, patch
 
 import numpy as np
 
-from formation_test_support import formation as f
+from formation_test_support import battle_action, formation as f
 
 
 class FormationCostTests(unittest.TestCase):
@@ -72,3 +72,29 @@ class FormationCostTests(unittest.TestCase):
         self.occupied[680:702, 920:950] = (0, 0, 245)
         a._check_formation_cost(after_save=True)
         a._formation_ocr_line.assert_called_once_with(self.occupied, f.FORMATION_COST_ALERT_ROI)
+
+    def test_ambiguous_title_preserves_rejection_without_edit_marker(self):
+        a = self.action
+        a.context.run_recognition_direct = Mock(side_effect=[
+            NS(all_results=[NS(text="超过消耗上限", score=.98), NS(text="关闭", score=.99)]),
+            NS(all_results=[]),
+        ])
+        with self.assertRaisesRegex(ValueError, "formation_cost_exceeded.*读数未核实"):
+            a._check_formation_cost(after_save=True)
+        a.controller.post_click.assert_not_called()
+
+    def test_restricted_callback_guards_only_the_direct_decision_path(self):
+        ctx = self.action.context
+        ctx.tasker.controller = self.action.controller
+        ctx.run_recognition_direct = Mock()
+        marker = battle_action.MarkNativeFormationRestricted()
+        with patch.object(f.AutoFormationFromChaldea, "_shot", return_value=self.empty) as shot, \
+                patch.object(battle_action, "context_session", return_value=(0, None)):
+            self.assertTrue(marker.run(ctx, NS(node_name="进本-其他限制确认")).success)
+            shot.assert_not_called()
+            for text, expected in (("124/117", False), ("112/117", True)):
+                ctx.run_recognition_direct.return_value = NS(all_results=[NS(text=text, score=.99)])
+                self.assertEqual(marker.run(ctx, NS(node_name="进本-限制编队决定")).success, expected)
+            shot.return_value = None
+            self.assertFalse(marker.run(ctx, NS(node_name="进本-限制编队决定")).success)
+        ctx.tasker.controller.post_click.assert_not_called()
