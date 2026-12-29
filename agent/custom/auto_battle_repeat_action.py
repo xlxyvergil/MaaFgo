@@ -214,6 +214,12 @@ class AutoBattleRepeatAction(CustomAction):
                     "action": {"type": "DoNothing"}, "next": ["原生自动战斗-失败出口"],
                     "on_error": [], "post_delay": 0, "timeout": 1,
                 }
+            # 每次进入补体弹窗时重设错误出口。嵌套动作已提示耗尽时，不再误报库存无法确认。
+            battle_override["全局-战前吃体力"] = {"anchor": {"周回补体失败": "全局-苹果接续-无法确认"}}
+            battle_override["全局-苹果接续-执行"] = {
+                "on_error": ["[Anchor]周回补体失败"],
+            }
+            battle_override["全局-苹果接续-普通苹果耗尽"]["anchor"] = {"周回补体失败": "原生自动战斗-失败出口"}
 
         success_count = 0
         last_refresh_at = 0
