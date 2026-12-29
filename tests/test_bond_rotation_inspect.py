@@ -35,10 +35,11 @@ class InspectionTests(unittest.TestCase):
             self.assertEqual(detail_press(ctrl, point), {"type": "LongPress", "param": {"target": point}})
         self.assertEqual(detail_press(None, point, 3000),
                          {"type": "LongPress", "param": {"target": point, "duration": 3000}})
-        ctrl = NS(info={"type": "adb", "input_methods": 1})
-        for duration in (None, 1800):
-            self.assertEqual(detail_press(ctrl, point, duration), {"type": "Swipe", "param": {
-                "begin": point, "end": point, "duration": duration or 3000}})
+        for kind in ("adb", "Adb", "ADB"):
+            ctrl = NS(info={"type": kind, "input_methods": 1})
+            for duration in (None, 1800):
+                self.assertEqual(detail_press(ctrl, point, duration), {"type": "Swipe", "param": {
+                    "begin": point, "end": point, "duration": duration or 3000}})
 
     def test_confirm_both_numbers_and_keep_order(self):
         result = self.read([6, 1, 2, 6], [
