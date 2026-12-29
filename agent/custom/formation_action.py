@@ -1656,10 +1656,13 @@ class AutoFormationFromChaldea(CustomAction):
         deadline = time.monotonic() + SWAP_VERIFY_TIMEOUT_SECONDS
         latest = None
         consecutive = 0
-        while time.monotonic() < deadline:
+        # 截止前发起的慢截图可能在截止后才首次命中。只补一帧复核，不重拖。
+        while time.monotonic() < deadline or consecutive == 1:
             if self.context.tasker.stopping:
                 return False, latest
             latest = self._detect_slots()
+            if self.context.tasker.stopping:
+                return False, latest
             if latest is not None and self._matches(expected, latest[target_index]):
                 consecutive += 1
                 if consecutive >= 2:
