@@ -11,7 +11,7 @@ import type {CatalogSnapshot,CatalogUpdate} from './catalogRefresh';
 import {useEditorLibrary} from './useEditorLibrary';
 import {SupportCEInstall} from './SupportCEInstall';
 import {AiTeamPanel,BondLookup,BondOptimizer,CommonTeamsDialog,ImportDialog,LocalBattleImport,ShareImageExport,SupportCEInstallDialog,preloadEditorDialogs} from './editorDialogs';
-import {clone,allPlanActions,newBattle,assertEditable,members,setMember,turnsOf,writeTurns,rosterAt,canChange,isSwap,titleOf,colorName,colorClass,colorOf,makeCard,move,actionTitle,remapSlots,skillAt,servantFor,replaceServant,swapMembers,filterCatalog,appendSkillEntry,appendNPEntry,isRetire,retirementInfoAt,actionMemberAt,bindEntryActor,bindCardActor} from './model';
+import {clone,allPlanActions,newBattle,assertEditable,members,setMember,turnsOf,writeTurns,rosterAt,canChange,isSwap,titleOf,colorName,colorClass,colorOf,makeCard,isNativeColorOnly,move,actionTitle,remapSlots,skillAt,servantFor,replaceServant,swapMembers,filterCatalog,appendSkillEntry,appendNPEntry,isRetire,retirementInfoAt,actionMemberAt,bindEntryActor,bindCardActor} from './model';
 import {editExtraTurn,editTurnList,extraTurnsOf,locateExtraTurn,projectExtraTurn} from './extraTurns';
 import {clearMysticCode,isMasterSkill,removeMasterSteps} from './model';
 import type {TurnEdit,TurnPosition} from './extraTurns';
@@ -767,6 +767,7 @@ function ActionEditor({scope,entry,data,catalog,edit,error,npCardPreview,cardPre
  useEffect(()=>setSpecialOpen(false),[scope,entry.index,a.svt,a.skill]);
  const anyServant=cardSvt==='any',cardMember=anyServant?undefined:front[cardSvt];
  const deckCards=svt(cardMember)?.cards??[],cardOrderKey=JSON.stringify(a?.attacks??[]);
+ const previousCard=cardEdit==null?undefined:a?.attacks?.[cardEdit];
  const canChooseCard=anyServant||hasServantIdentity(cardMember);
  const pickerNP=a?.type==='attack'&&!anyServant?(data.actions?.[entry.index]?.type==='attack'
   ? npAtAction(data,catalog,entry.index,cardSvt)
@@ -789,7 +790,7 @@ function ActionEditor({scope,entry,data,catalog,edit,error,npCardPreview,cardPre
  };
  const addCard=()=>{
   try{
-   const card=makeCard(cardSvt,cardType==='np'?'np':Number(cardType),roster,catalog,(a.attacks??[]).filter((_:any,i:number)=>i!==cardEdit),explicitIndex??undefined);
+   const card=makeCard(cardSvt,cardType==='np'?'np':Number(cardType),roster,catalog,(a.attacks??[]).filter((_:any,i:number)=>i!==cardEdit),explicitIndex??undefined,previousCard);
    bindCardActor(card,data,entry.index);
    edit(e=>{
     e.raw.attacks??=[];
@@ -890,12 +891,12 @@ function ActionEditor({scope,entry,data,catalog,edit,error,npCardPreview,cardPre
       <summary>技能改色 / 指定牌组卡</summary>
       <label className="field"><span>牌组卡位置（技能改色）</span>
        <select aria-label="牌组卡位置（技能改色）" value={explicitIndex??''} disabled={cardType==='np'||deckCards.length!==5} onChange={event=>setExplicitIndex(event.target.value===''?null:Number(event.target.value))}>
-        <option value="">自动匹配所选颜色</option>
+        <option value="">{isNativeColorOnly(previousCard)?'仅按从者和颜色选卡（保留原方案）':'自动匹配所选颜色'}</option>
         {deckCards.length===5&&deckCards.map((base,index)=><option key={index} value={index}>第 {index+1} 张 · 基础 {colorName(base)} · 索引 {index}</option>)}
         {explicitIndex!=null&&(!Number.isInteger(explicitIndex)||explicitIndex<0||explicitIndex>4)&&<option value={explicitIndex}>导入的无效索引 {explicitIndex}</option>}
        </select>
       </label>
-      <Hint>{cardType==='np'?'宝具使用标准索引 -1，指定牌组卡只作用于普通面卡。':deckCards.length!==5?'缺少完整五张牌组元数据，暂时不能指定牌组卡。':'默认按真实同色牌组自动匹配。只有前序技能会改变卡色时，才手动选择牌组卡，并在上方设置实际 B / A / Q 意图。'}</Hint>
+      <Hint>{cardType==='np'?'宝具使用标准索引 -1，指定牌组卡只作用于普通面卡。':isNativeColorOnly(previousCard)&&explicitIndex==null?'原方案只指定从者和颜色。更新时保留此设置，手动选择牌组卡后才会写入索引。':deckCards.length!==5?'缺少完整五张牌组元数据，暂时不能指定牌组卡。':'默认按真实同色牌组自动匹配。只有前序技能会改变卡色时，才手动选择牌组卡，并在上方设置实际 B / A / Q 意图。'}</Hint>
       {explicitIndex!=null&&cardType!=='np'&&colorOf(deckCards[explicitIndex])!==Number(cardType)&&<div className="recolor-warning" role="status"><AlertTriangle size={15}/><span>所选牌组卡的基础颜色与出卡意图不同，需要实战技能改色生效。保存合法索引不会保证实战卡色或识别结果。</span></div>}
      </details>
     }

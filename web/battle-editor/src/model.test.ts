@@ -251,6 +251,16 @@ test('legacy absolute backup indexes replay without silent normalization',()=>{c
 test('turn duplication/reordering keeps each swap paired to its delegate entry',()=>{const d=fixture();d.actions.push({type:'skill',svt:null,skill:2},{type:'attack',attacks:[]});d.delegate.replaceMemberIndexes.push([1,2]);const ts=clone(turnsOf(d));writeTurns(d,[ts[2],ts[0],clone(ts[0]),ts[1]]);assert.deepEqual(d.delegate.replaceMemberIndexes,[[1,2],[0,0],[0,0]]);assert.equal(rosterAt(d,1)[1],null);});
 test('deleting swap removes its pairing without orphaning later swaps',()=>{const d=fixture();d.actions.push({type:'skill',svt:null,skill:2},{type:'attack',attacks:[]});d.delegate.replaceMemberIndexes.push([1,2]);const ts=clone(turnsOf(d));ts[0].entries.splice(1,1);writeTurns(d,ts);assert.deepEqual(d.delegate.replaceMemberIndexes,[[1,2]]);});
 test('unconsumed imported delegate entries preserved during reorder',()=>{const d=fixture();d.delegate.replaceMemberIndexes.push([2,2]);const ts=clone(turnsOf(d));writeTurns(d,[ts[1],ts[0]]);assert.deepEqual(d.delegate.replaceMemberIndexes,[[0,0],[2,2]]);});
+test('editing an imported native color keeps the deck index absent until explicitly chosen',()=>{
+ const roster=members(fixture()),original={svt:0,isTD:false,cardType:2};
+ assert.deepEqual(makeCard(0,2,roster,catalog,[],undefined,original),original);
+ assert.deepEqual(makeCard(0,1,roster,catalog,[],undefined,original),{...original,cardType:1});
+ assert.deepEqual(makeCard(0,2,roster,catalog,[],3,original),{...original,card:3});
+ assert.deepEqual(makeCard(0,'np',roster,catalog,[],undefined,original),{svt:0,isTD:true,card:-1});
+ for(const previous of [{...original,card:null},{anyServant:true,isTD:false,cardType:2},{svt:0,cardType:2}]){
+  assert.equal(makeCard(0,2,roster,catalog,[],undefined,previous).card,0);
+ }
+});
 test('NP/BAQ mixed cards use canonical indexes from actual five-card metadata',()=>{const roster=members(fixture());assert.deepEqual(makeCard(0,1,roster,catalog),{svt:0,isTD:false,card:1,cardType:1});assert.deepEqual(makeCard(0,'np',roster,catalog),{svt:0,isTD:true,card:-1});assert.throws(()=>makeCard(0,2,[{svtId:4}],catalog),/缺少丁的完整牌组资料/);});
 test('card errors distinguish a used card from a missing color and identify the servant',()=>{
  const roster=[{svtId:300800}],enkidu={...catalog,servants:[{id:300800,name:'恩奇都',cards:[3,3,3,1,2]}]};
