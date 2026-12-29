@@ -1,4 +1,5 @@
 """Official numeric Chaldea color enums must preserve mixed card order."""
+from copy import deepcopy
 import sys
 import unittest
 from pathlib import Path
@@ -8,6 +9,7 @@ sys.path[:0] = [str(ROOT / "agent"), str(ROOT / "agent/custom")]
 
 from battle.core.enums import CardColor, PrimitiveKind
 from battle.data.chaldea_converter import convert_chaldea_actions_to_battle_plan
+from battle_editor.validation import validate_battle
 
 
 class ChaldeaCardTypeTests(unittest.TestCase):
@@ -15,6 +17,42 @@ class ChaldeaCardTypeTests(unittest.TestCase):
         return convert_chaldea_actions_to_battle_plan([
             {"type": "attack", "attacks": attacks}
         ]).turns[0]
+
+    @staticmethod
+    def document(attacks):
+        return {"team": {"onFieldSvts": [{"svtId": 4000100}, None, None],
+                         "backupSvts": [None, None, None]},
+                "actions": [{"type": "attack", "attacks": attacks}]}
+
+    def test_native_color_only_intents_keep_owner_and_order_without_inventing_indices(self):
+        attacks = [{"svt": 0, "isTD": False, "cardType": color} for color in (2, 3, 2)]
+        data = self.document(attacks)
+        original = deepcopy(data)
+        result = validate_battle(data)
+        self.assertTrue(result["valid"], result)
+        self.assertEqual(result["summary"]["cards"], 3)
+        self.assertEqual([i["code"] for i in result["issues"]].count("native_color_only"), 3)
+        self.assertEqual(data, original)
+        sequence = self.convert(attacks).card_sequence
+        self.assertEqual([(card.kind, card.servant_slot, card.color) for card in sequence],
+                         [(PrimitiveKind.SELECT_CARD, 1, c)
+                          for c in (CardColor.BUSTER, CardColor.QUICK, CardColor.BUSTER)])
+
+    def test_native_color_only_never_ignores_invalid_indices_colors_or_actors(self):
+        base = {"svt": 0, "isTD": False, "cardType": 2}
+        cases = [({"card": value}, "invalid_deck_index") for value in (None, -1, 5, True, 1.0, "1")]
+        cases.extend([({"isTD": None}, "invalid_deck_index"),
+                      ({"isTD": 0}, "invalid_boolean"),
+                      ({"cardType": True}, "unsupported_card_color"),
+                      ({"cardType": 4}, "unsupported_card_color"),
+                      ({"svt": 3}, "invalid_front_slot"), ({"svt": 1}, "empty_actor"),
+                      ({"isAuto": True}, "conflicting_auto_card"),
+                      ({"anyServant": True}, "conflicting_any_servant_card")])
+        for change, code in cases:
+            with self.subTest(change=change):
+                result = validate_battle(self.document([{**base, **change}]))
+                self.assertIn(code, {i["code"] for i in result["issues"] if i["severity"] == "error"})
+                self.assertFalse(result["valid"])
 
     def test_official_numeric_and_historical_forms(self):
         for value, color in ((1, CardColor.ARTS), (2, CardColor.BUSTER), (3, CardColor.QUICK),
