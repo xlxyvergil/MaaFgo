@@ -21,7 +21,7 @@ MAIN = "战斗_主界面"
 
 
 class AttackWait(unittest.TestCase):
-    def wait(self, frames, *, np_slot=1, guard=True, timeout=30, faces=None):
+    def wait(self, frames, *, np_slot=1, guard=True, timeout=30, faces=None, local=False):
         index = iter(range(len(frames)))
         clock = [0.]
         reads, closes = [], []
@@ -48,6 +48,7 @@ class AttackWait(unittest.TestCase):
 
         with patch("battle.runtime.runtime.time.sleep", side_effect=sleep), \
                 patch("battle.runtime.runtime.time.monotonic", side_effect=lambda: clock[0]), \
+                patch("battle.runtime.runtime.perception.supports_local_victory", return_value=local), \
                 patch("battle.runtime.runtime._ANIMATION_TIMEOUT_S", timeout):
             self.assertTrue(rt._execute_selection(BattleAction(None, picks)))
             ok = rt._wait_turn_settled()
@@ -64,6 +65,15 @@ class AttackWait(unittest.TestCase):
         self.assertEqual(rt._wait_counts["face_light_frames"], 9)
         self.assertFalse(rt._face_attack_submitted)
         self.assertEqual(closes, [])
+
+    def test_light_frames_preserve_local_victory_and_full_fallback(self):
+        corner, full = "战斗_战利品下一步", "战斗_胜利"
+        for frames, expected in (([set(), {corner}], [0, 1]), ([set(), set(), {full}], [0, 1])):
+            ok, rt, seen, closes = self.wait(frames, faces=(1, 2, 3), guard=False, local=True)
+            self.assertTrue(ok)
+            self.assertEqual(seen(corner), expected)
+            self.assertEqual(rt._post_attack_terminal, Scene.VICTORY)
+            self.assertEqual(closes, [])
 
     def test_padded_face_hand_keeps_full_checks(self):
         for picks in [(2, 3), (1, 1, 2), (2, 3, 6)]:

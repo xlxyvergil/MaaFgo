@@ -2423,7 +2423,7 @@ class AutoBattleRuntime:
                     return False
             elif light_frame:
                 self._count_wait("face_light_frames")
-                scene = perception.detect_scene(self.ctx, img, only=_ATTACK_SCENES)
+                scene = perception.detect_scene(self.ctx, img, only=_ATTACK_SCENES, local_victory=local_only)
             elif local_only:
                 scene = perception.detect_scene(self.ctx, img, check_order_change=False, local_victory=True)
             else:

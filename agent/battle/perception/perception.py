@@ -331,7 +331,8 @@ def detect_scene(context, img, *, check_order_change: bool = True, local_victory
     """操作后的定向等待按传入顺序查指定节点。未指定范围时保留完整场景判断。"""
     if only is not None:
         for scene in only:
-            result = _reco(context, config.SCENE_NODES[scene.value], img)
+            node = config.LOCAL_VICTORY_NODE if local_victory and scene is Scene.VICTORY else config.SCENE_NODES[scene.value]
+            result = _reco(context, node, img)
             if result and result.hit:
                 return scene
         return Scene.UNKNOWN
