@@ -109,6 +109,8 @@ def read_upgrade_cap(context, image) -> str | None:
 
 
 _NEXT_CENTERS = (195, 417, 640, 862, 1085)
+_NEXT_PATTERN = r"^NEXT\s*([1-9][0-9]{0,2}(?:,[0-9]{3}){0,2})$"
+_NEXT_SCORE = .97
 
 
 def possible_next_row(image) -> bool:
@@ -118,20 +120,47 @@ def possible_next_row(image) -> bool:
         for x in _NEXT_CENTERS)
 
 
+def _next_detail(context, image, roi):
+    return context.run_recognition(BOND_NINE_NODE, image, {
+        BOND_NINE_NODE: {"recognition": {"param": {
+            "roi": roi, "only_rec": True, "expected": [_NEXT_PATTERN], "threshold": _NEXT_SCORE}}}
+    })
+
+
+def _next_digits(result):
+    text = getattr(result, "text", None)
+    match = re.fullmatch(_NEXT_PATTERN, text) if isinstance(text, str) else None
+    return match.group(1) if match else None
+
+
 def read_full_next_row(context, image) -> bool:
     """Require a positive NEXT balance on every column of one pre-overlay frame."""
     if not possible_next_row(image) or read_max_on_bond_page(context, image):
         return False
-    pattern = r"^NEXT\s*[1-9][0-9]{0,2}(?:,[0-9]{3}){0,2}$"
+    rechecked = False
     for x in _NEXT_CENTERS:
-        detail = context.run_recognition(BOND_NINE_NODE, image, {
-            BOND_NINE_NODE: {"recognition": {"param": {
-                "roi": [x-109, 524, 218, 38], "only_rec": True, "expected": [pattern], "threshold": .97}}}
-        })
-        if not (detail and detail.hit and detail.best_result.score >= .97
-                and isinstance(detail.best_result.text, str)
-                and re.fullmatch(pattern, detail.best_result.text)):
+        detail = _next_detail(context, image, [x-109, 524, 218, 38])
+        if detail is None:
             return False
+        if detail.hit:
+            if not (detail.best_result.score >= _NEXT_SCORE and _next_digits(detail.best_result)):
+                return False
+            continue
+        # A single near miss can request two narrower crops, never authorize
+        # continuation. All three digit strings must agree on this same frame.
+        raw = getattr(detail, "all_results", None)
+        if (rechecked or detail.hit is not False or not raw or len(raw) != 1
+                or not .96 <= raw[0].score < _NEXT_SCORE):
+            return False
+        digits = _next_digits(raw[0])
+        if not digits:
+            return False
+        rechecked = True
+        for roi in ([x-105, 524, 210, 38], [x-107, 523, 214, 40]):
+            check = _next_detail(context, image, roi)
+            if not (check and check.hit and check.best_result.score >= _NEXT_SCORE
+                    and _next_digits(check.best_result) == digits):
+                return False
     return True
 
 

@@ -83,6 +83,48 @@ class BondResultPerceptionTests(unittest.TestCase):
             self.assertEqual(read_full_next_row(NS(run_recognition=recognize), image), expected)
             self.assertEqual(len(set(columns)), 0 if marker else 5)
 
+    @patch("battle.perception.bond_result.possible_next_row", return_value=True)
+    def test_next_recheck_only_accepts_two_independent_exact_reads_of_one_near_miss(self, _):
+        image = object()
+
+        def reading(text, score):
+            result = NS(text=text, score=score)
+            return NS(hit=score >= .97, best_result=result if score >= .97 else None, all_results=[result])
+
+        def run(primary, first, second, *, marker=False, other_miss=False):
+            crops = []
+
+            def recognize(node, supplied, override=None):
+                self.assertIs(supplied, image)
+                if node == BOND_ANY_MAX_NODE:
+                    return NS(hit=marker)
+                param = override[node]["recognition"]["param"]
+                self.assertEqual(param["threshold"], .97)
+                x, y, w, h = param["roi"]
+                if x+w//2 == 640:
+                    crops.append((x, y, w, h))
+                    return (primary, first, second)[len(crops)-1]
+                return reading("NEXT 316,348", .968 if other_miss and x+w//2 == 1085 else .99)
+
+            return read_full_next_row(NS(run_recognition=recognize), image), crops
+
+        original = reading("NEXT 149,849", .968443)
+        a, b = reading("NEXT149,849", .99998), reading("NEXT 149,849", .9768)
+        self.assertEqual(run(original, a, b),
+                         (True, [(531, 524, 218, 38), (535, 524, 210, 38), (533, 523, 214, 40)]))
+        self.assertEqual(run(original, a, b, marker=True), (False, []))
+        self.assertFalse(run(original, a, b, other_miss=True)[0])
+        invalid = (None, NS(hit=False, all_results=[]), NS(hit=False, all_results=original.all_results*2),
+                   reading("NEXT 0", .968), reading("MAX", .968), reading("NEXT 149,849", .91),
+                   reading("NEXT 149,84", .99))
+        for candidate in invalid:
+            with self.subTest(primary=candidate):
+                self.assertFalse(run(candidate, a, b)[0])
+        for candidate in (*invalid, reading("NEXT 149,849", .969), reading("NEXT 149,848", .99)):
+            with self.subTest(candidate=candidate):
+                self.assertFalse(run(original, candidate, b)[0])
+                self.assertFalse(run(original, a, candidate)[0])
+
     def test_support_at_every_original_position_preserves_own_order(self):
         for support in range(1, 7):
             with self.subTest(support=support):
