@@ -12,6 +12,7 @@ import mfaalog
 from battle.runtime.formation_session import restriction_entry_override, session_override, sessions
 from battle.runtime.bond_stop_state import BOND_GOAL_REASONS, bond_stops
 from bond_stop_action import BondStopReached
+from free_quest_recognition import same_map_point
 from interlude_action import InterludeRunner
 from main_story_action import StoryRunner, StoryStopped, _BATTLE_RESET, map_swipes, next_names
 
@@ -239,14 +240,33 @@ class FreeQuestRunner:
                 return
         raise StoryStopped("关闭副本详情后未确认返回地图")
 
-    def open_panel(self, result, node="Free-地图数字"):
-        self.action(node, result)
-        deadline = self.clock() + 10
-        while self.clock() < deadline:
-            self.pause(.5)
-            if self.panel(self.frame()):
+    def open_panel(self, result, node="Free-地图数字", skipped_badges=()):
+        # 沿用主线 open_panel 的重试节奏，每次点击后独立等待列表。
+        original = list(result.box)[:2]
+        for attempt in range(3):
+            self.action(node, result)
+            deadline = self.clock() + 5
+            while self.clock() < deadline:
+                self.pause()
+                if self.panel(self.frame()):
+                    return
+            if attempt == 2:
+                break
+            image = self.frame()
+            if self.panel(image):
                 return
-        raise StoryStopped("点击地图点后未确认副本详情")
+            if not self.on_map(image):
+                break
+            if node == "Free-地图数字":
+                # 同屏可有多个数字，沿用跳过已查点位的判定，避免补点到另一关。
+                result = self.map_number(image, skipped_badges)
+                if not result or not same_map_point(original, list(result.box)[:2]):
+                    break
+            else:
+                result = self.reco(node, image)
+                if not result:
+                    break
+        raise StoryStopped("点击地图点后未确认副本详情，无法选择关卡。请检查游戏画面，关闭遮挡地图的弹窗后重试。")
 
     def map_number(self, image, skipped_badges):
         node = "Free-地图数字"
@@ -297,7 +317,7 @@ class FreeQuestRunner:
                 if not self.pending_clear:
                     if result := self.map_number(image, skipped_badges):
                         opened_badge = list(result.box)[:2] if self.interludes else None
-                        self.open_panel(result, "Free-地图数字")
+                        self.open_panel(result, "Free-地图数字", skipped_badges)
                         continue
                 name = next(swipes, None)
                 if name is None:

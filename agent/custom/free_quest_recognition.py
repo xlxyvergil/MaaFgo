@@ -7,6 +7,10 @@ from maa.agent.agent_server import AgentServer
 from maa.custom_recognition import CustomRecognition
 
 
+def same_map_point(first, second):
+    return abs(first[0] - second[0]) <= 8 and abs(first[1] - second[1]) <= 8
+
+
 def badge_candidates(image):
     height, width = image.shape[:2]
     unit = width / 1280
@@ -51,8 +55,7 @@ class FreeQuestBadge(CustomRecognition):
                 return None
             dx, dy = params.get("click_offset_radius", [-1, 1])
             cx, cy = round(x+w/2+dx*w/2), round(y+h/2+dy*h/2)
-            if any(abs(cx - px) <= 8 and abs(cy - py) <= 8
-                   for px, py in params.get("excluded_clicks", ())):
+            if any(same_map_point((cx, cy), point) for point in params.get("excluded_clicks", ())):
                 continue
             inset = float(params.get("digit_inset_ratio", .15))
             if not 0 <= inset <= .25:
