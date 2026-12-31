@@ -46,6 +46,10 @@ _NP_TYPE_CHANGE_HUD_BOTTOM = {
     ('2300600', 'arts'): 200,
     ('200100', 'arts'): 200,
     ('200100', 'buster'): 200,
+    # Space Ishtar's S2 turn counter starts below the NP title for all three colours.
+    ('1100900', 'arts'): 200,
+    ('1100900', 'buster'): 200,
+    ('1100900', 'quick'): 200,
 }
 
 
