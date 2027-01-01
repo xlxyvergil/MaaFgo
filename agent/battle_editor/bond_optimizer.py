@@ -66,6 +66,29 @@ def _excluded_bond_slots(value, roster, supports):
     return slots
 
 
+def _read_roster(data):
+    if not isinstance(data, dict) or not isinstance(data.get('team'), dict):
+        raise EditorError('bond_team_invalid', '需要有效的当前编队')
+    roster = []
+    for key in ('onFieldSvts','backupSvts'):
+        rows = data['team'].get(key)
+        if rows is None: rows = []
+        if not isinstance(rows, list) or len(rows) > 3 or any(x is not None and not isinstance(x, dict) for x in rows):
+            raise EditorError('bond_team_invalid', '编队必须是六个有效槽位')
+        rows = [None if is_empty_member(member) else member for member in rows]
+        if any(m is not None and (
+            (_id(m.get('svtId')) is None and not (
+                m.get('supportType') == 'friend' and (m.get('svtId') is None
+                or type(m.get('svtId')) is int and m['svtId'] == 0)))
+            or m.get('supportType') not in (None,'none','friend','npc','fixed')) for m in rows):
+            raise EditorError('bond_team_invalid', '已有成员的从者ID或类型无效，请先修正编队')
+        roster.extend([*rows, *([None] * (3-len(rows)))])
+    supports = [i for i,m in enumerate(roster) if m and m.get('supportType') in ('friend','npc','fixed')]
+    if len(supports) > 1:
+        raise EditorError('bond_team_invalid', '编队只能包含一个助战槽位')
+    return roster, supports
+
+
 def _first_equip(member, key):
     stored = member.get(key) or {}
     if not isinstance(stored, dict):
@@ -132,7 +155,7 @@ def _with_bond_source(equip, slot, key, limit_break):
     return {**equip, '_bond_source':source}
 
 
-def _bond_breakdown(servants, equips, bond_base, front_supports):
+def _bond_breakdown(servants, equips, bond_base, front_supports, *, front_bonus=True):
     """Explain only the two displayed teams, using the planner's adjusted effects and rounding."""
     effects = sorted(matcher._unique_family_equips(equips),
                      key=lambda e: (e['_bond_source']['slot'], e['_bond_source']['equipKey']))
@@ -147,13 +170,13 @@ def _bond_breakdown(servants, equips, bond_base, front_supports):
             conditional = bool(percent) and not matcher.target_matches(
                 equip['bond'].get('target'), (servant.get('bond') or {}).get('tags') or [])
             bonuses.append({**equip['_bond_source'], 'percent':percent, 'flat':flat, 'conditional':conditional})
-        base = matcher._base_points(bond_base, servant, front_supports)
+        base = matcher._base_points(bond_base, servant, front_supports) if front_bonus else bond_base
         percent = sum(b['percent'] for b in bonuses)
         flat = math.floor(sum(b['flat'] for b in bonuses))
         total = matcher._bond_points(base, percent, flat)
         rows.append({
             'slot':servant['slot'], 'servantId':int(servant['id']),
-            'frontPercent':matcher.front_bond_percent(servant), 'basePoints':base,
+            'frontPercent':matcher.front_bond_percent(servant) if front_bonus else 0, 'basePoints':base,
             'percent':percent, 'percentPoints':total - base - flat, 'flatPoints':flat,
             'total':total, 'bonuses':bonuses,
         })
@@ -161,11 +184,12 @@ def _bond_breakdown(servants, equips, bond_base, front_supports):
 
 
 class BondPlanner:
-    def __init__(self, project_root, catalog=None):
+    def __init__(self, project_root, catalog=None, *, use_inventory=True):
         self.root = Path(project_root).resolve()
         if catalog is None:
-            from .catalog import build_catalog
-            catalog = build_catalog(self.root)
+            from .catalog import build_catalog, build_initial_catalog
+            catalog = (build_catalog(self.root) if use_inventory else
+                       build_initial_catalog(self.root, include_inventory=False))
         self.catalog = catalog
         self.public = {s['id']:s for s in catalog.get('servants', [])}
         self.canonical = {int(alias):s['id'] for s in self.public.values()
@@ -177,7 +201,8 @@ class BondPlanner:
             self.equips = self._database('equip', costs.get('equips') or {})
         except (OSError, ValueError, UnicodeError, EditorError) as error:
             raise EditorError('bond_data_missing', f'羁绊规划资料不可用：{error}', 503) from error
-        inventory = read_inventory(self.root)
+        inventory = (read_inventory(self.root) if use_inventory else
+                     {key: ({"available": False}, {}) for key in ("servants", "equips")})
         self.servant_status, self.owned_servants = inventory['servants']
         self.equip_status, self.owned_equips = inventory['equips']
         # The UI has additional atlas thumbnails which the recognition catalog
@@ -269,6 +294,36 @@ class BondPlanner:
             raise EditorError('bond_form_data_missing', '玛修的形态COST资料不完整，无法继续羁绊规划。请更新编队编辑器后重试。')
         return form
 
+    def _equip(self, eid, slot, limit_break, warnings, *, free=False, support=False):
+        raw = self.equips.get(eid)
+        if raw is None:
+            if not free:
+                raise EditorError('bond_cost_unknown', f'槽位{slot+1}礼装#{eid}缺少COST资料')
+            # Support and Grand extra slots are free even without a catalog entry.
+            raw = {'id':str(eid), 'cost':0, 'bond':{'bonus_type':'none','bonus':0}, '_bond_unknown':True}
+        item = matcher.bond_equip_effects(raw, limit_break=limit_break, support=support)
+        if free: item['cost'] = 0
+        if item.get('_bond_unknown'):
+            cost_note = '该助战不计COST' if support else '该冠位额外礼装不计COST' if free else '计入COST'
+            warnings.append(f'槽位{slot+1}礼装#{eid}缺少常驻羁绊公式，{cost_note}，羁绊按零加成估算。')
+        if matcher.equip_is_permanent_bond(raw) and _requires_mlb(raw) and not limit_break:
+            warnings.append(f'槽位{slot+1}礼装未要求满破，按未满破/已知保守效果估算。')
+        return item
+
+    def _equipped(self, member, slot, support, warnings):
+        grand = bool(member.get('grandSvt'))
+        board = member.get('classBoardData')
+        np50 = isinstance(board, dict) and board.get('grandBondEquipSkillChange') is True
+        keys = ('equip1','equip2','equip3') if grand else ('equip1',)
+        for key in keys:
+            stored, eid, limit_break = _first_equip(member, key)
+            existing = (self._equip(eid, slot, limit_break, warnings, free=support or key != 'equip1', support=support)
+                        if eid and (key != 'equip2' or not np50) else None)
+            contributes = existing is not None and matcher.equip_is_permanent_bond(existing)
+            if contributes:
+                existing = _with_bond_source(existing, slot, key, limit_break)
+            yield key, stored, eid, existing, contributes
+
     def optimize(self, data, supplied=None):
         if not isinstance(supplied, dict) or set(supplied) - set(DEFAULT_OPTIONS):
             raise EditorError('bond_option_invalid', '羁绊选项格式无效')
@@ -303,27 +358,9 @@ class BondPlanner:
             raise EditorError('bond_inventory_unavailable', '本地从者库不可用，请先构建库存或明确选择全部图鉴')
         if options['ownedEquipsOnly'] and not self.equip_status['available']:
             raise EditorError('bond_inventory_unavailable', '本地礼装库不可用，请先构建库存或明确选择全部图鉴')
-        if not isinstance(data, dict) or not isinstance(data.get('team'), dict):
-            raise EditorError('bond_team_invalid', '需要有效的当前编队')
         before = copy.deepcopy(data)
         result = copy.deepcopy(data)
-        roster = []
-        for key in ('onFieldSvts','backupSvts'):
-            rows = result['team'].get(key)
-            if rows is None: rows = []
-            if not isinstance(rows, list) or len(rows) > 3 or any(x is not None and not isinstance(x, dict) for x in rows):
-                raise EditorError('bond_team_invalid', '编队必须是六个有效槽位')
-            rows = [None if is_empty_member(member) else member for member in rows]
-            if any(m is not None and (
-                (_id(m.get('svtId')) is None and not (
-                    m.get('supportType') == 'friend' and (m.get('svtId') is None
-                    or type(m.get('svtId')) is int and m['svtId'] == 0)))
-                or m.get('supportType') not in (None,'none','friend','npc','fixed')) for m in rows):
-                raise EditorError('bond_team_invalid', '已有成员的从者ID或类型无效，请先修正编队')
-            roster.extend([*rows, *([None] * (3-len(rows)))])
-        supports = [i for i,m in enumerate(roster) if m and m.get('supportType') in ('friend','npc','fixed')]
-        if len(supports) > 1:
-            raise EditorError('bond_team_invalid', '编队只能包含一个助战槽位')
+        roster, supports = _read_roster(result)
         excluded_bond_slots = _excluded_bond_slots(options['excludeBondSlots'], roster, supports)
         if supports:
             reserved = supports[0]
@@ -389,21 +426,6 @@ class BondPlanner:
                 raise EditorError('bond_cost_unknown', f'槽位{slot+1}从者#{sid}缺少COST资料')
             form = self._mash_form(sid, roster[slot], slot=slot, allow_unknown=has_grand and options['currentCost'] is not None)
             return {**record, **({'cost':form['cost'], 'rarity':form['rarity']} if form else {}), 'slot':slot}
-        def equip(eid, slot, limit_break, *, free=False, support=False):
-            raw = self.equips.get(eid)
-            if raw is None:
-                if not free:
-                    raise EditorError('bond_cost_unknown', f'槽位{slot+1}礼装#{eid}缺少COST资料')
-                # Support and Grand extra slots are free even without a catalog entry.
-                raw = {'id':str(eid), 'cost':0, 'bond':{'bonus_type':'none','bonus':0}, '_bond_unknown':True}
-            item = matcher.bond_equip_effects(raw, limit_break=limit_break, support=support)
-            if free: item['cost'] = 0
-            if item.get('_bond_unknown'):
-                cost_note = '该助战不计COST' if support else '该冠位额外礼装不计COST' if free else '计入COST'
-                warnings.append(f'槽位{slot+1}礼装#{eid}缺少常驻羁绊公式，{cost_note}，羁绊按零加成估算。')
-            if matcher.equip_is_permanent_bond(raw) and _requires_mlb(raw) and not limit_break:
-                warnings.append(f'槽位{slot+1}礼装未要求满破，按未满破/已知保守效果估算。')
-            return item
         for slot, member in enumerate(roster):
             support = bool(supports) and slot == reserved
             if not member or (not support and (slot == reserved or not member.get('svtId'))):
@@ -428,14 +450,8 @@ class BondPlanner:
                 if eid is not None:
                     grand_bond_assignments.append((slot, eid))
             locked = grand or not options['modifyEquips']
-            keys = ('equip1','equip2','equip3') if grand else ('equip1',)
-            for key in keys:
-                stored, eid, limit_break = _first_equip(member, key)
-                existing = (equip(eid, slot, limit_break, free=support or key != 'equip1', support=support)
-                            if eid and (key != 'equip2' or not np50) else None)
-                contributes = existing is not None and matcher.equip_is_permanent_bond(existing)
+            for key, stored, eid, existing, contributes in self._equipped(member, slot, support, warnings):
                 if contributes:
-                    existing = _with_bond_source(existing, slot, key, limit_break)
                     original_equips.append(existing)
                 if support:
                     if contributes:
@@ -473,7 +489,7 @@ class BondPlanner:
             member['equip2'] = {**(member.get('equip2') or {}), 'id':eid}
             if inventory.get('limit_break_known') is True:
                 member['equip2']['limitBreak'] = mlb
-            existing = equip(eid, slot, mlb, free=True)
+            existing = self._equip(eid, slot, mlb, warnings, free=True)
             if matcher.equip_is_permanent_bond(existing):
                 fixed.append(_with_bond_source(existing, slot, 'equip2', mlb))
 

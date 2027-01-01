@@ -451,9 +451,9 @@ def _servant_forms(root: Path, source: dict, skill_variants: dict, np_variants: 
     return forms
 
 
-def build_initial_catalog(project_root: Path | str) -> dict:
+def build_initial_catalog(project_root: Path | str, *, include_inventory: bool = True) -> dict:
     """Ready-to-edit servant facts and CE labels without template or image-header scans."""
-    return _build_catalog(project_root, initial=True)
+    return _build_catalog(project_root, initial=True, include_inventory=include_inventory)
 
 
 def build_catalog(project_root: Path | str) -> dict:
@@ -465,7 +465,7 @@ def build_catalog(project_root: Path | str) -> dict:
     return _build_catalog(project_root, initial=False)
 
 
-def _build_catalog(project_root: Path | str, *, initial: bool) -> dict:
+def _build_catalog(project_root: Path | str, *, initial: bool, include_inventory: bool = True) -> dict:
     root = Path(project_root).resolve()
     media_cache = {}
     custom = root / "agent" / "custom"
@@ -616,8 +616,10 @@ def _build_catalog(project_root: Path | str, *, initial: bool) -> dict:
         code["image"] = _image(root, "mystic", [item.get("image")], media_cache)
         code["skills"] = [_skill(root, skill, media_cache) for skill in item.get("skills", [])]
         mystics.append(code)
-    with inventory_lock(root / "config/Inventory"):
-        inventory = _inventory(root, "servants", aliases) | _inventory(root, "equips", {})
+    inventory = {}
+    if include_inventory:
+        with inventory_lock(root / "config/Inventory"):
+            inventory = _inventory(root, "servants", aliases) | _inventory(root, "equips", {})
     return {
         "servants": servants, "equips": equips, "mysticCodes": mystics,
         "specialSkillChoices": special_skill_catalog(),
