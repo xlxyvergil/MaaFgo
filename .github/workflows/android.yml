@@ -48,6 +48,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
+      MAAFGO_ANDROID_ABI: ${{ matrix.abi }}
+      MAAFGO_ANDROID_INFERENCE: ${{ matrix.abi == 'arm64-v8a' && 'ncnn' || 'onnx' }}
       APK_BUILD_TYPE: ${{ (startsWith(github.ref, 'refs/tags/v') || inputs.release) && 'release' || 'debug' }}
     strategy:
       fail-fast: false

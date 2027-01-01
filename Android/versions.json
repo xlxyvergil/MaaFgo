@@ -1,5 +1,5 @@
 {
-  "maafw": "v5.16.1",
-  "python_core": "3.13.15-maafw5.16.1",
+  "maafw": "v6.0.0",
+  "python_core": "3.13.15-maafw6.0.0",
   "ndk": "29.0.14206865"
 }

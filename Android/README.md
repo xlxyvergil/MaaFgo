@@ -51,7 +51,7 @@
 
 ### 后台模式
 
-在首页将“运行模式”设为“后台模式”，配置任务后从任务页开始。运行时可查看顶部预览；MuMu 已验证返回桌面后继续执行。厂商省电和后台清理策略可能影响持续运行，请按应用提示设置后台权限。
+在首页将“运行模式”设为“后台模式”，配置任务后从任务页开始。Android 14 及以上可在“设置 → 其他设置 → 虚拟屏模式”中选择“VDM（实验性）”。默认使用 Legacy。VDM 创建失败时不会自动切换，可手动改回 Legacy 再启动。运行时可查看顶部预览；MuMu 已验证返回桌面后继续执行。厂商省电和后台清理策略可能影响持续运行，请按应用提示设置后台权限。
 
 **手动进关后交给 MaaFGO 接管**
 
@@ -152,7 +152,7 @@ python tools/build_android.py --abi x86_64
 
 SDK Manager 使用 command-line tools 19.0（13114758），与 CI 一致；MaaFramework、Python 内核及 NDK 版本见 [versions.json](versions.json)。MaaFramework 与 Python 内核中的 maafw 版本必须匹配。
 
-安卓从 MaaFramework v5.16.1 开始按 APK 架构选择 OCR 后端。ARM64 使用 NCNN CPU，x86_64 使用框架默认的 ONNX Runtime。两种 APK 均保留框架依赖的两套动态库，Python 自定义识别继续使用 ONNX Runtime。首次升级请完整构建两个目标架构各自的 Python 内核。旧版内核无法配合新版框架使用，`--skip-runtime` 会检查版本和 ABI。
+安卓使用 MaaFramework v6.0.0 和配套 Python 内核，按 APK 架构选择 OCR 后端。ARM64 使用 NCNN CPU，x86_64 使用框架默认的 ONNX Runtime。两种 APK 均保留框架依赖的两套动态库，Python 自定义识别继续使用 ONNX Runtime。首次升级请完整构建两个目标架构各自的 Python 内核。旧版内核无法配合新版框架使用，`--skip-runtime` 会检查版本和 ABI。
 
 仅构建 ARM64 时，资源准备脚本会按构建主机下载 [pnnx 20260112](https://github.com/pnnx/pnnx/releases/tag/20260112)，校验 SHA-256 后缓存在 `Android/.cache/`。支持 Windows x64、Linux x64 和 Linux ARM64。离线构建可先将对应的原始 ZIP 放入该目录。更新转换工具前要重新验证两种 ABI 的模型加载和识别结果，pnnx 20261020 生成的动态 Reshape 在该框架的 NCNN 库上会加载失败。
 
@@ -160,7 +160,7 @@ SDK Manager 使用 command-line tools 19.0（13114758），与 CI 一致；MaaFr
 
 后续修改外壳时，在 `Android/MaaFwApp` 中提交并推送到自己的 fork，再在主工程提交更新后的子模块指针；只提交主工程不能上传子模块内部的代码。同步上游时，将原作者仓库配置为子模块的 `upstream`，在 fork 的维护分支合并并完成回归后，再更新主工程指针。不要用重置或清理命令处理尚未保存的本地修改。
 
-产物为 `Android/out/MaaFGO-android-<abi>-debug.apk`，已用 Android 调试证书签名。只改任务、图片或 Python 代码且已有同架构运行时时，可用 `--skip-runtime`：
+产物为 `Android/out/MaaFGO-android-<abi>-debug.apk`，使用 Android 调试证书签名。调试版包名带 `.dev` 后缀，和正式版分别安装、各自保存数据。只改任务、图片或 Python 代码且已有同架构运行时时，可用 `--skip-runtime`：
 
 ```powershell
 python tools/build_android.py --skip-runtime
