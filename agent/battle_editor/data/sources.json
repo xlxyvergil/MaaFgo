@@ -49,7 +49,7 @@
       "bytes": 193947
     }
   ],
-  "servantCatalogSha256": "9dcadbd3b9c4b8b7f86c29ea4b5ff023f6e590a334c446d58332af5dd9edadff",
+  "servantCatalogSha256": "cef563ecc44e03555801059bbb1e89df5f7a5ad90fbaacbb01a03856d6df5e54",
   "missingServantIds": [],
   "noActiveSkillMetadataIds": [
     1700100,
@@ -1167,6 +1167,61 @@
         }
       ],
       "method": "Localize Lord Logres and CN campaign equipment. Resolve two bond equipment owners."
+    },
+    {
+      "date": "2027-01-01",
+      "servantIds": [
+        506200
+      ],
+      "costumeServantIds": [],
+      "equipIds": [
+        9409840,
+        9409850,
+        9312750,
+        9312780
+      ],
+      "sourceOnlyEquipIds": [
+        9409860,
+        9810230
+      ],
+      "sources": [
+        {
+          "url": "https://api.atlasacademy.io/nice/JP/servant/506200",
+          "sha256": "bfc1a3be1c8dcbcb5e6227f2843634e8fa8ad5c5989ccba57814f68f9020d14d"
+        },
+        {
+          "url": "https://api.atlasacademy.io/nice/JP/equip/2731",
+          "sha256": "1cc08cd529028d1ef56f6be32b438fdc71e91f24e7587af239c86fde1cfb7168"
+        },
+        {
+          "url": "https://api.atlasacademy.io/nice/JP/equip/2732",
+          "sha256": "8567244780c0a1b9eb50258da30bac719b83e88edfd23e94b6ad368a2604dc67"
+        },
+        {
+          "url": "https://api.atlasacademy.io/nice/JP/equip/2734",
+          "sha256": "872223c2553e12d697821059a43c8f172ced04d329cba966d58436660c2f261c"
+        },
+        {
+          "url": "https://api.atlasacademy.io/nice/JP/equip/2736",
+          "sha256": "f9337c3c08141784d50242c93e003d4c6111ed111766f617885c132794f8fb4f"
+        },
+        {
+          "url": "https://fgo.wiki/w/苍崎橙子",
+          "fields": [
+            "name"
+          ]
+        },
+        {
+          "url": "https://api.atlasacademy.io/nice/JP/equip/2733",
+          "sha256": "6f51ee9aa8c7e3aff94a30d3a8f532413fdbddeaea78919e4d58c13e8febbe97"
+        },
+        {
+          "url": "https://api.atlasacademy.io/nice/JP/equip/2735",
+          "sha256": "f2d3b9583e03e655939b9ba2c5be30ab6ef083c6884a55a56af06b519eae95ba"
+        }
+      ],
+      "resolvedCostumes": [],
+      "method": "Incremental JP New Year release. Chinese equipment names are provisional."
     }
   ],
   "incrementalSources": [

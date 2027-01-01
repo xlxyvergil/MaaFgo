@@ -21171,6 +21171,71 @@
           "card": "Buster"
         }
       ]
+    },
+    {
+      "id": "506200",
+      "collection_no": 490,
+      "name": "苍崎橙子",
+      "class": "caster",
+      "rarity": 5,
+      "images": [
+        "f_5062000.png",
+        "f_5062001.png",
+        "f_5062002.png",
+        "f_5062003.png"
+      ],
+      "name_jp": "蒼崎橙子",
+      "bond": {
+        "tags": [
+          "female",
+          "caster_class",
+          "chaotic",
+          "good",
+          "living_human"
+        ],
+        "tags_by_ascension": {},
+        "tags_by_costume": {},
+        "alignment": "chaotic",
+        "attribute": "good",
+        "gender": "female",
+        "sub_attribute": "human",
+        "atlas_tags_raw": [
+          "genderFemale",
+          "classCaster",
+          "attributeHuman",
+          "alignmentChaotic",
+          "alignmentGood",
+          "fiveStarServant",
+          "servant",
+          "livingHuman",
+          "standardClassServant",
+          "canBeInBattle",
+          "unknown",
+          "unknown"
+        ]
+      },
+      "np_type": "群体输出",
+      "np_card": "Arts/Buster/Quick",
+      "np_variants": [
+        {
+          "treasureDeviceId": 506201,
+          "name_jp": "伽藍の堂",
+          "type": "群体输出",
+          "card": "Arts"
+        },
+        {
+          "treasureDeviceId": 506299,
+          "name_jp": "伽藍の堂",
+          "type": "群体输出",
+          "card": "Buster"
+        },
+        {
+          "treasureDeviceId": 506298,
+          "name_jp": "伽藍の堂",
+          "type": "群体输出",
+          "card": "Quick"
+        }
+      ]
     }
   ]
 }

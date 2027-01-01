@@ -1,4 +1,4 @@
-"""Real JP BB NP cards keep their identity with the type-change HUD visible."""
+"""Real JP NP cards keep their identity with the type-change HUD visible."""
 import hashlib
 import json
 from pathlib import Path
@@ -30,7 +30,7 @@ ROSTER = ('2300600', '200100', '504500')
 
 
 def fixture(name, slot=1):
-    # Store only the exact half-scale NP1 working ROI, avoiding a whole game
+    # Store only the exact half-scale NP working ROI, avoiding a whole game
     # screenshot. Nearest expansion followed by the recognizer's AREA reduction
     # recovers these same pixels, with no JPEG or palette approximation.
     strip = cv2.imdecode(np.fromfile(FIXTURES / name, dtype=np.uint8), cv2.IMREAD_COLOR)
@@ -126,6 +126,30 @@ class BbDubaiNpRecognitionTests(unittest.TestCase):
         self.assertTrue(any(np.count_nonzero(t.mask[102:115]) > 0
                             for t in emiya.templates if t.color is CardColor.QUICK))
         self.assertTrue(any(np.count_nonzero(t.mask[102:115]) > 0 for t in other.templates))
+
+    def test_space_ishtar_two_turn_badge_keeps_arts_np_in_slot_three(self):
+        image = fixture('jp_space_ishtar_arts_badge_20261231.png', slot=3)
+        results = self.recognizer.detect_np(image, ('504500', '504500', '1100900'))
+        self.assertEqual([r.ui_slot for r in results if r.visual_present], [3])
+        result = results[2]
+        self.assertTrue(result.authoritative, result)
+        self.assertEqual((result.owner_slot, result.servant_id, result.color),
+                         (3, '1100900', CardColor.ARTS))
+        self.assertGreaterEqual(result.score, .80)
+        scores = self.scores(image, '1100900', slot=3)
+        wrong_color = max(score for score, t in scores if t.color is not CardColor.ARTS)
+        self.assertGreaterEqual(result.score - wrong_color, .07)
+        for sid in ('202000', '402600', '3300200'):
+            with self.subTest(candidate=sid):
+                other = self.recognizer.detect_np(image, (None, None, sid))[2]
+                self.assertFalse(other.visual_present, other)
+
+    def test_space_ishtar_badge_mask_covers_all_np_colors_but_not_face_cards(self):
+        nps = self.recognizer._prepare('1100900', 'np').templates
+        self.assertEqual({t.color for t in nps}, {CardColor.ARTS, CardColor.BUSTER, CardColor.QUICK})
+        self.assertTrue(all(not t.mask[102:].any() for t in nps))
+        faces = self.recognizer._prepare('1100900', 'face').templates
+        self.assertTrue(any(t.mask[102:115].any() for t in faces))
 
     def test_emiya_red_baseline_and_real_arts_type_change_both_identify(self):
         for name, color in EMIYA_CASES:

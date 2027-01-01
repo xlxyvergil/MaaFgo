@@ -33,6 +33,61 @@ POINT = {"主线-列表后退", "幕间-关闭按钮地图"}
 INTERLUDE_NODE = "幕间-地图关卡"
 
 
+class OpenPanelTests(unittest.TestCase):
+    target = NS(box=[700, 200, 1, 1])
+    panel = {"主线-列表后退", "Free-列表标记"}
+
+    def test_panel_appears_immediately_during_fade_or_on_retry_frame(self):
+        for delay in (0, 7, 10):
+            with self.subTest(delay=delay):
+                r, c = runner([set()] * delay + [self.panel | MAP | {"Free-地图数字"}])
+                r.open_panel(self.target)
+                self.assertEqual(c.actions, [("Free-地图数字", {})])
+                self.assertNotIn("Free-地图数字", c.recognitions)
+
+    def test_retries_twice_only_on_confirmed_map_with_target(self):
+        for node in ("Free-地图数字", "Free-地图前回"):
+            with self.subTest(node=node):
+                r, c = runner([MAP | {"Free-地图数字", "Free-地图前回"}])
+                with self.assertRaisesRegex(StoryStopped, "未确认副本详情"):
+                    r.open_panel(self.target, node)
+                self.assertEqual(c.actions, [(node, {})] * 3)
+                self.assertEqual(r.clock(), 15)
+                self.assertEqual([n for n in c.recognitions if n.startswith("Free-地图")], [node, node])
+
+    def test_retry_uses_updated_badge_and_preserves_skipped_points(self):
+        r, c = runner([MAP] * 11 + [self.panel])
+        skipped = [[400, 200]]
+        fresh = NS(box=[704, 198, 1, 1])
+        with patch.object(r, "map_number", return_value=fresh) as find, \
+             patch.object(c, "run_action", wraps=c.run_action) as click:
+            r.open_panel(self.target, skipped_badges=skipped)
+        find.assert_called_once_with(MAP, skipped)
+        self.assertEqual([args.args[1] for args in click.call_args_list], [self.target.box, fresh.box])
+
+    def test_no_retry_on_black_screen_missing_marker_or_different_badge(self):
+        for frame, node, target in (
+            (set(), "Free-地图数字", self.target),
+            (MAP, "Free-地图数字", self.target),
+            (MAP | {"Free-地图数字"}, "Free-地图前回", self.target),
+            (MAP | {"Free-地图数字"}, "Free-地图数字", NS(box=[900, 200, 1, 1])),
+        ):
+            with self.subTest(frame=frame, node=node, target=target):
+                r, c = runner([frame])
+                with self.assertRaisesRegex(StoryStopped, "未确认副本详情"):
+                    r.open_panel(target, node)
+                self.assertEqual(c.actions, [(node, {})])
+
+    def test_stop_during_wait_prevents_retry(self):
+        r, c = runner([MAP | {"Free-地图数字"}])
+        def stop(seconds):
+            c.tasker.stopping = True
+        r.sleep = stop
+        with self.assertRaisesRegex(StoryStopped, "用户已停止"):
+            r.open_panel(self.target)
+        self.assertEqual(c.actions, [("Free-地图数字", {})])
+
+
 class RoutingTests(unittest.TestCase):
     def test_shared_defeat_check_stops_without_story_retry_options(self):
         r, ctx = runner([{"战斗失败_不回主界面"}])
@@ -254,7 +309,9 @@ class MixedMapTests(unittest.TestCase):
              patch.object(r, "back_to_map") as back:
             self.assertEqual(r.locate(), (INTERLUDE_NODE, ROW))
         self.assertEqual(skipped, [[], [[700, 200]]])
-        self.assertEqual(opened.call_args_list, [call(first, "Free-地图数字"), call(second, "Free-地图数字")])
+        self.assertEqual([args.args[:2] for args in opened.call_args_list],
+                         [(first, "Free-地图数字"), (second, "Free-地图数字")])
+        self.assertEqual(opened.call_args.args[2], [[700, 200]])
         back.assert_called_once()
 
     def test_interlude_return_to_chapter_reopens_previous_point(self):

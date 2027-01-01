@@ -1,0 +1,28 @@
+[
+  {
+    "file": "jp_space_ishtar_arts_badge_20261231.png",
+    "source": "frame-1.png",
+    "source_sha256": "3d18d7a4141fc1633f08f336abc0258fa22a65ad3201007ef79deacad6aa3328",
+    "source_size": [
+      1280,
+      720
+    ],
+    "source_roi": [
+      724,
+      70,
+      292,
+      300
+    ],
+    "work_roi": [
+      362,
+      35,
+      146,
+      150
+    ],
+    "work_scale": 0.5,
+    "description": "JP Space Ishtar Arts NP in slot 3 with two turns left on the NP type change, captured via MaaMCP.",
+    "preparation": "Lossless half-scale BGR NP3 ROI from the recognizer. Replay with nearest-neighbor 2x expansion before AREA normalization.",
+    "sha256": "cebeb01820139509e8dc0a8ef2ee38c7bec6a5bfed1770ffd53ad97ecfe95308",
+    "bytes": 52617
+  }
+]

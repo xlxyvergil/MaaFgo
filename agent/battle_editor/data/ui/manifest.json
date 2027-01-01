@@ -4,7 +4,7 @@
   "sourceLabel": "用户本地 FGO 整包及 Atlas Academy 原始图片缓存；仅供 MaaFGO 本地界面使用，版权归原权利方",
   "sources": {
     "catalog.json": {
-      "sha256": "fc78558f5a3d9f421892ce5d55a37a574dd8259b6a30c8b54ceaa244dba8de96"
+      "sha256": "ff871bbd9d5b5be523a7d163bf04a745c78035ab5659447ddee1d195c354fbd0"
     },
     "JP_nice_servant.json": {
       "sha256": "f0c3cf65d9f54e512b45bedaf6ca349884b826f9ebed7425a2cfad877d9d3697"
@@ -65,6 +65,10 @@
     "incremental/CN_servant_106500": {
       "url": "https://api.atlasacademy.io/nice/CN/servant/106500",
       "sha256": "fa29d75e2cba5aa810c9c39c08acbb0c6eece8f203fd318f375c03e325f63280"
+    },
+    "incremental/JP_servant_506200": {
+      "url": "https://api.atlasacademy.io/nice/JP/servant/506200",
+      "sha256": "bfc1a3be1c8dcbcb5e6227f2843634e8fa8ad5c5989ccba57814f68f9020d14d"
     }
   },
   "files": {
@@ -20070,6 +20074,67 @@
         "libwebp_version": "1.6.0",
         "input_mode": "RGB",
         "alpha": "discardBeforeResizePreserveRGB"
+      }
+    },
+    "formation_506200_bf1738d9bcce1336.webp": {
+      "width": 358,
+      "height": 507,
+      "sha256": "df5a51bea535ed4950c3fbc57eb2ac4d130fecc4c981123f3f868dd837487c2c",
+      "source": {
+        "kind": "atlas-cache",
+        "path": "从者立绘/CharaGraph/506200/506200b@1.png",
+        "sha256": "a77d2da71fd88186e443726f4fa12bb3e5ef6a02c68416d1321ec09cff6fecff",
+        "width": 512,
+        "height": 724,
+        "crop": [
+          0,
+          0,
+          512,
+          724
+        ],
+        "resize": {
+          "width": 358,
+          "height": 507,
+          "scale": 0.7,
+          "resample": "LANCZOS",
+          "mode": "RGB"
+        },
+        "atlasURL": "https://static.atlasacademy.io/JP/CharaGraph/506200/506200b@1.png",
+        "ascension": 3
+      },
+      "mode": "RGB",
+      "encoding": {
+        "format": "WEBP",
+        "lossless": false,
+        "quality": 90,
+        "method": 6,
+        "libwebp_version": "1.6.0",
+        "input_mode": "RGB",
+        "alpha": "discardBeforeResizePreserveRGB"
+      }
+    },
+    "skill_00829.png": {
+      "width": 110,
+      "height": 110,
+      "sha256": "0397d6597d46beeb81134788d8df2bd5470a3d02a199c8028be90a21adc49c51",
+      "source": {
+        "kind": "atlas-cache",
+        "path": "图标_游戏内显示/SkillIcons/skill_00829.png",
+        "sha256": "bc8cca45a9bbbe0d00c8b65a231f7e6b3590dc299a5dd672f89b72c5dd0e6094",
+        "width": 110,
+        "height": 110
+      }
+    },
+    "skill_00830.png": {
+      "width": 110,
+      "height": 110,
+      "sha256": "538b6653e53184452f9592f126dfaa93cad57d1f9575e0ffcfe8460cc9788fec",
+      "source": {
+        "kind": "atlas-cache",
+        "path": "图标_游戏内显示/SkillIcons/skill_00830.png",
+        "sha256": "5090150b2e2c13e514d134a7f578005f62676c0694d8293b4664623eafce5117",
+        "width": 110,
+        "height": 110
       }
     }
   },
@@ -51908,6 +51973,68 @@
       "portraitAscension": 3,
       "formationPortrait": "formation_506100_6708dc3b0b4d3f71.webp",
       "formationPortraitAscension": 3
+    },
+    "506200": {
+      "activeSkills": [
+        {
+          "id": 2746650,
+          "num": 1,
+          "name": "人形師 EX",
+          "icon": "skill_00829.png"
+        },
+        {
+          "id": 2747550,
+          "num": 2,
+          "name": "攻性擬躰 A",
+          "icon": "skill_00300.png"
+        },
+        {
+          "id": 2748650,
+          "num": 3,
+          "name": "底の開いた宇宙 EX",
+          "icon": "skill_00830.png"
+        }
+      ],
+      "appendSkills": [
+        {
+          "id": 3001000,
+          "num": 1,
+          "name": "追击技巧提升",
+          "nameJp": "追撃技巧向上",
+          "icon": "skill_00301.png"
+        },
+        {
+          "id": 3002000,
+          "num": 2,
+          "name": "魔力装填",
+          "nameJp": "魔力装填",
+          "icon": "skill_00601.png"
+        },
+        {
+          "id": 3013000,
+          "num": 3,
+          "name": "对他人格攻击适性",
+          "nameJp": "対アルターエゴ攻撃適性",
+          "icon": "skill_00300.png"
+        },
+        {
+          "id": 3033000,
+          "num": 4,
+          "name": "特击技巧提升",
+          "nameJp": "特撃技巧向上",
+          "icon": "skill_00303.png"
+        },
+        {
+          "id": 3034000,
+          "num": 5,
+          "name": "技能再装填",
+          "nameJp": "スキル再装填",
+          "icon": "skill_00613.png"
+        }
+      ],
+      "portraitAscension": 3,
+      "formationPortrait": "formation_506200_bf1738d9bcce1336.webp",
+      "formationPortraitAscension": 3
     }
   },
   "equips": {},
@@ -52150,15 +52277,15 @@
   },
   "stats": {
     "portraits": 1,
-    "formationPortraits": 479,
-    "servants": 480,
+    "formationPortraits": 480,
+    "servants": 481,
     "addedEquipImages": 0,
-    "activeSkillMappings": 1804,
-    "appendSkillMappings": 2385,
+    "activeSkillMappings": 1807,
+    "appendSkillMappings": 2390,
     "classes": 17,
     "classVariantMappings": 102,
-    "mediaFiles": 653,
-    "mediaBytes": 31429600,
+    "mediaFiles": 656,
+    "mediaBytes": 31519921,
     "formPortraitMappings": 8,
     "formPortraitImages": 4
   }

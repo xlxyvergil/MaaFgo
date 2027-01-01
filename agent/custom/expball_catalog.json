@@ -10308,6 +10308,26 @@
       ]
     },
     {
+      "id": "9312750",
+      "name": "雪之工艺",
+      "name_jp": "スノー・クラフト",
+      "rarity": 4,
+      "images": [
+        "EquipFaces/list/f_93127500.png",
+        "EquipFaces/team/f_93127500.png"
+      ]
+    },
+    {
+      "id": "9312780",
+      "name": "克莱因之门",
+      "name_jp": "クライン・ゲート",
+      "rarity": 4,
+      "images": [
+        "EquipFaces/list/f_93127800.png",
+        "EquipFaces/team/f_93127800.png"
+      ]
+    },
+    {
       "id": "9400010",
       "name": "顽强",
       "name_jp": "頑強",
@@ -19003,6 +19023,26 @@
       "images": [
         "EquipFaces/list/f_94098300.png",
         "EquipFaces/team/f_94098300.png"
+      ]
+    },
+    {
+      "id": "9409840",
+      "name": "除厄一箭",
+      "name_jp": "厄除けの一矢",
+      "rarity": 5,
+      "images": [
+        "EquipFaces/list/f_94098400.png",
+        "EquipFaces/team/f_94098400.png"
+      ]
+    },
+    {
+      "id": "9409850",
+      "name": "从新年的这一侧",
+      "name_jp": "明くる年の此方から",
+      "rarity": 4,
+      "images": [
+        "EquipFaces/list/f_94098500.png",
+        "EquipFaces/team/f_94098500.png"
       ]
     },
     {
@@ -31306,6 +31346,22 @@
         "NarrowFigures/f_5061002.png",
         "NarrowFigures/f_5061003.png",
         "NarrowFigures/f_5061300.png"
+      ]
+    },
+    {
+      "id": "506200",
+      "name": "苍崎橙子",
+      "name_jp": "蒼崎橙子",
+      "rarity": 5,
+      "images": [
+        "servant_face/f_5062000.png",
+        "servant_face/f_5062001.png",
+        "servant_face/f_5062002.png",
+        "servant_face/f_5062003.png",
+        "NarrowFigures/f_5062000.png",
+        "NarrowFigures/f_5062001.png",
+        "NarrowFigures/f_5062002.png",
+        "NarrowFigures/f_5062003.png"
       ]
     }
   ]
