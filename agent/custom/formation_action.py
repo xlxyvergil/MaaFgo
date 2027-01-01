@@ -41,7 +41,7 @@ from battle.data.chaldea_roster import SUPPORT_TYPES, is_empty_member
 from mystic_code import extract_mystic_code_id, ensure_mystic_code
 from platform_waits import is_android, platform_timeout
 from resource_package import resolve_resource_package
-from support_ce import resolve_external_image
+from support_ce import bond_reward_install_hint, resolve_external_image
 from chaldea.servant_aliases import build_servant_lookup, canonical_servants, servant_aliases
 import mfaalog
 from battle.core.models import Confidence, FormationSlot, UNCONFIGURED_RESERVE_REASON
@@ -1005,6 +1005,13 @@ class AutoFormationFromChaldea(CustomAction):
             list_template = self._load_equip_template(equip_id, self.equip_list_dirs, "list")
             if team_template is None or list_template is None:
                 item["equip_status"] = "resource_missing"
+                if equip.get("filter_tag") == "羁绊礼装":
+                    hint = bond_reward_install_hint(getattr(self, "resource_install_root", _PROJECT_DIR))
+                    mfaalog.warning(
+                        f"[自动编队] 槽位{item['slot'] + 1}的羁绊礼装「{equip['name']}」缺少识别图，"
+                        f"已跳过该礼装。{hint}安装后请重新执行自动编队。"
+                    )
+                    continue
                 mfaalog.warning(
                     f"[自动编队] 槽位{item['slot'] + 1}礼装 {equip['name']}({equip_id})"
                     "缺少 EquipFaces 资源，跳过"

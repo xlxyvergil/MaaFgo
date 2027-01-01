@@ -163,6 +163,31 @@ class SupportExtensionGeneratorTests(unittest.TestCase):
         self.catalog.write_text(json.dumps(catalog), encoding="utf8")
         return faces, team
 
+    def test_pc_bond_reward_reuses_exact_templates_and_android_stays_support_only(self):
+        catalog = json.loads(self.catalog.read_text("utf8"))
+        catalog["equips"][1]["filter_tag"] = "羁绊礼装"
+        self.catalog.write_text(json.dumps(catalog), encoding="utf8")
+        root = self.root / "EquipFaces"
+        android = self.plan(support_only=True, equip_faces=root)["selected"]
+        self.assertNotIn("templates_ready", android[0])
+        with self.assertRaisesRegex(ValueError, "缺少.*list"):
+            self.plan(equip_faces=root)
+        for kind, size in (("list", (147, 56)), ("team", (152, 86))):
+            folder = root / kind
+            folder.mkdir(parents=True)
+            Image.new("P", size).save(folder / "f_1020.png")
+        selected = self.plan(equip_faces=root)["selected"]
+        output = self.root / "reward.zip"
+        generator.build_archive(output, selected, self.sources, self.star)
+        self.assertEqual(generator.verify_archive(output), {"equips": 1, "images": 4})
+        with zipfile.ZipFile(output) as archive:
+            for kind in ("list", "team"):
+                name = f"{kind}/f_1020.png"
+                self.assertEqual(archive.read(name), (root / name).read_bytes())
+        Image.new("P", (147, 56)).save(root / "team/f_1020.png")
+        with self.assertRaisesRegex(ValueError, "规格不符"):
+            self.plan(equip_faces=root)
+
     def test_catalog_dlc_roundtrip_includes_all_four_images_and_reproduces(self):
         from agent.support_ce import install_extension, resolve_external_image
 

@@ -13,6 +13,7 @@ script_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(script_dir)
 
 from configure import configure_ocr_model
+from pc_bond_ce import bond_reward_filename
 
 working_dir = Path(__file__).parent.parent
 install_path = working_dir / Path("install-mxu")
@@ -251,6 +252,43 @@ def install_python():
     shutil.copy2(Path(__file__).with_name("mxu_sitecustomize.py"), target / site_packages / "sitecustomize.py")
 
 
+def _copy_pc_resources(source, destination, catalog):
+    """Only the desktop release delegates bond reward portraits to SupportCE."""
+    rows = json.loads(catalog.read_text(encoding="utf-8-sig"))["equips"]
+    rewards = {filename for row in rows if (filename := bond_reward_filename(row))}
+    folders = [Path("base/image/EquipFaces") / kind for kind in ("list", "team")]
+    excluded = {source / folder for folder in folders}
+    for folder in folders:
+        for filename in rewards:
+            if not (source / folder / filename).is_file():
+                raise RuntimeError(f"羁绊礼装图片不完整，请补齐 {source / folder / filename} 后重新打包。")
+            if (destination / folder / filename).exists():
+                raise RuntimeError(f"打包目录仍有旧版羁绊礼装图片，请换用空的输出目录后重新打包：{destination}")
+
+    def ignore(directory, names):
+        return rewards.intersection(names) if Path(directory) in excluded else set()
+
+    shutil.copytree(source, destination, ignore=ignore, dirs_exist_ok=True)
+    return rewards
+
+
+def _update_reward_options(options, rewards):
+    # MXU 的静态下拉选项不能解析安装后才出现的 config/SupportCE 路径。
+    icons = {f"resource/base/image/EquipFaces/{kind}/{name}"
+             for kind in ("list", "team") for name in rewards}
+    for path in (options / "搓丸子").glob("保留目标*.json"):
+        document = json.loads(path.read_text(encoding="utf-8-sig"))
+        changed = False
+        for option in document["option"].values():
+            for case in option.get("cases", []):
+                if case.get("icon") in icons:
+                    del case["icon"]
+                    case["description"] = "从者羁绊达到 10 级获得的专属礼装。"
+                    changed = True
+        if changed:
+            path.write_text(json.dumps(document, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def install_resource():
     validate_editor_bundle(working_dir)
     # 配置 OCR 模型
@@ -265,10 +303,10 @@ def install_resource():
     shutil.copytree(editor_static, install_path / "web" / "battle-editor", dirs_exist_ok=True)
 
     # 复制 resource 目录
-    shutil.copytree(
+    rewards = _copy_pc_resources(
         working_dir / "assets" / "resource",
         install_path / "resource",
-        dirs_exist_ok=True,
+        working_dir / "agent/custom/equip_list.json",
     )
     
     # 复制 options 目录（MaaFgo 特有）- 直接复制，不走 bbc_config_helper
@@ -278,6 +316,7 @@ def install_resource():
             install_path / "options",
             dirs_exist_ok=True,
         )
+        _update_reward_options(install_path / "options", rewards)
     
     if (working_dir / "assets" / "i18n").exists():
         shutil.copytree(

@@ -237,6 +237,7 @@ class ScreenshotIndex:
     def recognize(self, raw, *, decoded=None):
         import cv2
         import numpy as np
+        from .catalog import has_reward_list_image
         started = time.perf_counter()
         original = decode_image(raw) if decoded is None else decoded
         image, layout = locate_panel(original)
@@ -268,6 +269,7 @@ class ScreenshotIndex:
         ce_rois = tuple((x-5,355,197,210) for x in xs)
         pools = self.equip_index.shortlists(image,ce_rois)
         hits = []
+        missing_rewards = set()
         for slot,roi,pool in zip(slots,ce_rois,pools):
             if slot['status']=='empty': continue
             ranked = self.rank(image,roi,self.equips,pool.ids)
@@ -276,11 +278,23 @@ class ScreenshotIndex:
             best = ranked[0] if ranked else (0,None,None,None)
             margin = best[0]-ranked[1][0] if len(ranked)>1 else 0
             if best[0]>=.84 and margin>=.15:
-                slot.update(equipId=int(best[1]),equipName=self.equip_meta[best[1]]['name'],equipScore=round(best[0],4),equipStatus='identified')
                 hits.append(best[2][1])
+                # 保留真实卡面的竞争分数和定位，不能让第二名顶替缺少仓库图的礼装。
+                record = self.equip_meta[best[1]]
+                if record.get('filter_tag') == '羁绊礼装' and not has_reward_list_image(self.root, int(best[1])):
+                    missing_rewards.add(slot['slot'])
+                    slot['equipStatus'] = 'unknown'
+                    continue
+                slot.update(equipId=int(best[1]),equipName=record['name'],equipScore=round(best[0],4),equipStatus='identified')
         common_top = int(np.median(hits)) if hits else 425
         warnings = []
         for slot,x in zip(slots,xs):
+            if slot['slot'] in missing_rewards:
+                warnings.append(f"槽位{slot['slot']+1}的专属羁绊礼装缺少仓库识别图，未自动填入。"
+                                "请在编辑器顶部点击「安装礼装扩展」，安装新版扩展后重新导入截图。")
+                if slot['status'] == 'unknown':
+                    warnings.append(f"槽位{slot['slot']+1}的从者未识别，请手动补选。")
+                continue
             if slot['status']=='empty': slot['equipStatus']='empty'
             elif 'equipId' not in slot:
                 area = image[common_top:common_top+65,x+8:x+179]

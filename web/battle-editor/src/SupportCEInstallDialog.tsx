@@ -8,7 +8,7 @@ const GITHUB_RELEASES_URL='https://github.com/xlxyvergil/MaaFgo/releases';
 const ANNOUNCEMENTS_URL='https://space.bilibili.com/7442091/upload/opus';
 const QR_IMAGE=new URL('./assets/support-ce-quark-qr.png',import.meta.url).href;
 
-export function SupportCEInstallDialog({busy,disabled=false,common=false,onInstall,onClose}:{busy:boolean;disabled?:boolean;common?:boolean;onInstall:(file:File)=>Promise<string>;onClose:()=>void}){
+export function SupportCEInstallDialog({busy,disabled=false,common=false,onInstall,onClose,returnLabel='返回礼装选择'}:{returnLabel?:string;busy:boolean;disabled?:boolean;common?:boolean;onInstall:(file:File)=>Promise<string>;onClose:()=>void}){
  const input=useRef<HTMLInputElement>(null),mounted=useRef(true),pending=useRef(false);
  const [installing,setInstalling]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState(''),[fileName,setFileName]=useState('');
  const blocked=busy||installing;
@@ -28,7 +28,7 @@ export function SupportCEInstallDialog({busy,disabled=false,common=false,onInsta
  };
  return <Modal title="安装礼装扩展" onClose={onClose} closeDisabled={blocked}>
   <div className="modal-content support-ce-dialog">
-   <p className="support-ce-dialog-intro">安装后可识别更多礼装；扩展包提供编队、仓库图片时，也可用于自动编队和仓库识别。请先下载礼装扩展包 ZIP，再选择文件安装，无需自行解压。</p>
+   <p className="support-ce-dialog-intro">新版扩展包包含助战礼装和羁绊 10 级专属礼装的编队、仓库图片。请下载与主程序配套的 ZIP，直接选择文件安装，无需解压。安装会替换原有扩展。</p>
    <section className="support-ce-download" aria-label="获取礼装扩展包">
     <div className="support-ce-download-info">
      <h3><CloudDownload size={22} aria-hidden="true"/>获取礼装扩展包</h3>
@@ -56,7 +56,7 @@ export function SupportCEInstallDialog({busy,disabled=false,common=false,onInsta
     {error&&<p className="support-ce-dialog-error" role="alert">{error}</p>}
     {message&&<p className="support-ce-dialog-success" role="status"><PackageCheck size={18} aria-hidden="true"/><span>{message}{common?' 返回礼装列表后，取消“常用礼装”可查看扩展礼装。':''}</span></p>}
    </section>
-   <div className="modal-bottom"><button type="button" className="button" disabled={blocked} onClick={onClose}><ArrowLeft size={16} aria-hidden="true"/>返回礼装选择</button></div>
+   <div className="modal-bottom"><button type="button" className="button" disabled={blocked} onClick={onClose}><ArrowLeft size={16} aria-hidden="true"/>{returnLabel}</button></div>
   </div>
  </Modal>;
 }

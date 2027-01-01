@@ -375,7 +375,7 @@ def team_summary(entry, names):
 
 
 _KINDS = {"servant": "servants", "equip": "equips", "mysticCode": "mysticCodes"}
-_UNKNOWN_OWNED = "持有清单没有完整扫描，owned 为 null 表示不知道是否持有，不是未持有。"
+_UNKNOWN_OWNED = "库存扫描可能未覆盖这张卡。owned 为 null 表示不知道是否持有，请在游戏中核对。"
 _APPLY = "以工坊处理结果为准。局部调整直接更新草稿，只有多人换阵或补位才需点「应用」。"
 _STEP_KINDS = {"servant": "从者", "equip": "礼装", "mysticCode": "御主礼装", "quest": "关卡"}
 _STEP_PARTS = {"skills": "技能", "np": "宝具", "stats": "数值", "traits": "特性", "owned": "持有",
@@ -687,7 +687,10 @@ class WorkshopTools:
         ids = {row["id"]} | {value for value in row.get("aliases", ()) if type(value) is int}
         if ids & set(inventory.get(kind, ())):
             return True
-        return False if inventory.get(f"{kind}Status", {}).get("scanComplete") else None
+        status = inventory.get(f"{kind}Status", {})
+        if ids.intersection(status.get("missingTemplateIds", ())):
+            return None
+        return False if status.get("scanComplete") else None
 
     def _row(self, kind, identity):
         row = self.plan_names.row(kind, identity)

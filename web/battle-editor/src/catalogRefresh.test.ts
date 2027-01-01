@@ -1,6 +1,23 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LatestCatalogRequest,completeCatalog} from './catalogRefresh';
+import {LatestCatalogRequest,bondRewardStatus,completeCatalog,extensionInstallMessage} from './catalogRefresh';
+import type {Catalog} from './model';
+import type {EquipFilterMetadata} from './equipFilters';
+
+test('installation checks actual reward coverage and separates it from inventory coverage',()=>{
+ const reward={id:1,name:'雪之城',filters:{kind:'bond'} as EquipFilterMetadata};
+ const catalog:Catalog={servants:[],mysticCodes:[],equips:[
+  {...reward,recognizable:false,supportImage:'/support.png'},
+  {id:2,name:'午餐时光',filters:{kind:'normal'} as EquipFilterMetadata,recognizable:false},
+ ],inventory:{equipsStatus:{scanComplete:true,missingTemplateIds:[1,2]}}};
+ assert.deepEqual(bondRewardStatus(catalog),{available:0,missing:1,rescan:0});
+ assert.match(extensionInstallMessage(catalog,50),/仍有 1 种.*新版扩展包/);
+ catalog.equips[0]={...reward,recognizable:true,image:'/team.png'};
+ assert.deepEqual(bondRewardStatus(catalog),{available:1,missing:0,rescan:1});
+ assert.match(extensionInstallMessage(catalog,51),/重新构建礼装库/);
+ catalog.inventory={equipsStatus:{scanComplete:true,missingTemplateIds:[2]}};
+ assert.doesNotMatch(extensionInstallMessage(catalog,51),/重新构建|仍有/);
+});
 
 test('a background supplement keeps existing facts and cannot merge a different roster',()=>{
  const catalog={servants:[{id:1,name:'从者',skills:[{id:12,name:'技能'}]}],equips:[{id:2,name:'礼装'}],mysticCodes:[]};

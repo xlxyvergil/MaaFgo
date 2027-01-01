@@ -20,6 +20,7 @@ from maa.agent.agent_server import AgentServer
 with patch.object(AgentServer, "custom_action", lambda *args: lambda cls: cls):
     from inventory_scan_action import BuildPlayerInventory
     from bond_completion_action import CompleteBondFormation
+    import expball_action
 from battle_editor.catalog import build_catalog, resolve_media
 from battle_editor.bond_optimizer import BondPlanner
 from battle_editor import screenshot_import
@@ -135,6 +136,18 @@ class EquipDLCConsumerTests(unittest.TestCase):
         self.assertEqual(resolve_media(self.root, "equip", self.filename),
                          self.root / "config/SupportCE/team" / self.filename)
 
+    def test_installing_images_does_not_retroactively_complete_the_inventory(self):
+        inventory = self.root / "config/Inventory/player_equips.json"
+        inventory.parent.mkdir(parents=True, exist_ok=True)
+        data = {"source": "scan", "scan_complete": True, "catalog_complete": False,
+                "equips": [{"id": "102"}], "missing_template_ids": [str(self.eid), self.eid, "102", "bad", None]}
+        inventory.write_text(json.dumps(data), encoding="utf-8")
+        status = build_catalog(self.root)["inventory"]["equipsStatus"]
+        self.assertEqual(status["missingTemplateIds"], [self.eid])
+        data.update(catalog_complete=True, missing_template_ids=[])
+        inventory.write_text(json.dumps(data), encoding="utf-8")
+        self.assertNotIn("missingTemplateIds", build_catalog(self.root)["inventory"]["equipsStatus"])
+
     def test_old_support_only_pack_does_not_enable_formation(self):
         self.install(("满破", "非满破"))
         equip = next(row for row in build_catalog(self.root)["equips"] if row["id"] == self.eid)
@@ -145,11 +158,67 @@ class EquipDLCConsumerTests(unittest.TestCase):
         self.assertIsNone(helper._load_equip_template(self.eid, helper.equip_team_dirs, "team"))
         self.assertIsNone(helper._load_equip_template(self.eid, helper.equip_list_dirs, "list"))
 
+    def test_bond_reward_filters_and_inventory_warning_follow_installed_images(self):
+        reward = {"id": str(self.eid), "name": "测试专属礼装", "filter_tag": "羁绊礼装",
+                  "images": [self.filename]}
+        catalog = [reward, {"id": "102", "name": "普通礼装", "images": ["f_1020.png"]}]
+        (self.root / "agent/custom/equip_list.json").write_text(
+            json.dumps({"equips": catalog}), encoding="utf8")
+        self.local_image("list", self.pixels["list"]).rename(self.base / "EquipFaces/list/f_1020.png")
+        scan = self.helper(BuildPlayerInventory)
+        scan._load_catalog = Mock(return_value=catalog)
+        scan._focus = Mock()
+        scan._enter_equip_list = Mock(return_value=False)
+        (self.root / "config/SupportCE").rename(self.root / "config/initial-pack")
+        for kinds, warning in ((None, "未检测到"), (("满破", "非满破"), "当前礼装扩展"),
+                               (("team", "满破"), "当前礼装扩展"), (("list", "满破"), None),
+                               (("list", "team", "满破"), None)):
+            with self.subTest(kinds=kinds):
+                if kinds:
+                    self.install(kinds)
+                selectable = {"list", "team"}.issubset(kinds or ())
+                data = build_catalog(self.root)
+                row = next(e for e in data["equips"] if e["id"] == self.eid)
+                self.assertEqual(row["name"], reward["name"])
+                self.assertEqual(row["recognizable"], selectable)
+                self.assertEqual(bool(row["supportImage"]), selectable)
+                for key, option in (("kinds", "bond"), ("sources", "bondReward")):
+                    self.assertEqual(option in {v["id"] for v in data["equipFilters"][key]}, selectable)
+                self.assertIn("bond", {v["id"] for v in data["equipFilters"]["effects"]})
+                scan._focus.reset_mock()
+                scan._enter_equip_list.reset_mock()
+                scan._build_equip_inventory()
+                scan._enter_equip_list.assert_called_once()
+                if warning:
+                    scan._focus.assert_called_once()
+                    text = scan._focus.call_args.args[0]
+                    for fragment in (warning, "1 种", "羁绊 10", "编队编辑器顶部", "安装礼装扩展",
+                                     "选择扩展包 ZIP", "重新构建礼装库"):
+                        self.assertIn(fragment, text)
+                else:
+                    scan._focus.assert_not_called()
+
     def test_media_fallback_does_not_guess_variant_ids_or_accept_paths(self):
         for name in ("f_94085400_1_1_1_1.png", "../team/f_94085400.png", "%2e%2e.png",
                      "f_94085410.png", "f_94085400.png:other"):
             with self.subTest(name=name):
                 self.assertIsNone(resolve_media(self.root, "equip", name))
+
+    def test_pc_saved_expball_target_resolves_extension_before_drawing(self):
+        (self.root / "resource/base/image").mkdir(parents=True)
+        ctx = Mock()
+        attach = {"target_1_kind": "equip", "target_1_id": str(self.eid), "draw_fp": True}
+        names = [f"EquipFaces/{kind}/{self.filename}" for kind in ("list", "team")]
+        catalog = {"equips": [{"name": "专属礼装", "id": self.eid, "images": names}], "servants": []}
+        with patch.object(expball_action, "__file__", str(self.root / "agent/custom/expball_action.py")):
+            expball_action.ExpballRunner(ctx, attach, catalog=catalog)
+            self.assertEqual([call.args[0] for call in ctx.override_image.call_args_list], names)
+            for call, kind in zip(ctx.override_image.call_args_list, ("list", "team")):
+                np.testing.assert_array_equal(call.args[1], self.pixels[kind])
+            self.install(("满破", "非满破"))
+            with self.assertRaisesRegex(expball_action.ExpballConfigError, "安装礼装扩展"):
+                expball_action.ExpballRunner(ctx, attach, catalog=catalog)
+        ctx.run_task.assert_not_called()
 
     def test_bond_planner_accepts_each_dlc_purpose_without_guessing_variants(self):
         planner = object.__new__(BondPlanner)

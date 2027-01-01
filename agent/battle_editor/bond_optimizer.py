@@ -378,7 +378,7 @@ class BondPlanner:
         if options['preferOwnerBond']:
             for item in self.catalog.get('equips', ()):
                 owner = (item.get('filters') or {}).get('bondOwner')
-                if owner is not None:
+                if owner is not None and item.get('recognizable') is not False:
                     personal_cards[item['id']] = self.canonical.get(owner, owner)
         owned_personal = {owner: eid for eid, owner in personal_cards.items() if eid in self.owned_equips}
         grand_bond_assignments = []

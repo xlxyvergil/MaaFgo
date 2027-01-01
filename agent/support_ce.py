@@ -156,6 +156,15 @@ def extension_entries(root, *, bundled=False):
     return read_manifest(root, bundled=bundled).get("equips", [])
 
 
+def bond_reward_install_hint(root):
+    if read_manifest(root):
+        reason = "当前礼装扩展缺少可用的专属礼装图片"
+    else:
+        reason = "未检测到可用的礼装扩展"
+    return (f"{reason}。请在编队编辑器顶部点击"
+            "「安装礼装扩展」，按提示下载新版扩展，再点击「选择扩展包 ZIP」安装。")
+
+
 def extension_snapshot(root):
     """Read one manifest and check each template once for a catalog build.
 

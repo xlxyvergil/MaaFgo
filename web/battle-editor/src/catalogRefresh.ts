@@ -1,6 +1,29 @@
 import type {Catalog} from './model';
 
 export type CatalogSnapshot={catalog:Catalog;revision:string|null;partial?:boolean};
+
+/** A support-only archive may install successfully without adding any team portraits. */
+export function bondRewardStatus(catalog:Catalog){
+ const missingAtScan=new Set<number>(catalog.inventory?.equipsStatus?.missingTemplateIds??[]);
+ let available=0,missing=0,rescan=0;
+ for(const equip of catalog.equips){
+  if(equip.filters?.kind!=='bond')continue;
+  if(equip.recognizable===true&&equip.image){
+   available++;
+   if(missingAtScan.has(equip.id))rescan++;
+  }else if(equip.recognizable===false)missing++;
+ }
+ return {available,missing,rescan};
+}
+
+export function extensionInstallMessage(catalog:Catalog,installed:number){
+ const {available,missing,rescan}=bondRewardStatus(catalog);
+ let message=`已安装 ${installed} 种礼装的扩展资源，列表已刷新。`;
+ if(available)message+=`可选择 ${available} 种羁绊 10 级专属礼装。`;
+ if(missing)message+=`仍有 ${missing} 种羁绊 10 级专属礼装缺少编队图或仓库图。请下载与当前主程序配套的新版扩展包重新安装。`;
+ if(rescan)message+='上次扫描时有专属礼装缺图，请重新构建礼装库后再使用「仅持有」。';
+ return message;
+}
 type ChangedRow<T extends {id:number}>=Partial<T>&{id:number};
 type CatalogChanges=Omit<Catalog,'servants'|'equips'>&{
  servants:ChangedRow<Catalog['servants'][number]>[];

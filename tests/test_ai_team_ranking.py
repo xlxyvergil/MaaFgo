@@ -51,6 +51,14 @@ class RankingTests(unittest.TestCase):
         self.assertEqual(result, {"questKey": QUEST["key"], "teams": [], "total": 25, "nextOffset": 24,
                                   "constraints": {"require": [], "exclude": [], "costLimit": 117}})
 
+    def test_scan_without_a_template_does_not_establish_absence(self):
+        self.catalog["inventory"]["equipsStatus"].update(catalogComplete=False, missingTemplateIds=[101])
+        fit = self.search(team(10, member(1, ceId=101)))["teams"][0]["fit"]
+        self.assertEqual(fit["status"], "unknown")
+        self.assertIn("持有情况未知", " ".join(fit["notes"]))
+        self.assertNotIn("未持有", " ".join(fit["notes"]))
+        self.assertEqual(self.search(team(11, member(1, ceId=100)))["teams"][0]["fit"]["status"], "usable")
+
     def test_page_reports_the_constraints_it_applied(self):
         result = self.search(constraints={"exclude": [5], "maxTurns": 3, "costLimit": 90})
         self.assertEqual(result["constraints"], {"require": [], "exclude": [5], "maxTurns": 3, "costLimit": 90})

@@ -99,6 +99,29 @@ class ExpballRunner:
             entry = (self.servants if target.kind == "servant" else self.equips).get(target.identity)
             if not entry or not entry.get("images"):
                 raise ExpballConfigError(f"保留对象{target.identity}缺少当前可用识别图，不能开始自动抽取")
+            if target.kind == "equip":
+                self._prepare_equip_target(entry)
+
+    def _prepare_equip_target(self, entry):
+        """旧配置的保留目标仍按原模板名匹配，缺图时在抽取前提示。"""
+        root = Path(__file__).resolve().parents[2]
+        base = root / "resource/base/image"
+        if not base.is_dir():
+            return
+        for kind in ("list", "team"):
+            relative = f"EquipFaces/{kind}/f_{entry['id']}0.png"
+            if relative not in entry["images"] or (base / relative).is_file():
+                continue
+            from support_ce import resolve_external_image
+            path = resolve_external_image(root, entry["id"], kind)
+            if path is not None:
+                image = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+                if image is not None and self.ctx.override_image(relative, image):
+                    continue
+            raise ExpballConfigError(
+                f"保留礼装「{entry['name']}」缺少可用识别图，无法安全开始抽取。"
+                "请检查「保留目标」，或在编队编辑器顶部点击「安装礼装扩展」安装新版扩展后重试。"
+            )
 
     def check_stop(self):
         if self.ctx.get_hit_count("搓丸子网络-重试耗尽"):

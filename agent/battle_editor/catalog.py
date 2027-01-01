@@ -69,6 +69,15 @@ def _resource_roots(root: Path) -> list[Path]:
     return [root / "assets" / "resource" / "base" / "image", root / "resource" / "base" / "image"]
 
 
+def has_reward_list_image(root: Path, eid: int) -> bool:
+    """A team image alone cannot select a bond reward from the in-game list."""
+    for base in _resource_roots(root):
+        path = base / "EquipFaces/list" / f"f_{eid}0.png"
+        if path.is_file() and path.resolve().is_relative_to(root):
+            return True
+    return resolve_external_image(root, eid, "list") is not None
+
+
 def _media_filename(filename, kind: str) -> bool:
     return (isinstance(filename, str) and 0 < len(filename) <= 160
             and not any(c in filename for c in ("/", "\\", ":", "%", "\x00"))
@@ -373,6 +382,13 @@ def _inventory(root: Path, kind: str, aliases: dict[int, int]) -> dict:
         "catalogCount": _int(data.get("catalog_count")),
         "limitBreakKnown": False,
     }
+    # 到达列表底部仅证明翻页完成。记录当时缺图的 ID，后续安装扩展也不能补推持有状态。
+    missing = data.get("missing_template_ids")
+    if kind == "equips" and isinstance(missing, list) and missing:
+        status["missingTemplateIds"] = sorted({
+            int(value) for value in missing if type(value) in (str, int)
+            and re.fullmatch(r"[1-9][0-9]{0,9}", str(value))
+        } - found)
     result = {kind: sorted(found), f"{kind}Status": status}
     if kind == "servants":
         result["servantBondLevels"] = _servant_bond_levels(data, aliases)
@@ -574,6 +590,7 @@ def _build_catalog(project_root: Path | str, *, initial: bool) -> dict:
     templates = {} if initial else _support_templates(root)
     extension_by_id = {str(entry["id"]): entry for entry in installed}
     equips = []
+    has_bond_rewards = False
     for key in sorted(set(recognized) | set(equip_meta) | set(cn_names) | set(jp_names) | set(extension_by_id), key=str):
         eid = _int(key)
         if eid is None:
@@ -582,6 +599,13 @@ def _build_catalog(project_root: Path | str, *, initial: bool) -> dict:
         # Only the recognition list supplies filenames; old editor/dump images
         # and complete metadata must not expand the executable selection set.
         image = _image(root, "equip", item.get("images", []), media_cache) if key in recognized else None
+        bond_reward = item.get("filter_tag") == "羁绊礼装"
+        if bond_reward and image:
+            # PC 分包后，只有两套识别图齐全的专属礼装才可新选入。
+            if not has_reward_list_image(root, eid):
+                image = None
+            else:
+                has_bond_rewards = True
         record = {
             "id": eid, "name": item.get("name") or cn_names.get(key) or extra.get("name") or extra.get("nameJp") or jp_names.get(key) or extension_by_id.get(key, {}).get("name") or f"礼装 {eid}",
             "nameJp": item.get("name_jp") or extra.get("nameJp") or jp_names.get(key, ""),
@@ -596,6 +620,9 @@ def _build_catalog(project_root: Path | str, *, initial: bool) -> dict:
         support_image = next((f"/media/supportce/support_{eid}_{label}.png"
                               for label, state in (("normal", "非满破"), ("max", "满破"))
                               if state in available_templates), None)
+        if bond_reward and not image:
+            # 老扩展只有助战图，不能让助战选择器绕过上述缺图限制。
+            support_image = None
         equips.append(record | {
             "recognizable": key in recognized and image is not None,
             "supportRecognition": _support_equip_recognition(cn_names.get(key), templates, available_templates),
@@ -621,7 +648,7 @@ def _build_catalog(project_root: Path | str, *, initial: bool) -> dict:
     return {
         "servants": servants, "equips": equips, "mysticCodes": mystics,
         "specialSkillChoices": special_skill_catalog(),
-        "equipFilters": catalog_filter_metadata(equip_filter_index),
+        "equipFilters": catalog_filter_metadata(equip_filter_index, include_bond_rewards=has_bond_rewards),
         "inventory": inventory,
         "commonEquips": common_status,
         "supportExtension": {"installed": len(installed)},
