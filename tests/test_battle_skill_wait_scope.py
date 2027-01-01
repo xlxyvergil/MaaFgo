@@ -18,15 +18,73 @@ class SkillWaitScopeTests(unittest.TestCase):
     def test_quick_return_counts_capture_and_resumes_normal_polling(self):
         runtime, _ = make_runtime()
         runtime.ctx.run_recognition.return_value = NS(hit=False)
-        # First frame takes 25ms, second takes 150ms. After 800+1200ms poll normally.
-        with patch.object(battle_runtime.time, "monotonic", side_effect=[0, 0, .025, .1, .25, 1.2, 4]), \
+        # First frame takes 25ms, second takes 150ms. A 280ms frame after the fast window
+        # counts towards the normal 500ms interval.
+        with patch.object(battle_runtime.time, "monotonic", side_effect=[0, 0, .025, .1, .25, 1.2, 1.48, 4]), \
                 patch.object(battle_runtime.time, "sleep") as sleep:
             self.assertFalse(runtime._wait_until(
                 (Scene.MAIN_BATTLE,), 4, skill_wait=True, quick_return=True))
         self.assertEqual(sleep.call_count, 2)
         self.assertAlmostEqual(sleep.call_args_list[0].args[0], .075)
-        self.assertEqual(sleep.call_args_list[1].args[0], .5)
+        self.assertAlmostEqual(sleep.call_args_list[1].args[0], .22)
         self.assertEqual(runtime.controller.post_screencap.call_count, 3)
+
+    def test_normal_skill_return_counts_frame_time_but_checks_overlay_before_continuing(self):
+        for capture, detect, idle in ((.03, .02, .45), (.25, .04, .21), (.61, .03, .20)):
+            with self.subTest(capture=capture):
+                runtime, _ = make_runtime()
+                now = [0.]
+                starts = []
+                frames = [object(), object()]
+
+                def advance(seconds):
+                    now[0] += seconds
+
+                def shot():
+                    starts.append(now[0])
+                    advance(capture)
+                    return frames[len(starts) - 1]
+
+                def recognize(node, frame):
+                    advance(detect)
+                    return NS(hit=node == ATTACK and frame is frames[1], best_result=NS(score=.99))
+
+                runtime.controller.post_screencap.return_value.wait.return_value.get.side_effect = shot
+                runtime.ctx.run_recognition.side_effect = recognize
+                with patch.object(battle_runtime.time, "monotonic", side_effect=lambda: now[0]), \
+                        patch.object(battle_runtime.time, "sleep", side_effect=advance) as sleep:
+                    self.assertTrue(runtime._wait_until((Scene.MAIN_BATTLE,), 4, skill_wait=True,
+                                                        check_skill_overlays=True))
+                self.assertEqual(sleep.call_count, 1)
+                self.assertAlmostEqual(sleep.call_args.args[0], idle)
+                self.assertAlmostEqual(starts[1], capture + detect + idle)
+                self.assertEqual([c.args for c in runtime.ctx.run_recognition.call_args_list],
+                                 [(ATTACK, frames[0]), (ATTACK, frames[1]),
+                                  (runtime._SKILL_RETURN_OVERLAY, frames[1])])
+                runtime.ctx.run_task.assert_not_called()
+
+    def test_skill_wait_stays_within_remaining_poll_budget(self):
+        for quick, duration, idle in ((True, .025, .025), (False, .03, .02), (False, .2, 0)):
+            with self.subTest(quick=quick, duration=duration):
+                runtime, _ = make_runtime()
+                runtime.ctx.run_recognition.return_value = NS(hit=False)
+                now = [0.]
+                def capture():
+                    now[0] += duration
+                    return object()
+
+                def advance(seconds):
+                    now[0] += seconds
+
+                runtime.controller.post_screencap.return_value.wait.return_value.get.side_effect = capture
+                with patch.object(battle_runtime.time, "monotonic", side_effect=lambda: now[0]), \
+                        patch.object(battle_runtime.time, "sleep", side_effect=advance) as sleep:
+                    self.assertFalse(runtime._wait_until((Scene.MAIN_BATTLE,), .05, skill_wait=True,
+                                                         quick_return=quick))
+                self.assertEqual(sleep.call_count, int(idle > 0))
+                self.assertAlmostEqual(now[0], duration + idle)
+                runtime.controller.post_screencap.assert_called_once_with()
+                runtime.ctx.run_task.assert_not_called()
 
     def test_return_guard_only_after_clear_quick_return(self):
         for quick, covered, stopping in (
