@@ -124,6 +124,7 @@ def main():
     parser.add_argument("--release", action="store_true", help="使用 KEYSTORE_PATH 等变量签名 release 包")
     args = parser.parse_args()
     os.environ["MAAFGO_ANDROID_ABI"] = args.abi
+    os.environ["MAAFGO_ANDROID_INFERENCE"] = "ncnn" if args.abi == "arm64-v8a" else "onnx"
     sdk, ndk, problems = environment()
     for problem in problems:
         print(problem)

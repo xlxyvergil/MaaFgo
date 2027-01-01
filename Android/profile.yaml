@@ -1,5 +1,6 @@
 # 路径相对本文件；先运行 tools/prepare_android.py 生成安卓专用资源。
 assets: assets
+inference: "${MAAFGO_ANDROID_INFERENCE:-ncnn}"
 include:
   - interface.json
   - resource/**
