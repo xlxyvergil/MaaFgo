@@ -31,6 +31,9 @@ def skill_target(skill: dict) -> tuple[str, list[str]]:
     """The editor's existing allied-target projection."""
     functions = skill.get("functions") or []
     targets = sorted({f.get("funcTargetType", "unknown") for f in functions})
+    # Touko selects an ally's NP before applying the conditional effects to herself.
+    if skill.get("id") == 2746650:
+        return "ally", targets
     if any(f.get("funcType") in _OPTION | _SCREEN for f in functions):
         return "unknown", targets
     if set(targets) & _ALLY:
@@ -74,6 +77,8 @@ def _menus(rows, buttons, label):
 
 
 def compile_interaction(skill: dict, servant_id: int | None, localized: dict | None = None) -> dict:
+    if skill.get("id") == 2746650:
+        return {"kind": "ally"}
     script = skill.get("script", {})
     translated = (localized or {}).get("script", {})
     if choices := script.get("SelectAddInfo"):

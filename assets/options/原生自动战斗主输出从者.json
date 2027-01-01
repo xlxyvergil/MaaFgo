@@ -2859,6 +2859,18 @@
           }
         },
         {
+          "name": "506200",
+          "label": "490. 苍崎橙子",
+          "pipeline_override": {
+            "原生自动战斗-高级策略配置": {
+              "attach": {
+                "native_battle_preferred_attacker": "506200"
+              }
+            }
+          },
+          "icon": "resource/base/image/servant_face/f_5062000.png"
+        },
+        {
           "name": "506100",
           "label": "489. 天草四郎〔圣诞〕",
           "pipeline_override": {

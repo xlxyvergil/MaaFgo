@@ -179,6 +179,10 @@ def conditions(equip, skill, binding, number, function, values, buff):
         result.append(f"发动概率 {values['Rate'] / 10:g}%")
     if 0 < values.get("UseRate", 1000) < 1000:
         result.append(f"效果触发概率 {values['UseRate'] / 10:g}%")
+    if function.get("funcTargetType") == "self" and any(
+        values.get(key) == "<=0" for key in ("TriggeredTargetNpRange", "CheckSelectedNpRange")
+    ):
+        result.append("自身 NP 为 0% 时")
     return result
 
 

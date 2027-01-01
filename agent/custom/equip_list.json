@@ -23244,6 +23244,87 @@
         "atlas_effects": []
       },
       "bondOwner": 506100
+    },
+    {
+      "id": "9409840",
+      "collection_no": 2731,
+      "name": "除厄一箭",
+      "rarity": 5,
+      "important": 0,
+      "images": [
+        "f_94098400.png"
+      ],
+      "name_jp": "厄除けの一矢",
+      "acquisition_category_jp": "イベントガチャ（期間限定）",
+      "filter_tag": "活动召唤",
+      "bond": {
+        "bonus_type": "none",
+        "bonus": 0,
+        "target": "",
+        "effect_desc": "",
+        "atlas_effects": []
+      }
+    },
+    {
+      "id": "9409850",
+      "collection_no": 2732,
+      "name": "从新年的这一侧",
+      "rarity": 4,
+      "important": 0,
+      "images": [
+        "f_94098500.png"
+      ],
+      "name_jp": "明くる年の此方から",
+      "acquisition_category_jp": "イベントガチャ（期間限定）",
+      "filter_tag": "活动召唤",
+      "bond": {
+        "bonus_type": "none",
+        "bonus": 0,
+        "target": "",
+        "effect_desc": "",
+        "atlas_effects": []
+      }
+    },
+    {
+      "id": "9312750",
+      "collection_no": 2734,
+      "name": "雪之工艺",
+      "rarity": 4,
+      "important": 0,
+      "images": [
+        "f_93127500.png"
+      ],
+      "name_jp": "スノー・クラフト",
+      "acquisition_category_jp": "キャンペーン・記念配布",
+      "filter_tag": "纪念配布",
+      "bond": {
+        "bonus_type": "none",
+        "bonus": 0,
+        "target": "",
+        "effect_desc": "",
+        "atlas_effects": []
+      }
+    },
+    {
+      "id": "9312780",
+      "collection_no": 2736,
+      "name": "克莱因之门",
+      "rarity": 4,
+      "important": 0,
+      "images": [
+        "f_93127800.png"
+      ],
+      "name_jp": "クライン・ゲート",
+      "acquisition_category_jp": "絆礼装",
+      "filter_tag": "羁绊礼装",
+      "bond": {
+        "bonus_type": "none",
+        "bonus": 0,
+        "target": "",
+        "effect_desc": "",
+        "atlas_effects": []
+      },
+      "bondOwner": 506200
     }
   ]
 }

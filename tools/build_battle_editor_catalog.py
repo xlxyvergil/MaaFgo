@@ -167,6 +167,9 @@ def select_default_np(nps: list[dict], chinese: dict) -> dict | None:
         return None
     effectful = [np for np in nps if isinstance(np.get("functions"), list)
                  and any(isinstance(function, dict) and function for function in np["functions"])]
+    # Touko's Buster and Quick copies have higher priorities than her normal Arts NP.
+    if any(np.get("id") == 506201 for np in effectful):
+        effectful = [np for np in effectful if np["id"] not in (506298, 506299)]
     selected = max(effectful or nps, key=lambda np: (np.get("priority", 0), np["id"]))
     return compact_np(selected, chinese)
 

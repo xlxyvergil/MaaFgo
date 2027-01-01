@@ -5952,6 +5952,18 @@
             }
           },
           "icon": "resource/base/image/servant_face/f_5061000.png"
+        },
+        {
+          "name": "506200|490|アオザキトウコ|蒼崎橙子",
+          "label": "490 术·苍崎橙子",
+          "pipeline_override": {
+            "原生自动战斗_多次入口": {
+              "attach": {
+                "bond_rotation_candidate_1": "506200"
+              }
+            }
+          },
+          "icon": "resource/base/image/servant_face/f_5062000.png"
         }
       ]
     },
@@ -11706,6 +11718,18 @@
             }
           },
           "icon": "resource/base/image/servant_face/f_5061000.png"
+        },
+        {
+          "name": "506200|490|アオザキトウコ|蒼崎橙子",
+          "label": "490 术·苍崎橙子",
+          "pipeline_override": {
+            "原生自动战斗_多次入口": {
+              "attach": {
+                "bond_rotation_candidate_2": "506200"
+              }
+            }
+          },
+          "icon": "resource/base/image/servant_face/f_5062000.png"
         }
       ]
     },
@@ -17460,6 +17484,18 @@
             }
           },
           "icon": "resource/base/image/servant_face/f_5061000.png"
+        },
+        {
+          "name": "506200|490|アオザキトウコ|蒼崎橙子",
+          "label": "490 术·苍崎橙子",
+          "pipeline_override": {
+            "原生自动战斗_多次入口": {
+              "attach": {
+                "bond_rotation_candidate_3": "506200"
+              }
+            }
+          },
+          "icon": "resource/base/image/servant_face/f_5062000.png"
         }
       ]
     },

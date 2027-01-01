@@ -7,11 +7,11 @@
       "dataVer": 2691,
       "dateVer": 1793264400
     },
-    "curatedSha256": "8b457155b3d0323a7b08ba9ebe70c04ea91925e58af2c53d3a9bf1d1156608d9",
+    "curatedSha256": "da500c39399d680fb0ea7e24f4f68b92a3eedc88c5ee8326f7c3750606a56f68",
     "niceEquipSha256": "f573c926b40e18c18f9e71d7c6005b9b468e07d5f4b1813bb8b5d81eae193ed2"
   },
-  "curatedCount": 1182,
-  "indexSha256": "76365fd561af7728196ae5e1b7c75e8335d7380207a8afd6dae1960bb6cb91e8",
+  "curatedCount": 1186,
+  "indexSha256": "713710e50e2d1fd0f305733ff907eda04825e36e5efca16b60962c1b5e4ad679",
   "sources": [
     {
       "file": "JP_info.json",
@@ -884,6 +884,53 @@
           "url": "https://api.atlasacademy.io/nice/CN/equip/9311680",
           "sha256": "cd950a11817c456a93c81199c5dcc5d3aaf5fe5bc78c311e315d08f63bffa135",
           "bytes": 6962
+        }
+      ]
+    },
+    {
+      "date": "2027-01-01",
+      "equipIds": [
+        9409840,
+        9409850,
+        9312750,
+        9312780
+      ],
+      "sources": [
+        {
+          "file": "incremental-20270101/equip-9409840.json",
+          "url": "https://api.atlasacademy.io/nice/JP/equip/2731",
+          "sha256": "1cc08cd529028d1ef56f6be32b438fdc71e91f24e7587af239c86fde1cfb7168",
+          "bytes": 10368
+        },
+        {
+          "file": "incremental-20270101/equip-9409850.json",
+          "url": "https://api.atlasacademy.io/nice/JP/equip/2732",
+          "sha256": "8567244780c0a1b9eb50258da30bac719b83e88edfd23e94b6ad368a2604dc67",
+          "bytes": 10705
+        },
+        {
+          "file": "incremental-20270101/equip-9312750.json",
+          "url": "https://api.atlasacademy.io/nice/JP/equip/2734",
+          "sha256": "872223c2553e12d697821059a43c8f172ced04d329cba966d58436660c2f261c",
+          "bytes": 5757
+        },
+        {
+          "file": "incremental-20270101/equip-9312780.json",
+          "url": "https://api.atlasacademy.io/nice/JP/equip/2736",
+          "sha256": "f9337c3c08141784d50242c93e003d4c6111ed111766f617885c132794f8fb4f",
+          "bytes": 7528
+        },
+        {
+          "file": "incremental-20270101/skill-995563.json",
+          "url": "https://api.atlasacademy.io/nice/JP/skill/995563",
+          "sha256": "7e471098df43775af143f85c13e5011869b82f421d4e4260d86a28089cd81f4f",
+          "bytes": 1218
+        },
+        {
+          "file": "incremental-20270101/skill-995564.json",
+          "url": "https://api.atlasacademy.io/nice/JP/skill/995564",
+          "sha256": "f6dac9cedb1153e85b376dc97ebfbc446f0e8208040a26b0a184954495ac761d",
+          "bytes": 1216
         }
       ]
     }

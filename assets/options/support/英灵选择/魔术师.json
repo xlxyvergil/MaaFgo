@@ -6,6 +6,22 @@
             "default": "501500",
             "cases": [
                 {
+                    "name": "506200",
+                    "label": "490. 苍崎橙子",
+                    "pipeline_override": {
+                        "助战action": {
+                            "attach": {
+                                "servant": "506200"
+                            }
+                        }
+                    },
+                    "icon": "resource/base/image/servant_face/f_5062000.png",
+                    "option": [
+                        "助战信息-506200",
+                        "宝具等级"
+                    ]
+                },
+                {
                     "name": "506100",
                     "label": "489. 天草四郎〔圣诞〕",
                     "pipeline_override": {
@@ -2038,6 +2054,27 @@
                 "助战action": {
                     "attach": {
                         "level": "{support_level_506100}"
+                    }
+                }
+            }
+        },
+        "助战信息-506200": {
+            "type": "input",
+            "label": "英灵等级",
+            "description": "已选助战：苍崎橙子\n\n<img src=\"resource/base/image/servant_face/f_5062000.png\" width=\"79\" height=\"79\" alt=\"苍崎橙子头像\" />",
+            "icon": "resource/base/image/servant_face/f_5062000.png",
+            "inputs": [
+                {
+                    "name": "support_level_506200",
+                    "label": "英灵等级",
+                    "default": "90",
+                    "pipeline_type": "int"
+                }
+            ],
+            "pipeline_override": {
+                "助战action": {
+                    "attach": {
+                        "level": "{support_level_506200}"
                     }
                 }
             }

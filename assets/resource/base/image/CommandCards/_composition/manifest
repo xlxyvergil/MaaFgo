@@ -7043,6 +7043,23 @@
       "source": "https://static.atlasacademy.io/JP/Servants/Commands/506100/card_servant_np.png",
       "source_sha256": "3d05100f6d2395762caf6b2294c2a61d40c4a9a620fecf7a7561a07ae5310053"
     },
+    "506200": {
+      "alpha_mask_changed_pixels": 0,
+      "file": "np/506200/card_servant_np.png",
+      "fully_transparent_changed_pixels": 0,
+      "mode": "P",
+      "name_rows": [
+        0
+      ],
+      "quantization_profile": "libimagequant-256-alpha-classes-v1",
+      "sha256": "5094a2afbf99b36ec887ee1cfe4692d9fb7e594289ddfa59f9771320d77fff92",
+      "size": [
+        256,
+        256
+      ],
+      "source": "https://static.atlasacademy.io/JP/Servants/Commands/506200/card_servant_np.png",
+      "source_sha256": "20242496554812a921b2f2bf4481faec00dcac8e5b9256a1eba9ca5bb8da7069"
+    },
     "600100": {
       "alpha_mask_changed_pixels": 0,
       "file": "np/600100/card_servant_np.png",

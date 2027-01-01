@@ -6229,6 +6229,19 @@
           },
           "icon": "resource/base/image/servant_face/f_5061000.png",
           "description": "天草四郎〔圣诞〕 · ID 506100\n\n<img src=\"resource/base/image/servant_face/f_5061000.png\" width=\"79\" alt=\"天草四郎〔圣诞〕\" />"
+        },
+        {
+          "name": "506200",
+          "label": "490. 苍崎橙子（5星·术(caster)）[506200]",
+          "pipeline_override": {
+            "执行搓丸子": {
+              "attach": {
+                "level_servant_id": "506200"
+              }
+            }
+          },
+          "icon": "resource/base/image/servant_face/f_5062000.png",
+          "description": "苍崎橙子 · ID 506200\n\n<img src=\"resource/base/image/servant_face/f_5062000.png\" width=\"79\" alt=\"苍崎橙子\" />"
         }
       ],
       "description": "可搜索名称或 ID。目录复用工程已有资料；缺少可用识别图的保留目标会在启动前说明并停止。"

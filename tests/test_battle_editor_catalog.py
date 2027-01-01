@@ -772,6 +772,17 @@ class EditorCatalogTests(unittest.TestCase):
         self.assertEqual(builder.select_default_np(candidates, {})["id"], 3)
         self.assertEqual(builder.select_default_np(candidates, {})["name"], "？？？")
 
+    def test_touko_copies_ally_np_color_and_defaults_to_arts(self):
+        from battle_editor.ai_team.knowledge.compiler import compile_interaction
+        skill = {"id": 2746650, "num": 1, "functions": [
+            {"funcTargetType": "self", "buffs": [{"type": "tdTypeChange"}]}]}
+        self.assertEqual(builder.skill_target(skill), ("ally", ["self"]))
+        self.assertEqual(compile_interaction(skill, 506200), {"kind": "ally"})
+        candidates = [{"id": identity, "priority": priority, "functions": [{"funcId": 1}]}
+                      for identity, priority in ((506201, 1), (506299, 3), (506298, 2))]
+        self.assertEqual(builder.select_default_np(candidates, {})["id"], 506201)
+        self.assertEqual(builder.select_default_np(candidates[1:], {})["id"], 506299)
+
     def test_all_empty_np_functions_fall_back_to_old_priority_and_id_or_none(self):
         candidates = [{"id": 1, "priority": 101, "functions": []},
                       {"id": 2, "priority": 101}, {"id": 3, "priority": 100, "functions": None}]
@@ -907,7 +918,7 @@ class BundledCatalogTests(unittest.TestCase):
         self.assertEqual(sum(equip["common"] and equip["recognizable"]
                              for equip in catalog["equips"]), 49)
         recognized = json.loads((ROOT / "agent/custom/equip_list.json").read_text(encoding="utf-8"))["equips"]
-        self.assertEqual(len(recognized), 1182)
+        self.assertEqual(len(recognized), 1186)
         expected_equip_ids = {int(row["id"]) for row in recognized
                               if any(resolve_media(ROOT, "equip", image) for image in row.get("images", []))}
         self.assertEqual({equip["id"] for equip in catalog["equips"] if equip["recognizable"]}, expected_equip_ids)
@@ -1013,6 +1024,27 @@ class BundledCatalogTests(unittest.TestCase):
         for eid in (9809900, 9809910):
             self.assertNotIn(eid, local_by_id)
             self.assertFalse(equips[eid]["recognizable"])
+
+    def test_jp_touko_and_new_year_2027(self):
+        catalog = build_catalog(ROOT)
+        touko = next(s for s in catalog["servants"] if s["id"] == 506200)
+        self.assertEqual((touko["collectionNo"], touko["classKey"], touko["name"]),
+                         (490, "caster", "苍崎橙子"))
+        self.assertEqual([s["target"] for s in touko["skills"]], ["ally", "ally", "none"])
+        self.assertEqual((touko["np"]["id"], touko["np"]["cardType"]), (506201, 1))
+        self.assertEqual({np["id"]: np["cardType"] for np in touko["npVariants"]},
+                         {506201: 1, 506299: 2, 506298: 3})
+        self.assertEqual((touko["portraitWidth"], touko["portraitHeight"]), (358, 507))
+        equips = {e["id"]: e for e in catalog["equips"]}
+        for eid in (9409840, 9409850, 9312750, 9312780):
+            with self.subTest(equip=eid):
+                self.assertTrue(equips[eid]["recognizable"])
+                self.assertFalse(equips[eid]["common"])
+                self.assertTrue((ROOT / "extras/support-ce/sources" / f"f_{eid}0.png").is_file())
+        self.assertEqual(equips[9312780]["filters"]["bondOwner"], touko["id"])
+        for eid in (9409860, 9810230):
+            self.assertFalse(equips.get(eid, {}).get("recognizable"))
+            self.assertFalse((ROOT / "extras/support-ce/sources" / f"f_{eid}0.png").exists())
 
     def test_cn_lord_logres_and_new_year_equips(self):
         catalog = build_catalog(ROOT)

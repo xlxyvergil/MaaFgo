@@ -46,6 +46,14 @@ def equip(*skills, **changes):
 
 
 class EquipFilterCompilerTests(unittest.TestCase):
+    def test_self_attack_trigger_at_zero_np(self):
+        for field in ("TriggeredTargetNpRange", "CheckSelectedNpRange"):
+            with self.subTest(field=field):
+                values = {field: "<=0"}
+                self.assertEqual(builder.conditions({}, {}, {}, 1, function(), values, {}),
+                                 ["自身 NP 为 0% 时"])
+                self.assertEqual(builder.conditions({}, {}, {}, 1, function(funcTargetType="ptOne"), values, {}), [])
+
     def test_initial_np_and_mlb_are_separate_and_source_is_unchanged(self):
         data = equip(skill(1, [function(value=8000)]), skill(2, [function(value=10000)], limit=4, status=99))
         original = copy.deepcopy(data)
@@ -225,8 +233,15 @@ class BundledEquipFilterTests(unittest.TestCase):
         curated_path = ROOT / "agent/custom/equip_list.json"
         curated = json.loads(curated_path.read_text(encoding="utf-8"))["equips"]
         self.assertEqual(set(index["equips"]), {row["id"] for row in curated})
-        self.assertEqual(len(index["equips"]), 1182)
-        self.assertTrue({"9409020", "9809590"}.isdisjoint(index["equips"]))
+        self.assertEqual(len(index["equips"]), 1186)
+        self.assertTrue({"9409020", "9809590", "9409860", "9810230"}.isdisjoint(index["equips"]))
+        arrow = index["equips"]["9409840"]
+        self.assertEqual((arrow["base"]["initialNp"], arrow["mlb"]["initialNp"]), (50, 60))
+        conditional = index["equips"]["9312780"]["base"]["effects"]
+        self.assertEqual({e["skillId"] for e in conditional if "attack" in e["tags"]}, {995563, 995564})
+        for effect in conditional:
+            if "attack" in effect["tags"]:
+                self.assertIn("自身 NP 为 0% 时", effect["condition"])
         self.assertTrue({"9312700", "9312710"}.isdisjoint(index["equips"]))
         for eid, owner in (("9312720", 306500), ("9312730", 506100)):
             bond_ce = index["equips"][eid]
