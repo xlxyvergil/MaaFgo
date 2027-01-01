@@ -443,13 +443,15 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
             unknown(child, {"actions", "delegate"}, child_path, **loc)
             previous_order = member_order.copy()
             validate_sequence(child_actions, child.get("delegate"), members, member_order, retired,
-                              child_path + ".", main_opening, extra_opening(children, index + 1))
+                              child_path + ".", main_opening, extra_opening(children, index + 1),
+                              extra_label=label)
             if previous_order != member_order and main_opening:
                 warning(child_path, "extra_turn_roster_change",
                         f"{label}会改变阵容。后续主回合按跳过额外回合时的阵容预览，"
                         "请核对换人或退场后的技能、宝具和选卡位置。", **loc)
 
-    def validate_sequence(actions, delegate, members, member_order, retired, prefix="", next_main=(), next_extra=()):
+    def validate_sequence(actions, delegate, members, member_order, retired, prefix="", next_main=(), next_extra=(),
+                          *, extra_label=""):
         swaps = []
         if delegate is not None:
             if not isinstance(delegate, dict):
@@ -559,6 +561,12 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
         def next_reserve():
             return next((i for i in range(3, 6) if members[i] and member_order[i] not in retired), None)
 
+        def member_label(slot):
+            meta = by_id.get(members[slot]["svtId"], {})
+            name = meta.get("name") or meta.get("nameJp")
+            label = f"{slot + 1}号位"
+            return f"{label}「{name.strip()}」" if isinstance(name, str) and name.strip() else label
+
         def check_np_departure(svt, path, loc, opening, turn=None):
             if not opening or not _identified_member(members[svt]):
                 return
@@ -590,18 +598,21 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
                         and actor["initialSlot"] == member_order[slot]
                         and canonical_id(actor["svtId"]) == canonical_id(members[slot]["svtId"])):
                     return
+            when = extra_label or f"第{summary['turns']}回合"
             if sid == CHEN_GONG_ID:
-                detail = "陈宫宝具可能令另一名队友退场，请核对实际退场者"
+                detail = f"{when}，前排{svt + 1}号位的陈宫释放宝具后，另一名队友可能退场。"
+            elif sid == CRANE_ID:
+                detail = f"{when}，前排{svt + 1}号位的鹤小姐释放宝具后可能撤回候补。"
             else:
-                detail = (f"前排第 {svt + 1} 位释放宝具后可能退场"
-                          f"（svt={svt}，actor.initialSlot={member_order[svt]}，svtId={members[svt]['svtId']}）")
+                detail = f"{when}，前排{member_label(svt)}释放宝具后可能退场。"
+            detail += f"当前首位候补是{member_label(incoming)}。"
             if turn is None:
-                advice = "若实际进入此额外回合并发生递补，请核对后续主线的阵容、技能与出卡顺序。"
+                advice = "若实际进入此额外回合并发生递补，请核对返回主回合后的阵容、技能与出卡顺序。"
             else:
-                advice = f"若有候补递补，请在{turn}技能前添加「从者退场」(retire)，绑定退场者并核对出卡顺序。"
+                advice = f"如有递补，请在{turn}点击实际退场者的头像，选择「从者退场」，将标记排在技能前。"
             if sid == CRANE_ID:
-                advice += "鹤小姐撤退后会回到候补，退场标记会将她移出后续阵容，若需再次上场请另行核对。"
-            warning(path, "missing_np_retirement", f"{detail}。{advice}", **loc)
+                advice += "退场标记会将鹤小姐移出后续阵容，若需再次上场，请另行核对。"
+            warning(path, "missing_np_retirement", detail + advice, **loc)
 
         trailing_skill = False
         trailing_skill_start = None
@@ -781,7 +792,8 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
                             if svt in seen_np:
                                 error(cp, "duplicate_np", "同一回合不能重复指定同一槽位的宝具", **loc)
                             elif 0 <= svt <= 2:
-                                check_np_departure(svt, cp, loc, following, None if prefix else "下一主回合")
+                                next_turn = None if prefix else f"第{summary['turns'] + 1}回合"
+                                check_np_departure(svt, cp, loc, following, next_turn)
                                 check_np_departure(svt, cp, loc, extra, "下一个额外回合")
                             seen_np.add(svt)
                         if card.get("card") is not None and (type(card["card"]) is not int or card["card"] != -1):
