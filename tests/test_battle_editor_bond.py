@@ -69,6 +69,20 @@ class BondEditorTests(unittest.TestCase):
     @staticmethod
     def members(data): return data['team']['onFieldSvts'] + data['team']['backupSvts']
 
+    def test_fillers_do_not_require_max_skills(self):
+        data = self.data()
+        data['team']['onFieldSvts'][0]['skillLvs'] = [6, 9, 10]
+        before = copy.deepcopy(data)
+        members = self.members(self.planner().optimize(data, {})['data'])
+        self.assertEqual(data, before)
+        self.assertEqual(members[0]['skillLvs'], [6, 9, 10])
+        fillers = [member for member in members[1:] if member]
+        self.assertEqual(len(fillers), 4)
+        from agent.chaldea.bbc_formatter import _convert_svt_info
+        for i, member in enumerate(fillers, 1):
+            self.assertEqual(member['skillLvs'], [0, 0, 0])
+            self.assertEqual(_convert_svt_info(member, i, i < 3).skill_lvs, [0, 0, 0])
+
     def test_preserves_all_existing_data_and_commits_only_new_slots(self):
         data=self.data(); before=copy.deepcopy(data)
         files={str(p):p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
