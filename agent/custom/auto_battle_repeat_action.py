@@ -63,6 +63,7 @@ _CONTINUOUS_FIRST_SUPPORT_READY_NODE = "连续出击-首个助战后进入战斗
 _SUPPORT_NODES = {_FIRST_SUPPORT_NODE, "助战action", "Chaldea助战action"}
 _REFRESH_BEFORE_SUPPORT = "连续出击-先刷新助战"
 _REFRESH_COMPLETE = "助战刷新-技能显示按钮"
+_REFILL_STOPS = ("全局-体力不足", "全局-苹果接续-无法确认", "全局-苹果接续-普通苹果耗尽")
 
 # 安全上限
 _MAX_BATTLE_COUNT = 999
@@ -206,6 +207,19 @@ class AutoBattleRepeatAction(CustomAction):
                 # 按钮区域的动效会让原来的静止检测一直等到 20 秒超时。
                 "作战成功_结束战斗": {"post_wait_freezes": 0, "post_delay": 500},
             })
+            # 5.16.1 的 StopTask 可让外层任务提前成功。仅在同关周回中改走失败出口，
+            # 保留节点的补体提示，由下方按本场是否已结算计数。
+            for name in _REFILL_STOPS:
+                battle_override[name] = {
+                    "action": {"type": "DoNothing"}, "next": ["原生自动战斗-失败出口"],
+                    "on_error": [], "post_delay": 0, "timeout": 1,
+                }
+            # 每次进入补体弹窗时重设错误出口。嵌套动作已提示耗尽时，不再误报库存无法确认。
+            battle_override["全局-战前吃体力"] = {"anchor": {"周回补体失败": "全局-苹果接续-无法确认"}}
+            battle_override["全局-苹果接续-执行"] = {
+                "on_error": ["[Anchor]周回补体失败"],
+            }
+            battle_override["全局-苹果接续-普通苹果耗尽"]["anchor"] = {"周回补体失败": "原生自动战斗-失败出口"}
 
         success_count = 0
         last_refresh_at = 0
@@ -295,6 +309,8 @@ class AutoBattleRepeatAction(CustomAction):
                 if refresh_due:
                     _schedule_support_refresh(context, round_override, support_entry)
                 continued = context.get_hit_count("连续出击_继续")
+                # 同一上下文可保留上一次周回的命中，只比较这次单场子任务的增量。
+                refill_before = {node: context.get_hit_count(node) for node in _REFILL_STOPS}
                 refreshes_before = context.get_hit_count(_REFRESH_COMPLETE) if refresh_interval else 0
                 detail = context.run_task(entry, pipeline_override=round_override)
             except Exception as e:
@@ -304,10 +320,9 @@ class AutoBattleRepeatAction(CustomAction):
 
             if bond_stops.get(root):
                 break
-            # 5.16.1 的 StopTask 可返回 succeeded 且 stopping 为假。
             # 点击连续出击后才补体力时，上场已结算。进本前补体力则不计场。
-            refill_stop = next((node for node in ("全局-苹果接续-无法确认", "全局-苹果接续-普通苹果耗尽")
-                                if context.get_hit_count(node) > 0), None)
+            refill_stop = next((node for node, before in refill_before.items()
+                                if context.get_hit_count(node) > before), None)
             if refill_stop:
                 if context.get_hit_count("连续出击_继续") > continued:
                     success_count += 1
@@ -384,8 +399,14 @@ class AutoBattleRepeatAction(CustomAction):
 
         stopped = save_bond_stop(context) if bond_stops.get(root) else None
         if stopped:
+            # 羁绊奖励页会在常规计数前停止。仅计入本场的结算，复核停止仍按失败返回。
+            settled = stopped.reason in BOND_GOAL_REASONS or stopped.reason in {
+                "bond_upgrade_unconfirmed", "bond_cap_review", "bond_check_unconfirmed",
+            }
+            if settled and stopped.battle == success_count + 1:
+                success_count += 1
             prefix = "条件达成停止" if stopped.reason in BOND_GOAL_REASONS else "羁绊检查停止"
-            display_text = html.escape(f"{prefix}：{stopped.display()}（此前完成{success_count}场）")
+            display_text = html.escape(f"{prefix}：{stopped.display()}（累计完成{success_count}场）")
             context.override_pipeline({"bbc弹窗信息输出": {
                 "focus": {"Node.Recognition.Starting": display_text}}})
             return CustomAction.RunResult(success=stopped.reason in BOND_GOAL_REASONS)

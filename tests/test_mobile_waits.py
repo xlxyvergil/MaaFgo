@@ -76,6 +76,37 @@ print('BUDGETS='+json.dumps([f.FORMATION_LOAD_SECONDS,f.SLOT_LAYOUT_VERIFY_TIMEO
             self.assertEqual(action._detect_slots_stable(), slots)
         self.assertEqual(action._detect_slots.call_count, 2)
 
+    def test_swap_allows_one_confirmation_after_a_slow_first_match(self):
+        target = {"kind": "LOCAL", "svt_id": 704300}
+        old = {"kind": "LOCAL", "svt_id": 1101600}
+        for frames, stop, passed, reads in [
+            ([old, target, target], False, True, 3),
+            ([old, target, old], False, False, 3),
+            ([old, old], False, False, 2),
+            ([old, target], True, False, 2),
+            ([target, target], False, True, 2),
+            ([target, target], True, False, 2),
+        ]:
+            with self.subTest(frames=frames, stop=stop):
+                action = formation.AutoFormationFromChaldea()
+                action.context = SimpleNamespace(tasker=SimpleNamespace(stopping=False))
+                now, sleep = self.clock()
+                sequence = iter(zip(frames, [2.05, 3.98, 0.4]))
+
+                def detect():
+                    current, duration = next(sequence)
+                    now[0] += duration
+                    if stop and now[0] >= 6:
+                        action.context.tasker.stopping = True
+                    return [current]
+
+                action._detect_slots = Mock(side_effect=detect)
+                with patch.object(formation, "SWAP_VERIFY_TIMEOUT_SECONDS", 6), \
+                        patch.object(formation.time, "monotonic", lambda: now[0]), \
+                        patch.object(formation.time, "sleep", sleep):
+                    self.assertEqual(action._wait_for_slot_match(0, target)[0], passed)
+                self.assertEqual(action._detect_slots.call_count, reads)
+
     def test_initial_slot_check_counts_time_already_spent_on_first_frame(self):
         for elapsed in (0.25, 1.2):
             with self.subTest(elapsed=elapsed):

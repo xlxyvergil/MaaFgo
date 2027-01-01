@@ -156,6 +156,7 @@ class RotationTests(unittest.TestCase):
         self.nodes[guard.CONFIG_NODE]["attach"].update(native_bond_stop_mode="all", native_bond_nine_enabled=True)
         for missing, reason in [(False, "bond_max"), (True, "bond_nine")]:
             with self.subTest(missing=missing, reason=reason):
+                self.nodes.pop("bbc弹窗信息输出", None)
                 data = no_candidates(missing=missing, replaceMax=False, replaceNine=False, slots=[])
                 self.assertFalse(any("maaBondRotation" in row["path"] for row in validate_battle(data)["issues"]))
                 saved = store.save_battle(f"无候选-{reason}.json", data, create=True)
@@ -176,6 +177,23 @@ class RotationTests(unittest.TestCase):
                 self.assertEqual(bond_stops.get(self.root).reason, reason)
                 self.assertIsNone(bond_stops.rotation(self.root))
                 self.assertFalse(any("启用满羁绊自动换人" in str(c) for c in progress.call_args_list))
+                self.assertIn("累计完成1场", self.nodes["bbc弹窗信息输出"]["focus"]["Node.Recognition.Starting"])
+
+    def test_only_count_the_current_settled_bond_stop(self):
+        for reason, battle, expected in (("bond_max", 1, 1), ("bond_nine", 2, 2),
+                                         ("bond_upgrade_unconfirmed", 2, 2), ("bond_cap_review", 2, 2),
+                                         ("bond_check_unconfirmed", 2, 2), ("unknown", 2, 1), ("bond_max", 3, 1)):
+            with self.subTest(reason=reason, battle=battle):
+                self.nodes.pop("bbc弹窗信息输出", None)
+                arg = NS(node_name=repeat_action._NODE_REPEAT, custom_action_param={"battle_count": 3})
+                self.ctx.run_task.return_value = NS(status=NS(succeeded=True, failed=False))
+                stopped = NS(reason=reason, battle=battle, display=lambda: "stopped")
+                with patch.object(bond_stops, "get", side_effect=[None, stopped, stopped]), \
+                     patch.object(repeat_action, "save_bond_stop", return_value=stopped):
+                    result = repeat_action.AutoBattleRepeatAction().run(self.ctx, arg)
+                self.assertEqual(result.success, reason in {"bond_max", "bond_nine"})
+                msg = self.nodes["bbc弹窗信息输出"]["focus"]["Node.Recognition.Starting"]
+                self.assertIn(f"累计完成{expected}场", msg)
 
     def test_invalid_candidate_data_is_rejected_before_repeat(self):
         for ids in [None, "", [False], [0]]:

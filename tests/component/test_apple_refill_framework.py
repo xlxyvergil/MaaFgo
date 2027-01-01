@@ -7,6 +7,7 @@ from maa.tasker import Tasker
 
 from test_finale_inventory import FIRST, REPEAT, SECOND, place, repeat_action
 from test_main_story_framework import FrameworkResources, ScreenController
+from apple_refill_action import AppleRefill, RefillUnconfirmed, RefillWithOtherApples
 
 
 class AppleRefillFrameworkTests(FrameworkResources, unittest.TestCase):
@@ -168,9 +169,66 @@ class AppleRefillFrameworkTests(FrameworkResources, unittest.TestCase):
                     tasker.post_task(entry, override).wait()
                     self.assertEqual(screen.clicks, [] if missing else [confirm])
 
+    def test_no_ap_before_first_battle_does_not_count_as_a_win(self):
+        resource = self.resource("cn")
+        resource.register_custom_action("auto_battle_repeat", repeat_action.AutoBattleRepeatAction())
+        screen = ScreenController(np.zeros((720, 1280, 3), np.uint8))
+        self.assertTrue(screen.post_connection().wait().succeeded)
+        tasker = Tasker()
+        self.assertTrue(tasker.bind(resource, screen))
+        # 模拟进本时遇到补体弹窗，保留 JumpBack 和未启用苹果时的真实后继。
+        override = {
+            REPEAT: {"attach": {"battle_count": 1}},
+            "原生自动战斗调度": {"action": {"type": "DoNothing"}, "next": ["[JumpBack]全局-战前吃体力"],
+                                 "on_error": [], "timeout": 500},
+            "全局-战前吃体力": {"recognition": {"type": "DirectHit"}, "max_hit": 1},
+        }
+        with patch.object(repeat_action.mfaalog, "info") as info:
+            job = tasker.post_task(REPEAT, override).wait()
+        self.assertIn("end ok=False success_count=0/1", str(info.call_args_list))
+        self.assertTrue(job.status.failed)
+        self.assertFalse(screen.clicks)
+
+    def test_depletion_and_unconfirmed_stock_have_distinct_stop_reasons(self):
+        class Refill(RefillWithOtherApples):
+            def run(self, context, argv):
+                self.settlement = context.get_anchor("首场战斗结算")
+                return super().run(context, argv)
+
+        for confirmed, reason in ((True, "普通苹果耗尽"), (False, "无法确认")):
+            with self.subTest(confirmed=confirmed):
+                resource = self.resource("cn")
+                resource.register_custom_action("auto_battle_repeat", repeat_action.AutoBattleRepeatAction())
+                refill = Refill()
+                resource.register_custom_action("refill_with_other_apples", refill)
+                screen = ScreenController(np.zeros((720, 1280, 3), np.uint8))
+                self.assertTrue(screen.post_connection().wait().succeeded)
+                tasker = Tasker()
+                self.assertTrue(tasker.bind(resource, screen))
+                # 四档均禁用时会直接走耗尽分支。只模拟读取列表，保留真实的嵌套动作和错误出口。
+                settings = {"preferred": "custom", **{f"slot{i}": "none" for i in range(1, 5)}}
+                override = {
+                    REPEAT: {"attach": {"battle_count": 1}},
+                    "原生自动战斗调度": {"action": {"type": "DoNothing"}, "next": ["[JumpBack]全局-战前吃体力"],
+                                         "on_error": [], "timeout": 500},
+                    "全局-战前吃体力": {"recognition": {"type": "DirectHit"}, "next": ["全局-苹果接续-执行"],
+                                       "max_hit": 1},
+                    "全局-苹果接续-执行": {"attach": settings},
+                }
+                with patch.object(AppleRefill, "list_frame", side_effect=None if confirmed else RefillUnconfirmed()), \
+                        patch.object(repeat_action.mfaalog, "warning") as warn:
+                    job = tasker.post_task(REPEAT, override).wait()
+                self.assertTrue(job.status.failed)
+                self.assertEqual(refill.settlement, "执行战斗结束_不回主界面")
+                warn.assert_any_call(f"[auto_battle_repeat] 全局-苹果接续-{reason}，停止周回")
+                self.assertFalse(screen.clicks)
+
     def test_apple_stop_does_not_start_empty_rounds(self):
-        for stop, settled in (("全局-苹果接续-无法确认", True), ("全局-苹果接续-普通苹果耗尽", False)):
-            with self.subTest(stop=stop):
+        for stop, settled in (
+            ("全局-苹果接续-无法确认", True), ("全局-苹果接续-普通苹果耗尽", False),
+            ("全局-体力不足", False), ("全局-体力不足", True),
+        ):
+            with self.subTest(stop=stop, settled=settled):
                 resource = self.resource("cn")
                 resource.register_custom_action("auto_battle_repeat", repeat_action.AutoBattleRepeatAction())
                 screen = ScreenController(np.zeros((720, 1280, 3), np.uint8))
@@ -188,7 +246,8 @@ class AppleRefillFrameworkTests(FrameworkResources, unittest.TestCase):
                     stop: fast,
                 }
                 with patch.object(repeat_action.mfaalog, "info") as info:
-                    tasker.post_task(REPEAT, override).wait()
+                    job = tasker.post_task(REPEAT, override).wait()
                 output = str(info.call_args_list)
                 self.assertIn(f"end ok=False success_count={2 if settled else 1}/12", output)
                 self.assertNotIn("=== Battle 3/", output)
+                self.assertTrue(job.status.failed)

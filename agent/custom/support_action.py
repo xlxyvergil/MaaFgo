@@ -1740,13 +1740,14 @@ class SupportAction(CustomAction):
                         if not skip_servant and not self._match_servant(
                                 image, face_dir, bx, by, srv["images"], support_type):
                             continue
-                        if not skip_servant and level > 0 and not self._match_level(image, bx, by, level):
-                            continue
+                        # 先用本行的礼装和羁绊图标筛选，已排除的候选无需执行等级 OCR。
                         if not all(any(self._match_ce(image, ce_dir, bx, by, name, anc, sub)
                                        for name, sub in choices)
                                    for choices, anc in ce_targets):
                             continue
                         if support_type == "grand" and not self._match_bond(image, bx, by, ce_bond):
+                            continue
+                        if not skip_servant and level > 0 and not self._match_level(image, bx, by, level):
                             continue
                         if fen_expect is not None and not self._match_fen(image, bx, by, *fen_expect):
                             continue
