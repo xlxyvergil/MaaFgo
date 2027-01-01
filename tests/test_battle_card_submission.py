@@ -145,6 +145,31 @@ class CardSubmissionTests(unittest.TestCase):
                 self.assertTrue(runtime._wait_turn_settled())
             self.assertEqual([c[0] for c in events.mock_calls], [] if enabled else ["observe", "tap", "observe"])
 
+    def test_only_an_initially_valid_face_hand_enters_reduced_ocr(self):
+        for first, confidence, expected in (
+                (PrimitiveKind.SELECT_CARD, 1, True),
+                (PrimitiveKind.SELECT_NP, 1, False),
+                (PrimitiveKind.SELECT_CARD, .1, False)):
+            with self.subTest(first=first, confidence=confidence):
+                runtime = self.runtime()
+                runtime.executor.select_card = Mock(return_value=True)
+                runtime.ctx.run_task = Mock(return_value=None)
+                state = BattleState(Scene.COMMAND_SELECTION, Confidence(1), tuple(
+                    CommandCard(i, CardColor.BUSTER, None, Confidence(confidence))
+                    for i in range(1, 6)), (), ())
+                runtime._observe = Mock(side_effect=[state, BattleState(Scene.VICTORY, Confidence(1), (), (), ())])
+                runtime._decide = Mock(return_value=BattleAction(None, (
+                    CardPick(first, 1), CardPick(PrimitiveKind.SELECT_CARD, 2),
+                    CardPick(PrimitiveKind.SELECT_CARD, 3))))
+                seen = []
+                runtime._wait_turn_settled = lambda: seen.append(runtime._face_attack_submitted) or True
+                runtime._post_attack_returned_to_map = False
+                with patch("battle.runtime.runtime.time.sleep"):
+                    result = runtime.run()
+                self.assertTrue(result.ok, result.reason)
+                self.assertEqual(seen, [expected])
+                self.assertEqual(runtime.executor.select_card.call_count, 3)
+
     def test_stable_selection_fails_quickly_without_touching_existing_choices(self):
         ok, runtime, elapsed, observations = self.wait([(Scene.COMMAND_SELECTION, 0)])
         self.assertFalse(ok)
