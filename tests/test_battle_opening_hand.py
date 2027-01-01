@@ -59,6 +59,9 @@ def runtime_for(observations, *, opening=OPENING, enabled=True, max_turns=20, pl
     runtime = AutoBattleRuntime(context, Mock(), decider, StrategyProfile(max_turns=max_turns), policy,
                                 roster_servant_ids=ROSTER)
     runtime._observe = Mock(side_effect=observations)
+    # 合成手牌无原始截图，同帧的候选复核沿用此夹具中唯一可用的 2 号宝具。
+    runtime._recheck_np_owners = Mock(return_value=(
+        replace(command().np_cards[0], owner_confidence=Confidence(1, "composed_card")),))
     runtime.executor = NS(open_command_cards=Mock(side_effect=lambda: events.append(("open", runtime._turn_index)) or True))
     runtime._wait_until = Mock(return_value=True)
     runtime._execute_skills = Mock(side_effect=lambda action: events.append(("skills", runtime._turn_index, action)) or True)

@@ -268,17 +268,82 @@ class AutoBattleRuntime:
         turn = self._extra.current
         return not turn.np_order and not any(card.kind is PrimitiveKind.SELECT_NP for card in turn.card_sequence)
 
-    def _planned_np_slots(self) -> set[int]:
+    def _fixed_np_positions(self, state: BattleState | None = None) -> dict[int, int]:
+        """出卡位置（0 起）到必需宝具槽位（1 起）。动态选牌和任意从者不固定槽位。"""
         # 开局预览还未施放充能技能。阶段策略会在观察后才确定计划行。
         if not isinstance(self.decider, RuleDecider) or getattr(self, "_opening_hand_pending", False):
-            return set()
+            return {}
         turn = self._active_turn()
         if turn is None:
-            return set()
-        if turn.card_sequence:
-            return {card.servant_slot for card in turn.card_sequence[:3]
-                    if card.kind is PrimitiveKind.SELECT_NP and not card.any_servant}
-        return set(turn.np_order)
+            return {}
+        if not turn.card_sequence:
+            return dict(enumerate(turn.np_order))
+        cards = turn.card_sequence[:3]
+        fixed = {index: card.servant_slot for index, card in enumerate(cards)
+                 if card.kind is PrimitiveKind.SELECT_NP and not card.any_servant}
+        # 旧作业允许单个未绑定宝具与 isAuto 混排，明确不可用时交给补牌。
+        # 缺席、低分、点名成员或多个宝具均不适用。
+        if state is not None and len(fixed) == 1 and len(cards) > 1:
+            index, slot = next(iter(fixed.items()))
+            automatic = all(c.kind is PrimitiveKind.SELECT_CARD and c.servant_slot == 0 and c.color is None
+                            for i, c in enumerate(cards) if i != index)
+            expected = canonical_servant_id(self.roster_servant_ids[slot - 1])
+            if automatic and cards[index].actor is None and any(
+                    c.servant_slot == slot and not c.available and self._np_observed(c)
+                    and (not expected or canonical_servant_id(c.owner_servant_id) == expected) for c in state.np_cards):
+                return {}
+        return fixed
+
+    def _np_observed(self, card) -> bool:
+        # 旧感知仅给出一个卡面分数。有独立归属分数时也必须达标。
+        if (card.owner_confidence.source or card.owner_confidence.value) and not card.owner_confidence.passes(
+                MIN_NP_CONFIDENCE):
+            return False
+        return (card.confidence.passes(MIN_NP_CONFIDENCE)
+                and (canonical_servant_id(card.owner_servant_id) is not None
+                     or not self.roster_servant_ids[card.servant_slot - 1]))
+
+    def _recheck_np_owners(self, slots):
+        image = getattr(self, "_observation_image", None)
+        candidates = tuple(dict.fromkeys((*self.candidate_servant_ids, *self.roster_servant_ids)))
+        if image is None or not any(candidates):
+            return ()
+        return perception.recheck_np_owners(self.ctx, image, self.roster_servant_ids, candidates, slots)
+
+    def _fixed_np_failure(self, state, required):
+        """用补拍结果区分身份冲突和宝具未确认，不根据卡面自动变更成员。"""
+        expected = {slot: canonical_servant_id(self.roster_servant_ids[slot - 1]) for slot in required}
+        missing = set(required)
+        for card in state.np_cards:
+            slot = card.servant_slot
+            if slot not in missing:
+                continue
+            seen = canonical_servant_id(card.owner_servant_id)
+            if not self._np_observed(card):
+                continue
+            if expected[slot] and seen and expected[slot] != seen:
+                return "planned_np_identity_mismatch"
+            if card.available and not card.blocked_reason:
+                missing.remove(slot)
+        # 已知槽位的首轮识别只比较预期从者。即使首轮高分，也须与本场其他候选竞争。
+        # 首轮有缺项时仅复核缺项以区分身份冲突和未确认，不能凭复核结果补放。
+        review = missing or {slot for slot, owner in expected.items() if owner}
+        if not review:
+            return None
+        verified = set()
+        for card in self._recheck_np_owners(review):
+            slot = card.servant_slot
+            seen = canonical_servant_id(card.owner_servant_id)
+            mfaalog.diagnostic(f"[英灵选卡] 同帧复核宝具{slot} 预期={expected[slot]} "
+                               f"识别={seen} 可用={card.available} 分数={card.confidence.value:.3f}")
+            if not card.owner_confidence.passes(MIN_NP_CONFIDENCE):
+                continue
+            if expected[slot] and seen and expected[slot] != seen:
+                return "planned_np_identity_mismatch"
+            if (seen and seen == expected[slot] and self._np_observed(card)
+                    and card.available and not card.blocked_reason):
+                verified.add(slot)
+        return None if not missing and verified == review else "planned_np_unconfirmed"
 
     def _decide(self, state):
         if self._extra and self._extra.current is not None:
@@ -443,6 +508,9 @@ class AutoBattleRuntime:
                     return BattleResult.fail("stopped", turns)
                 if resolved != plan_turn:
                     plan_turn = self._turn_index = resolved
+                    if scene is Scene.COMMAND_SELECTION and self._fixed_np_positions():
+                        # 波次推进后，之前的观察只为上一组补刀等过宝具。按新计划重新取完整手牌。
+                        continue
                     if not self._has_active_plan() and scene is Scene.MAIN_BATTLE:
                         # 走出最后一组后再按通用策略观察前排和真实 CD。
                         continue
@@ -592,6 +660,13 @@ class AutoBattleRuntime:
                                        if card.available and card.servant_slot not in glare_slots
                                        and card.confidence.passes(MIN_NP_CONFIDENCE)),
                     )
+                required_positions = self._fixed_np_positions(selection_state)
+                if required_positions:
+                    failure = self._fixed_np_failure(selection_state, required_positions.values())
+                    if failure:
+                        mfaalog.error(f"[自动战斗] 未能核实固定宝具顺序 {list(required_positions.values())}，"
+                                      "保留选卡现场。请检查封印、充能、换人以及上回合退场后的 retire 声明。")
+                        return BattleResult.fail(failure, turns)
                 action = waiting_action or self._decide(selection_state)
                 if glare_slots:
                     slots = "、".join(map(str, glare_slots))
@@ -627,7 +702,12 @@ class AutoBattleRuntime:
                         f"原因：{verdict.reason}"
                     )
 
-                if (glare_slots or reselecting) and self.ctx.tasker.stopping:
+                if required_positions and (len(action.picks) != 3 or len(set(action.picks)) != 3 or any(
+                        action.picks[index] != CardPick(PrimitiveKind.SELECT_NP, slot)
+                        for index, slot in required_positions.items())):
+                    mfaalog.error("[自动战斗] 实际选牌与方案指定的宝具位置不符，保留选卡现场。")
+                    return BattleResult.fail("planned_np_order_mismatch", turns)
+                if (glare_slots or reselecting or required_positions) and self.ctx.tasker.stopping:
                     return BattleResult.fail("stopped", turns)
                 mfaalog.info("[AutoBattle] Executing picks...")
                 self._selection_in_flight = True
@@ -961,7 +1041,7 @@ class AutoBattleRuntime:
                                                          use_default_wait=confirmed_at is None, reference=reference)
         if result is None:
             result = perception.build(self.ctx, img, **perception_args)
-        planned = self._planned_np_slots() if scene is Scene.COMMAND_SELECTION else set()
+        planned = set(self._fixed_np_positions().values()) if scene is Scene.COMMAND_SELECTION else set()
         np_deadline = (confirmed_at if confirmed_at is not None else captured_at) + _PLANNED_NP_TIMEOUT_S
         for frame_index in range(1, _NP_GLARE_MAX_FRAMES + 1):
             if planned:
@@ -1027,11 +1107,12 @@ class AutoBattleRuntime:
         return result
 
     def _wait_planned_np(self, image, state, perception_args, planned, deadline):
-        """两次面卡识别一致也可能早于宝具展开。只等待缺席的指定槽位，不推断宝具可用。"""
+        """两次面卡识别一致也可能早于宝具展开。对未确认的指定宝具限时补拍。"""
         retries = 0
         while state.scene in (Scene.COMMAND_SELECTION, Scene.UNKNOWN) and not _np_glare_slots(state):
-            # 已识别的封印也是明确结果，直接交给原有补牌规则。
-            missing = planned.difference(card.servant_slot for card in state.np_cards)
+            # 封印是明确的不可用证据，无须继续等待；低分和缺身份仍须补查。
+            missing = planned.difference(card.servant_slot for card in state.np_cards
+                                         if not card.available or self._np_observed(card))
             if not missing:
                 if retries:
                     mfaalog.diagnostic(f"[英灵选卡] 补查{retries}次后已看到方案宝具槽 {sorted(planned)}")
