@@ -373,6 +373,36 @@
                             }
                         }
                     }
+                },
+                {
+                    "name": "魅族服",
+                    "label": "魅族服",
+                    "pipeline_override": {
+                        "打开游戏": {
+                            "action": {
+                                "type": "StartApp",
+                                "param": {
+                                    "package": "com.bilibili.fgo.mz"
+                                }
+                            }
+                        },
+                        "关闭游戏": {
+                            "action": {
+                                "type": "StopApp",
+                                "param": {
+                                    "package": "com.bilibili.fgo.mz"
+                                }
+                            }
+                        },
+                        "登录-关闭游戏": {
+                            "action": {
+                                "type": "StopApp",
+                                "param": {
+                                    "package": "com.bilibili.fgo.mz"
+                                }
+                            }
+                        }
+                    }
                 }
             ]
         }

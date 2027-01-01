@@ -31,28 +31,29 @@ class ListUnconfirmed(RefillUnconfirmed):
 
 
 def apple_row_disabled(image, y, tolerance):
-    """国服 1280×720 列表，按图标顶边定位两块无字背景。"""
+    """国日服共用 1280×720 列表，按图标顶边定位两块无字背景。"""
     # 两套色板最近的通道差为 65，容差不能让两组区间重叠。
     if type(tolerance) is not int or not 0 <= tolerance <= 32:
         raise RefillUnconfirmed("苹果行色差容限应为 0 至 32 的整数")
     if image.shape != (720, 1280, 3) or not 110 <= y <= 566 - 101:
         raise ListUnconfirmed("苹果列表行不完整")
-    # 翻底时银、蓝、铜图标顶边分别为 148、296、442。采样名称右侧和回复量右侧。
-    # 国服 PNG/JPEG 实测中位数跨帧偏差不超过 2，灰显约为正常亮度的 40%。
-    # 容差可通过执行节点 attach.row_color_tolerance 调整。用底栏排除整屏变暗，
-    # 即使所有苹果都灰显，也不需要依赖另一个可用行。
-    def matches(patch, bgr):
-        return np.max(np.abs(np.median(patch, axis=(0, 1)) - bgr)) <= tolerance
 
-    if not matches(image[582:617, 490:520], [110, 86, 55]):
-        raise ListUnconfirmed("苹果列表底栏颜色异常")
+    def matches(patch, bgr, limit=tolerance):
+        return np.max(np.abs(np.median(patch, axis=(0, 1)) - bgr)) <= limit
+
+    # 半透明底栏会透出关卡背景。用「关闭」文字两侧的按钮底色排除整屏变暗，
+    # 独立于苹果行容差，避免把淡入中的可用行误判为灰显。
+    for x in (548, 683):
+        if not matches(image[603:632, x:x + 47], [217, 216, 215], limit=8):
+            raise ListUnconfirmed("未能确认底部关闭按钮正常显示，无法判断苹果是否可用。请等体力回复窗口完整显示后重试。")
+    # 日服「回復します」会延伸到右侧，取名称右侧和回复说明下方的无字区域。
     upper = image[y + 8:y + 36, 620:760]
-    lower = image[y + 58:y + 90, 850:945]
+    lower = image[y + 94:y + 101, 850:945]
     if matches(upper, [218, 234, 241]) and matches(lower, [162, 143, 109]):
         return False
     if matches(upper, [87, 94, 96]) and matches(lower, [65, 58, 44]):
         return True
-    raise ListUnconfirmed("苹果列表行未匹配可用或灰显底色")
+    raise ListUnconfirmed("无法判断苹果是否灰显。请等体力回复列表完整显示后重试。")
 
 
 def priority_order(settings):
@@ -71,7 +72,6 @@ def priority_order(settings):
 class AppleRefill:
     def __init__(self, context, row_color_tolerance):
         self.row_color_tolerance = row_color_tolerance
-        self.cn = False
         self.context = context
         self.controller = context.tasker.controller
 
@@ -95,7 +95,6 @@ class AppleRefill:
         title = self.recognize("列表", image) if image is not None else None
         if not title or not title.best_result:
             raise ListUnconfirmed("未识别到体力回复道具列表")
-        self.cn = title.best_result.text.strip().startswith("行")
         return image
 
     def wait_for_list(self, read):
@@ -137,7 +136,7 @@ class AppleRefill:
         if icon is None:
             return None
         x, y, w, h = icon.box
-        if self.cn and apple in ORDINARY_APPLES:
+        if apple in ORDINARY_APPLES:
             if apple_row_disabled(image, y, self.row_color_tolerance):
                 return None, None  # 暂不可用，不推断库存为零
             if apple != "copper" or not maximize:
@@ -149,8 +148,8 @@ class AppleRefill:
         if parsed is None:
             raise ListUnconfirmed(f"未确认 {apple} 的持有数量，识别到 {text!r}")
         owned = int(parsed[1].replace(",", ""))
-        if self.cn and apple == "copper" and not owned:
-            raise ListUnconfirmed("赤铜果实可用行与零库存读数冲突")
+        if apple == "copper" and not owned:
+            raise ListUnconfirmed("铜苹果可选，但识别到的库存为 0。请核对持有数量后重试。")
         return owned, [x, y, w, h]
 
     def consume(self, apple, box, maximize=False, stock=None):
@@ -166,9 +165,9 @@ class AppleRefill:
             PREFIX + "确认文字": {"recognition": {"param": {"expected": expected}}},
         }
         if maximize and apple == "copper" and stock:
-            # 国服库存恰好够用时，最大值也是最小值，菱形不会移动。
+            # 库存恰好够用时，最大值也是最小值，菱形不会移动。
             select["next"].insert(0, PREFIX + "核对固定数量并确认")
-            pattern = rf"赤铜果实的消耗数\s*[:：]?\s*{stock}\s*个"
+            pattern = rf"{name}(?:的消耗数|の消費数)\s*[:：]?\s*{stock}\s*[个個]"
             override[PREFIX + "消耗全部库存"] = {"recognition": {"param": {"expected": pattern}}}
         self.task("选择道具", override)
 
@@ -200,8 +199,8 @@ class AppleRefill:
                             self.task(page)
                             position = page
                         frames[page], row = self.read_page_stock(apple, maximize=maximize, require_found=True)
-                if row is None and custom and self.cn and apple == "copper" and page == "列表翻底":
-                    # 赤铜果实在国服最后一行，归顶后无法看到。复核列表，仍缺图标才补划一次。
+                if row is None and custom and apple == "copper" and page == "列表翻底":
+                    # 两服的赤铜果实都在最后一行。复核列表，仍缺图标才补划一次。
                     image, row = self.read_page_stock(apple, maximize=maximize)
                     if row is None:
                         mfaalog.info("[苹果接续] 未看到赤铜果实，重新翻到列表底部")
