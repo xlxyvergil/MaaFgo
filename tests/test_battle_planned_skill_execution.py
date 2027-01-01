@@ -488,9 +488,12 @@ class AutoSkillExecutionTests(unittest.TestCase):
             with self.subTest(android=android), patch("battle.runtime.runtime.is_android", return_value=android):
                 rt, action = self.auto_battle("503800", "104000")
                 self.assertEqual([sk.target_ally for sk in action.servant_skills], [1] * 6)
-                frames = [object() for _ in action.servant_skills]
+                # Separate pre-click frame and post-cast scene confirmation for each skill.
+                frames = [object() for _ in action.servant_skills for _ in range(2)]
                 rt.controller.post_screencap.return_value.wait.return_value.get.side_effect = frames
                 self.assertTrue(rt._execute_skills(action))
+                events = [c[0] for c in rt.controller.method_calls]
+                self.assertEqual(events, ["post_screencap", "post_click", "post_screencap"] * 6)
                 self.assertEqual([c.args for c in rt.controller.post_click.call_args_list], [
                     SERVANT_SKILL_CLICK[slot, skill] for slot in (1, 2) for skill in (1, 2, 3)
                 ])
@@ -523,7 +526,7 @@ class AutoSkillExecutionTests(unittest.TestCase):
         rt.controller.post_click.assert_called_once()
         rt.ctx.run_task.assert_not_called()
         rt._run_special_skill_pipeline.assert_not_called()
-        rt.controller.post_screencap.assert_not_called()
+        self.assertEqual([c[0] for c in rt.controller.method_calls], ["post_screencap", "post_click"])
 
     def test_failed_planned_acceleration_stops_before_wait(self):
         rt, skill = make_runtime()

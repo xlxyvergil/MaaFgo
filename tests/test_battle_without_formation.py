@@ -105,7 +105,9 @@ class WithoutFormationTests(unittest.TestCase):
             self.assertTrue(rt._execute_skills(action))
         self.assertEqual(rt.controller.post_click.call_args_list,
                          [call(*coords.SERVANT_SKILL_CLICK[key]) for key in AVAILABLE])
-        self.assertEqual(rt.controller.post_screencap.call_count, 2)
+        # Two scene observations, then one fresh panel check immediately before each skill.
+        events = [c[0] for c in rt.controller.method_calls if c[0] in {"post_screencap", "post_click"}]
+        self.assertEqual(events, ["post_screencap"] * 2 + ["post_screencap", "post_click"] * len(AVAILABLE))
         self.assertEqual(rt.roster_servant_ids, (None,) * 6)
         self.assertEqual(rt.candidate_servant_ids, (None,) * 6)
         self.assertEqual(rt._semantic_roster(), (None,) * 6)

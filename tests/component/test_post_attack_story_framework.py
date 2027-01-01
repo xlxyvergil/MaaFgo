@@ -1,4 +1,6 @@
 """真实框架执行既有剧情节点，验证恢复战斗/地图以及配置隔离。"""
+import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -16,10 +18,11 @@ from battle.execution.executor import Executor
 CHOICE = '跳过剧情-强制选项'
 SKIP = '跳过剧情-点击跳过'
 CONTINUE = '跳过剧情-灰色继续'
+QUESTION = '测试-剧情完整问句'
 
 
 class PostAttackStoryTests(framework.FrameworkResources, unittest.TestCase):
-    def scenario(self, start, destination, *, gray_skip=False):
+    def scenario(self, start, destination, *, gray_skip=False, question=True):
         resource = self.resource('jp')
         state = {'page': start, 'clicked_pages': []}
         class Controller(framework.ScreenController):
@@ -50,18 +53,34 @@ class PostAttackStoryTests(framework.FrameworkResources, unittest.TestCase):
                     return (1143,24,79,34)
                 if argv.node_name.startswith('跳过剧情-确认跳过') and page == 'confirm':
                     return (780,538,90,44)
+                if argv.node_name == QUESTION and page == 'confirm' and question:
+                    return (408,256,404,48)
                 if argv.node_name == '战斗_主界面' and page == 'main':
                     return (1058,508,152,54)
                 if argv.node_name in ('可能已经结束战斗_不回主界面','战斗结束-主界面') and page == 'map':
                     return (50,600,20,20)
                 return None
         from battle.perception.config import SCENE_NODES
-        names = set(SCENE_NODES.values()) | {CHOICE,CONTINUE,SKIP,'跳过剧情-确认跳过',
+        names = set(SCENE_NODES.values()) | {CHOICE,CONTINUE,SKIP,QUESTION,'跳过剧情-确认跳过',
             '跳过剧情-确认跳过-已消失','可能已经结束战斗_不回主界面','战斗结束-主界面'}
         resource.register_custom_recognition('story_frame',Reco())
         overrides = {n:{'recognition':{'type':'Custom','param':{'custom_recognition':'story_frame'}},
                         'post_delay':0,'pre_delay':0} for n in names}
         overrides['战斗-剧情切换等待']={'post_delay':0}
+        # The blank controller simulates the confirmation text separately from
+        # the Yes button. Keep the compound check and its real click target.
+        path = Path(__file__).resolve().parents[2] / "assets/resource/base/pipeline/自动战斗_感知.json"
+        node = "战斗-复核已打开的剧情跳过"
+        recognition = json.loads(path.read_text(encoding="utf-8"))[node]["recognition"]
+        self.assertEqual(recognition["type"], "And")
+        parts = recognition["param"]["all_of"]
+        self.assertEqual(parts[:2], ["跳过剧情-确认跳过", SKIP])
+        self.assertEqual(recognition["param"]["box_index"], 0)
+        patterns = parts[2]["recognition"]["param"]["expected"]
+        self.assertTrue(any(re.search(pattern, "是否跳过该段剧情？") for pattern in patterns))
+        self.assertFalse(any(re.search(pattern, "是否撤退？") for pattern in patterns))
+        parts[2] = QUESTION
+        overrides[node] = {"recognition": recognition}
         resource.override_pipeline(overrides)
         report = {}
         class Probe(CustomAction):
@@ -75,7 +94,7 @@ class PostAttackStoryTests(framework.FrameworkResources, unittest.TestCase):
                     report['map']=r._post_attack_returned_to_map
                     report['isolated']=before=={
                         name:ctx.get_node_data(name) for name in (CHOICE,CONTINUE,SKIP)}
-                    return report['ok']
+                    return True
                 except Exception as exc:
                     report['error']=repr(exc)
                     return False
@@ -84,9 +103,14 @@ class PostAttackStoryTests(framework.FrameworkResources, unittest.TestCase):
         self.assertTrue(tasker.bind(resource,controller))
         try:
             result=tasker.post_task('story_probe',{'story_probe':{'action':{
-                'type':'Custom','param':{'custom_action':'story_probe'}}}}).wait()
+                'type':'Custom','param':{'custom_action':'story_probe'}},'on_error':[]}}).wait()
             self.assertTrue(result.succeeded,report)
             self.assertTrue(report['isolated'])
+            self.assertEqual(report['ok'], question)
+            if not question:
+                self.assertEqual(state['clicked_pages'], [])
+                self.assertFalse(report['map'])
+                return
             self.assertEqual(report['map'],destination=='map')
             expected_pages = (['hidden_choice','choice','story','confirm'] if start=='hidden_choice'
                               else ['choice','story','confirm'] if start=='choice'
@@ -102,6 +126,9 @@ class PostAttackStoryTests(framework.FrameworkResources, unittest.TestCase):
 
     def test_existing_confirmation_then_map_handoff(self):
         self.scenario('confirm','map')
+
+    def test_yes_button_and_skip_without_full_question_stop_before_click(self):
+        self.scenario('confirm','main',question=False)
 
     def test_forced_choice_precedes_gray_skip_then_resumes_story_and_battle(self):
         self.scenario('choice','main',gray_skip=True)
