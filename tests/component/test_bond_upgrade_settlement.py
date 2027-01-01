@@ -136,9 +136,9 @@ class UpgradeSettlementTests(unittest.TestCase):
                                     test.assertEqual(controller.inputs, before + 1)
                                     test.assertTrue(context.run_recognition("战斗_经验结算页", experience).hit)
                                     test.assertFalse(context.run_recognition("结算-羁绊升级继续", experience).hit)
-                                    # Later callbacks preserve either valid continuation without inferring MAX.
-                                    test.assertIsNone(bond.inspect_bond_stop(context, experience))
-                                    test.assertIsNone(bond.bond_stops.get(root))
+                                    stopped = bond.inspect_bond_stop(context, experience)
+                                    test.assertEqual(stopped.reason, "bond_upgrade_unconfirmed")
+                                    test.assertIs(bond.bond_stops.get(root), stopped)
                                 else:
                                     test.assertEqual(stopped.reason, "bond_check_unconfirmed")
                                     test.assertIsNone(bond.bond_stops.deferred(root))
@@ -150,7 +150,7 @@ class UpgradeSettlementTests(unittest.TestCase):
 
         self.run_probe(controller, Probe(), report)
 
-    def test_bond_waits_through_early_banner_for_panel_then_rechecks_next_battle(self):
+    def test_bond_waits_through_early_banner_and_rechecks_before_next_battle(self):
         initial = image("jp_bond_before_upgrade.png")
         early = image("jp_bond_upgrade_banner_occluded.png")
         panel = image("jp_bond_upgrade_panel.png")
@@ -236,13 +236,10 @@ class UpgradeSettlementTests(unittest.TestCase):
                         test.assertEqual(controller.inputs, before + 1)
                         test.assertTrue(context.run_recognition("战斗_经验结算页", experience).hit)
                         test.assertFalse(context.run_recognition("结算-羁绊升级继续", experience).hit)
-                        test.assertIsNone(bond.inspect_bond_stop(context, experience))
-                        test.assertIsNone(bond.bond_stops.get(root))
-                        bond.bond_stops.battle_started(root, 2, keep_formation=True)
-                        test.assertIsNone(bond.bond_stops.deferred(root))
                         rechecked = bond.inspect_bond_stop(context, image("jp_bond_slot5_max.png"))
                         test.assertEqual(rechecked.reason, "bond_max")
-                        test.assertEqual(rechecked.battle, 2)
+                        test.assertEqual(rechecked.battle, 1)
+                        test.assertIs(bond.inspect_bond_stop(context, experience), rechecked)
                         test.assertEqual(controller.inputs, before + 1)
                 report["passed"] = True
                 return True
@@ -279,7 +276,7 @@ class UpgradeSettlementTests(unittest.TestCase):
 
         self.run_probe(controller, Probe(), report)
 
-    def test_completed_window_saves_late_max_without_reopening_checks_or_blocking_panel(self):
+    def test_late_max_after_completed_window_blocks_next_action(self):
         initial = image("jp_bond_before_upgrade.png")
         panel = image("jp_bond_upgrade_panel.png")
         experience = image("jp_experience_result.png")
@@ -314,22 +311,20 @@ class UpgradeSettlementTests(unittest.TestCase):
                 before = controller.frames
                 late_max = image("jp_bond_slot5_max.png")
                 with tempfile.TemporaryDirectory() as tmp, \
-                     patch.object(bond, "Path", side_effect=lambda value: Path(tmp) / value), \
-                     patch.object(bond, "read_any_bond_max", side_effect=AssertionError("reopened stop check")), \
-                     patch.object(bond, "read_bond_upgrade", side_effect=AssertionError("completed window reread upgrade")):
-                    test.assertIsNone(bond.inspect_bond_stop(context, late_max))
-                    saved = list(Path(tmp).rglob("bond_max_*.png"))
+                     patch.object(bond, "Path", side_effect=lambda value: Path(tmp) / value):
+                    stopped = bond.inspect_bond_stop(context, late_max)
+                    test.assertEqual(stopped.reason, "bond_max")
+                    bond.save_bond_stop(context)
+                    saved = list(Path(tmp).rglob("bond_stop_*.png"))
                     test.assertEqual(len(saved), 1)
                     np.testing.assert_array_equal(image(saved[0]), late_max)
-                    test.assertIsNone(bond.inspect_victory_settlement(
-                        context, NS(ok=True, reason="victory"), context.tasker.controller))
+                    test.assertIs(bond.inspect_victory_settlement(
+                        context, NS(ok=True, reason="victory"), context.tasker.controller), stopped)
                 test.assertEqual(controller.frames, before)
                 controller.image = panel
-                test.assertTrue(context.run_recognition("结算-羁绊升级继续", panel).hit)
-                test.assertTrue(context.run_task("结算-羁绊升级继续").status.succeeded)
-                test.assertEqual(controller.inputs, 1)
-                test.assertTrue(context.run_recognition("战斗_经验结算页", experience).hit)
-                test.assertIsNone(bond.bond_stops.get(root))
+                test.assertFalse(context.run_recognition("结算-羁绊升级继续", panel).hit)
+                test.assertEqual(controller.inputs, 0)
+                test.assertIs(bond.bond_stops.get(root), stopped)
                 test.assertIsNone(bond.bond_stops.deferred(root))
                 report["passed"] = True
                 return True

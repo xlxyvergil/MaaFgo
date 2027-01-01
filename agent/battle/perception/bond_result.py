@@ -7,6 +7,9 @@ Result columns exclude support servants and use the original formation order.
 from __future__ import annotations
 
 from collections.abc import Mapping
+import re
+
+import cv2
 
 
 BOND_PAGE_NODE = "羁绊结算-页面"
@@ -59,6 +62,108 @@ def read_bond_nine(context, image) -> bool:
     return result.hit and getattr(result.best_result, "text", None) == "9"
 
 
+def read_upgrade_panel(context, image) -> tuple[str | None, tuple[int, int] | None]:
+    """A positive MAX marker or an exact CN level pair. Neither identifies a slot."""
+    panel = context.run_recognition(BOND_UPGRADE_NODE, image)
+    box = getattr(panel, "box", None)
+    if not box or not panel.hit:
+        return None, None
+    x, y, w, h = box
+    # The extra skill-unlock line moves the entire panel up by 28 pixels.
+    if not (650 <= x <= 672 and 295 <= y <= 350 and 300 <= w <= 330 and 35 <= h <= 47):
+        return None, None
+    # The rightmost MAX can be visible through a second upgrade overlay
+    # even though the character portrait obscures the page title.
+    marker = context.run_recognition(BOND_ANY_MAX_NODE, image)
+    if marker and marker.hit and marker.best_result.score >= .94:
+        return "max_marker", None
+
+    def level(roi):
+        pattern = r"^(?:[0-9]|1[0-5])$"
+        detail = context.run_recognition(BOND_NINE_NODE, image, {
+            BOND_NINE_NODE: {"recognition": {"param": {
+                "roi": roi, "only_rec": True, "expected": [pattern], "threshold": .97}}}
+        })
+        if detail and detail.hit and detail.best_result.score >= .97:
+            text = detail.best_result.text
+            if isinstance(text, str) and re.fullmatch(pattern, text):
+                return int(text)
+        return None
+
+    new = level([x+418, y+50, 90, 64])
+    # Keep both digits, excluding the adjacent LV. and the panel artwork.
+    old = level([x+247, y+59, 60, 52])
+    if old is None or new != old + 1:
+        return None, None
+    if new < 10 and getattr(marker, "hit", None) is not False:
+        # A weak MAX hit can concern another servant. Never treat this
+        # panel as evidence for continuing if that check is inconclusive.
+        return None, None
+    # 9→10 precedes the first flame unlock, 15 is the absolute cap.
+    # For 11–14 the currently unlocked limit is not shown by the reward.
+    return {10: "level_10", 15: "level_15"}.get(new), (old, new)
+
+
+def read_upgrade_cap(context, image) -> str | None:
+    return read_upgrade_panel(context, image)[0]
+
+
+_NEXT_CENTERS = (195, 417, 640, 862, 1085)
+_NEXT_PATTERN = r"^NEXT\s*([1-9][0-9]{0,2}(?:,[0-9]{3}){0,2})$"
+_NEXT_SCORE = .97
+
+
+def possible_next_row(image) -> bool:
+    """Cheap frame retention filter only. Colour never authorizes continuing."""
+    return getattr(image, "shape", ()) == (720, 1280, 3) and all(
+        cv2.countNonZero(cv2.inRange(image[524:562, x-109:x+109], (0, 115, 160), (90, 255, 255))) >= 700
+        for x in _NEXT_CENTERS)
+
+
+def _next_detail(context, image, roi):
+    return context.run_recognition(BOND_NINE_NODE, image, {
+        BOND_NINE_NODE: {"recognition": {"param": {
+            "roi": roi, "only_rec": True, "expected": [_NEXT_PATTERN], "threshold": _NEXT_SCORE}}}
+    })
+
+
+def _next_digits(result):
+    text = getattr(result, "text", None)
+    match = re.fullmatch(_NEXT_PATTERN, text) if isinstance(text, str) else None
+    return match.group(1) if match else None
+
+
+def read_full_next_row(context, image) -> bool:
+    """Require a positive NEXT balance on every column of one pre-overlay frame."""
+    if not possible_next_row(image) or read_max_on_bond_page(context, image):
+        return False
+    rechecked = False
+    for x in _NEXT_CENTERS:
+        detail = _next_detail(context, image, [x-109, 524, 218, 38])
+        if detail is None:
+            return False
+        if detail.hit:
+            if not (detail.best_result.score >= _NEXT_SCORE and _next_digits(detail.best_result)):
+                return False
+            continue
+        # A single near miss can request two narrower crops, never authorize
+        # continuation. All three digit strings must agree on this same frame.
+        raw = getattr(detail, "all_results", None)
+        if (rechecked or detail.hit is not False or not raw or len(raw) != 1
+                or not .96 <= raw[0].score < _NEXT_SCORE):
+            return False
+        digits = _next_digits(raw[0])
+        if not digits:
+            return False
+        rechecked = True
+        for roi in ([x-105, 524, 210, 38], [x-107, 523, 214, 40]):
+            check = _next_detail(context, image, roi)
+            if not (check and check.hit and check.best_result.score >= _NEXT_SCORE
+                    and _next_digits(check.best_result) == digits):
+                return False
+    return True
+
+
 def read_any_bond_max(context, image) -> bool:
     """Whether any MAX is visible in the bond row, without mapping a member.
 
@@ -89,6 +194,19 @@ def read_bond_max(context, image, columns=5, *, selected=None) -> tuple[int, ...
     return tuple(column for column in range(1, columns + 1)
                  if (selected is None or column in selected)
                  and _hit(context, BOND_MAX_NODE.format(column=column), image))
+
+
+def visible_result_row(context, image, selected=None):
+    """An uncovered card footer is required before accepting a post-banner negative."""
+    columns = selected if selected is not None else range(1, 6)
+    occupied = False
+    for column in columns:
+        card = _hit(context, BOND_CARD_NODE.format(column=column), image)
+        empty = _hit(context, BOND_EMPTY_NODE.format(column=column), image)
+        if card == empty or (selected is not None and not card):
+            return False
+        occupied |= card
+    return occupied
 
 
 def short_result_columns(context, image, count: int) -> tuple[int, ...] | None:

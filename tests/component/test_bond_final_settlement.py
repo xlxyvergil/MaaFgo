@@ -1,4 +1,4 @@
-"""The real repeat action must finish a final upgrade and reach its next task."""
+"""An unconfirmed final upgrade must not start another task."""
 import json
 import os
 from pathlib import Path
@@ -36,7 +36,7 @@ class FinalBondSettlementTests(unittest.TestCase):
         Tasker.set_log_dir("")
         Tasker.set_stdout_level(LoggingLevelEnum.Off)
 
-    def test_final_upgrade_finishes_repeat_and_runs_next_task(self):
+    def test_unconfirmed_final_upgrade_stops_before_next_task(self):
         self.scenario(maximum=False)
 
     def test_explicit_max_on_final_battle_stops_before_next_task(self):
@@ -78,9 +78,9 @@ class FinalBondSettlementTests(unittest.TestCase):
                 test.assertTrue(context.run_task("结算-羁绊升级继续").status.succeeded)
                 test.assertEqual(controller.inputs, 1)
                 test.assertTrue(context.run_recognition("战斗_经验结算页", experience).hit)
-                test.assertFalse(context.run_recognition(bond.GUARD_NODE, experience).hit)
-                test.assertIsNone(bond.bond_stops.get(root))
-                return True
+                test.assertTrue(context.run_recognition(bond.GUARD_NODE, experience).hit)
+                test.assertEqual(bond.bond_stops.get(root).reason, "bond_upgrade_unconfirmed")
+                return False
 
         class Tail(CustomAction):
             def run(self, context, argv):
@@ -134,13 +134,13 @@ class FinalBondSettlementTests(unittest.TestCase):
                         time.sleep(.01)
                     self.assertTrue(job.status.done, observed)
                     self.assertEqual(observed["settlements"], 1)
-                    self.assertEqual(observed["tail"], not maximum)
+                    self.assertFalse(observed["tail"])
                     self.assertEqual(controller.inputs, 0 if maximum else 1)
                     if maximum:
                         self.assertEqual(bond.bond_stops.get(job.job_id).reason, "bond_max")
                     else:
-                        self.assertTrue(job.status.succeeded, observed)
-                        self.assertIsNone(bond.bond_stops.get(job.job_id))
+                        self.assertFalse(job.status.succeeded, observed)
+                        self.assertEqual(bond.bond_stops.get(job.job_id).reason, "bond_upgrade_unconfirmed")
                 finally:
                     tasker.post_stop().wait()
                     bond.bond_stops.stop_owner("")

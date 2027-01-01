@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace as NS
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from PIL import Image
 
@@ -14,7 +14,8 @@ sys.path.insert(0, str(ROOT / "agent"))
 from battle.core.models import FormationSlot
 from battle.perception.bond_result import (
     BOND_ANY_MAX_NODE, BOND_MAX_NODE, BOND_PAGE_NODE, BOND_UPGRADE_NODE,
-    read_any_bond_max, read_bond_max, read_bond_page, read_bond_upgrade,
+    read_any_bond_max, read_bond_max, read_bond_page, read_bond_upgrade, read_upgrade_cap,
+    read_full_next_row, read_upgrade_panel,
     result_formation_order, result_slot_for_formation, short_result_columns,
 )
 
@@ -34,6 +35,96 @@ def context(*, page=True, maxima=(), upgrade=False):
 
 
 class BondResultPerceptionTests(unittest.TestCase):
+    def test_cn_panel_checks_both_levels_or_a_visible_max_without_guessing_the_slot(self):
+        def read(old, new, *, marker=.2, y=295, confidence=.999, panel=False):
+            def recognize(node, image, override=None):
+                if node == BOND_UPGRADE_NODE:
+                    return NS(hit=True, box=(661, y, 315, 41))
+                if node == BOND_ANY_MAX_NODE:
+                    return NS(hit=marker >= .80, best_result=NS(score=marker))
+                roi = override[node]["recognition"]["param"]["roi"]
+                self.assertIn(roi, ([1079, y+50, 90, 64], [908, y+59, 60, 52]))
+                return NS(hit=True, best_result=NS(text=new if roi[0] == 1079 else old, score=confidence))
+            reader = read_upgrade_panel if panel else read_upgrade_cap
+            return reader(NS(run_recognition=recognize), object())
+
+        self.assertEqual(read("14", "15"), "level_15")
+        self.assertEqual(read("9", "10", y=323), "level_10")
+        self.assertIsNone(read("8", "10", y=323))
+        self.assertIsNone(read("9", "10", confidence=.96))
+        self.assertIsNone(read("12", "13", y=323))
+        self.assertIsNone(read("7", "8", y=323))
+        self.assertEqual(read("7", "8", y=323, panel=True), (None, (7, 8)))
+        self.assertEqual(read("7", "8", y=323, marker=.85, panel=True), (None, None))
+        self.assertEqual(read("7", "9", y=323, panel=True), (None, None))
+        self.assertEqual(read("10", "11", marker=.975, y=323), "max_marker")
+        self.assertIsNone(read("10", "11", marker=.89, y=323))
+        self.assertIsNone(read("13", "15"))
+        self.assertIsNone(read("14", "15", confidence=.93))
+        self.assertIsNone(read("14", "15", y=150))
+        self.assertIsNone(read_upgrade_cap(context(page=False, upgrade=False, maxima=(1,)), object()))
+
+    @patch("battle.perception.bond_result.possible_next_row", return_value=True)
+    def test_all_five_next_balances_must_be_positive_and_clear_on_the_same_frame(self, _):
+        image = object()
+        for marker, last, confidence, expected in (
+            (False, "NEXT 1,234,567", .99, True), (False, "NEXT 0", .99, False),
+            (False, "NEXT", .99, False), (False, "NEXT 1,23", .99, False),
+            (False, "NEXT 120", .96, False), (True, "NEXT 120", .99, False),
+        ):
+            columns = []
+            def recognize(node, supplied, override=None):
+                self.assertIs(image, supplied)
+                if node == BOND_ANY_MAX_NODE:
+                    return NS(hit=marker)
+                columns.append(override[node]["recognition"]["param"]["roi"][0])
+                return NS(hit=True, best_result=NS(text=last if len(columns) == 5 else "NEXT123",
+                                                   score=confidence if len(columns) == 5 else .99))
+            self.assertEqual(read_full_next_row(NS(run_recognition=recognize), image), expected)
+            self.assertEqual(len(set(columns)), 0 if marker else 5)
+
+    @patch("battle.perception.bond_result.possible_next_row", return_value=True)
+    def test_next_recheck_only_accepts_two_independent_exact_reads_of_one_near_miss(self, _):
+        image = object()
+
+        def reading(text, score):
+            result = NS(text=text, score=score)
+            return NS(hit=score >= .97, best_result=result if score >= .97 else None, all_results=[result])
+
+        def run(primary, first, second, *, marker=False, other_miss=False):
+            crops = []
+
+            def recognize(node, supplied, override=None):
+                self.assertIs(supplied, image)
+                if node == BOND_ANY_MAX_NODE:
+                    return NS(hit=marker)
+                param = override[node]["recognition"]["param"]
+                self.assertEqual(param["threshold"], .97)
+                x, y, w, h = param["roi"]
+                if x+w//2 == 640:
+                    crops.append((x, y, w, h))
+                    return (primary, first, second)[len(crops)-1]
+                return reading("NEXT 316,348", .968 if other_miss and x+w//2 == 1085 else .99)
+
+            return read_full_next_row(NS(run_recognition=recognize), image), crops
+
+        original = reading("NEXT 149,849", .968443)
+        a, b = reading("NEXT149,849", .99998), reading("NEXT 149,849", .9768)
+        self.assertEqual(run(original, a, b),
+                         (True, [(531, 524, 218, 38), (535, 524, 210, 38), (533, 523, 214, 40)]))
+        self.assertEqual(run(original, a, b, marker=True), (False, []))
+        self.assertFalse(run(original, a, b, other_miss=True)[0])
+        invalid = (None, NS(hit=False, all_results=[]), NS(hit=False, all_results=original.all_results*2),
+                   reading("NEXT 0", .968), reading("MAX", .968), reading("NEXT 149,849", .91),
+                   reading("NEXT 149,84", .99))
+        for candidate in invalid:
+            with self.subTest(primary=candidate):
+                self.assertFalse(run(candidate, a, b)[0])
+        for candidate in (*invalid, reading("NEXT 149,849", .969), reading("NEXT 149,848", .99)):
+            with self.subTest(candidate=candidate):
+                self.assertFalse(run(original, candidate, b)[0])
+                self.assertFalse(run(original, a, candidate)[0])
+
     def test_support_at_every_original_position_preserves_own_order(self):
         for support in range(1, 7):
             with self.subTest(support=support):
