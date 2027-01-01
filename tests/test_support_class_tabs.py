@@ -115,6 +115,20 @@ class SupportClassTabActionTests(unittest.TestCase):
         self.assertEqual(list(dict.fromkeys(item.args[-2] for item in self.action._match_ce.call_args_list)),
                          list(support.CE_ANCHOR_GRAND))
 
+    def test_only_rows_matching_both_equips_and_bond_need_level_ocr(self):
+        self.context.attach.update(chaldea_enabled=True, chaldea_import_source="fixture")
+        # 每帧第一行缺少要求的礼装，第二行羁绊效果不符，第三行才需读取等级。
+        rows = [(0, y, 100, y + 100, .99) for y in (180, 350, 520)]
+        self.action._get_detector.return_value.detect.return_value = rows
+        self.action._match_ce.side_effect = lambda _img, _dir, _x, y, *_: y != 180
+        self.action._match_bond.side_effect = lambda _img, _x, y, *_: y != 350
+        with patch.object(support, "fetch_share_data", return_value=(self.share(), None, None)), \
+                patch.object(support.os.path, "isfile", return_value=True):
+            self.assertTrue(self.run_search(chaldea=True).success)
+        self.assertEqual([c.args[2:] for c in self.action._match_level.call_args_list],
+                         [(520, 100), (520, 100)])
+        self.assertEqual(self.action._tap.call_args.args[-2:], (50, 570))
+
     def test_chaldea_without_flag_keeps_extra_class_tab(self):
         self.context.attach.update(chaldea_enabled=True, chaldea_import_source="fixture")
         with patch.object(support, "fetch_share_data", return_value=(self.share(), None, None)), \
