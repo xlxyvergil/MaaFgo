@@ -8,8 +8,9 @@
   3. ROI : 以锚点为中心的裁剪窗口(尺寸见各常量注释)
 
 流程:
-  1. 截图 -> YOLO 检测助战条目框(按 y 排序, 即条目顺序); 检测完成后等 0.5 秒
-     再检测一帧。两帧分别判定，任一帧可提供候选，提前刷新则必须两帧都确认。
+  1. 截图并用 YOLO 检测助战条目框，按 y 坐标排序。通常在检测完成后等待 0.5 秒再复核。
+     滑动成功时将首帧截图和检测耗时计入这 0.5 秒，检测完成后至少等待 0.2 秒。
+     两帧分别判定，任一帧可提供候选，提前刷新则必须两帧都确认。
   2. 对每个框判定(全屏坐标 = 框左上角 + 框内锚点)，冠位模式先核对本行「概念礼装」标题:
      a. 英灵   : attach.servant(servantId) -> servant_list.json.images(f_xxx);
                  attach.class_name(中文职介名) 由 英灵选择 职介 case 固定注入;
@@ -80,6 +81,7 @@ LOW_CONF = 0.25
 BASE_W, BASE_H = 1280, 720
 # 识别完成后等待再截一帧复核: 动画/滚动未结束时同一段列表会给出漂移的框, 复核帧更稳定
 DETECT_RECHECK_DELAY = 0.5
+MIN_RECHECK_GAP = 0.2
 
 # ---------------- 框内锚点(坐标系.txt, YOLO 框左上角=0,0) ----------------
 LEVEL_ROI = (62, 15, 118, 27)      # 英灵等级: x62-180 y15-42 -> (x,y,w,h)
@@ -590,18 +592,22 @@ class SupportAction(CustomAction):
             *self._point_to_screen(x2, y2), duration,
         ).wait().succeeded
 
-    def _shot_frames(self, controller, detector):
-        """截图并检测助战条目; 检测完成后等 0.5 秒再截一帧重新检测一轮。
+    def _shot_frames(self, controller, detector, *, after_swipe=False):
+        """截图并检测助战条目; 仅滑动成功后将首帧截图和检测耗时计入复核等待。
 
         这一阶段除了两次截图没有别的动作, 两帧是同一屏, 所以两帧的坐标都可以直接
         使用。两次识别各自判定后取并集, 任一帧命中即算匹配; 即使两帧画面完全相同
         也分别判定, 让两轮识别互为补充, 避免单轮漏检导致整轮漏匹配。
         """
+        start = time.perf_counter()
         img = self._shot_base(controller)
         if img is None:
             return []
         boxes = detector.detect(img)
-        time.sleep(DETECT_RECHECK_DELAY)
+        delay = DETECT_RECHECK_DELAY
+        if after_swipe:
+            delay = max(MIN_RECHECK_GAP, delay - (time.perf_counter() - start))
+        time.sleep(delay)
         latest = self._shot_base(controller)
         if latest is None:
             mfaalog.warning("[SupportAction] 复核截图失败, 只使用上一次识别结果")
@@ -1697,7 +1703,7 @@ class SupportAction(CustomAction):
                 nonlocal original_tab
                 if context.tasker.stopping:
                     return _PageResult.NO_MATCH
-                frames = self._shot_frames(controller, detector)
+                frames = self._shot_frames(controller, detector, after_swipe=swipe_count > 0 and swipe_ok is True)
                 if not frames:
                     if npc_scan is not None:
                         npc_scan.observe(None)
@@ -1848,6 +1854,7 @@ class SupportAction(CustomAction):
                 return _PageResult.NO_MATCH
 
             swipe_count = 0
+            swipe_ok = False
             refresh_count = 0
             while True:
                 page = try_match()
