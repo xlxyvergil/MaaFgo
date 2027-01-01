@@ -399,8 +399,14 @@ class AutoBattleRepeatAction(CustomAction):
 
         stopped = save_bond_stop(context) if bond_stops.get(root) else None
         if stopped:
+            # 羁绊奖励页会在常规计数前停止。仅计入本场的结算，复核停止仍按失败返回。
+            settled = stopped.reason in BOND_GOAL_REASONS or stopped.reason in {
+                "bond_upgrade_unconfirmed", "bond_cap_review", "bond_check_unconfirmed",
+            }
+            if settled and stopped.battle == success_count + 1:
+                success_count += 1
             prefix = "条件达成停止" if stopped.reason in BOND_GOAL_REASONS else "羁绊检查停止"
-            display_text = html.escape(f"{prefix}：{stopped.display()}（此前完成{success_count}场）")
+            display_text = html.escape(f"{prefix}：{stopped.display()}（累计完成{success_count}场）")
             context.override_pipeline({"bbc弹窗信息输出": {
                 "focus": {"Node.Recognition.Starting": display_text}}})
             return CustomAction.RunResult(success=stopped.reason in BOND_GOAL_REASONS)
