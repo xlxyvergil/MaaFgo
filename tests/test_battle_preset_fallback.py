@@ -220,6 +220,10 @@ class PresetFallbackActionIntegrationTests(unittest.TestCase):
                       [main, hand] if first_failure == 'selection' else [main]) if first else (
                 [main] if fail_default else [main, hand, victory])
             runtime._observe = Mock(side_effect=frames)
+            if first and first_failure == 'disconnect':
+                runtime.controller = Mock()
+                runtime.controller.post_screencap.return_value.wait.side_effect = RuntimeError("disconnected")
+                runtime._observe = AutoBattleRuntime._observe.__get__(runtime)
             runtime._execute_skills = Mock(return_value=(not first or first_failure == 'selection') and not fail_default)
             if first and first_failure == 'actor':
                 runtime._execute_skills = AutoBattleRuntime._execute_skills.__get__(runtime)
@@ -290,6 +294,18 @@ class PresetFallbackActionIntegrationTests(unittest.TestCase):
         self.assertEqual(len(made), 2)
         cleanup.assert_called_once_with(made[0])
         click_skill.assert_not_called()
+
+    def test_capture_disconnect_never_replays_input_or_starts_default_battle(self):
+        with patch.object(entry.mfaalog, 'error') as report:
+            result, made, cleanup, settle = self.run_entry(True, first_failure='disconnect')
+        self.assertFalse(result.success)
+        self.assertEqual(len(made), 1)
+        made[0].controller.post_screencap.assert_called_once()
+        made[0]._execute_skills.assert_not_called()
+        made[0].executor.open_command_cards.assert_not_called()
+        cleanup.assert_not_called()
+        settle.assert_not_called()
+        self.assertIn("战斗截图失败", report.call_args.args[0])
 
     def test_error_after_the_preset_has_finished_does_not_restart_default_battle(self):
         result, made, cleanup, _settle = self.run_entry(True, first_failure='after_plan')
