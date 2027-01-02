@@ -1,6 +1,5 @@
 import os
 import sys
-import time
 from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.context import Context
@@ -10,8 +9,7 @@ _custom_dir = os.path.dirname(os.path.abspath(__file__))
 if _custom_dir not in sys.path:
     sys.path.insert(0, _custom_dir)
 
-from bbc_connection_manager import get_manager
-from bbc_process_utils import is_bbc_process
+from bbc_connection_manager import get_manager, stop_owned_bbc
 import mfaalog
 
 
@@ -20,6 +18,7 @@ class StartBbc(CustomAction):
     """检测BBC状态并传递参数给Manager进行启动/连接"""
 
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
+        manager = None
         try:
             # 从 Context 获取节点数据
             node_data = context.get_node_data("启动bbc")
@@ -105,6 +104,8 @@ class StartBbc(CustomAction):
                     else:
                         mfaalog.warning(f"[StartBbc] 无法获取连接状态: {conn_result}")
                     
+                    if context.tasker.stopping:
+                        return CustomAction.RunResult(success=False)
                     if emulator_ready:
                         mfaalog.info("[StartBbc] 模拟器已就绪，无需重复连接")
                         return CustomAction.RunResult(success=True)
@@ -115,23 +116,17 @@ class StartBbc(CustomAction):
                 else:
                     mfaalog.warning("[StartBbc] Manager未连接，将重启BBC进程")
             
-            # 步骤2: Kill掉所有BBC进程（清理残留窗口）
-            mfaalog.info("[StartBbc] 步骤2: 清理所有BBC进程...")
-            self._kill_all_bbc_processes()
             if context.tasker.stopping:
                 mfaalog.info("[StartBbc] 检测到任务停止信号，中止 BBC 启动")
                 return CustomAction.RunResult(success=False)
-            time.sleep(2)
-            
-            # 步骤3: 调用Manager的完整重启流程
-            mfaalog.info("[StartBbc] 步骤3: 调用Manager重启BBC并连接模拟器...")
+            # 只允许管理器重启本实例的子进程。
             # 传入停止检查回调：MXU 点停止（post_stop）后立即中止，不再拉起 BBC
             success = manager.restart_bbc_and_connect(
                 connect_cmd, connect_args, max_retries=5,
                 stop_check=lambda: context.tasker.stopping,
             )
             
-            if success:
+            if success and not context.tasker.stopping:
                 mfaalog.info("[StartBbc] BBC启动并连接成功")
                 return CustomAction.RunResult(success=True)
             else:
@@ -141,28 +136,6 @@ class StartBbc(CustomAction):
         except Exception as e:
             mfaalog.error(f"[StartBbc] 异常: {e}")
             return CustomAction.RunResult(success=False)
-    
-    def _kill_all_bbc_processes(self):
-        """强制终止所有BBC相关进程"""
-        try:
-            import psutil
-            killed_count = 0
-            
-            for proc in psutil.process_iter(['pid', 'name', 'cmdline']):
-                try:
-                    name = proc.info.get('name') or ''
-                    cmdline = proc.info.get('cmdline') or []
-                    if is_bbc_process(name, cmdline):
-                        mfaalog.info(f"[StartBbc] 终止进程: PID={proc.pid}, cmdline={cmdline}")
-                        proc.kill()
-                        killed_count += 1
-                except (psutil.NoSuchProcess, psutil.AccessDenied):
-                    continue
-            
-            if killed_count > 0:
-                mfaalog.info(f"[StartBbc] 已终止 {killed_count} 个BBC进程")
-            else:
-                mfaalog.info("[StartBbc] 未发现BBC进程")
-                
-        except Exception as e:
-            mfaalog.error(f"[StartBbc] 终止进程时异常: {e}")
+        finally:
+            if manager is not None and context.tasker.stopping:
+                stop_owned_bbc(expected=manager)
