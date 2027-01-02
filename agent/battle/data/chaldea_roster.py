@@ -12,6 +12,13 @@ INACTIVE_GRAND_FILTER_ONLY = (
 )
 
 
+def equip_choice_limit(grand: bool, slot: int) -> int:
+    """Including the primary CE. The middle Grand slot only has a bond effect."""
+    if grand:
+        return 32 if slot in (1, 3) else 1
+    return 3 if slot == 1 else 1
+
+
 def rotation_enabled(settings) -> bool:
     """未选候选时沿用任务的羁绊停止设置。只将缺省和空数组视为未选，其他格式交给校验。"""
     return (isinstance(settings, dict) and settings.get("enabled") is True

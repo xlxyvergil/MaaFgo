@@ -192,3 +192,15 @@ test('support-only selection retains candidate state, ID exclusion and other fil
  assert.deepEqual(selectableEquips(catalog,{},'limitBreak',false,[3]).map(e=>e.id),[1,2]);
  assert.deepEqual({catalog,member},before);
 });
+
+test('grand image slots retain all 32 choices and their individual MLB states',()=>{
+ for(const key of ['equip1','equip3']){
+  const member:Json={supportType:'friend',grandSvt:true};
+  for(let i=0;i<32;i++)setEquipCandidate(member,key,i,i+1);
+  updateEquipCandidate(member,key,31,{limitBreak:true});
+  assert.deepEqual(equipCandidatesForDisplay(member,key)[31],{id:32,limitBreak:true});
+  assert.throws(()=>setEquipCandidate(member,key,32,33));
+  removeEquipCandidate(member,key,0);
+  assert.equal(equipCandidatesForDisplay(member,key)[30].id,32);
+ }
+});

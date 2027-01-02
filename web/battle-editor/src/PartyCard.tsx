@@ -3,7 +3,7 @@ import type {PointerEvent as ReactPointerEvent} from 'react';
 import {GripVertical,Plus,UserRound,ShieldCheck,X} from 'lucide-react';
 import {skillAt,hasServantIdentity,isUnspecifiedSupport,isSupportMember,memberLabel} from './model';
 import type {Catalog,Json,Servant} from './model';
-import {equipCandidatesForDisplay,equipForDisplay,hasStoredEquipRequirement,supportsEquipCandidates} from './equipRequirements';
+import {equipChoiceLimit,equipCandidatesForDisplay,equipForDisplay,hasStoredEquipRequirement,supportsEquipCandidates} from './equipRequirements';
 import type {EquipDragPosition} from './equipDrag';
 import {GrandBondEffectControl} from './GrandBondEffectControl';
 import {hasSupportStarMapRequirement} from './supportStarMap';
@@ -22,7 +22,7 @@ function SafeImage({src,alt,className}:{src?:string|null;alt:string;className?:s
 }
 
 function CandidateArtwork({member,equipKey,catalog,paused=false}:{member:Json|null;equipKey:string;catalog:Catalog;paused?:boolean}) {
- const candidates=equipCandidatesForDisplay(member,equipKey).filter(candidate=>Number.isSafeInteger(candidate.id)&&candidate.id>0).slice(0,supportsEquipCandidates(member,equipKey)?3:1),count=candidates.length;
+ const candidates=equipCandidatesForDisplay(member,equipKey).filter(candidate=>Number.isSafeInteger(candidate.id)&&candidate.id>0).slice(0,supportsEquipCandidates(member,equipKey)?equipChoiceLimit(member,equipKey):1),count=candidates.length;
  const signature=candidates.map(candidate=>`${candidate.id}:${candidate.lv??''}:${candidate.limitBreak??''}`).join('|');
  const [frame,setFrame]=useState(0),[animated,setAnimated]=useState(false);
  useEffect(()=>{

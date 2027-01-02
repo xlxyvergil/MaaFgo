@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
 import {ArrowRightLeft,Crown,GalleryHorizontalEnd,Image as ImageIcon,Info,Plus,X} from 'lucide-react';
 import type {Catalog,Json} from './model';
-import {MAX_EQUIP_CANDIDATES,equipCandidatesForDisplay,hasStoredEquipRequirement,supportsEquipCandidates} from './equipRequirements';
+import {equipChoiceLimit,equipCandidatesForDisplay,hasStoredEquipRequirement,supportsEquipCandidates} from './equipRequirements';
 import {GrandBondEffectControl} from './GrandBondEffectControl';
 import type {GrandBondEffect} from './grandBondEffect';
 import './equipCandidateEditor.css';
@@ -24,7 +24,7 @@ export function EquipCandidateEditor({member,catalog,onChoose,onRemove,onClear,o
  return <section className="equip-candidates-editor" aria-label="概念礼装候选设置">
   <div className="subsection-title">
    <strong><GalleryHorizontalEnd size={15}/>概念礼装</strong>
-   {support&&<small>每格最多 {MAX_EQUIP_CANDIDATES} 张，匹配其中一张即可</small>}
+   {support&&<small>每个可选格最多 {equipChoiceLimit(member,'equip1')} 张，匹配其中一张即可</small>}
    <label className="member-grand">
     <input type="checkbox" checked={grand} onChange={e=>onGrandChange(e.target.checked)}/>
     <Crown size={15}/>冠位从者
@@ -34,12 +34,13 @@ export function EquipCandidateEditor({member,catalog,onChoose,onRemove,onClear,o
    {keys.map((key,slotIndex)=>{
     const slot=slotIndex+1,bond=grand&&key==='equip2';
     const choices=equipCandidatesForDisplay(member,key),allowed=supportsEquipCandidates(member,key);
+    const limit=equipChoiceLimit(member,key);
     const rawCount=Array.isArray(member[key]?.candidates)?member[key].candidates.length:0;
-    const canAdd=choices.length<(allowed?MAX_EQUIP_CANDIDATES:1);
+    const canAdd=choices.length<(allowed?limit:1);
     return <div className="equip-candidate-slot" key={key}>
      <div className="equip-candidate-slot-heading">
       <strong><span>0{slot}</span>{grand?['普通礼装','羁绊礼装','追加礼装'][slotIndex]:slot===1?'普通礼装':'礼装'}</strong>
-      {allowed&&<small>{choices.length} / {MAX_EQUIP_CANDIDATES}</small>}
+      {allowed&&<small>{choices.length} / {limit}</small>}
       {!bond&&hasStoredEquipRequirement(member,key)&&<button className="text-button" aria-label={`清除礼装 ${slot} 全部候选`} onClick={()=>onClear(key)}>清除全部</button>}
      </div>
      {bond?<GrandBondEffectControl member={member} onChange={value=>safely(()=>onBondEffectChange(value))}/>:<>
@@ -68,7 +69,7 @@ export function EquipCandidateEditor({member,catalog,onChoose,onRemove,onClear,o
         <Plus size={16}/>{choices.length?'添加候选':'添加礼装'}
        </button>}
       </div>
-      {rawCount>=MAX_EQUIP_CANDIDATES&&<p className="import-error">礼装 {slot} 有 {rawCount+1} 个候选，超过 {MAX_EQUIP_CANDIDATES} 项上限。数据已保留，请在“检查与保存”中点击“查看 / 编辑原始 JSON”，删去多余候选后重试。</p>}
+      {rawCount>=limit&&<p className="import-error">礼装 {slot} 有 {rawCount+1} 个候选，超过 {limit} 项上限。数据已保留，请在“检查与保存”中点击“查看 / 编辑原始 JSON”，删去多余候选后重试。</p>}
      </>}
     </div>;
    })}

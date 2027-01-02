@@ -5,11 +5,13 @@ from .game_data import get_equip_name
 try:  # The action and editor can import from different package roots.
     from ..battle.data.support_forms import OLGA_ID, support_form_for
     from ..battle.data.chaldea_roster import (
+        equip_choice_limit,
         INACTIVE_GRAND_FILTER_ONLY, SUPPORT_STAR_MAP_FIELDS, SUPPORT_TYPES, is_empty_member, is_star_map_level, support_class_filter,
     )
 except ImportError:
     from battle.data.support_forms import OLGA_ID, support_form_for
     from battle.data.chaldea_roster import (
+        equip_choice_limit,
         INACTIVE_GRAND_FILTER_ONLY, SUPPORT_STAR_MAP_FIELDS, SUPPORT_TYPES, is_empty_member, is_star_map_level, support_class_filter,
     )
 
@@ -100,8 +102,9 @@ def _equip_group(item, source_slot, resolve_name, target_slot=None):
     extra = stored.get("candidates") if isinstance(stored, dict) else None
     if extra is None:
         extra = []
-    if not isinstance(extra, list) or len(extra) > 2:
-        raise ValueError(f"助战第{source_slot}格礼装最多支持首选及两个额外候选")
+    limit = equip_choice_limit(item.get("grandSvt") is True, source_slot)
+    if not isinstance(extra, list) or len(extra) >= limit:
+        raise ValueError(f"助战第{source_slot}格礼装最多支持 {limit} 项（含首选）")
     if extra and primary is None:
         raise ValueError(f"助战第{source_slot}格礼装有候选但缺少有效首选")
     if extra:
@@ -162,8 +165,8 @@ def build_support_criteria(share_data, servant_map, resolve_name=get_equip_name)
             extra = stored.get("candidates") if isinstance(stored, dict) else None
             if extra is None:
                 continue
-            if not isinstance(extra, list) or len(extra) > 2:
-                raise ValueError(f"第{slot}格礼装 candidates 必须是最多两项的数组")
+            if not isinstance(extra, list):
+                raise ValueError(f"第{slot}格礼装 candidates 必须是数组")
             if not extra:
                 continue
             if str(member.get("supportType") or "").lower() not in SUPPORT_TYPES:

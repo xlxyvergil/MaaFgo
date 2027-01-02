@@ -14,6 +14,7 @@ try:  # Both packaged ``battle_editor`` and repository ``agent.battle_editor``.
     from ..battle.data.extra_turns import extra_turn_actions, extra_turns_of
     from ..battle.data.support_forms import OLGA_ID, support_form_for
     from ..battle.data.chaldea_roster import (
+        equip_choice_limit,
         INACTIVE_GRAND_FILTER_ONLY, SUPPORT_STAR_MAP_FIELDS, is_empty_member, is_star_map_level, laplace_team_order, support_class_filter,
         validate_rotation,
     )
@@ -22,6 +23,7 @@ except ImportError:
     from battle.data.extra_turns import extra_turn_actions, extra_turns_of
     from battle.data.support_forms import OLGA_ID, support_form_for
     from battle.data.chaldea_roster import (
+        equip_choice_limit,
         INACTIVE_GRAND_FILTER_ONLY, SUPPORT_STAR_MAP_FIELDS, is_empty_member, is_star_map_level, laplace_team_order, support_class_filter,
         validate_rotation,
     )
@@ -319,8 +321,9 @@ def validate_battle(data: Any, catalog: dict | None = None) -> dict:
                 if not isinstance(candidates, list):
                     error(cp, "invalid_equip_candidates", "额外候选礼装必须是对象数组或 null", **loc)
                     continue
-                if len(candidates) > 2:
-                    error(cp, "too_many_equip_candidates", "每格礼装最多保留首选与两个额外候选；请减少候选后保存，数据不会被截断", **loc)
+                limit = equip_choice_limit(member.get("grandSvt") is True, int(key[-1]))
+                if limit > 1 and len(candidates) >= limit:
+                    error(cp, "too_many_equip_candidates", f"本格礼装最多保留 {limit} 项（含首选）；请减少候选后保存，数据不会被截断", **loc)
                     continue
                 if not candidates:
                     continue
