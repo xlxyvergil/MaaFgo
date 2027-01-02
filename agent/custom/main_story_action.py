@@ -1174,7 +1174,7 @@ class StoryRunner:
                 terminal_frames += 1
                 if terminal_frames >= 2:
                     if not reward_advanced:
-                        raise StoryStopped("已返回终端，但未确认本场战利品下一步或任务报酬，不计入完成数")
+                        raise StoryStopped("已返回终端，但未确认本场战利品下一步或任务报酬，不计入完成数。请核对强化任务进度，避免重复挑战。")
                     self.check_stop()
                     return "terminal"
                 self.pause(.8)

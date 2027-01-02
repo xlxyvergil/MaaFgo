@@ -334,6 +334,13 @@ class StrengtheningSettlementTests(unittest.TestCase):
         self.assertEqual([c.args[0] for c in r.action.call_args_list], ["作战成功_结束战斗"])
         self.assertEqual(r.frame.call_count, 4)
 
+    def test_fade_breaks_terminal_streak_without_replaying_reward(self):
+        r, message = self.play([self.LOOT, self.HOME, set(), self.HOME, self.HOME])
+        self.assertIn("返回终端", message)
+        self.assertEqual(r.completed, 1)
+        self.assertEqual(r.frame.call_count, 6)
+        r.action.assert_called_once()
+
     def test_reward_only_is_also_evidence_but_terminal_and_list_cannot_be_combined(self):
         r, message = self.play([{"主线-任务完成报酬"}, self.HOME, self.LIST, self.HOME, self.HOME])
         self.assertEqual(r.completed, 1)
@@ -351,7 +358,7 @@ class StrengtheningSettlementTests(unittest.TestCase):
                 ([self.HOME]*2, True, "未确认本场战利品"),
                 ([self.LOOT, self.HOME, self.HOME], False, "未确认本场原生战斗胜利"),
                 ([self.LOOT, self.HOME, self.HOME | {"进本-断网重连"}], True, "连接中断"),
-                ([self.LOOT, self.HOME | {"主线-结算界面"}], True, "同时命中"),
+                ([self.LOOT, self.HOME | {"主线-结算界面"}], True, "同时识别"),
                 ([self.LOOT, self.HOME]+[set()]*8, True, "超时"),
                 ([{"主线-结算界面"}]*8, True, "超时")):
             with self.subTest(reason=reason):

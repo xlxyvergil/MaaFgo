@@ -154,12 +154,12 @@ class StrengtheningRunner(StoryRunner):
 
     def _terminal_after_battle(self, image):
         if self.reco("进本-断网重连", image):
-            raise StoryStopped("强化关卡结算时连接中断，无法确认返回位置，保留现场")
+            raise StoryStopped("强化关卡结算时连接中断，无法确认返回位置。请恢复连接，核对奖励和关卡进度后再继续。")
         if not self.reco("强化-结算终端", image):
             return False
         if (self.panel(image) or self.reco("主线-结算界面", image)
                 or self.reco("主线-任务完成报酬", image)):
-            raise StoryStopped("终端与强化列表或结算页面同时命中，无法确认返回位置，保留现场")
+            raise StoryStopped("同时识别到终端与强化列表或结算页面，无法确认返回位置。请检查当前画面，核对关卡进度后再继续。")
         return True
 
     def settle(self):
@@ -168,7 +168,7 @@ class StrengtheningRunner(StoryRunner):
             if destination == "terminal":
                 signal = bond_stops.victory_signal(self.ctx.get_task_job().job_id)
                 if signal is None or signal is not self._victory_signal or not signal.is_set():
-                    raise StoryStopped("已返回终端，但未确认本场原生战斗胜利，不计入完成数")
+                    raise StoryStopped("已返回终端，但未确认本场原生战斗胜利，不计入完成数。请核对强化任务进度，避免重复挑战。")
             return destination
         except StoryStopped as exc:
             if str(exc) == "战后结算超时，未确认返回地图或副本列表":
