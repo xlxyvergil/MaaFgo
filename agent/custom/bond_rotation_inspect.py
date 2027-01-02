@@ -98,9 +98,14 @@ def _flame_entry(context, image, anchor):
 
 def detail_press(controller, target, duration=None):
     """AdbShell 会把 LongPress 降级成单击。用同点滑动保持按压，避免误选从者。"""
-    info = getattr(controller, "info", None)
-    if (isinstance(info, dict) and str(info.get("type")).lower() == "adb"
-            and info.get("input_methods") == MaaAdbInputMethodEnum.AdbShell):
+    try:
+        info = getattr(controller, "info", None)
+    except (RuntimeError, ValueError):
+        # 控制器可能不支持查询，或返回了无法解析的 JSON。保留原长按方式。
+        info = None
+    methods = info.get("input_methods") if isinstance(info, dict) else None
+    if (isinstance(methods, int) and not isinstance(methods, bool)
+            and methods == MaaAdbInputMethodEnum.AdbShell and str(info.get("type")).lower() == "adb"):
         # 起终点必须固定，不能让框架分别在矩形内随机取点。
         point = [*target[:2], 1, 1]
         return {"type": "Swipe", "param": {"begin": point, "end": point, "duration": duration or 3000}}
