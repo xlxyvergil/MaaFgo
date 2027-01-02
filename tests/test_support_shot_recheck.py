@@ -43,18 +43,43 @@ class ShotFramesTests(unittest.TestCase):
                          [(latest, MOVED_BOXES), (first, BOXES)])
         self.assertEqual(detector.detect.call_args_list, [call(first), call(latest)])
 
-    def test_missing_first_frame_stops_before_detecting(self):
-        self.action._shot_base = Mock(return_value=None)
-        detector = NS(detect=Mock())
-        self.assertEqual(self.action._shot_frames(None, detector), [])
-        detector.detect.assert_not_called()
+    def test_recovery_drops_candidates_from_before_the_interruption(self):
+        self.action._context = NS(tasker=NS(stopping=False, post_stop=Mock()))
+        self.action._screen_size = (1280, 720)
+        first = support.np.zeros((720, 1280, 3), dtype=support.np.uint8)
+        latest = support.np.ones_like(first)
+        failed = NS(succeeded=False, get=Mock(return_value=first))
+        controller = Mock()
+        controller.post_screencap.return_value.wait.side_effect = [
+            NS(succeeded=True, get=lambda: first), failed, NS(succeeded=True, get=lambda: latest),
+        ]
+        detector = NS(detect=Mock(side_effect=[BOXES, MOVED_BOXES]))
+        frames = self.action._shot_frames(controller, detector)
+        self.assertEqual(len(frames), 1)
+        self.assertEqual(frames[0][1], MOVED_BOXES)
+        support.np.testing.assert_array_equal(frames[0][0], latest)
+        failed.get.assert_not_called()
+        self.action._context.tasker.post_stop.assert_not_called()
 
-    def test_missing_recheck_frame_keeps_the_first_result(self):
-        frame = object()
-        self.shot(frame, None)
-        detector = NS(detect=Mock(return_value=BOXES))
-        self.assertEqual(self.action._shot_frames(None, detector), [(frame, BOXES)])
-        support.mfaalog.warning.assert_called_once()
+    def test_capture_failure_aborts_instead_of_using_first_result_or_scrolling(self):
+        for first_ok in (False, True):
+            with self.subTest(first_ok=first_ok):
+                self.action._context = NS(tasker=NS(stopping=False, post_stop=Mock()))
+                self.action._screen_size = (1280, 720)
+                image = support.np.zeros((720, 1280, 3), dtype=support.np.uint8)
+                good = NS(succeeded=True, get=Mock(return_value=image))
+                failed = NS(succeeded=False, get=Mock(return_value=image))
+                controller = Mock()
+                controller.post_screencap.return_value.wait.side_effect = (
+                    [good, failed] if first_ok else [failed])
+                detector = NS(detect=Mock(return_value=BOXES))
+                with patch("fresh_frame._CAPTURE_TIMEOUT", .05), self.assertRaises(support.CaptureError):
+                    self.action._shot_frames(controller, detector)
+                self.assertEqual(detector.detect.call_count, int(first_ok))
+                failed.get.assert_not_called()
+                controller.post_swipe.assert_not_called()
+                controller.post_click.assert_not_called()
+                self.action._context.tasker.post_stop.assert_called_once_with()
 
 
 if __name__ == "__main__":

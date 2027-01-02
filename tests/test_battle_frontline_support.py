@@ -107,10 +107,10 @@ class FrontlineSupportTests(unittest.TestCase):
         runtime.candidate_servant_ids = ROSTER
         runtime.servant_recognizer = self.recognizer
         runtime.decider = NS(plan=None)
-        runtime.ctx = NS(run_recognition=Mock(side_effect=lambda node, _: NS(
+        runtime.ctx = NS(tasker=NS(stopping=False), run_recognition=Mock(side_effect=lambda node, _: NS(
             hit=node == "战斗_主界面", best_result=NS(score=.99))))
         runtime.controller = NS(post_screencap=Mock(return_value=NS(
-            wait=lambda: NS(get=lambda: self.image))))
+            wait=lambda: NS(succeeded=True, get=lambda: self.image))))
         observed = runtime._observe()
         self.assertEqual(observed.scene, Scene.MAIN_BATTLE)
         self.assertEqual(runtime.roster_servant_ids[1], "605300")

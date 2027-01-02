@@ -45,6 +45,7 @@ from resource_package import resolve_resource_package
 from support_ce import bond_reward_install_hint, resolve_external_image
 from chaldea.servant_aliases import build_servant_lookup, canonical_servants, servant_aliases
 import mfaalog
+from fresh_frame import CaptureError, capture_deadline, capture_frame
 from battle.core.models import Confidence, FormationSlot, UNCONFIGURED_RESERVE_REASON
 from battle.perception.formation_candidates import FormationCandidateIndex
 from battle.runtime.formation_session import context_session, restriction_settings, sessions
@@ -262,7 +263,6 @@ EQUIP_MATCH_CENTER_DELTA_PX = 6
 EMPTY_EQUIP_STD_MAX = 35.0
 EMPTY_EQUIP_SATURATED_RATIO_MAX = 0.30
 EQUIP_SLOT_VERIFY_TIMEOUT_SECONDS = platform_timeout(6.0, 20.0)
-SCREENSHOT_SETTLE_SECONDS = 0.2
 FORMATION_LOAD_SECONDS = platform_timeout(3.0, 5.0)
 SLOT_LAYOUT_VERIFY_TIMEOUT_SECONDS = platform_timeout(5.0, 30.0)
 SLOT_LAYOUT_VERIFY_INTERVAL_SECONDS = 0.4
@@ -657,6 +657,8 @@ class AutoFormationFromChaldea(CustomAction):
             self._publish_verified_layout(current)
             mfaalog.info("[自动编队] 编队完成，已点击编队决定")
             return CustomAction.RunResult(success=True)
+        except CaptureError:
+            return CustomAction.RunResult(success=False)
         except Exception as exc:
             mfaalog.error(f"[自动编队] 异常: {exc}\n{traceback.format_exc()}")
             return CustomAction.RunResult(success=False)
@@ -858,27 +860,10 @@ class AutoFormationFromChaldea(CustomAction):
             )
         return screenshot
 
-    def _shot(self):
-        """触发截图并读取控制器缓存，避开底层作业状态异常挂起。
-
-        Maa 的 Agent 控制器在部分页面会出现“图像帧已经送达、但截图 job 的
-        status 查询不返回”的问题。不要在这里调用 job.wait()/job.done；先发起
-        截图请求，稍作等待后直接取得最新缓存帧。
-        """
-        try:
-            self.controller.post_screencap()
-            time.sleep(SCREENSHOT_SETTLE_SECONDS)
-        except Exception as exc:
-            mfaalog.warning(f"[自动编队] 请求截图失败: {exc}")
-        try:
-            cached = _norm_img(self.controller.cached_image)
-        except Exception as exc:
-            mfaalog.warning(f"[自动编队] 读取截图缓存失败: {exc}")
-            cached = None
-        if cached is not None:
-            return cached
-        mfaalog.warning("[自动编队] 截图缓存不可用")
-        return None
+    def _shot(self, *, deadline=None, on_retry=None):
+        """由框架确认取帧成功，避开 Agent 截图作业状态查询挂起。"""
+        return capture_frame(self.context, self.controller, run_capture=lambda: self.context.run_task("自动编队-取帧"),
+                             normalize=_norm_img, deadline=deadline, on_retry=on_retry)
 
     def _scale_roi(self, roi):
         x, y, width, height = roi
@@ -1308,7 +1293,8 @@ class AutoFormationFromChaldea(CustomAction):
                 started, latest = first_observation
                 first_observation = None
             else:
-                latest = read_slots()
+                with capture_deadline(deadline):
+                    latest = read_slots()
             attempts += 1
             if latest is not None:
                 signature = tuple(
@@ -1670,7 +1656,8 @@ class AutoFormationFromChaldea(CustomAction):
         while time.monotonic() < deadline or consecutive == 1:
             if self.context.tasker.stopping:
                 return False, latest
-            latest = self._detect_slots()
+            with capture_deadline(deadline):
+                latest = self._detect_slots()
             if self.context.tasker.stopping:
                 return False, latest
             if latest is not None and self._matches(expected, latest[target_index]):
@@ -1823,7 +1810,8 @@ class AutoFormationFromChaldea(CustomAction):
         while time.monotonic() < deadline:
             if self.context.tasker.stopping:
                 return False, latest
-            latest = self._detect_slots()
+            with capture_deadline(deadline):
+                latest = self._detect_slots()
             if latest is not None and self._matches(expected, latest[index]):
                 consecutive += 1
                 if consecutive >= 2:
@@ -2422,7 +2410,8 @@ class AutoFormationFromChaldea(CustomAction):
         while time.monotonic() < deadline:
             if self.context.tasker.stopping:
                 return None
-            state = self._equip_entry_state()
+            with capture_deadline(deadline):
+                state = self._equip_entry_state()
             if state is not None and state == previous:
                 consecutive += 1
                 if consecutive >= 2:
@@ -2611,7 +2600,8 @@ class AutoFormationFromChaldea(CustomAction):
         while time.monotonic() < deadline:
             if self.context.tasker.stopping:
                 return False, latest_score
-            matched, match = self._equip_matches_slot(slot_index, equip_id)
+            with capture_deadline(deadline):
+                matched, match = self._equip_matches_slot(slot_index, equip_id)
             if match is not None:
                 latest_score = float(match[0])
             if matched:
@@ -2675,9 +2665,11 @@ class AutoFormationFromChaldea(CustomAction):
     def _check_formation_cost(self, *, restricted=False, saved_frame=None, dialog=False, returned=False):
         """保存前核对数字，保存后只用本轮判断按钮的同一帧排查拒绝提示。"""
         after_save = saved_frame is not None
-        image = saved_frame if after_save else (self._init_scale() if restricted else self._shot())
+        image = saved_frame if after_save else self._shot()
         if image is None:
             raise ValueError("未能获取编队画面，无法检查队伍总消耗。请检查设备连接，回到编队页后重试。")
+        if restricted:
+            self.sx, self.sy = image.shape[1] / BASE_W, image.shape[0] / BASE_H
         red_cost = self._cost_red(image, FORMATION_COST_ROI, numerator=True)
         alert = False
         if after_save:
@@ -2716,9 +2708,14 @@ class AutoFormationFromChaldea(CustomAction):
         """确认弹窗只点一次。保存完成须看到队伍确认页，不能凭弹窗消失判定。"""
         clicked = False
         previous = None
+
+        def reset_confirmation():
+            nonlocal previous
+            previous = None
+
         deadline = time.monotonic() + FORMATION_CONFIRM_APPEAR_TIMEOUT_SECONDS + SLOT_LAYOUT_VERIFY_TIMEOUT_SECONDS
         while not self.context.tasker.stopping and time.monotonic() < deadline:
-            image = self._shot()
+            image = self._shot(deadline=deadline, on_retry=reset_confirmation)
             if image is None:
                 previous = None
             else:
@@ -2803,7 +2800,9 @@ class AutoFormationFromChaldea(CustomAction):
         while time.monotonic() < end:
             if self.context.tasker.stopping:
                 return False
-            if predicate():
+            with capture_deadline(end):
+                hit = predicate()
+            if hit:
                 consecutive += 1
                 if consecutive >= 2:
                     return True
@@ -2955,6 +2954,8 @@ class ValidateFormationFromChaldea(AutoFormationFromChaldea):
             self._publish_verified_layout(current)
             mfaalog.info("[手动编队] 从者换位完成并已保存编队")
             return CustomAction.RunResult(success=True)
+        except CaptureError:
+            return CustomAction.RunResult(success=False)
         except Exception as exc:
             mfaalog.error(f"[手动编队] 异常: {exc}\n{traceback.format_exc()}")
             return CustomAction.RunResult(success=False)

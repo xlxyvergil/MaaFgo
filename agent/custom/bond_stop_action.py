@@ -22,6 +22,7 @@ from maa.event_sink import NotificationType
 from maa.tasker import TaskerEventSink
 
 import mfaalog
+from fresh_frame import capture_frame, capture_timed_frame
 from battle.data.chaldea_roster import PlannedBondFormation, rotation_enabled
 from battle.perception.bond_result import (read_bond_page, read_bond_max, read_any_bond_max, read_bond_upgrade,
                                          read_max_on_bond_page,
@@ -459,11 +460,9 @@ def inspect_bond_stop(context, image, *, controller=None) -> BondStop | None:
             if context.tasker.stopping or not bond_stops.valid(root, token):
                 return None
             # 以取图开始时间判定末帧，不能拿4秒前的旧截图在到点后宣告阴性。
-            captured_at = time.monotonic()
-            captured = controller.post_screencap().wait().get()
-            if captured is None:
-                raise ValueError("羁绊观察截图失败，无法确认当前结算画面。请保留日志反馈后重试。")
-            current_image = captured
+            current_image, captured_at = capture_timed_frame(
+                context, controller, stop_on_failure=False,
+            )
             page_visible = read_bond_page(context, current_image)
             if page_visible:
                 stopped = _inspect_max(context, token, current_image, mode, target_column, order)
@@ -615,9 +614,7 @@ def inspect_victory_settlement(context, battle_result, controller) -> BondStop |
     try:
         if settings_error is not None:
             raise settings_error
-        image = controller.post_screencap().wait().get()
-        if image is None:
-            raise ValueError("胜利后的羁绊结算交接截图失败")
+        image = capture_frame(context, controller, stop_on_failure=False)
         evidence_image = image.copy()
         if read_bond_page(context, image) or read_bond_upgrade(context, image):
             result = inspect_bond_stop(context, image, controller=controller)
@@ -635,9 +632,7 @@ def inspect_victory_settlement(context, battle_result, controller) -> BondStop |
                     break
                 if not _poll_wait(context, token, wait_node):
                     return None
-                image = controller.post_screencap().wait().get()
-                if image is None:
-                    raise ValueError("等待羁绊结算页时截图失败")
+                image = capture_frame(context, controller, deadline=deadline, stop_on_failure=False)
                 if read_bond_page(context, image) or read_bond_upgrade(context, image):
                     result = inspect_bond_stop(context, image, controller=controller)
                     break

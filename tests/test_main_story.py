@@ -24,6 +24,8 @@ TOUCH_PROMPT = "剧情奖励-展示继续"
 
 
 class Context:
+    succeeded = True
+
     def __init__(self, frames=(), config=None):
         self.nodes = {}
         for path in (ROOT / "assets/resource/base/pipeline").glob("*.json"):

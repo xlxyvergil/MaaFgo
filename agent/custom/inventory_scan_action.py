@@ -31,6 +31,7 @@ from formation_action import (
 from inventory_lock import inventory_lock
 from support_ce import bond_reward_install_hint
 import mfaalog
+from fresh_frame import CaptureError
 from platform_waits import platform_timeout
 
 
@@ -163,6 +164,7 @@ class BuildPlayerInventory(AutoFormationFromChaldea):
         self.opened_overview = False
         self.current_scan_recoveries = 0
         ok = False
+        capture_failed = False
         try:
             node = context.get_node_data(argv.node_name) or {}
             attach = node.get("attach") or {}
@@ -211,13 +213,17 @@ class BuildPlayerInventory(AutoFormationFromChaldea):
             self._focus("个人库存构建完成：" + "，".join(completed), "green")
             mfaalog.info("[个人库存] 构建完成：" + "，".join(completed))
             return CustomAction.RunResult(success=True)
+        except CaptureError:
+            capture_failed = True
+            return CustomAction.RunResult(success=False)
         except Exception as exc:
             mfaalog.error(f"[个人库存] inventory_build_failed: {exc}\n{traceback.format_exc()}")
             self._focus("个人库存构建失败，旧 JSON 已保留", "red")
             return CustomAction.RunResult(success=False)
         finally:
             # 只关闭灵基一览，不会点击任何卡片或改动库存。
-            self._restore_ui()
+            if not capture_failed and not context.tasker.stopping:
+                self._restore_ui()
             if not ok:
                 mfaalog.warning("[个人库存] 本次未完整成功；已有有效 JSON 不会被覆盖")
 
@@ -921,11 +927,7 @@ class BuildPlayerInventory(AutoFormationFromChaldea):
 
     def _stable_hits(self, catalog, matrix, variants, extractor, threshold, margin,
                      match_image=None):
-        # 控制器截图作业是异步的，``_shot`` 为避免底层状态查询挂起会直接读取
-        # cached_image。列表刚滑动后缓存可能仍慢一帧，因此先主动触发一帧并
-        # 丢弃，再用后两帧做稳定校验；否则会错误比较“上一屏 vs 当前屏”。
-        self._shot()
-        time.sleep(MATCH_STABILITY_SECONDS)
+        # 滑动后保留两次独立采样，校验列表位置和识别结果。
         first_image = self._shot()
         time.sleep(MATCH_STABILITY_SECONDS)
         second_image = self._shot()

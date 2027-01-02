@@ -34,7 +34,7 @@ class StoryInterruptTests(unittest.TestCase):
             # independent so a returned map cannot masquerade as a choice.
             index = {SKIP: 1, CHOICE: 3, CONTINUE: 4}.get(name, 2 if name in MAP_NODES else None)
             return NS(hit=index is not None and len(image) > index and image[index])
-        runtime.controller = NS(post_screencap=lambda: NS(wait=lambda: NS(get=frame)))
+        runtime.controller = NS(post_screencap=lambda: NS(wait=lambda: NS(succeeded=True, get=frame)))
         runtime.ctx = NS(
             tasker=NS(stopping=False),
             get_node_data=lambda name: ({"enabled": main_story, "recognition": {"type": "Or"}}

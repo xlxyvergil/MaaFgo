@@ -18,10 +18,11 @@ from battle.runtime.runtime import AutoBattleRuntime
 class BattleMainSettleTest(unittest.TestCase):
     def _runtime(self, frames, events):
         runtime = AutoBattleRuntime.__new__(AutoBattleRuntime)
-        runtime.ctx = object()
+        runtime.ctx = SimpleNamespace(tasker=SimpleNamespace(stopping=False))
         runtime.decider = SimpleNamespace(plan=None)
 
         class Controller:
+            succeeded = True
             def post_screencap(self):
                 events.append("screenshot")
                 return self
@@ -70,7 +71,7 @@ class BattleMainSettleTest(unittest.TestCase):
                 events = []
                 frame = object()
                 runtime = self._runtime([frame], events)
-                runtime.ctx = Mock()
+                runtime.ctx = Mock(tasker=SimpleNamespace(stopping=False))
                 runtime.ctx.run_recognition.side_effect = lambda name, image: SimpleNamespace(
                     hit=name == node, best_result=SimpleNamespace(score=.91))
                 runtime._skill_frontline_observation = (None, object())
@@ -89,7 +90,7 @@ class BattleMainSettleTest(unittest.TestCase):
             with self.subTest(settle_main=settle_main):
                 frame = object()
                 runtime = self._runtime([frame], [])
-                runtime.ctx = Mock()
+                runtime.ctx = Mock(tasker=SimpleNamespace(stopping=False))
                 runtime.ctx.run_recognition.side_effect = lambda name, image: SimpleNamespace(hit=False)
                 with patch("battle.runtime.runtime.perception.build", return_value=SimpleNamespace(
                         scene=Scene.UNKNOWN)) as build:
@@ -127,7 +128,7 @@ class BattleMainSettleTest(unittest.TestCase):
         runtime = self._runtime([first, settled], [])
         runtime._scene_confirmation = (Scene.MAIN_BATTLE, 10.0)
         state = SimpleNamespace(scene=Scene.MAIN_BATTLE)
-        with patch("battle.runtime.runtime.time.monotonic", side_effect=[10.9, 11.1]), \
+        with patch("battle.runtime.runtime.time.monotonic", side_effect=[10.9, 11.1, 11.1]), \
                 patch("battle.runtime.runtime.perception._detect_scene", return_value=(Scene.MAIN_BATTLE, .99)), \
                 patch("battle.runtime.runtime.perception.build", return_value=state) as build, \
                 patch("battle.runtime.runtime.time.sleep") as sleep:
@@ -191,7 +192,7 @@ class BattleMainSettleTest(unittest.TestCase):
                 runtime = self._runtime([first, settled], events)
                 runtime.roster_servant_ids = frontline + (None,) * 3
                 runtime.servant_recognizer = object()
-                runtime.ctx = SimpleNamespace(run_task=Mock(return_value=SimpleNamespace(
+                runtime.ctx = SimpleNamespace(tasker=SimpleNamespace(stopping=False), run_task=Mock(return_value=SimpleNamespace(
                     status=SimpleNamespace(succeeded=True))))
                 runtime._scene_confirmation = (Scene.COMMAND_SELECTION, 10.0)
                 partial = BattleState(Scene.COMMAND_SELECTION, confidence, faces, nps[:2], ())

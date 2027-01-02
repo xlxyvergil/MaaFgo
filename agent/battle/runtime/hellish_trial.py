@@ -816,7 +816,7 @@ class HellishTrialRuntime(AutoBattleRuntime):
         return super()._plan_turn_after_settlement(plan_turn)
 
     def _read_phase(self) -> int:
-        image = self.controller.cached_image
+        image = self._observation_image
         if image is None:
             raise TrialStrategyError("trial_phase_image_missing", "当前战斗截图不可用，无法确认敌人职阶。请保持主战斗或选卡页面并重试。")
         detail = self.ctx.run_recognition(PHASE_NODE, image)

@@ -43,8 +43,9 @@ class FormationMemoryTests(unittest.TestCase):
 
     def test_current_bond_match_releases_synchronous_screenshots(self):
         action = CompleteCurrentBondFormation()
-        frame_job = SimpleNamespace(get=lambda: np.zeros((32, 32, 3), np.uint8))
-        action.controller = SimpleNamespace(post_screencap=lambda: SimpleNamespace(wait=lambda: frame_job))
+        action.context = SimpleNamespace(tasker=SimpleNamespace(stopping=False),
+                                         run_task=lambda _: SimpleNamespace(status=SimpleNamespace(succeeded=True)))
+        action.controller = SimpleNamespace(cached_image=np.zeros((32, 32, 3), np.uint8))
         self.assert_match_releases_frames(action, action._shot)
 
     def test_match_returns_no_result_for_roi_outside_screen(self):

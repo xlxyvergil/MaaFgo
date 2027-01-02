@@ -16,6 +16,7 @@ from bbc_connection_manager import get_manager
 from bbc_stop import close_bbc_processes
 from ordeal_call_action import BATTLE_SCREEN, map_battle_attempt
 import mfaalog
+from fresh_frame import CaptureError, capture_frame
 
 
 class BattleType(IntEnum):
@@ -264,6 +265,11 @@ class ExecuteBbcTask(CustomAction):
                 'need_restart': state.get('need_restart', False)
             }
             
+        except CaptureError as exc:
+            # 本轮已启动的 BBC 可能仍在操作设备，复用 finally 的取消流程。
+            if state is not None:
+                state['battle_confirmed'] = False
+            return {'success': False, 'error': str(exc)}
         except Exception as e:
             error_msg = f"异常: {str(e)}"
             mfaalog.error(f"[ExecuteBbcTask] {error_msg}")
@@ -760,10 +766,12 @@ class ExecuteBbcTask(CustomAction):
 
             if map_attempt is not None and not map_attempt.started:
                 try:
-                    image = context.tasker.controller.post_screencap().wait().get()
+                    image = capture_frame(context, context.tasker.controller)
                     if image is not None:
                         result = context.run_recognition(BATTLE_SCREEN, image)
                         map_attempt.started = result is not None and result.hit
+                except CaptureError:
+                    raise
                 except Exception as exc:
                     mfaalog.warning(f"[ExecuteBbcTask] 无法确认 OrdealCall 开战状态: {exc}")
 
@@ -786,11 +794,7 @@ class ExecuteBbcTask(CustomAction):
             # 截图并通过"助战错误识别"pipeline 判断是否处于助战错误状态
             try:
                 mfaalog.info("[ExecuteBbcTask] 开始截图检测战斗状态...")
-                image = context.tasker.controller.post_screencap().wait().get()
-                if image is None:
-                    mfaalog.warning("[ExecuteBbcTask] 截图返回空数据，跳过本次战斗状态检测")
-                    continue
-
+                image = capture_frame(context, context.tasker.controller)
                 mfaalog.info(f"[ExecuteBbcTask] 截图成功，图像尺寸: {image.shape}")
 
                 # 运行"助战错误识别"pipeline（模板匹配，兼容各服），
@@ -837,6 +841,8 @@ class ExecuteBbcTask(CustomAction):
                 else:
                     miss_count = 0
                     mfaalog.info("[ExecuteBbcTask] 未识别到助战错误，战斗进行中")
+            except CaptureError:
+                raise
             except Exception as e:
                 mfaalog.warning(f"[ExecuteBbcTask] 截图识别异常: {e}")
 

@@ -12,6 +12,7 @@ from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 
 import mfaalog
+from fresh_frame import CaptureError, capture_frame
 from resource_package import resolve_resource_package
 from expball_policy import (CardObservation, ExpballConfig, ExpballConfigError,
                             material_allowed, normalize_name, parse_targets,
@@ -92,6 +93,7 @@ class ExpballRunner:
         self.sold = self.stored = 0
         self.protected = {t.identity for t in self.targets if t.kind == "equip"}
         self.reason = "not_started"
+        self._capture_failed = False
         # 同一Agent可接收多个用户任务，不能把上一任务的网络中止标记带入新任务。
         for name in ("搓丸子网络-重试", "搓丸子网络-重试耗尽"):
             self.ctx.clear_hit_count(name)
@@ -131,10 +133,11 @@ class ExpballRunner:
 
     def frame(self):
         self.check_stop()
-        image = self.controller.post_screencap().wait().get()
-        if image is None:
-            raise ExpballFailure("截图失败")
-        return image.copy()
+        try:
+            return capture_frame(self.ctx, self.controller).copy()
+        except CaptureError:
+            self._capture_failed = True
+            raise
 
     def reco(self, name, *, image=None, override=None):
         self.check_stop()
@@ -402,7 +405,7 @@ class ExpballRunner:
             card = self.card_detail(kind)
             return replace(card, marked=card.marked or list_mark)
         finally:
-            if not self.ctx.tasker.stopping:
+            if not self._capture_failed and not self.ctx.tasker.stopping:
                 self.close_card()
 
     def current_base(self):
@@ -410,7 +413,7 @@ class ExpballRunner:
         try:
             return self.card_detail("底卡")
         finally:
-            if not self.ctx.tasker.stopping:
+            if not self._capture_failed and not self.ctx.tasker.stopping:
                 self.close_card()
 
     def base_overrides(self):
@@ -1323,6 +1326,8 @@ class ExecuteExpball(CustomAction):
                          f"礼装强化={runner.ce_submitted_batches}批/{runner.ce_committed_qp:,} QP "
                          f"变还经验值卡={runner.sold}张")
             return CustomAction.RunResult(success=result)
+        except CaptureError:
+            return CustomAction.RunResult(success=False)
         except (ExpballFailure, ExpballConfigError) as exc:
             mfaalog.error(f"[搓丸子] {exc}")
             return CustomAction.RunResult(success=False)

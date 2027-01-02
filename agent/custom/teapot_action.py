@@ -12,6 +12,7 @@ from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 
 import mfaalog
+from fresh_frame import CaptureError, CaptureStopped, capture_frame
 
 _AGENT_DIR = str(Path(__file__).resolve().parents[1])
 if _AGENT_DIR not in sys.path:
@@ -69,28 +70,31 @@ class TeapotRunner:
         self._guard()
         status = getattr(detail, "status", None)
         if status is None or not status.succeeded:
-            if name == WAIT_NODE:
-                raise TeapotUnconfirmed("未能获取新的编队画面，无法确认茶壶状态。请检查游戏画面是否正常，返回编队确认页后重试")
             raise TeapotUnconfirmed(f"茶壶流程未成功：{name}")
 
-    def _capture(self):
-        # 让识别节点负责本轮截图。避免等待可能挂起的 Agent 截图 job，
-        # 也不在截图失败时读取上一次成功的缓存。
-        self._act(WAIT_NODE)
-        image = self.controller.cached_image
+    @staticmethod
+    def _normalize(image):
         if hasattr(image, "to_numpy"):
             image = image.to_numpy()
         image = np.asarray(image)
-        if image.size == 0:
-            raise TeapotUnconfirmed("茶壶检查截图不可用")
+        if not image.size:
+            return None
         if image.ndim == 2:
             image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
         elif image.ndim == 3 and image.shape[2] == 4:
             image = image[:, :, :3]
         if image.ndim != 3 or image.shape[2] != 3:
-            raise TeapotUnconfirmed("茶壶检查截图格式无效")
-        self._guard()
+            return None
         return image.astype(np.uint8, copy=True)
+
+    def _capture(self):
+        try:
+            return capture_frame(self.context, self.controller, run_capture=lambda: self._run_task(WAIT_NODE),
+                                 normalize=self._normalize)
+        except CaptureStopped as exc:
+            raise _Stopped() from exc
+        except CaptureError as exc:
+            raise TeapotUnconfirmed(f"未能获取新的编队画面。{exc}") from exc
 
     def _hit(self, name, image):
         self._guard()

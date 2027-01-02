@@ -237,7 +237,7 @@ class SpecialSkillScopeTests(unittest.TestCase):
                 r = runtime(snapshot(("405900", "203300", None, None, None, None)), battle=2)
                 observe_frontline(r, 1, "405900")
                 return_frame = object()
-                captured = NS(wait=lambda: NS(get=lambda: return_frame))
+                captured = NS(wait=lambda: NS(succeeded=True, get=lambda: return_frame))
                 r.controller = NS(post_screencap=Mock(return_value=captured))
                 r.servant_recognizer = NS(detect=Mock(return_value=(
                     FrontlineIdentity(1, live_id, Confidence(.95, "status_template")),
@@ -265,7 +265,7 @@ class SpecialSkillScopeTests(unittest.TestCase):
         for branch in (COMMON[-1], "战斗_技能末步加速"):
             with self.subTest(branch=branch):
                 r = runtime()
-                r.controller = NS(post_screencap=Mock(return_value=NS(wait=lambda: NS(get=object))))
+                r.controller = NS(post_screencap=Mock(return_value=NS(wait=lambda: NS(succeeded=True, get=object))))
                 r.ctx.run_task.return_value.nodes = [NS(name=branch)]
                 events = []
                 r.executor.cast_servant_skill = Mock(

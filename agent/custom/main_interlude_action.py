@@ -219,7 +219,7 @@ class ImaginaryVoyageRunner(InterludeRunner):
             self.action(node, result)
             deadline = self.clock() + 6
             while self.clock() < deadline:
-                image = self.frame()
+                image = self.frame_until(deadline)
                 if self.reco("虚数大海战-扫描确认文字", image):
                     break
                 self.pause(0.3)
@@ -313,7 +313,7 @@ class ImaginaryVoyageRunner(InterludeRunner):
         previous = None
         while self.clock() < deadline:
             self.pause(0.6)
-            image = self.frame()
+            image = self.frame_until(deadline)
             if self.dismiss_card_reward(image):
                 continue
             if reward := self.reco("主线-任务完成报酬", image):

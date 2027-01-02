@@ -19,8 +19,8 @@ from maa.custom_action import CustomAction
 
 from bond_completion_action import CompleteBondFormation, _truthy
 from bond_matcher import equip_is_permanent_bond, rarity_order, team_bond_score
-from formation_action import _norm_img
 import mfaalog
+from fresh_frame import CaptureError
 
 
 CURRENT_TEAM_FEATURE_SIZE = (48, 48)
@@ -33,26 +33,6 @@ CURRENT_TEAM_TEMPLATE_OFFSET_Y = 64
 @AgentServer.custom_action("complete_current_bond_formation")
 class CompleteCurrentBondFormation(CompleteBondFormation):
     """识别当前队伍后，复用现有羁绊补齐引擎进行增量优化。"""
-
-    def _shot(self):
-        """同步消费截图回包，避免长识别流程累积未领取的异步响应。
-
-        基类为兼容旧控制器使用缓存帧，但在 MaaMCP Agent 传输中只发起请求而
-        不等待会留下反向截图回包。当前任务识别五名从者耗时较长，积压回包可能
-        被 AgentServer 判为 unexpected msg；本入口改为同步取得本次截图，并在
-        控制器偶发异常时只回退到最后一帧缓存。
-        """
-        try:
-            image = _norm_img(self.controller.post_screencap().wait().get())
-            if image is not None:
-                return image
-        except Exception as exc:
-            mfaalog.warning(f"[当前编队羁绊] 同步截图失败，尝试缓存帧: {exc}")
-        try:
-            return _norm_img(self.controller.cached_image)
-        except Exception as exc:
-            mfaalog.warning(f"[当前编队羁绊] 读取截图缓存失败: {exc}")
-            return None
 
     @staticmethod
     def _current_team_feature(image):
@@ -536,6 +516,8 @@ class CompleteCurrentBondFormation(CompleteBondFormation):
                 f"配置礼装={len(self.added_equips)}"
             )
             return CustomAction.RunResult(success=True)
+        except CaptureError:
+            return CustomAction.RunResult(success=False)
         except Exception as exc:
             mfaalog.error(
                 f"[当前编队羁绊] 异常: {exc}\n{traceback.format_exc()}"

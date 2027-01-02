@@ -20,7 +20,7 @@ class CardSubmissionTests(unittest.TestCase):
     def runtime(self):
         context = NS(tasker=NS(stopping=False), run_recognition=Mock(return_value=None))
         image = object()
-        controller = NS(post_screencap=lambda: NS(wait=lambda: NS(get=lambda: image)))
+        controller = NS(post_screencap=lambda: NS(wait=lambda: NS(succeeded=True, get=lambda: image)))
         action = BattleAction(None, tuple(CardPick(PrimitiveKind.SELECT_CARD, i) for i in (1, 2, 3)))
         decider = NS(plan=None, decide=lambda *_args, **_kwargs: action)
         runtime = AutoBattleRuntime(context, controller, decider, StrategyProfile())
@@ -49,7 +49,7 @@ class CardSubmissionTests(unittest.TestCase):
         runtime = self.runtime()
         frame = np.zeros((4, 6, 3), dtype=np.uint8)
         capture = Mock(side_effect=[frame, frame.copy(), frame.copy()])
-        runtime.controller.post_screencap = lambda: NS(wait=lambda: NS(get=capture))
+        runtime.controller.post_screencap = lambda: NS(wait=lambda: NS(succeeded=True, get=capture))
         runtime.ctx.run_recognition.side_effect = lambda node, _: NS(hit=node == "战斗_胜利")
         with patch("battle.runtime.runtime.time.sleep"), \
              patch("battle.runtime.runtime.perception.supports_local_victory", return_value=True):
@@ -71,7 +71,7 @@ class CardSubmissionTests(unittest.TestCase):
             frame[0, 0, 0] = next(pixels)
             return frame
 
-        runtime.controller.post_screencap = lambda: NS(wait=lambda: NS(get=capture))
+        runtime.controller.post_screencap = lambda: NS(wait=lambda: NS(succeeded=True, get=capture))
         runtime.ctx.run_recognition.side_effect = lambda node, img: NS(
             hit=node == "战斗_失败" and img[0, 0, 0] == 1)
         with patch("battle.runtime.runtime.time.sleep"):

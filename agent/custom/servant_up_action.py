@@ -30,6 +30,7 @@ from maa.context import Context
 from maa.pipeline import JOCR
 
 import mfaalog
+from fresh_frame import CaptureError, capture_deadline, capture_frame
 from battle.data.support_forms import OLGA_ID
 from expball_policy import read_level
 from resource_package import resolve_resource_package
@@ -277,6 +278,9 @@ class ExecuteServantUp(CustomAction):
                 mfaalog.info(f"[强化从者] {self._servant_label} 完成")
             return CustomAction.RunResult(success=True)
 
+        except CaptureError:
+            self._skip_handoff = True
+            return CustomAction.RunResult(success=False)
         except Exception as e:
             mfaalog.error(f"[强化从者] {self._servant_label} 未知异常，跳过当前从者：{e}\n{traceback.format_exc()}")
             return CustomAction.RunResult(success=False)
@@ -400,7 +404,8 @@ class ExecuteServantUp(CustomAction):
         deadline = time.monotonic() + ENTRY_TIMEOUT
         closing = False
         while not self._context.tasker.stopping and time.monotonic() < deadline:
-            page = self._entry_page(self._shot())
+            with capture_deadline(deadline):
+                page = self._entry_page(self._shot())
             if self._context.tasker.stopping:
                 return "stopped"
             if page == "materials" and not current:
@@ -576,9 +581,7 @@ class ExecuteServantUp(CustomAction):
 
     def _init_scale(self):
         self.sx = self.sy = 1.0
-        img = _norm_img(self._controller.post_screencap().wait().get())
-        if img is None:
-            return
+        img = self._shot()
         h, w = img.shape[:2]
         self.sx = w / float(BASE_W)
         self.sy = h / float(BASE_H)
@@ -592,7 +595,7 @@ class ExecuteServantUp(CustomAction):
     # ---------- 基础封装 ----------
 
     def _shot(self):
-        return _norm_img(self._controller.post_screencap().wait().get())
+        return capture_frame(self._context, self._controller, normalize=_norm_img)
 
     def _tap(self, x, y, delay=0.4):
         self._controller.post_click(self._px(x), self._py(y)).wait()
@@ -869,7 +872,8 @@ class ExecuteServantUp(CustomAction):
     def _wait_selected_page(self, servant):
         deadline = time.monotonic() + ENTRY_TIMEOUT
         while not self._context.tasker.stopping and time.monotonic() < deadline:
-            image = self._shot()
+            with capture_deadline(deadline):
+                image = self._shot()
             if image is not None:
                 page = self._context.run_recognition("搓丸子-从者强化已选页面", image)
                 if page and page.hit and not self._context.tasker.stopping:

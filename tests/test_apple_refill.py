@@ -22,6 +22,8 @@ with patch.object(AgentServer, "custom_action", lambda name: lambda cls: cls):
 def simulated_time():
     waits = []
     with patch("apple_refill_action.monotonic", side_effect=lambda: sum(waits)), \
+         patch("fresh_frame.time.monotonic", side_effect=lambda: sum(waits)), \
+         patch("fresh_frame.time.sleep", side_effect=waits.append), \
          patch("apple_refill_action.sleep", side_effect=waits.append):
         yield waits
 
@@ -119,7 +121,7 @@ class AppleRefillTests(unittest.TestCase):
         partial = (image * 0.4).astype(np.uint8)
         for frames, should_consume, expected_wait in (
             ([image], True, 0),
-            ([None, partial, image], True, 0.5),
+            ([None, partial, image], True, 0.35),
             ([partial] * 13, False, 3),
         ):
             with self.subTest(expected_wait=expected_wait):
@@ -156,7 +158,7 @@ class AppleRefillTests(unittest.TestCase):
         def stop(_):
             refill.context.tasker.stopping = True
 
-        with patch("apple_refill_action.sleep", side_effect=stop) as wait:
+        with patch("fresh_frame.time.sleep", side_effect=stop) as wait:
             with self.assertRaisesRegex(RefillUnconfirmed, "任务已停止"):
                 refill.refill("custom", order=("silver",))
         wait.assert_called_once()

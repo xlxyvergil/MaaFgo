@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import sys
 import unittest
+from threading import Event
 from unittest.mock import patch
 
 import maa
@@ -22,7 +23,7 @@ from maa.tasker import Tasker
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tests/component"), str(ROOT / "tests/unit"),
                str(ROOT / "agent/custom")]
-from test_formation_framework import MemoryController
+from test_formation_framework import MemoryController, record_stop_jobs
 import test_teapot_vision as vision
 with patch.object(AgentServer, "custom_action", lambda *args: lambda cls: cls):
     import teapot_action as tea
@@ -102,11 +103,13 @@ class SharedEmptyItemBarTests(unittest.TestCase):
             self.part(image, item)
         return image
 
-    def run_in_context(self, callback):
+    def run_in_context(self, callback, *, expect_stop=False):
         resource = Resource()
         resource.use_cpu()
         self.assertTrue(resource.post_bundle(ROOT / "assets/resource/base").wait().succeeded)
         observed = {}
+        stop_jobs = []
+        finished = Event()
         controller = MemoryController(self.page())
         self.assertTrue(controller.post_connection().wait().succeeded)
         test = self
@@ -120,9 +123,12 @@ class SharedEmptyItemBarTests(unittest.TestCase):
                         tea.WAIT_NODE: {"pre_delay": 0, "post_delay": 1, "timeout": 250},
                         tea.NOTICE_NODE: {"pre_delay": 0, "post_delay": 0, "timeout": 250},
                     }))
-                    callback(context, controller)
+                    with record_stop_jobs(context.tasker, stop_jobs):
+                        callback(context, controller)
                 except BaseException as exc:
                     observed["error"] = exc
+                finally:
+                    finished.set()
                 return True
 
         self.assertTrue(resource.register_custom_action("shared_empty_items_probe", Probe()))
@@ -135,9 +141,16 @@ class SharedEmptyItemBarTests(unittest.TestCase):
         try:
             with patch.object(tea.mfaalog, "info"), patch.object(tea.mfaalog, "warning"), \
                  patch.object(tea.mfaalog, "error"):
-                self.assertTrue(tasker.post_task("shared_empty_items_probe").wait().succeeded)
+                succeeded = tasker.post_task("shared_empty_items_probe").wait().succeeded
+                self.assertTrue(finished.wait(3))
             if "error" in observed:
                 raise observed["error"]
+            if expect_stop:
+                self.assertEqual(len(stop_jobs), 1)
+                self.assertTrue(stop_jobs[0].wait().succeeded)
+            else:
+                self.assertFalse(stop_jobs)
+                self.assertTrue(succeeded)
             self.assertEqual(controller.inputs, 0)
         finally:
             tasker.post_stop().wait()
@@ -229,7 +242,7 @@ class SharedEmptyItemBarTests(unittest.TestCase):
             self.assertFalse(runner.run())
             self.assertEqual(runner.observations, 3)
             self.assertEqual(runner.observed_kinds, ["absent"] * 2)
-        self.run_in_context(check)
+        self.run_in_context(check, expect_stop=True)
 
     def test_transient_frame_restarts_three_frame_confirmation_within_budget(self):
         def check(context, controller):

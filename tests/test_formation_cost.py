@@ -153,6 +153,31 @@ class FormationCostTests(unittest.TestCase):
             a._confirm_formation_change_if_present()
         a.controller.post_click.assert_not_called()
 
+    def test_failed_capture_never_uses_cached_dialog_to_save_or_click(self):
+        a = self.action
+        del a._shot
+        a.controller.cached_image = self.occupied
+        a._match_template = Mock(return_value=(.99, (837, 626)))
+        a._formation_ocr_line = Mock(return_value="")
+        now = [0.]
+
+        def advance(seconds):
+            now[0] += seconds
+
+        with patch.object(f.time, "monotonic", lambda: now[0]), patch.object(f.time, "sleep", advance):
+            for failure in (None, NS(status=NS(succeeded=False)), RuntimeError("offline")):
+                with self.subTest(failure=failure):
+                    a.context.run_task.side_effect = failure if isinstance(failure, RuntimeError) else None
+                    a.context.run_task.return_value = failure
+                    for node in ("自动编队-编队决定", "羁绊补齐-编队决定"):
+                        with self.assertRaisesRegex(f.CaptureError, "截图失败"):
+                            a._run_pipeline(node)
+                    with self.assertRaisesRegex(f.CaptureError, "截图失败"):
+                        a._confirm_formation_change_if_present()
+        self.assertTrue(all(c == call("自动编队-取帧") for c in a.context.run_task.call_args_list))
+        a._match_template.assert_not_called()
+        a.controller.post_click.assert_not_called()
+
     def test_restricted_callback_guards_only_the_direct_decision_path(self):
         ctx = self.action.context
         ctx.tasker.controller = self.action.controller

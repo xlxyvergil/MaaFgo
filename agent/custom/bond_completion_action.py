@@ -54,6 +54,7 @@ from formation_action import (
 )
 from chaldea import fetch_share_data
 import mfaalog
+from fresh_frame import CaptureError, capture_deadline
 from bond_rotation_inspect import detail_press
 from platform_waits import platform_timeout
 
@@ -485,6 +486,8 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                 f"新增礼装={len(self.added_equips)}"
             )
             return CustomAction.RunResult(success=True)
+        except CaptureError:
+            return CustomAction.RunResult(success=False)
         except Exception as exc:
             mfaalog.error(f"[羁绊补齐] 异常: {exc}\n{traceback.format_exc()}")
             if getattr(self, "opened_edit", False):
@@ -1038,7 +1041,8 @@ class CompleteBondFormation(AutoFormationFromChaldea):
         """轮询第一阶段决定后可能出现的“队伍人数不足”弹窗。"""
         deadline = time.monotonic() + SHORT_PARTY_POLL_SECONDS
         while time.monotonic() < deadline:
-            image = self._shot()
+            with capture_deadline(deadline):
+                image = self._shot()
             match = self._match_template(
                 image,
                 self.formation_confirm_marker,
@@ -1125,7 +1129,8 @@ class CompleteBondFormation(AutoFormationFromChaldea):
         previous = None
         attempts = 0
         while time.monotonic() < deadline:
-            current = self._ocr_cost_once()
+            with capture_deadline(deadline):
+                current = self._ocr_cost_once()
             attempts += 1
             if current is not None and current == previous:
                 if attempts > 2:
@@ -1755,8 +1760,7 @@ class CompleteBondFormation(AutoFormationFromChaldea):
         })
         self._focus_user(f"正在确认从者羁绊：{servant['name']}")
         opened = self._run_pipeline("羁绊补齐-打开从者详情")
-        # 截图接口可能在本次截图完成前返回上一帧缓存。持续等待“已经离开
-        # 编队编辑页”，避免一次旧帧就把实际已打开的详情页判成失败。
+        # 长按后可能尚未切页，持续等到离开编队编辑页。
         detail_opened = self._wait_for(
             lambda: not self._in_formation_edit(),
             SERVANT_DETAIL_OPEN_TIMEOUT_SECONDS,
@@ -1770,6 +1774,7 @@ class CompleteBondFormation(AutoFormationFromChaldea):
         self.servant_detail_open = True
 
         result = "failed"
+        close_detail = True
         try:
             if not opened:
                 # Pipeline 的节点结果也可能受切页首帧影响；既然已经通过持续
@@ -1793,8 +1798,11 @@ class CompleteBondFormation(AutoFormationFromChaldea):
                     f"[羁绊补齐] 从者羁绊已满：槽位{slot + 1} "
                     f"{servant['name']}({servant['id']})，OCR={raw!r}"
                 )
+        except CaptureError:
+            close_detail = False
+            raise
         finally:
-            if not self._close_servant_detail(slot):
+            if close_detail and not self._close_servant_detail(slot):
                 result = "failed"
         return result
 

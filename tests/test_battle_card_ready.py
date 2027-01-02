@@ -136,7 +136,7 @@ class CardReadyTest(unittest.TestCase):
 
     def test_unknown_frontline_preserves_default_wait(self):
         runtime = AutoBattleRuntime.__new__(AutoBattleRuntime)
-        runtime.ctx = Mock()
+        runtime.ctx = Mock(tasker=SimpleNamespace(stopping=False))
         runtime.controller = Mock()
         frame = hand("CN")
         with patch.object(runtime, "_probe_command_cards") as probe:
@@ -197,7 +197,10 @@ class CardReadyTest(unittest.TestCase):
                 patch.object(perception, "_detect_scene", return_value=(Scene.COMMAND_SELECTION, .99)), \
                 patch.object(perception, "build", side_effect=build):
             state = runtime.run() if stop_at else runtime._observe(settle_main=True)
-        self.assertIs(runtime._observation_image, seen[-1])
+        if stop_at:
+            self.assertIsNot(getattr(runtime, "_observation_image", None), seen[-1])
+        else:
+            self.assertIs(runtime._observation_image, seen[-1])
         self.assertFalse(runtime.executor.mock_calls)
         return runtime, state, len(seen), clock[0]
 

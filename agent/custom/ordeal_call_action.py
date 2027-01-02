@@ -10,6 +10,7 @@ from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
 
 import mfaalog
+from fresh_frame import CaptureError, capture_frame
 
 
 CONFIG = "OrdealCall-替代方式"
@@ -118,9 +119,12 @@ class MarkOrdealCallBattle(CustomAction):
 class OrdealCallEntry(CustomAction):
     def run(self, context, argv):
         config = _attach(context)
-        if config["mode"] == "mixed":
-            return self._mixed(context, config)
-        return self._catalog_and_battle(context, config)
+        try:
+            if config["mode"] == "mixed":
+                return self._mixed(context, config)
+            return self._catalog_and_battle(context, config)
+        except CaptureError:
+            return False
 
     def _mixed(self, context, config):
         quest = config["quest"]
@@ -227,7 +231,7 @@ class OrdealCallEntry(CustomAction):
         return _succeeded(context.run_task(NATIVE_ENGINE, pipeline_override=override))
 
     def _at_prebattle(self, context):
-        image = context.tasker.controller.post_screencap().wait().get()
+        image = capture_frame(context, context.tasker.controller)
         if image is None or _hit(context, BATTLE_SCREEN, image):
             return False
         return _hit(context, "OrdealCall-战前界面", image)

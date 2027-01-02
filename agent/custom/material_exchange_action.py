@@ -10,6 +10,7 @@ from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 
 import mfaalog
+from fresh_frame import CaptureStopped, capture_frame
 from platform_waits import platform_timeout
 
 
@@ -92,7 +93,10 @@ class Exchange:
         deadline = time.monotonic() + (timeout or platform_timeout(12, 22))
         while time.monotonic() < deadline:
             self.check_stop()
-            image = self.context.tasker.controller.post_screencap().wait().get()
+            try:
+                image = capture_frame(self.context, self.context.tasker.controller, deadline=deadline)
+            except CaptureStopped as exc:
+                raise ExchangeError("已停止兑换。") from exc
             self.check_stop()
             if image is not None and image.shape[:2] == (720, 1280):
                 result = probe(image)

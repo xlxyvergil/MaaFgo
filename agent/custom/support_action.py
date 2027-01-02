@@ -56,6 +56,7 @@ if _custom_dir not in sys.path:
     sys.path.insert(0, _custom_dir)
 
 import mfaalog
+from fresh_frame import CaptureError, capture_deadline, capture_frame
 from platform_waits import is_android
 from resource_package import resolve_resource_package
 from chaldea import fetch_share_data
@@ -548,7 +549,7 @@ class SupportAction(CustomAction):
         self._screen_size = (BASE_W, BASE_H)
         self._shot_base(controller)
 
-    def _shot_base(self, controller):
+    def _shot_base(self, controller, *, on_retry=None):
         """Return each screenshot in the 1280x720 reference coordinate system.
 
         Detection, templates, and all entry-relative anchors are calibrated at
@@ -556,9 +557,7 @@ class SupportAction(CustomAction):
         _tap and _swipe.
         """
         import cv2
-        img = _norm_img(controller.post_screencap().wait().get())
-        if img is None:
-            return None
+        img = capture_frame(self._context, controller, normalize=_norm_img, on_retry=on_retry)
         height, width = img.shape[:2]
         screen_size = (width, height)
         if screen_size != self._screen_size:
@@ -598,17 +597,14 @@ class SupportAction(CustomAction):
         也分别判定, 让两轮识别互为补充, 避免单轮漏检导致整轮漏匹配。
         """
         img = self._shot_base(controller)
-        if img is None:
-            return []
-        boxes = detector.detect(img)
+        earlier = [(img, detector.detect(img))]
         time.sleep(DETECT_RECHECK_DELAY)
-        latest = self._shot_base(controller)
-        if latest is None:
-            mfaalog.warning("[SupportAction] 复核截图失败, 只使用上一次识别结果")
-            return [(img, boxes)]
+        # 复核期间断过图就不能假设仍在同一屏，丢弃断图前的候选和坐标。
+        latest = self._shot_base(controller, on_retry=earlier.clear)
         latest_boxes = detector.detect(latest)
-        mfaalog.diagnostic(f"[SupportAction] 两帧判定取并集: {len(boxes)} -> {len(latest_boxes)} 个条目")
-        return [(latest, latest_boxes), (img, boxes)]
+        if earlier:
+            mfaalog.diagnostic(f"[SupportAction] 两帧判定取并集: {len(earlier[0][1])} -> {len(latest_boxes)} 个条目")
+        return [(latest, latest_boxes), *earlier]
 
     @classmethod
     def _get_face_mask(cls):
@@ -1285,7 +1281,8 @@ class SupportAction(CustomAction):
                 if not self._switch_skill_view(context):
                     return None
                 clicks += 1
-            image = self._shot_base(controller)
+            with capture_deadline(deadline):
+                image = self._shot_base(controller)
         if context.tasker.stopping:
             return None
         raise ValueError(f"未能确认助战显示「{label}」，无法读取技能等级。"
@@ -1484,7 +1481,11 @@ class SupportAction(CustomAction):
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
         # 每次助战查找独立记录；实时提醒只输出一次，避免滑动刷新时刷屏。
         self._level_recognition_failed = False
-        result = self._run_search(context, argv)
+        self._context = context
+        try:
+            result = self._run_search(context, argv)
+        finally:
+            self._context = None
         if not result.success and self._level_recognition_failed and not context.tasker.stopping:
             mfaalog.warning(
                 "[SupportAction] 本次助战任务失败，查找过程中曾出现从者等级识别失败。"
@@ -1698,11 +1699,6 @@ class SupportAction(CustomAction):
                 if context.tasker.stopping:
                     return _PageResult.NO_MATCH
                 frames = self._shot_frames(controller, detector)
-                if not frames:
-                    if npc_scan is not None:
-                        npc_scan.observe(None)
-                    mfaalog.error("[SupportAction] 截图失败")
-                    return _PageResult.NO_MATCH
 
                 # NPC 列表判定只做一次: 两帧重复观察会提前得出「已经到底」的结论。
                 primary_img, primary_boxes = frames[0]
@@ -1902,6 +1898,8 @@ class SupportAction(CustomAction):
                 swipe_count += 1
                 time.sleep(SWIPE_SETTLE)   # 等列表惯性滚动结束, 画面稳定后再识别
                 mfaalog.info(f"[SupportAction] 第 {swipe_count} 次滑动, 重新识别")
+        except CaptureError:
+            return CustomAction.RunResult(success=False)
         except ValueError as e:
             mfaalog.error(f"[SupportAction] {e}")
             return CustomAction.RunResult(success=False)

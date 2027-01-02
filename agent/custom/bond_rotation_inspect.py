@@ -9,6 +9,7 @@ from maa.define import MaaAdbInputMethodEnum
 from maa.pipeline import JOCR
 
 import mfaalog
+from fresh_frame import capture_frame
 
 
 _EDIT = "羁绊换人-等待编队编辑"
@@ -145,8 +146,8 @@ def _observe(context, controller, slot, *, confirm, opening=False, allow_missing
             _step(context, _WAIT, read_error)
         if context.tasker.stopping:
             raise RuntimeError("任务已停止，已取消羁绊检查。")
+        image = capture_frame(context, controller)
         try:
-            image = controller.post_screencap().wait().get()
             if opening:
                 # 详情页的标签只用于定位普通 / 冠位入口。
                 anchor = _detail_anchor(context, image)

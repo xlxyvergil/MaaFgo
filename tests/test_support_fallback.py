@@ -139,7 +139,7 @@ class SupportFallbackTests(unittest.TestCase):
                 # 同一次识别会连拍两帧复核，只有界面动作才换屏。
                 shown["index"] = min(shown["index"] + 1, len(screens) - 1)
 
-            def screenshot(_controller):
+            def screenshot(_controller, *, on_retry=None):
                 shown["served"] = True
                 return screens[shown["index"]]
 

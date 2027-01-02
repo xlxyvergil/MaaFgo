@@ -46,7 +46,7 @@ def context(*, blocked=()):
 
 def runtime_for(frames, ctx=None, *, plan=None):
     controller = NS(post_screencap=Mock(side_effect=[
-        NS(wait=lambda frame=frame: NS(get=lambda: frame)) for frame in frames]))
+        NS(wait=lambda frame=frame: NS(succeeded=True, get=lambda: frame)) for frame in frames]))
     runtime = AutoBattleRuntime(ctx or context(), controller, RuleDecider(plan=plan), StrategyProfile(),
                                 roster_servant_ids=ROSTER + (None,) * 3)
     runtime.servant_recognizer = object()
@@ -285,9 +285,10 @@ class NpGlareRetryTests(unittest.TestCase):
                 runtime.ctx.tasker.stopping = stopping
                 runtime.ctx.run_task.return_value.status.succeeded = False
                 with patch("battle.runtime.runtime.perception.build", return_value=state(unknown=GLARE)):
-                    with self.assertRaisesRegex(RuntimeError, "np_glare_retry_(stopped|wait_failed)"):
+                    reason = "battle_screencap_stopped" if stopping else "np_glare_retry_wait_failed"
+                    with self.assertRaisesRegex(RuntimeError, reason):
                         runtime._observe()
-                self.assertEqual(runtime.controller.post_screencap.call_count, 1)
+                self.assertEqual(runtime.controller.post_screencap.call_count, 0 if stopping else 1)
 
 
 if __name__ == "__main__":
