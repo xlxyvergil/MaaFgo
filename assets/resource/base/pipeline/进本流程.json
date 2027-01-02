@@ -302,7 +302,7 @@
         "doc": "等编辑页决定按钮出现后，在记录编队限制的动作中先核对 COST。失败不进入点击节点。",
         "recognition": {
             "type": "TemplateMatch",
-            "param": {"template": "battle/编队决定.png", "threshold": 0.8}
+            "param": {"template": "battle/编队决定.png", "roi": [1050, 610, 230, 110], "threshold": 0.8}
         },
         "action": {"type": "Custom", "param": {"custom_action": "mark_native_formation_restricted"}},
         "pre_delay": 0,

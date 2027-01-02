@@ -247,7 +247,7 @@ EMPTY_SLOT_CORE_Y_END_RATIO = 0.36
 FORMATION_CONFIRM_ROI = (724, 583, 232, 101)
 FORMATION_COST_ROI = (915, 671, 154, 43)
 FORMATION_COST_ALERT_ROI = (516, 108, 245, 50)
-FORMATION_CONFIRM_DELAY_SECONDS = 1.0
+FORMATION_CONFIG_ROI = (150, 610, 155, 110)
 FORMATION_CONFIRM_APPEAR_TIMEOUT_SECONDS = platform_timeout(3.0, 4.0)
 SELECT_PAGE_SCALE_ROI = (2, 598, 110, 122)
 SELECT_PAGE_SCALE_THRESHOLD = 0.85
@@ -2662,54 +2662,73 @@ class AutoFormationFromChaldea(CustomAction):
         guard.controller = context.tasker.controller
         guard._check_formation_cost(restricted=True)
 
-    def _check_formation_cost(self, *, after_save=False, restricted=False):
-        """编辑页与超限弹窗都保留右下方总消耗。红字或明确拒绝时绝不继续。"""
-        image = self._init_scale() if restricted else self._shot()
+    def _check_formation_cost(self, *, restricted=False, saved_frame=None, dialog=False, returned=False):
+        """保存前核对数字，保存后只用本轮判断按钮的同一帧排查拒绝提示。"""
+        after_save = saved_frame is not None
+        image = saved_frame if after_save else (self._init_scale() if restricted else self._shot())
         if image is None:
-            raise ValueError("formation_cost_unconfirmed: 未能获取编队画面")
-        marker = self._match_template(image, getattr(self, "edit_marker", None), (1030, 610, 250, 110))
-        editing = restricted or (marker is not None and marker[0] >= .80)
-        alert = after_save and "超过消耗上限" in self._formation_ocr_line(image, FORMATION_COST_ALERT_ROI)
-        # 拒绝弹窗可能遮住编辑标记。标题和消耗分子同时为红色时，即使标题 OCR 失败也要复核。
+            raise ValueError("未能获取编队画面，无法检查队伍总消耗。请检查设备连接，回到编队页后重试。")
         red_cost = self._cost_red(image, FORMATION_COST_ROI, numerator=True)
-        if after_save and not (editing or alert or (red_cost and self._cost_red(image, FORMATION_COST_ALERT_ROI))):
-            return  # 已离开编辑页，其他画面的数字或红色按钮均不能用作 COST 证据。
+        alert = False
+        if after_save:
+            red_title = self._cost_red(image, FORMATION_COST_ALERT_ROI)
+            if not (dialog or red_title or red_cost):
+                if returned:
+                    return
+                # 淡入时标题可能尚未显红。仅跳过无内容的标题区域。
+                x, y, w, h = self._scale_roi(FORMATION_COST_ALERT_ROI)
+                title = image[y:y + h, x:x + w]
+                if not title.size or not np.any(title != title[0, 0]):
+                    return
+            alert = "超过消耗上限" in self._formation_ocr_line(image, FORMATION_COST_ALERT_ROI)
+            if not alert and not dialog and not (red_title and red_cost):
+                if returned:
+                    return
+                marker = self._match_template(image, self.edit_marker, (1050, 610, 230, 110))
+                if marker is None or marker[0] < .80:
+                    return  # 其他页面的红色按钮不能当成编队消耗。
         raw = self._formation_ocr_line(image, FORMATION_COST_ROI)
         match = re.fullmatch(r"(\d{1,3})[/／](\d{1,3})", raw)
         cost = tuple(map(int, match.groups())) if match else None
-        if alert or (cost and cost[1] > 0 and cost[0] > cost[1]):
-            amount = f"{cost[0]}/{cost[1]}" if cost and cost[0] > cost[1] > 0 else "读数未核实"
+        over = cost and cost[0] > cost[1] > 0
+        if alert or over:
+            amount = (f"编队 COST 为 {cost[0]}/{cost[1]}，超出上限 {cost[0] - cost[1]} 点"
+                      if over else "游戏提示超过消耗上限，具体读数未核实")
             omitted = [str(i + 1) for i, item in enumerate(getattr(self, "expected", ()))
                        if item.get("kind") == "LOCAL" and not item.get("grand_svt")
                        and not item.get("equip_id") and not item.get("empty_equip")]
-            hint = ""
-            if omitted:
-                hint = (f"第{'、'.join(omitted)}位未指定礼装，可能沿用旧装备。"
-                        "请核对这些位置的礼装和队伍总消耗。")
-            raise ValueError(f"formation_cost_exceeded: 编队 COST {amount} 超过消耗上限，停止出击。{hint}")
-        if red_cost and (editing or after_save):
-            raise ValueError("formation_cost_unconfirmed: 编队 COST 显示红字，读数未核实，停止出击")
+            hint = (f"第{'、'.join(omitted)}位未指定礼装，可能沿用旧装备。" if omitted else "")
+            raise ValueError(f"{amount}，已停止出击。{hint}请核对编队，换用消耗较低的从者或礼装后重试。")
+        if red_cost:
+            raise ValueError("编队 COST 显示红字，读数未核实，已停止出击。请核对队伍总消耗和上限后重试。")
 
     def _confirm_formation_change_if_present(self):
-        """点击“编队决定”后，按需确认游戏的二次确认弹窗。"""
-        # 明确等待弹窗动画完成；不要依赖 pipeline 的 post_delay，以免该节点被
-        # 后续配置调整后导致确认截图过早。
-        time.sleep(FORMATION_CONFIRM_DELAY_SECONDS)
-        result = self._wait_for_template_match(
-            self.formation_confirm_marker,
-            0.80,
-            FORMATION_CONFIRM_APPEAR_TIMEOUT_SECONDS,
-            FORMATION_CONFIRM_ROI,
-        )
-        # 先排除消耗超限弹窗，避免误点确认。
-        self._check_formation_cost(after_save=True)
-        if result is None:
-            mfaalog.info("[自动编队] 编队决定后未出现二次确认弹窗")
-            return
-        mfaalog.diagnostic(f"[自动编队] 命中编队二次确认决定，分数={result[0]:.3f}")
-        self.controller.post_click(*result[1]).wait()
-        time.sleep(FORMATION_CONFIRM_DELAY_SECONDS)
-        self._check_formation_cost(after_save=True)
+        """确认弹窗只点一次。保存完成须看到队伍确认页，不能凭弹窗消失判定。"""
+        clicked = False
+        previous = None
+        deadline = time.monotonic() + FORMATION_CONFIRM_APPEAR_TIMEOUT_SECONDS + SLOT_LAYOUT_VERIFY_TIMEOUT_SECONDS
+        while not self.context.tasker.stopping and time.monotonic() < deadline:
+            image = self._shot()
+            if image is None:
+                previous = None
+            else:
+                button = self._match_template(image, self.formation_confirm_marker, FORMATION_CONFIRM_ROI)
+                dialog = button is not None and button[0] >= .80
+                config = self._match_template(image, self.config_marker, FORMATION_CONFIG_ROI)
+                returned = config is not None and config[0] >= .80 and not dialog
+                self._check_formation_cost(saved_frame=image, dialog=dialog, returned=returned)
+                if self.context.tasker.stopping or time.monotonic() >= deadline:
+                    break
+                if returned and previous == "returned":
+                    return
+                if dialog and not clicked and previous == "dialog":
+                    self.controller.post_click(*button[1]).wait()
+                    clicked = True
+                previous = "returned" if returned else "dialog" if dialog else None
+            time.sleep(.25)
+        if self.context.tasker.stopping:
+            raise ValueError("已停止编队确认。")
+        raise ValueError("点击“决定”后未能确认已返回队伍确认页，已停止出击。请检查游戏中的提示和编队保存结果后重试。")
 
     def _log_layout(self, title, current):
         def describe(item):
@@ -2748,6 +2767,8 @@ class AutoFormationFromChaldea(CustomAction):
     def _run_pipeline(self, name):
         if name in {"自动编队-编队决定", "羁绊补齐-编队决定"}:
             self._check_formation_cost()
+            if self.context.tasker.stopping:
+                return False
         try:
             if name == "自动编队-打开配置":
                 # Context 共用 max_hit 计数；每次打开配置都应有完整的有限重试预算。

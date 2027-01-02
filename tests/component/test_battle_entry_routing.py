@@ -120,7 +120,9 @@ class EntryRoutingTests(unittest.TestCase):
         for name, node in nodes.items():
             node.pop("focus", None)
             node.pop("post_wait_freezes", None)
-            node.update(pre_delay=0, post_delay=0, timeout=20, rate_limit=1)
+            # 连续进本要跨多轮空帧再命中，给真实框架回调留出调度余量。
+            timeout = 150 if name == CONTINUOUS_ENTRY and loading_frames else 20
+            node.update(pre_delay=0, post_delay=0, timeout=timeout, rate_limit=1)
             if (name not in preserve_recognition
                     and node.get("recognition", {}).get("type", "DirectHit") != "DirectHit"):
                 node["recognition"] = {"type": "Custom", "param": {"custom_recognition": "screen"}}
