@@ -34,6 +34,7 @@ class StrengtheningRunner(StoryRunner):
         if type(self.timeout) is not int or not 10 <= self.timeout <= 600:
             raise ValueError("强化本界面等待时间无法读取。请恢复任务默认设置后重试。")
         self.auto_handle_restrictions = self.config.get("auto_handle_restrictions", True) is True
+        self._victory_signal = None
         self._first_scan = True
         self._network_retries = 0
 
@@ -151,12 +152,27 @@ class StrengtheningRunner(StoryRunner):
                 return
         raise StoryStopped(f"点击强化关卡后未确认助战、编队或战斗界面，无法继续。请检查当前画面，手动返回“{self.list_label}”列表后重试。")
 
+    def _terminal_after_battle(self, image):
+        if self.reco("进本-断网重连", image):
+            raise StoryStopped("强化关卡结算时连接中断，无法确认返回位置。请恢复连接，核对奖励和关卡进度后再继续。")
+        if not self.reco("强化-结算终端", image):
+            return False
+        if (self.panel(image) or self.reco("主线-结算界面", image)
+                or self.reco("主线-任务完成报酬", image)):
+            raise StoryStopped("同时识别到终端与强化列表或结算页面，无法确认返回位置。请检查当前画面，核对关卡进度后再继续。")
+        return True
+
     def settle(self):
         try:
-            return super().settle()
+            destination = super().settle(terminal_check=self._terminal_after_battle)
+            if destination == "terminal":
+                signal = bond_stops.victory_signal(self.ctx.get_task_job().job_id)
+                if signal is None or signal is not self._victory_signal or not signal.is_set():
+                    raise StoryStopped("已返回终端，但未确认本场原生战斗胜利，不计入完成数。请核对强化任务进度，避免重复挑战。")
+            return destination
         except StoryStopped as exc:
             if str(exc) == "战后结算超时，未确认返回地图或副本列表":
-                raise StoryStopped(f"战后结算超时，未确认返回“{self.list_label}”列表，无法继续选关。请检查当前奖励或提示窗口，手动处理并回到该列表后重试。") from exc
+                raise StoryStopped(f"战后结算超时，未确认返回“{self.list_label}”列表或稳定的终端页，无法继续选关。请核对当前奖励和关卡进度，勿直接重打。") from exc
             raise
 
     def starting_at_selected_quest(self, image):
@@ -184,12 +200,14 @@ class StrengtheningRunner(StoryRunner):
                 if result is None:
                     return f"已扫描强化任务列表，没有可挑战的已开启强化关卡；完成 {self.completed} 个小关。"
                 self.enter(result)
-            bond_stops.battle_started(self.ctx.get_task_job().job_id, self.battles + 1,
+            self._victory_signal = bond_stops.battle_started(self.ctx.get_task_job().job_id, self.battles + 1,
                 another_battle_planned=False if self.completed + 1 == self.limit else None)
             self.fight()
-            self.settle()
+            destination = self.settle()
             self.battles += 1
             self.completed += 1
+            if destination == "terminal":
+                return f"已完成 {self.completed}/{self.limit} 个小关，本场胜利并完成奖励结算后返回终端，结束本批挑战。"
             mfaalog.info(f"[挑战强化本] 已完成 {self.completed}/{self.limit} 个小关，已确认返回强化任务列表")
         return f"达到挑战次数上限：完成 {self.completed} 个强化小关。"
 

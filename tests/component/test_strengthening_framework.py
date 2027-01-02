@@ -54,6 +54,39 @@ class StrengtheningFrameworkTests(FrameworkResources, unittest.TestCase):
     def fixture(self, name="cn_list.png"):
         return cv2.imdecode(np.fromfile(ROOT / "tests/fixtures/strengthening" / name, np.uint8), 1)
 
+    def test_terminal_requires_home_no_popup_and_title_on_both_servers(self):
+        # 标题条为合成文字（终端、ターミナル），其余取自项目模板。无需系统字体或账号截图。
+        for server, layer in (("cn", "cn"), ("jp", "base")):
+            with self.subTest(server=server):
+                image = np.zeros((720, 1280, 3), np.uint8)
+                regions = []
+                for package, name, x, y in ((layer, "main_ui.png", 12, 8),
+                                             ("base", "主界面圣晶石.png", 196, 543)):
+                    path = ROOT / "assets/resource" / package / "image" / name
+                    tile = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+                    h, w = tile.shape[:2]
+                    image[y:y+h, x:x+w] = tile
+                    regions.append((x, y, w, h))
+                image[:60, 990:] = self.fixture(f"{server}_terminal_title.png")
+                regions.append((990, 0, 290, 60))
+
+                def check(ctx):
+                    runner = StrengtheningRunner(ctx)
+                    self.assertTrue(runner.reco("强化-结算终端", image))
+                    for left, top, width, height in regions:
+                        missing = image.copy()
+                        missing[top:top+height, left:left+width] = 0
+                        self.assertFalse(runner.reco("强化-结算终端", missing), (left, top))
+
+                self.probe(image, check, server)
+
+    def test_lists_and_download_dialog_are_not_terminal(self):
+        def check(ctx):
+            runner = StrengtheningRunner(ctx)
+            for name in ("cn_list.png", "jp_list.png", "cn_download_error.png", "jp_formation_start.png"):
+                self.assertFalse(runner.reco("强化-结算终端", self.fixture(name)), name)
+        self.probe(self.fixture(), check)
+
     def test_jp_list_reads_discounted_and_regular_ap_without_defaulting_to_zero(self):
         image = self.fixture("jp_list.png")
         def check(ctx):
