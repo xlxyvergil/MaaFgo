@@ -26,6 +26,36 @@ class InspectionTests(unittest.TestCase):
     def steps(self):
         return [call.args[0] for call in self.context.run_task.call_args_list]
 
+    def test_detail_press_is_stationary_only_for_adb_shell(self):
+        from bond_rotation_inspect import detail_press
+
+        point = [363, 285, 1, 1]
+        for kind, methods in (("adb", 2), ("adb", 4), ("adb", 3), ("win32", 1), ("custom", 1)):
+            ctrl = NS(info={"type": kind, "input_methods": methods})
+            self.assertEqual(detail_press(ctrl, point), {"type": "LongPress", "param": {"target": point}})
+        self.assertEqual(detail_press(None, point, 3000),
+                         {"type": "LongPress", "param": {"target": point, "duration": 3000}})
+        for kind in ("adb", "Adb", "ADB"):
+            ctrl = NS(info={"type": kind, "input_methods": 1})
+            for duration in (None, 1800):
+                self.assertEqual(detail_press(ctrl, point, duration), {"type": "Swipe", "param": {
+                    "begin": point, "end": point, "duration": duration or 3000}})
+
+    def test_detail_press_preserves_long_press_when_input_method_is_uncertain(self):
+        from bond_rotation_inspect import detail_press
+
+        class Unavailable:
+            @property
+            def info(self):
+                raise RuntimeError("unavailable")
+
+        point = [363, 285, 1, 1]
+        controllers = [Unavailable(), NS(), NS(info=[])]
+        controllers.extend(NS(info={"type": "adb", "input_methods": v}) for v in (True, 1.0, "1", None))
+        for ctrl in controllers:
+            self.assertEqual(detail_press(ctrl, point, 1800),
+                             {"type": "LongPress", "param": {"target": point, "duration": 1800}})
+
     def test_confirm_both_numbers_and_keep_order(self):
         result = self.read([6, 1, 2, 6], [
             "10/10", "10/11", "10/11", "9 / 10", "9／10", "11/11", "11/11",
