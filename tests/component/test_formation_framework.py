@@ -66,6 +66,18 @@ class MemoryController(CustomController):
     click_key = input_text = key_down = key_up = _reject
 
 
+def record_stop_jobs(tasker, jobs):
+    """记录真实的停止作业，留给测试线程等待，避免在动作回调里等待自己退出。"""
+    post_stop = tasker.post_stop
+
+    def record():
+        job = post_stop()
+        jobs.append(job)
+        return job
+
+    return patch.object(tasker, "post_stop", record)
+
+
 class FrameworkTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -215,6 +227,7 @@ class FrameworkTests(unittest.TestCase):
         self.assertTrue(controller.post_connection().wait().succeeded)
         observed = []
         aborted = Event()
+        stop_jobs = []
 
         class Probe(CustomAction):
             def run(self, context, argv):
@@ -226,7 +239,8 @@ class FrameworkTests(unittest.TestCase):
                     controller.fail_capture = value == 100
                     controller.image.fill(value)
                     try:
-                        frame = guard._shot()
+                        with record_stop_jobs(context.tasker, stop_jobs):
+                            frame = guard._shot()
                     except f.CaptureError:
                         aborted.set()
                         return False
@@ -241,9 +255,11 @@ class FrameworkTests(unittest.TestCase):
                 "action": {"type": "Custom", "param": {"custom_action": "save_frame_probe"}},
                 "on_error": [],
             }})
-            self.assertFalse(job.wait().succeeded)
-            # post_stop 可先于 Python 回调结束返回。
+            # Maa 5.16.1 异步停止时外层任务仍可能显示成功，单独核验回调和停止作业。
+            job.wait()
             self.assertTrue(aborted.wait(3))
+            self.assertEqual(len(stop_jobs), 1)
+            self.assertTrue(stop_jobs[0].wait().succeeded)
             self.assertEqual(observed, [80, 120])
             self.assertEqual(controller.inputs, 0)
         finally:

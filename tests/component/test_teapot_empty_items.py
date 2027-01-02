@@ -23,7 +23,7 @@ from maa.tasker import Tasker
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tests/component"), str(ROOT / "tests/unit"),
                str(ROOT / "agent/custom")]
-from test_formation_framework import MemoryController
+from test_formation_framework import MemoryController, record_stop_jobs
 import test_teapot_vision as vision
 with patch.object(AgentServer, "custom_action", lambda *args: lambda cls: cls):
     import teapot_action as tea
@@ -108,6 +108,7 @@ class SharedEmptyItemBarTests(unittest.TestCase):
         resource.use_cpu()
         self.assertTrue(resource.post_bundle(ROOT / "assets/resource/base").wait().succeeded)
         observed = {}
+        stop_jobs = []
         finished = Event()
         controller = MemoryController(self.page())
         self.assertTrue(controller.post_connection().wait().succeeded)
@@ -122,7 +123,8 @@ class SharedEmptyItemBarTests(unittest.TestCase):
                         tea.WAIT_NODE: {"pre_delay": 0, "post_delay": 1, "timeout": 250},
                         tea.NOTICE_NODE: {"pre_delay": 0, "post_delay": 0, "timeout": 250},
                     }))
-                    callback(context, controller)
+                    with record_stop_jobs(context.tasker, stop_jobs):
+                        callback(context, controller)
                 except BaseException as exc:
                     observed["error"] = exc
                 finally:
@@ -141,9 +143,14 @@ class SharedEmptyItemBarTests(unittest.TestCase):
                  patch.object(tea.mfaalog, "error"):
                 succeeded = tasker.post_task("shared_empty_items_probe").wait().succeeded
                 self.assertTrue(finished.wait(3))
-                self.assertEqual(succeeded, not expect_stop)
             if "error" in observed:
                 raise observed["error"]
+            if expect_stop:
+                self.assertEqual(len(stop_jobs), 1)
+                self.assertTrue(stop_jobs[0].wait().succeeded)
+            else:
+                self.assertFalse(stop_jobs)
+                self.assertTrue(succeeded)
             self.assertEqual(controller.inputs, 0)
         finally:
             tasker.post_stop().wait()
