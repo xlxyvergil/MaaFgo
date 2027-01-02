@@ -146,6 +146,15 @@ class MarkNativeFormationRestricted(CustomAction):
     def run(self, context: Context, argv: CustomAction.RunArg) -> CustomAction.RunResult:
         if context.tasker.stopping:
             return CustomAction.RunResult(success=False)
+        if getattr(argv, "node_name", None) == "进本-限制编队决定":
+            from formation_action import AutoFormationFromChaldea
+            try:
+                AutoFormationFromChaldea.check_restricted_cost(context)
+            except ValueError as exc:
+                mfaalog.error(f"[编队限制] {exc}")
+                return CustomAction.RunResult(success=False)
+            if context.tasker.stopping:
+                return CustomAction.RunResult(success=False)
         root, token = context_session(context)
         if sessions.valid(root, token):
             if not sessions.restricted(root, token):
