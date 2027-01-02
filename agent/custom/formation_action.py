@@ -2672,12 +2672,27 @@ class AutoFormationFromChaldea(CustomAction):
         guard.controller = context.tasker.controller
         guard._check_formation_cost(restricted=True)
 
+    def _formation_save_frame(self):
+        """由框架完成本轮取图，避免异步截图未完成或失败时重复使用旧弹窗。"""
+        if self.context.tasker.stopping:
+            return None
+        try:
+            detail = self.context.run_task("自动编队-保存取帧")
+            if not detail or not detail.status.succeeded or self.context.tasker.stopping:
+                return None
+            return _norm_img(self.controller.cached_image)
+        except Exception as exc:
+            mfaalog.warning(f"[自动编队] 保存编队时未能获取新画面：{exc}")
+            return None
+
     def _check_formation_cost(self, *, restricted=False, saved_frame=None, dialog=False, returned=False):
         """保存前核对数字，保存后只用本轮判断按钮的同一帧排查拒绝提示。"""
         after_save = saved_frame is not None
-        image = saved_frame if after_save else (self._init_scale() if restricted else self._shot())
+        image = saved_frame if after_save else self._formation_save_frame()
         if image is None:
             raise ValueError("未能获取编队画面，无法检查队伍总消耗。请检查设备连接，回到编队页后重试。")
+        if restricted:
+            self.sx, self.sy = image.shape[1] / BASE_W, image.shape[0] / BASE_H
         red_cost = self._cost_red(image, FORMATION_COST_ROI, numerator=True)
         alert = False
         if after_save:
@@ -2718,7 +2733,7 @@ class AutoFormationFromChaldea(CustomAction):
         previous = None
         deadline = time.monotonic() + FORMATION_CONFIRM_APPEAR_TIMEOUT_SECONDS + SLOT_LAYOUT_VERIFY_TIMEOUT_SECONDS
         while not self.context.tasker.stopping and time.monotonic() < deadline:
-            image = self._shot()
+            image = self._formation_save_frame()
             if image is None:
                 previous = None
             else:

@@ -899,6 +899,26 @@
             "自动编队-筛选星级"
         ]
     },
+    "自动编队-保存取帧": {
+        "doc": "保存前检查 COST、保存后复核弹窗和队伍页时使用。沿用茶壶-等待观察的单像素全色域匹配，要求本轮成功截图才读取缓存。这里只取图，不点击，也不执行全局恢复。",
+        "recognition": {
+            "type": "ColorMatch",
+            "param": {
+                "roi": [0, 0, 1, 1],
+                "method": 4,
+                "lower": [0, 0, 0],
+                "upper": [255, 255, 255],
+                "count": 1
+            }
+        },
+        "action": {"type": "DoNothing"},
+        "pre_delay": 0,
+        "post_delay": 0,
+        "timeout": 1000,
+        "rate_limit": 150,
+        "next": [],
+        "on_error": []
+    },
     "自动编队-编队决定": {
         "recognition": {
             "type": "TemplateMatch",

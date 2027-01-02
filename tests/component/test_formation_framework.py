@@ -204,6 +204,40 @@ class FrameworkTests(unittest.TestCase):
     def test_fresh_frames_and_root_identity_through_nested_run_task(self):
         self.run_pipeline(True)
 
+    def test_formation_save_rejects_failed_capture_after_a_valid_frame(self):
+        resource = Resource()
+        resource.use_cpu()
+        self.assertTrue(resource.post_bundle(ROOT / "assets/resource/base").wait().succeeded)
+        controller = MemoryController(np.full((720, 1280, 3), 80, dtype=np.uint8))
+        self.assertTrue(controller.post_connection().wait().succeeded)
+        observed = []
+
+        class Probe(CustomAction):
+            def run(self, context, argv):
+                guard = f.AutoFormationFromChaldea()
+                guard.context = context
+                guard.controller = controller
+                for fail, value in ((False, 80), (True, 100), (False, 120)):
+                    controller.fail_capture = fail
+                    controller.image.fill(value)
+                    frame = guard._formation_save_frame()
+                    observed.append(None if frame is None else int(frame[10, 10, 0]))
+                return True
+
+        self.assertTrue(resource.register_custom_action("save_frame_probe", Probe()))
+        tasker = Tasker()
+        self.assertTrue(tasker.bind(resource, controller))
+        try:
+            job = tasker.post_task("save_frame_probe", {"save_frame_probe": {
+                "action": {"type": "Custom", "param": {"custom_action": "save_frame_probe"}},
+                "on_error": [],
+            }})
+            self.assertTrue(job.wait().succeeded)
+            self.assertEqual(observed, [80, None, 120])
+            self.assertEqual(controller.inputs, 0)
+        finally:
+            tasker.post_stop().wait()
+
     def test_restricted_formation_publishes_all_supports_and_locked_slots(self):
         self.fixture.image = self.fixture.restricted_formation((1, 4, 5))
         self.run_pipeline(True, expected_slots=[
