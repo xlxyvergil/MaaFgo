@@ -67,6 +67,38 @@ def execute(runtime, skill, cast, *, scenes=(Scene.MAIN_BATTLE,)):
 
 
 class PlannedAllyWaitTests(unittest.TestCase):
+    def test_touko_copy_uses_only_the_requested_source_and_keeps_other_td_choices(self):
+        from battle.core.special_skills import SpecialSkillChoices
+        pipeline = json.loads((ROOT / "assets/resource/base/pipeline/自动战斗_特殊技能.json").read_text("utf-8"))
+        for slot in (1, 2, 3):
+            rt, skill = make_runtime(sid="506200", target_ally=slot)
+            rt.ctx.get_node_data = pipeline.get
+            rt._active_choices = Mock(return_value=SpecialSkillChoices((2,)))
+            rt.ctx.run_task.return_value.nodes = [NS(name=rt._TOUKO_COPY_BRANCH),
+                                                  NS(name=f"战斗_技能目标子屏_选从者{slot}"), NS(name=ACCELERATION)]
+            rt._wait_until = Mock(return_value=True)
+            cast = Mock()
+            with patch("battle.runtime.runtime.is_android", return_value=True):
+                self.assertTrue(execute(rt, skill, cast))
+            cast.assert_called_once()
+            override = rt.ctx.run_task.call_args.kwargs["pipeline_override"]
+            entry = override[rt._SPECIAL_SKILL_PIPELINE]
+            self.assertEqual(entry["next"], [rt._TOUKO_COPY_BRANCH, *SKILL_DIALOGS])
+            self.assertGreater(entry["timeout"], entry["rate_limit"])
+            for i in (1, 2, 3):
+                self.assertEqual(override[f"战斗_技能目标子屏_选从者{i}"].get("enabled", True), i == slot)
+            self.assertEqual(rt._special_choice_dispatcher.positions["tdTypeChanges"], 0)
+
+    def test_touko_copy_requires_a_planned_source_and_a_completed_menu(self):
+        for target in (None, 2):
+            rt, skill = make_runtime(sid="506200", target_ally=target)
+            rt._run_special_skill_pipeline = Mock(return_value=None)
+            rt._wait_until = Mock()
+            cast = Mock()
+            self.assertFalse(execute(rt, skill, cast))
+            self.assertEqual(cast.call_count, 0 if target is None else 1)
+            rt._wait_until.assert_not_called()
+
     def test_confirmed_target_waits_for_prompt_without_direct_fallback(self):
         for slot in (1, 2, 3):
             with self.subTest(slot=slot):
@@ -158,7 +190,7 @@ class PlannedSkillExecutionTests(unittest.TestCase):
         overlay = pipeline[AutoBattleRuntime._SKILL_RETURN_OVERLAY]["recognition"]
         *common, option_titles = overlay["param"]["any_of"]
         self.assertEqual(overlay["type"], "Or")
-        self.assertEqual(common, [*SKILL_DIALOGS, "战斗_技能目标子屏"])
+        self.assertEqual(common, [*SKILL_DIALOGS, AutoBattleRuntime._TOUKO_COPY_BRANCH, "战斗_技能目标子屏"])
 
         combined = option_titles["recognition"]
         self.assertEqual(combined["type"], "OCR")

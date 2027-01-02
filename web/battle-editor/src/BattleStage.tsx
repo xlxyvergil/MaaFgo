@@ -5,11 +5,11 @@ import {canChange,turnsOf,hasServantIdentity,isUnspecifiedSupport,battleMemberLa
 import {actionSlotLayout} from './actionRoster';
 import type {Catalog,Entry,Json} from './model';
 import {isAutoAttackCard} from './attackCards';
-import {previewTurn,skillTargetMode,allowedAllyTargets,hasEnemyTarget} from './battlePreview';
+import {previewTurn,copiesAllyNP,npCopyLabel,TOUKO_COPY_HINT,skillTargetMode,allowedAllyTargets,hasEnemyTarget} from './battlePreview';
 import type {PreviewSkill} from './battlePreview';
 import {Modal} from './EditorModal';
 import {SkillIcon} from './PartyCard';
-import {NPCardPreview} from './NPCardPreview';
+import {CardArtwork,NPCardPreview} from './NPCardPreview';
 import {cardPreviewRegion as resolveCardPreviewRegion} from './npCardRequest';
 import type {CardPreviewConfig} from './npCardRequest';
 import {createManualReadyState,manualReadyKeys,syncManualReady,grantManualReady,revokeManualReady,acceptManualReadyCommit} from './manualReady';
@@ -96,6 +96,7 @@ export function BattleStage({data,snapshot=data,phaseLabel,catalog,turnIndex,onA
  const ordered=(indices:number[])=>indices.sort((a,b)=>position(a)-position(b));
  const front=ordered([0,1,2]).map(i=>({entry:preview.front[i],i}));
  const backup=ordered([3,4,5]).map(index=>({entry:preview.roster[index],i:index-3}));
+ const copyNP=pending?.svt!=null&&copiesAllyNP(preview.front[pending.svt]?.servant,pending.skill);
  const choices=pending?allowedAllyTargets(pending.meta,pending.svt??-1,preview.roster):[];
  const hasPaladinMash=preview.roster.some(entry=>entry.servant?.id===800100&&[800107,800108,800197].includes(entry.np?.id));
  return <section className="battle-stage" aria-label="当前战斗技能区">
@@ -104,7 +105,7 @@ export function BattleStage({data,snapshot=data,phaseLabel,catalog,turnIndex,onA
    const np=entry.np,selected=!!attack?.attacks?.some((c:Json)=>!isAutoAttackCard(c)&&c?.isTD&&c.svt===i),full=(attack?.attacks?.length??0)>=3&&!attack?.attacks?.slice(0,3).some(isAutoAttackCard);
    return <article className={`battle-servant ${!hasServantIdentity(entry.member)?'empty':''}`} key={entry.key}>
     <div className="battle-servant-status"><span className="battle-front-number">{position(i)}</span>{hasServantIdentity(entry.member)&&<button type="button" className="battle-retirement-button" aria-label={`前排 ${position(i)} ${battleMemberLabel(entry.member,catalog)} 从者退场`} title="从者退场：加入技能队列，首位候补递补到此位置" disabled={entry.retired} onClick={()=>appendRetirement(i)}><UserRoundMinus size={18} aria-hidden="true"/></button>}{hasServantIdentity(entry.member)?<button type="button" className={`battle-servant-avatar ${entry.servant?.statusImage?'status-art':'status-face'}`} aria-label={`前排 ${position(i)} ${battleMemberLabel(entry.member,catalog)} 从者操作`} aria-haspopup="menu" disabled={entry.retired} title="右键头像可添加从者退场标记" onContextMenu={event=>showRetirement(i,event)} onClick={event=>{const rect=event.currentTarget.getBoundingClientRect();showRetirement(i,{clientX:rect.left,clientY:rect.bottom,preventDefault:()=>{}});}}>{entry.servant?.statusImage||entry.servant?.image?<img src={entry.servant.statusImage||entry.servant.image!} alt={entry.servant.name}/>:<Shield size={30}/>}</button>:<span className="status-placeholder"><Shield size={30}/></span>}<div className="battle-status-label"><strong><BattleMemberName member={entry.member} catalog={catalog}/></strong><small>{isUnspecifiedSupport(entry.member)?'从者身份未指定':hasServantIdentity(entry.member)?`${entry.servant?.className??'从者'} · Lv.${entry.member?.lv??'—'}`:'请先在编队页设置'}</small></div></div>
-    <div className="battle-servant-commands"><div className="battle-three-skills">{entry.skills.map(state=>skillButton(i,state,`${entry.key}:${state.index}`))}</div><NPCardPreview member={entry.member} np={np} region={region} config={npCardPreview} slot={position(i)-1} selected={selected} full={full} swordLoadedTurns={entry.npState?.kind==='mash-sword-loaded'?entry.npState.remainingTurns:undefined} onClick={()=>appendNP(i)}/></div>
+    <div className="battle-servant-commands"><div className="battle-three-skills">{entry.skills.map(state=>skillButton(i,state,`${entry.key}:${state.index}`))}</div><NPCardPreview member={entry.member} np={np} region={region} config={npCardPreview} slot={position(i)-1} selected={selected} full={full} copyTurns={entry.servant?.id===506200&&entry.npState?.kind==='skill-np-change'?entry.npState.remainingTurns:undefined} swordLoadedTurns={entry.npState?.kind==='mash-sword-loaded'?entry.npState.remainingTurns:undefined} onClick={()=>appendNP(i)}/></div>
    </article>;
   })}</div></div>
   <div className="battle-master-bar">
@@ -120,10 +121,17 @@ export function BattleStage({data,snapshot=data,phaseLabel,catalog,turnIndex,onA
    {pending.swap?<><p>选择此时的前排和候补，确认后按当前顺序加入换人步骤。</p><div className="swap-choice-section"><strong>换出前排</strong><div className="target-choices">{front.map(({entry,i})=><button key={i} className={pending.front===i?'selected':''} disabled={!occupied(entry.member)||entry.retired} onClick={()=>setPending({...pending,front:i})}>{entry.servant?.image&&<img src={entry.servant.image} alt=""/>}<span>{position(i)} · {battleMemberLabel(entry.member,catalog)}</span></button>)}</div></div><ArrowLeftRight className="swap-choice-arrow" size={22}/><div className="swap-choice-section"><strong>换入候补</strong><div className="target-choices">{backup.map(({entry,i})=><button key={i} className={pending.backup===i?'selected':''} disabled={!occupied(entry.member)||entry.retired} onClick={()=>setPending({...pending,backup:i})}>{entry.servant?.image&&<img src={entry.servant.image} alt=""/>}<span>{position(i+3)-3} · {battleMemberLabel(entry.member,catalog)}</span></button>)}</div></div></>:<>
     {pending.specialGroup&&pending.specialValue==null?<SpecialSkillOptions group={pending.specialGroup} member={pending.svt==null?undefined:preview.front[pending.svt]?.member} servant={pending.svt==null?undefined:preview.front[pending.svt]?.servant} region={region} config={npCardPreview} onSelect={chooseSpecial}/>:<>
     {pending.specialGroup&&<div className="special-choice-heading"><span className="special-choice-selected">{pending.specialGroup.options.find(option=>option.value===pending.specialValue)?.label}</span><button className="text-button" onClick={()=>setPending({...pending,specialValue:undefined})}>重新选择效果</button></div>}
-    <p>{pending.mode==='ally'?'点击当前前排头像，直接加入技能队列。':'目标元数据不完整。点击头像指定目标，或点击“不指定我方目标”直接加入。'}</p>
+    <p>{copyNP?TOUKO_COPY_HINT:pending.mode==='ally'?'点击当前前排头像，直接加入技能队列。':'目标元数据不完整。点击头像指定目标，或点击“不指定我方目标”直接加入。'}</p>
     {hasEnemyTarget(pending.meta)&&<EnemyTargetField label="敌方目标 · 先调整，再点击我方目标加入" value={pending.enemy}
      onChange={enemy=>setPending({...pending,enemy:enemy??pending.enemy})}/>}
-    <div className="target-choices">{front.filter(({i})=>choices.includes(i)).map(({entry,i})=><button key={i} onClick={()=>commit({...pending,ally:i})}>{entry.servant?.image&&<img src={entry.servant.image} alt=""/>}<span>前排 {position(i)}</span><strong><BattleMemberName member={entry.member} catalog={catalog}/></strong></button>)}</div>{pending.mode==='unknown'&&<button className="button target-unspecified" onClick={()=>commit({...pending,ally:undefined})}>不指定我方目标</button>}
+    <div className="target-choices">{front.filter(({i})=>choices.includes(i)).map(({entry,i})=>
+     <button key={i} className={copyNP?'special-skill-choice with-artwork':undefined} onClick={()=>commit({...pending,ally:i})}>
+      {copyNP&&entry.np?.id&&npCardPreview?.enabled
+       ?<CardArtwork member={entry.member} np={entry.np} kind="np" region={region} config={npCardPreview} className="special-choice-artwork"/>
+       :entry.servant?.image&&<img src={entry.servant.image} alt=""/>}
+      <span>前排 {position(i)}</span><strong><BattleMemberName member={entry.member} catalog={catalog}/></strong>
+      {copyNP&&<b>{npCopyLabel(entry)}</b>}
+     </button>)}</div>{pending.mode==='unknown'&&<button className="button target-unspecified" onClick={()=>commit({...pending,ally:undefined})}>不指定我方目标</button>}
     </>}
    </>}
    <div className="modal-bottom"><button className="button" onClick={()=>setPending(null)}>取消</button>{pending.swap&&<button className="button primary" disabled={pending.front==null||pending.backup==null} onClick={()=>commit(pending)}><Check size={16}/>加入技能队列</button>}</div>

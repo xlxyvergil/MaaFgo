@@ -49,7 +49,9 @@ class ChaldeaSpecialChoicesTests(unittest.TestCase):
         nodes = json.loads((ROOT / "assets/resource/base/pipeline/自动战斗_特殊技能.json").read_text("utf-8"))
         roots = {group.root for group in SPECIAL_SKILL_GROUPS}
         common = {"战斗_技能使用弹窗", "战斗_技能无法使用弹窗", "战斗_技能目标子屏", "战斗_特殊技能_无覆盖层"}
-        self.assertEqual(set(nodes["战斗_特殊技能处理"]["next"]) - common, roots)
+        # Touko chooses an ally by playerTarget, outside both replay queues.
+        self.assertEqual(set(nodes["战斗_特殊技能处理"]["next"]) - common,
+                         roots | {AutoBattleRuntime._TOUKO_COPY_BRANCH})
         for group in SPECIAL_SKILL_GROUPS:
             for option in group.options:
                 self.assertIn(option, nodes)

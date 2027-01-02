@@ -1,0 +1,54 @@
+[
+  {
+    "file": "jp_touko_arts_20270102.png",
+    "source": "touko_cards1.png",
+    "source_sha256": "00c951216293311538a5dde4dc9432cc77db267cb998c4fef8f3272615ea624b",
+    "source_size": [
+      1280,
+      720
+    ],
+    "source_roi": [
+      264,
+      70,
+      292,
+      300
+    ],
+    "work_roi": [
+      132,
+      35,
+      146,
+      150
+    ],
+    "work_scale": 0.5,
+    "description": "JP Touko at 0% NP after S3.",
+    "preparation": "MaaMCP capture. AREA reduction and lossless working ROI for nearest-neighbor replay.",
+    "sha256": "77daeeeb6e1f24724e9d8606b37ce14886cf857dfb3d392d432b75a8cdb36781",
+    "bytes": 45971
+  },
+  {
+    "file": "jp_touko_quick_20270102.png",
+    "source": "touko_cards1.png",
+    "source_sha256": "00c951216293311538a5dde4dc9432cc77db267cb998c4fef8f3272615ea624b",
+    "source_size": [
+      1280,
+      720
+    ],
+    "source_roi": [
+      724,
+      70,
+      292,
+      300
+    ],
+    "work_roi": [
+      362,
+      35,
+      146,
+      150
+    ],
+    "work_scale": 0.5,
+    "description": "JP support Touko after S1 copied Lilith's Quick NP. Three-turn badge visible.",
+    "preparation": "MaaMCP capture. AREA reduction and lossless working ROI for nearest-neighbor replay.",
+    "sha256": "4830fffb7ec507d90c4a80045e1fa76f28882f0d9f3f5fff4e8c6d6ded8e143c",
+    "bytes": 50113
+  }
+]

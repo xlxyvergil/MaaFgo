@@ -127,6 +127,35 @@ class BbDubaiNpRecognitionTests(unittest.TestCase):
                             for t in emiya.templates if t.color is CardColor.QUICK))
         self.assertTrue(any(np.count_nonzero(t.mask[102:115]) > 0 for t in other.templates))
 
+    def test_touko_zero_np_and_changed_support_use_distinct_slots_and_colours(self):
+        image = (fixture('jp_touko_arts_20270102.png', slot=1)
+                 | fixture('jp_touko_quick_20270102.png', slot=3))
+        roster = ('506200', '405900', '506200')
+        detected = self.recognizer.detect_np(image, roster)
+        self.assertEqual([(r.owner_slot, r.color) for r in detected if r.visual_present],
+                         [(1, CardColor.ARTS), (3, CardColor.QUICK)])
+        for slot in (1, 3):
+            result = detected[slot - 1]
+            self.assertTrue(result.authoritative)
+            scores = self.scores(image, '506200', slot=slot)
+            wrong = max(score for score, t in scores if t.color != result.color)
+            self.assertGreaterEqual(result.score - wrong, .07)
+        # A changed Quick card must not turn into its source servant.
+        self.assertFalse(self.recognizer.detect_np(image, ('506200', None, '405900'))[2].visual_present)
+
+    def test_touko_all_three_colours_with_turn_counter(self):
+        image = np.zeros((720, 1280, 3), np.uint8)
+        for slot, color in enumerate(('arts', 'buster', 'quick')):
+            card = self.recognizer.composer.compose('506200', color, card_type='np',
+                                                    portrait_variant=1, region='JP')
+            x = round(410 + 230 * slot - card.anchor[0])
+            y = round(217 - card.anchor[1])
+            h, w = card.bgr.shape[:2]
+            image[y:y+h, x:x+w] = card.bgr
+            image[y+192:y+230, x:x+w] = (30, 160, 230)
+        results = self.recognizer.detect_np(image, ('506200',) * 3)
+        self.assertEqual([r.color for r in results], [CardColor.ARTS, CardColor.BUSTER, CardColor.QUICK])
+
     def test_space_ishtar_two_turn_badge_keeps_arts_np_in_slot_three(self):
         image = fixture('jp_space_ishtar_arts_badge_20261231.png', slot=3)
         results = self.recognizer.detect_np(image, ('504500', '504500', '1100900'))
