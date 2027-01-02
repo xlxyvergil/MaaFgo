@@ -155,7 +155,7 @@ class StrengtheningRunner(StoryRunner):
     def _terminal_after_battle(self, image):
         if self.reco("进本-断网重连", image):
             raise StoryStopped("强化关卡结算时连接中断，无法确认返回位置。请恢复连接，核对奖励和关卡进度后再继续。")
-        if not self.reco("强化-结算终端", image):
+        if not self.reco("地图导航-主界面", image):
             return False
         if (self.panel(image) or self.reco("主线-结算界面", image)
                 or self.reco("主线-任务完成报酬", image)):

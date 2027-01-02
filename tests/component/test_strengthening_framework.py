@@ -54,8 +54,8 @@ class StrengtheningFrameworkTests(FrameworkResources, unittest.TestCase):
     def fixture(self, name="cn_list.png"):
         return cv2.imdecode(np.fromfile(ROOT / "tests/fixtures/strengthening" / name, np.uint8), 1)
 
-    def test_terminal_requires_home_no_popup_and_title_on_both_servers(self):
-        # 标题条为合成文字（终端、ターミナル），其余取自项目模板。无需系统字体或账号截图。
+    def test_terminal_uses_home_and_no_popup_with_or_without_title_on_both_servers(self):
+        # 活动期间右上角可能没有终端标题。即使标题可见，也不能代替主界面和无弹窗标记。
         for server, layer in (("cn", "cn"), ("jp", "base")):
             with self.subTest(server=server):
                 image = np.zeros((720, 1280, 3), np.uint8)
@@ -67,16 +67,17 @@ class StrengtheningFrameworkTests(FrameworkResources, unittest.TestCase):
                     h, w = tile.shape[:2]
                     image[y:y+h, x:x+w] = tile
                     regions.append((x, y, w, h))
-                image[:60, 990:] = self.fixture(f"{server}_terminal_title.png")
-                regions.append((990, 0, 290, 60))
+                titled = image.copy()
+                titled[:60, 990:] = self.fixture(f"{server}_terminal_title.png")
 
                 def check(ctx):
                     runner = StrengtheningRunner(ctx)
-                    self.assertTrue(runner.reco("强化-结算终端", image))
+                    self.assertTrue(runner._terminal_after_battle(image))
+                    self.assertTrue(runner._terminal_after_battle(titled))
                     for left, top, width, height in regions:
-                        missing = image.copy()
+                        missing = titled.copy()
                         missing[top:top+height, left:left+width] = 0
-                        self.assertFalse(runner.reco("强化-结算终端", missing), (left, top))
+                        self.assertFalse(runner._terminal_after_battle(missing), (left, top))
 
                 self.probe(image, check, server)
 
@@ -84,7 +85,7 @@ class StrengtheningFrameworkTests(FrameworkResources, unittest.TestCase):
         def check(ctx):
             runner = StrengtheningRunner(ctx)
             for name in ("cn_list.png", "jp_list.png", "cn_download_error.png", "jp_formation_start.png"):
-                self.assertFalse(runner.reco("强化-结算终端", self.fixture(name)), name)
+                self.assertFalse(runner.reco("地图导航-主界面", self.fixture(name)), name)
         self.probe(self.fixture(), check)
 
     def test_jp_list_reads_discounted_and_regular_ap_without_defaulting_to_zero(self):

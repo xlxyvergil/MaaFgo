@@ -293,7 +293,7 @@ class StrengtheningDispatchTests(unittest.TestCase):
 
 
 class StrengtheningSettlementTests(unittest.TestCase):
-    HOME = {"强化-结算终端"}
+    HOME = {"地图导航-主界面"}
     LIST = {"强化-列表界面"}
     LOOT = {"作战成功_结束战斗"}
 
@@ -365,7 +365,8 @@ class StrengtheningSettlementTests(unittest.TestCase):
                 r, message = self.play(frames, victory=victory)
                 self.assertEqual(r.completed, 0)
                 self.assertIn(reason, message)
-                self.assertFalse(any(c.args[0] in ("进本-断网重连", "强化-结算终端") for c in r.action.call_args_list))
+                self.assertFalse(any(c.args[0] in ("进本-断网重连", "地图导航-主界面", "回主界面")
+                                     for c in r.action.call_args_list))
 
     def test_reusing_task_and_battle_number_does_not_reuse_victory(self):
         root = 1783029
