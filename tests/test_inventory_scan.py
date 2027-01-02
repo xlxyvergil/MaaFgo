@@ -140,7 +140,7 @@ class InventoryScanTests(unittest.TestCase):
 
     def test_single_row_bond_equips_requires_both_frames(self):
         matrix, variants, _ = self.make_single_row_equips(1)
-        self.scan._shot = Mock(side_effect=[self.frame, self.frame, np.zeros_like(self.frame)])
+        self.scan._shot = Mock(side_effect=[self.frame, np.zeros_like(self.frame)])
         with patch("inventory_scan_action.time.sleep"):
             hits, _image = self.scan._stable_equip_hits([], matrix, variants)
         self.assertEqual(hits, {})

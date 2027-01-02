@@ -144,7 +144,7 @@ class StrengtheningRunner(StoryRunner):
         deadline = self.clock() + self.timeout
         while self.clock() < deadline:
             self.pause(.6)
-            image = self.frame()
+            image = self.frame_until(deadline)
             self.failure(image)
             if self.interrupt(image, entering=True):
                 continue

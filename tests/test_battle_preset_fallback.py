@@ -296,16 +296,16 @@ class PresetFallbackActionIntegrationTests(unittest.TestCase):
         click_skill.assert_not_called()
 
     def test_capture_disconnect_never_replays_input_or_starts_default_battle(self):
-        with patch.object(entry.mfaalog, 'error') as report:
+        with patch.object(entry.mfaalog, 'error') as report, patch("fresh_frame._CAPTURE_TIMEOUT", .35):
             result, made, cleanup, settle = self.run_entry(True, first_failure='disconnect')
         self.assertFalse(result.success)
         self.assertEqual(len(made), 1)
-        made[0].controller.post_screencap.assert_called_once()
+        self.assertGreater(made[0].controller.post_screencap.call_count, 1)
         made[0]._execute_skills.assert_not_called()
         made[0].executor.open_command_cards.assert_not_called()
         cleanup.assert_not_called()
         settle.assert_not_called()
-        self.assertIn("战斗截图失败", report.call_args.args[0])
+        self.assertIn("战斗画面", report.call_args.args[0])
 
     def test_error_after_the_preset_has_finished_does_not_restart_default_battle(self):
         result, made, cleanup, _settle = self.run_entry(True, first_failure='after_plan')

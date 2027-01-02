@@ -140,6 +140,7 @@ from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 from maa.context import Context
 import mfaalog
+from fresh_frame import CaptureError, capture_frame
 from resource_package import resolve_resource_package
 
 # 方案B常量
@@ -611,10 +612,7 @@ class GeneralNavigationAction(CustomAction):
                 mfaalog.info(f"[导航] === 第{round_idx + 1}轮 ===")
                 if round_idx > 0:
                     time.sleep(ROUND_INTERVAL)   # 轮间间隔: 雾气飘动后下一帧画面不同, 提高识别命中
-                img = QuestDetector._norm_img(controller.post_screencap().wait().get())
-                if img is None:
-                    mfaalog.error("[导航] 截图失败")
-                    return CustomAction.RunResult(success=False)
+                img = capture_frame(context, controller, normalize=QuestDetector._norm_img)
 
                 nametags, tags = self._detector().detect(img)
                 mfaalog.info(f"[导航] 检测框 {len(nametags)} nametag, {len(tags)} tag")
@@ -793,6 +791,8 @@ class GeneralNavigationAction(CustomAction):
             mfaalog.error("[导航] 方案B超最大轮数未达目标, 无法继续自动进入目标关卡。请保留当前地图截图，并使用客户端“导出日志”反馈。")
             return CustomAction.RunResult(success=False)
 
+        except CaptureError:
+            return CustomAction.RunResult(success=False)
         except Exception as e:
             mfaalog.error(f"[导航] 严重错误: {str(e)}")
             return CustomAction.RunResult(success=False)

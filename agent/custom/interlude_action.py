@@ -135,7 +135,7 @@ class InterludeRunner(StoryRunner):
         deadline = self.clock() + min(self.timeout, 30)
         auto_opened = False
         while self.clock() < deadline:
-            image = self.frame()
+            image = self.frame_until(deadline)
             missing = self._missing_formation_titles(image, _FRONTLINE_SHORTAGE)
             if _FRONTLINE_SHORTAGE not in missing and self.reco(_FRONTLINE_SHORTAGE, image):
                 if self._restriction_auto_done:
@@ -193,7 +193,7 @@ class InterludeRunner(StoryRunner):
     def _wait_navigation(self, node, message):
         deadline = self.clock() + self.timeout
         while self.clock() < deadline:
-            image = self.frame()
+            image = self.frame_until(deadline)
             if self.interrupt(image):
                 continue
             if self.reco(node, image):
@@ -383,7 +383,7 @@ class InterludeRunner(StoryRunner):
         deadline = self.clock() + self.timeout
         while self.clock() < deadline:
             self.pause(.6)
-            image = self.frame()
+            image = self.frame_until(deadline)
             if self.interrupt(image):
                 continue
             if self.total_list(image):
@@ -394,7 +394,7 @@ class InterludeRunner(StoryRunner):
     def locate(self):
         deadline = self.clock() + self.timeout
         while self.clock() < deadline:
-            image = self.frame()
+            image = self.frame_until(deadline)
             if self.interrupt(image, forming=True):
                 continue
             if self.total_list(image):
@@ -431,7 +431,7 @@ class InterludeRunner(StoryRunner):
         story_seen, return_since = False, None
         while self.clock() < deadline:
             self.pause(.6)
-            image = self.frame()
+            image = self.frame_until(deadline)
             self.failure(image)
             story_seen |= self._story_visible(image)
             if self.interrupt(image, entering=True):

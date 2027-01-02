@@ -3,6 +3,7 @@ from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 
 import mfaalog
+from fresh_frame import CaptureError, capture_frame
 
 
 FIRST_ROW_Y = 379
@@ -38,7 +39,10 @@ class EventEntryAction(CustomAction):
         def main_frame():
             if context.tasker.stopping:
                 return None
-            image = controller.post_screencap().wait().get()
+            try:
+                image = capture_frame(context, controller)
+            except CaptureError:
+                return None
             if image is None or image.shape[0] != 720 or image.shape[1] < 1010:
                 return None
             result = context.run_recognition("幕间-主界面确认", image)

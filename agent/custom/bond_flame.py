@@ -4,6 +4,7 @@ from __future__ import annotations
 import numpy as np
 
 import mfaalog
+from fresh_frame import capture_frame
 from bond_rotation_inspect import _step, close_flame_detail, open_flame_detail
 
 
@@ -18,8 +19,8 @@ def _probe_frames(context, controller, probe, error, attempts, *, animation=Fals
             _step(context, "梦火-等待演出" if animation else "羁绊换人-等待下一次读数", error)
         if context.tasker.stopping:
             raise RuntimeError(error)
+        image = capture_frame(context, controller)
         try:
-            image = controller.post_screencap().wait().get()
             value = probe(image) if image is not None else None
         except Exception as exc:
             raise RuntimeError(error) from exc

@@ -7,6 +7,7 @@ import json
 import os
 import sys
 import tempfile
+from threading import Event
 import time
 import unittest
 from pathlib import Path
@@ -34,6 +35,7 @@ class MemoryController(CustomController):
     def __init__(self, image, fail_capture=False):
         self.image = image
         self.fail_capture = fail_capture
+        self.fail_next = False
         self.frames = 0
         self.inputs = 0
         super().__init__()
@@ -49,7 +51,8 @@ class MemoryController(CustomController):
 
     def screencap(self):
         self.frames += 1
-        if self.fail_capture:
+        if self.fail_capture or self.fail_next:
+            self.fail_next = False
             return np.empty((0, 0, 3), dtype=np.uint8)
         image = self.image.copy()
         image[0, 0] = (self.frames % 255, 0, 0)
@@ -211,17 +214,23 @@ class FrameworkTests(unittest.TestCase):
         controller = MemoryController(np.full((720, 1280, 3), 80, dtype=np.uint8))
         self.assertTrue(controller.post_connection().wait().succeeded)
         observed = []
+        aborted = Event()
 
         class Probe(CustomAction):
             def run(self, context, argv):
                 guard = f.AutoFormationFromChaldea()
                 guard.context = context
                 guard.controller = controller
-                for fail, value in ((False, 80), (True, 100), (False, 120)):
-                    controller.fail_capture = fail
+                for value in (80, 120, 100):
+                    controller.fail_next = value == 120
+                    controller.fail_capture = value == 100
                     controller.image.fill(value)
-                    frame = guard._formation_save_frame()
-                    observed.append(None if frame is None else int(frame[10, 10, 0]))
+                    try:
+                        frame = guard._shot()
+                    except f.CaptureError:
+                        aborted.set()
+                        return False
+                    observed.append(int(frame[10, 10, 0]))
                 return True
 
         self.assertTrue(resource.register_custom_action("save_frame_probe", Probe()))
@@ -232,8 +241,10 @@ class FrameworkTests(unittest.TestCase):
                 "action": {"type": "Custom", "param": {"custom_action": "save_frame_probe"}},
                 "on_error": [],
             }})
-            self.assertTrue(job.wait().succeeded)
-            self.assertEqual(observed, [80, None, 120])
+            self.assertFalse(job.wait().succeeded)
+            # post_stop 可先于 Python 回调结束返回。
+            self.assertTrue(aborted.wait(3))
+            self.assertEqual(observed, [80, 120])
             self.assertEqual(controller.inputs, 0)
         finally:
             tasker.post_stop().wait()

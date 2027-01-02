@@ -2,6 +2,7 @@ from enum import Enum, auto
 from time import monotonic, sleep
 
 import mfaalog
+from fresh_frame import capture_frame
 from platform_waits import platform_timeout
 
 
@@ -44,17 +45,13 @@ def _run(context, entry, pipeline_override=None):
     return not context.tasker.stopping and detail is not None and detail.status.succeeded
 
 
-def _frame(controller):
-    return controller.post_screencap().wait().get()
-
-
 def _recover_notices(context):
     """状态确认超时后复检换箱公告与百抽教学。"""
     return _run(context, "无限池-超时处理换箱提示")
 
 
 def _choose_unique_reward(context, controller):
-    image = _frame(controller)
+    image = capture_frame(context, controller)
     if image is None or context.tasker.stopping:
         return False
     recognized = context.run_recognition("无限池-活动奖池候选文字", image)
@@ -80,7 +77,7 @@ def _draw_confirmed(context, controller, before):
     """抽取后等待票数减少、结算或明确的停止状态，期间不提交第二次抽取。"""
     deadline = monotonic() + platform_timeout(14.0, 24.0)
     while monotonic() < deadline and not context.tasker.stopping:
-        image = _frame(controller)
+        image = capture_frame(context, controller, deadline=deadline)
         if image is not None:
             for node in (_BOX_FULL, _CURRENT_RESULT, _RESULT_VISIBLE, _DRAW_NOTICE):
                 detail = context.run_recognition(node, image)
@@ -105,7 +102,7 @@ def _wait_after_result(context, controller):
         deadline = monotonic() + wait
         last_frame = None
         while monotonic() < deadline and not context.tasker.stopping:
-            last_frame = _frame(controller)
+            last_frame = capture_frame(context, controller, deadline=deadline)
             if last_frame is not None:
                 for node in terminal_nodes:
                     detail = context.run_recognition(node, last_frame)
@@ -144,7 +141,7 @@ def run_lottery(context, controller):
         return LotteryResult.BOX_FULL
 
     while not context.tasker.stopping:
-        image = _frame(controller)
+        image = capture_frame(context, controller)
         before = _ticket_count(context, image)
         # 单位券的窄字形在组合批量 OCR 中可能漏读。独立读数后，用同一帧确认
         # 已回到奖池主页，避免把抽取结果或其它界面上的数值当作可用余额。

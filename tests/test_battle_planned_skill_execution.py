@@ -364,7 +364,7 @@ class PlannedSkillExecutionTests(unittest.TestCase):
                     confirmed = detected_id == "500800"
 
                     with patch("battle.runtime.runtime.perception.detect_scene", return_value=Scene.MAIN_BATTLE), \
-                            patch("battle.runtime.runtime.time.monotonic", side_effect=(0, .1, .2, 99)), \
+                            patch("battle.runtime.runtime.time.monotonic", side_effect=(0, .1, .1, .2, 99)), \
                             patch("battle.runtime.runtime.time.sleep"):
                         self.assertEqual(runtime._execute_skills(action), confirmed)
 

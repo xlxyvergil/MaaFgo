@@ -8,6 +8,7 @@ from maa.agent.agent_server import AgentServer
 from maa.custom_action import CustomAction
 
 import mfaalog
+from fresh_frame import CaptureError, CaptureStopped, capture_deadline, capture_frame
 
 
 ORDINARY_APPLES = ("gold", "silver", "copper", "blue")
@@ -91,8 +92,11 @@ class AppleRefill:
     def list_frame(self):
         if self.context.tasker.stopping:
             raise RefillUnconfirmed("任务已停止")
-        image = self.controller.post_screencap().wait().get()
-        title = self.recognize("列表", image) if image is not None else None
+        try:
+            image = capture_frame(self.context, self.controller)
+        except CaptureStopped as exc:
+            raise RefillUnconfirmed("任务已停止") from exc
+        title = self.recognize("列表", image)
         if not title or not title.best_result:
             raise ListUnconfirmed("未识别到体力回复道具列表")
         return image
@@ -104,7 +108,8 @@ class AppleRefill:
             if self.context.tasker.stopping:
                 raise RefillUnconfirmed("任务已停止")
             try:
-                return read()
+                with capture_deadline(deadline):
+                    return read()
             except ListUnconfirmed:
                 remaining = deadline - monotonic()
                 if remaining <= 0:
@@ -254,6 +259,8 @@ class RefillWithOtherApples(CustomAction):
                               depleted=self._depleted)
             else:
                 refill.refill(preferred)
+        except CaptureError:
+            return CustomAction.RunResult(success=False)
         except RefillUnconfirmed as error:
             if not context.tasker.stopping:
                 mfaalog.warning(f"[苹果接续] {error}")

@@ -42,7 +42,7 @@ class PresetFallbackRecoveryTests(unittest.TestCase):
 
         context.run_recognition = Mock(side_effect=recognition)
         context.run_task = Mock(side_effect=task)
-        controller = NS(post_screencap=lambda: NS(wait=lambda: NS(get=frame)))
+        controller = NS(post_screencap=lambda: NS(wait=lambda: NS(succeeded=True, get=frame)))
         executor = NS(
             tap_top_right_close=Mock(side_effect=lambda: events.append("top_close")),
             close_skill_use_dialog=Mock(side_effect=lambda _d: events.append("skill_close")),

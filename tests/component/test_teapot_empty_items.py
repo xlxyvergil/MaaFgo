@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import sys
 import unittest
+from threading import Event
 from unittest.mock import patch
 
 import maa
@@ -102,11 +103,12 @@ class SharedEmptyItemBarTests(unittest.TestCase):
             self.part(image, item)
         return image
 
-    def run_in_context(self, callback):
+    def run_in_context(self, callback, *, expect_stop=False):
         resource = Resource()
         resource.use_cpu()
         self.assertTrue(resource.post_bundle(ROOT / "assets/resource/base").wait().succeeded)
         observed = {}
+        finished = Event()
         controller = MemoryController(self.page())
         self.assertTrue(controller.post_connection().wait().succeeded)
         test = self
@@ -123,6 +125,8 @@ class SharedEmptyItemBarTests(unittest.TestCase):
                     callback(context, controller)
                 except BaseException as exc:
                     observed["error"] = exc
+                finally:
+                    finished.set()
                 return True
 
         self.assertTrue(resource.register_custom_action("shared_empty_items_probe", Probe()))
@@ -135,7 +139,9 @@ class SharedEmptyItemBarTests(unittest.TestCase):
         try:
             with patch.object(tea.mfaalog, "info"), patch.object(tea.mfaalog, "warning"), \
                  patch.object(tea.mfaalog, "error"):
-                self.assertTrue(tasker.post_task("shared_empty_items_probe").wait().succeeded)
+                succeeded = tasker.post_task("shared_empty_items_probe").wait().succeeded
+                self.assertTrue(finished.wait(3))
+                self.assertEqual(succeeded, not expect_stop)
             if "error" in observed:
                 raise observed["error"]
             self.assertEqual(controller.inputs, 0)
@@ -229,7 +235,7 @@ class SharedEmptyItemBarTests(unittest.TestCase):
             self.assertFalse(runner.run())
             self.assertEqual(runner.observations, 3)
             self.assertEqual(runner.observed_kinds, ["absent"] * 2)
-        self.run_in_context(check)
+        self.run_in_context(check, expect_stop=True)
 
     def test_transient_frame_restarts_three_frame_confirmation_within_budget(self):
         def check(context, controller):

@@ -54,28 +54,27 @@ class EmptyFrameTests(unittest.TestCase):
         self.sleep.assert_called_once_with(.1)
         self.detect.assert_called_once_with(self.ctx, self.frame)
 
-    def test_empty_twice_is_not_normal_timeout_or_permission_to_retry_input(self):
+    def test_multiple_missing_frames_retry_without_input(self):
         self.job.get.side_effect = [None, self.empty, self.frame]
-        with self.assertRaisesRegex(runtime.BattleFrameError, "battle_screencap_empty"):
-            self.runner._wait_until((Scene.COMMAND_SELECTION,), 5, tap_close=True)
-        self.assertEqual(self.job.get.call_count, 2)
-        self.detect.assert_not_called()
+        self.assertTrue(self.wait())
+        self.assertEqual(self.job.get.call_count, 3)
+        self.detect.assert_called_once_with(self.ctx, self.frame)
         self.ctx.run_recognition.assert_not_called()
 
     def test_failed_capture_never_reads_controller_cache(self):
         self.job.succeeded = False
         self.job.get.return_value = self.frame
-        with self.assertRaisesRegex(RuntimeError, "battle_screencap_failed"):
-            self.wait()
+        with self.assertRaisesRegex(runtime.BattleFrameError, "battle_screencap_timeout"):
+            self.runner._wait_until((Scene.COMMAND_SELECTION,), .25, tap_close=True)
         self.job.get.assert_not_called()
-        self.sleep.assert_not_called()
+        self.assertEqual(self.sleep.call_count, 2)
         self.detect.assert_not_called()
 
-    def test_controller_disconnect_does_not_retry_or_use_cache(self):
+    def test_controller_disconnect_retries_until_deadline_without_using_cache(self):
         self.runner.controller.post_screencap.return_value.wait.side_effect = RuntimeError("disconnected")
-        with self.assertRaisesRegex(runtime.BattleFrameError, "battle_screencap_failed"):
-            self.wait()
-        self.runner.controller.post_screencap.assert_called_once()
+        with self.assertRaisesRegex(runtime.BattleFrameError, "battle_screencap_timeout"):
+            self.wait(.25)
+        self.assertEqual(self.runner.controller.post_screencap.call_count, 3)
         self.job.get.assert_not_called()
         self.detect.assert_not_called()
 
@@ -126,12 +125,15 @@ class EmptyFrameTests(unittest.TestCase):
         detect.assert_called_once_with(self.ctx, self.frame)
 
     def test_observe_does_not_classify_persistent_empty_as_unknown(self):
-        self.job.get.side_effect = [self.empty, None, self.frame]
+        self.job.get.return_value = self.empty
         with patch.object(runtime.perception, "build") as build, self.assertRaisesRegex(
-                runtime.BattleFrameError, "battle_screencap_empty"):
+                runtime.BattleFrameError, "battle_screencap_timeout"):
             self.runner._observe()
         build.assert_not_called()
-        self.assertEqual(self.job.get.call_count, 2)
+        self.assertGreater(self.job.get.call_count, 2)
+        budget = runtime.platform_timeout(3.0, 6.0)
+        self.assertGreaterEqual(self.now, budget - .1)
+        self.assertLessEqual(self.now, budget)
 
     def test_command_settle_retries_only_the_read(self):
         self.job.get.side_effect = [object(), self.empty, self.frame]
@@ -172,6 +174,14 @@ class EmptyFrameTests(unittest.TestCase):
         self.assertIs(slots.call_args.args[1], self.frame)
         self.assertIs(self.runner._observation_image, self.frame)
         self.assertEqual(self.job.get.call_count, 2)
+
+    def test_enemy_target_capture_timeout_cannot_fall_back_to_current_target(self):
+        self.job.succeeded = False
+        with self.assertRaisesRegex(runtime.BattleFrameError, "battle_screencap_timeout"):
+            self.runner._ensure_enemy_target(2, timeout_s=.25)
+        self.assertEqual(self.runner.controller.post_screencap.call_count, 3)
+        self.job.get.assert_not_called()
+        self.assertFalse(self.runner.executor.mock_calls)
 
     def test_enemy_target_does_not_read_empty_frame(self):
         self.job.get.side_effect = [None, self.frame]

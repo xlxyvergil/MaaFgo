@@ -8,6 +8,7 @@ from maa.custom_action import CustomAction
 from maa.pipeline import JOCR
 
 import mfaalog
+from fresh_frame import capture_deadline, capture_frame
 from battle.runtime import BATTLE_ENTRY_TIMEOUT_S
 from battle.runtime.formation_session import (context_session, restriction_entry_override,
                                                session_override, sessions)
@@ -379,12 +380,14 @@ class StoryRunner:
             self.check_stop()
             self.sleep(min(0.1, max(0, until - self.clock())))
 
+    def frame_until(self, deadline):
+        # 保留子类对特殊页面的检查，取帧失败只消耗本次等待的剩余预算。
+        with capture_deadline(time.monotonic() + (deadline - self.clock())):
+            return self.frame()
+
     def frame(self):
         self.check_stop()
-        image = self.controller.post_screencap().wait().get()
-        if image is None:
-            raise StoryStopped("截图失败")
-        return image
+        return capture_frame(self.ctx, self.controller)
 
     def reco(self, name, image):
         probe = getattr(self, "_formation_probe", None)
@@ -515,7 +518,7 @@ class StoryRunner:
             deadline = self.clock() + min(self.timeout, 15)
             while self.clock() < deadline:
                 self.pause()
-                image = self.frame()
+                image = self.frame_until(deadline)
                 confirm = self.reco("主线-灵脉石确认", image)
                 if confirm:
                     break
@@ -527,7 +530,7 @@ class StoryRunner:
         mfaalog.warning(f"[自动推主线] 已确认使用灵脉石，本关第{self._spirit_stones_used}/3次；等待续战，不计入通关数")
         deadline = self.clock() + self.timeout
         while self.clock() < deadline:
-            image = self.frame()
+            image = self.frame_until(deadline)
             if self.reco("进本-战斗主界面已出现", image):
                 mfaalog.warning("[自动推主线] 灵脉石续战成功，本关改用默认战斗逻辑")
                 return
@@ -561,7 +564,7 @@ class StoryRunner:
         deadline = self.clock() + min(self.timeout, 15)
         while self.clock() < deadline:
             self.pause()
-            image = self.frame()
+            image = self.frame_until(deadline)
             confirm = self.reco(confirm_node, image)
             if confirm:
                 self.action(confirm_node, confirm)
@@ -570,7 +573,7 @@ class StoryRunner:
             raise StoryStopped("点击“撤退”后未确认退出提示，已保留现场停止。请核对弹窗并手动处理后重试；未重复点击。")
         deadline, stable = self.clock() + self.timeout, 0
         while self.clock() < deadline:
-            image = self.frame()
+            image = self.frame_until(deadline)
             if self.interrupt(image):
                 stable = 0
             elif self.panel(image) or self.on_map(image):
@@ -720,7 +723,7 @@ class StoryRunner:
                     raise StoryStopped("无法确认主线地图、副本列表或编队界面，请检查当前画面")
                 recovered = True
                 deadline = self.clock() + self.timeout
-            image = self.frame()
+            image = self.frame_until(deadline)
             # 弹窗可能透出开始按钮，先处理弹窗并重新截图，再交给当前关卡。
             if self.interrupt(image, forming=True):
                 continue
@@ -734,7 +737,7 @@ class StoryRunner:
                 empty_panels += 1
                 if empty_panels >= 2:
                     raise StoryStopped("副本列表中没有可推进的 NEXT 关卡")
-                back = self.reco("主线-列表后退", self.frame())
+                back = self.reco("主线-列表后退", self.frame_until(deadline))
                 if not back:
                     raise StoryStopped("列表无 NEXT，且无法确认返回地图按钮")
                 self.action("主线-列表后退", back)
@@ -785,7 +788,7 @@ class StoryRunner:
             until = self.clock() + 5
             while self.clock() < until:
                 self.pause()
-                image = self.frame()
+                image = self.frame_until(until)
                 # 资料页也有左上关闭和经验条 NEXT，必须先于列表判断。
                 profile = self.reco("主线-御主资料返回", image)
                 if profile:
@@ -818,7 +821,7 @@ class StoryRunner:
         saw_map = False
         while self.clock() < deadline:
             self.pause()
-            image = self.frame()
+            image = self.frame_until(deadline)
             if not self.panel(image) and self.on_map(image):
                 saw_map = True
                 marker = self.reco(marker_node, image)
@@ -833,7 +836,7 @@ class StoryRunner:
         self.pause(1)
         deadline = self.clock() + 5
         while self.clock() < deadline:
-            image = self.frame()
+            image = self.frame_until(deadline)
             if not self.panel(image) and self.on_map(image):
                 result = self.reco(node, image)
                 if result:
@@ -869,7 +872,7 @@ class StoryRunner:
                 return_since = None
                 deadline = self.clock() + self.timeout
             self.pause()
-            image = self.frame()
+            image = self.frame_until(deadline)
             self.failure(image)
             if self.battle_ready(image):
                 return "battle"
@@ -901,7 +904,7 @@ class StoryRunner:
             elif panel and not departed and self.clock() - last_click > 5:
                 # 前面的逐项识别可能已耗时数秒，原截图上的列表此时可能变成助战。
                 # 重拍并重新处理进本状态，禁止用旧帧上的 NEXT 坐标直接补点。
-                image = self.frame()
+                image = self.frame_until(deadline)
                 captured_at = self.clock()
                 self.failure(image)
                 if self.battle_ready(image):
@@ -965,7 +968,7 @@ class StoryRunner:
                 formation_since = None
                 support_seen = False
             can_retry = self.clock() >= retry_after
-            image = self.frame()
+            image = self.frame_until(max(deadline, getattr(self, "_post_formation_decide_deadline", 0)))
             with _formation_frame(self, image):
                 confirmed_page = None
                 # 已保存限制编队且看到开始按钮时，只检查限制编队自身的弹窗和卡位。
@@ -1071,7 +1074,7 @@ class StoryRunner:
                         raise StoryStopped("等待超时，未确认进入战斗。请检查游戏画面，处理当前提示后重新启动任务。")
                     deadline = self.clock() + _FORMATION_POPUP_RETRY_TIMEOUT
                     formation_since = None
-                image = self.frame()
+                image = self.frame_until(deadline)
                 self.failure(image)
                 # 不让通用进本链在主线状态机之外自动重编并丢失本关限制标志。
                 if self.interrupt(image, entering=True, forming=True):
@@ -1164,7 +1167,7 @@ class StoryRunner:
                 terminal_frames = 0
                 stable_return = 0
                 deadline = self.clock() + self.timeout
-            image = self.frame()
+            image = self.frame_until(deadline)
             if self.mode == "native":
                 check_settlement_bond_stop(self.ctx, image, controller=self.controller)
             self.failure(image)

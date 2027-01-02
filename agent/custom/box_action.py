@@ -37,6 +37,7 @@ from maa.context import Context
 from maa.pipeline import JOCR
 
 import mfaalog
+from fresh_frame import CaptureError, capture_deadline, capture_frame
 from lottery_action import (
     LotteryResult,
     enter_giftbox_from_lottery,
@@ -356,6 +357,8 @@ class ExecuteBoxTask(CustomAction):
             mfaalog.info("[无限池/整理礼物盒] 完成")
             return CustomAction.RunResult(success=True)
 
+        except CaptureError:
+            return CustomAction.RunResult(success=False)
         except Exception as e:
             mfaalog.error(f"[整理礼物盒] 异常: {e}")
             return CustomAction.RunResult(success=False)
@@ -522,8 +525,9 @@ class ExecuteBoxTask(CustomAction):
         # 筛选准备从固定坐标开始，必须确认导航结束后礼物盒仍在前台。
         deadline = time.monotonic() + platform_timeout(6.0, 12.0)
         while not self._context.tasker.stopping and time.monotonic() < deadline:
-            if self._in_giftbox():
-                break
+            with capture_deadline(deadline):
+                if self._in_giftbox():
+                    break
             time.sleep(0.2)
         else:
             if not self._context.tasker.stopping:
@@ -571,10 +575,7 @@ class ExecuteBoxTask(CustomAction):
     def _init_scale(self):
         """截图获取实际分辨率，计算缩放系数（基准 1280x720）。"""
         self.sx = self.sy = 1.0
-        img = _norm_img(self._controller.post_screencap().wait().get())
-        if img is None:
-            mfaalog.warning("[整理礼物盒] 截图失败，缩放系数保持 1.0")
-            return
+        img = self._shot()
         h, w = img.shape[:2]
         self.sx = w / float(BASE_W)
         self.sy = h / float(BASE_H)
@@ -589,10 +590,7 @@ class ExecuteBoxTask(CustomAction):
     # ---------- 基础封装 ----------
 
     def _shot(self):
-        img = _norm_img(self._controller.post_screencap().wait().get())
-        if img is None:
-            mfaalog.warning("[整理礼物盒] 截图失败")
-        return img
+        return capture_frame(self._context, self._controller, normalize=_norm_img)
 
     def _tap(self, x, y, delay=0.3):
         self._controller.post_click(self._px(x), self._py(y)).wait()
@@ -730,7 +728,8 @@ class ExecuteBoxTask(CustomAction):
         tapped = set()
         panel_seen = False
         while not self._context.tasker.stopping and time.monotonic() < deadline:
-            img = self._shot()
+            with capture_deadline(deadline):
+                img = self._shot()
             if self._context.tasker.stopping:
                 return GiftboxFilterResult.FAILED
             decide = None if img is None else self._match(
@@ -990,8 +989,9 @@ class ExecuteBoxTask(CustomAction):
         while True:
             if self._context.tasker.stopping:
                 return False
-            if self._in_ljbh():
-                return True
+            with capture_deadline(deadline):
+                if self._in_ljbh():
+                    return True
             if time.monotonic() >= deadline:
                 return False
             time.sleep(LJBH_NAV_POLL_INTERVAL)

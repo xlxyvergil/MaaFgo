@@ -69,7 +69,7 @@ class Context:
 
     def capture(self):
         self.current = self.frames.pop(0) if self.frames else self.current
-        return NS(wait=lambda: NS(get=lambda: self.current))
+        return NS(wait=lambda: NS(succeeded=True, get=lambda: self.current))
 
     def get_node_data(self, name):
         return copy.deepcopy(self.nodes.get(name, {}))
@@ -525,6 +525,7 @@ class GuardTests(unittest.TestCase):
         self.clock = FakeClock()
         self.clock_context = patch.object(Context, "clock", self.clock)
         self.clock_context.start()
+        self.enterContext(patch.object(action.time, "sleep", self.clock.advance))
         self.clock_runtime = patch.object(action.time, "monotonic", self.clock)
         self.clock_runtime.start()
         self.page = patch.object(action, "read_bond_page", return_value=True)
@@ -1124,7 +1125,7 @@ class GuardTests(unittest.TestCase):
 
         def capture():
             captured = frame(8 if self.clock() >= 4 else 2)
-            return NS(wait=lambda: NS(get=lambda: captured))
+            return NS(wait=lambda: NS(succeeded=True, get=lambda: captured))
 
         ctx.tasker.controller.post_screencap = capture
         with (
@@ -1143,7 +1144,7 @@ class GuardTests(unittest.TestCase):
 
         def capture():
             captured = frame(9 if self.clock() >= 4 else 2)
-            return NS(wait=lambda: NS(get=lambda: captured))
+            return NS(wait=lambda: NS(succeeded=True, get=lambda: captured))
 
         ctx.tasker.controller.post_screencap = capture
         with (
@@ -1166,7 +1167,7 @@ class GuardTests(unittest.TestCase):
         def capture():
             starts.append(self.clock())
             self.clock.advance(.35)
-            return NS(wait=lambda: NS(get=lambda: frame(2)))
+            return NS(wait=lambda: NS(succeeded=True, get=lambda: frame(2)))
 
         ctx.tasker.controller.post_screencap = capture
         with (

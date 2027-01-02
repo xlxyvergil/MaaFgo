@@ -27,6 +27,7 @@ from maa.event_sink import NotificationType
 from maa.tasker import TaskerEventSink
 
 import mfaalog
+from fresh_frame import CaptureError
 from battle.core.decider import RuleDecider
 from battle.core.advanced_strategy import (ADVANCED_STRATEGY_FIELD,
                                           advanced_strategy_to_param,
@@ -150,6 +151,8 @@ class MarkNativeFormationRestricted(CustomAction):
             from formation_action import AutoFormationFromChaldea
             try:
                 AutoFormationFromChaldea.check_restricted_cost(context)
+            except CaptureError:
+                return CustomAction.RunResult(success=False)
             except ValueError as exc:
                 mfaalog.error(f"[编队限制] {exc}")
                 return CustomAction.RunResult(success=False)
@@ -348,11 +351,7 @@ class AutoBattleAction(CustomAction):
             if not isinstance(exc, BattleFrameError):
                 raise
             if not context.tasker.stopping and str(exc) != "battle_screencap_stopped":
-                reason = {
-                    "battle_screencap_timeout": "战斗截图为空，未能在等待时限内重新获取画面",
-                    "battle_screencap_empty": "连续两次获取的战斗画面都为空",
-                }.get(str(exc), "战斗截图失败")
-                mfaalog.error(f"[自动战斗] {reason}，无法判断当前战况，已停止操作。"
+                mfaalog.error("[自动战斗] 未能在时限内获取新的战斗画面，无法判断当前战况，已停止操作。"
                               "请检查设备连接和游戏画面，确认当前回合后再继续。")
             return CustomAction.RunResult(success=False)
         if not result.ok and token and sessions.valid(root, token):

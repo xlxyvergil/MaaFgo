@@ -20,7 +20,7 @@ class SkillWaitScopeTests(unittest.TestCase):
         runtime.ctx.run_recognition.return_value = NS(hit=False)
         # First frame takes 25ms, second takes 150ms. A 280ms frame after the fast window
         # counts towards the normal 500ms interval.
-        with patch.object(battle_runtime.time, "monotonic", side_effect=[0, 0, .025, .1, .25, 1.2, 1.48, 4]), \
+        with patch.object(battle_runtime.time, "monotonic", side_effect=[0, 0, 0, .025, .1, .1, .25, 1.2, 1.2, 1.48, 4]), \
                 patch.object(battle_runtime.time, "sleep") as sleep:
             self.assertFalse(runtime._wait_until(
                 (Scene.MAIN_BATTLE,), 4, skill_wait=True, quick_return=True))
@@ -172,7 +172,7 @@ class SkillWaitScopeTests(unittest.TestCase):
         runtime.ctx.run_recognition.side_effect = lambda name, image: NS(
             hit=name == ATTACK or (image is menu and name == "战斗_换人界面"))
         with patch.object(battle_runtime, "_PLANNED_SKILL_RETURN_TIMEOUT_S", 4), \
-                patch.object(battle_runtime.time, "monotonic", side_effect=[0, 0, 4, 5, 6]):
+                patch.object(battle_runtime.time, "monotonic", side_effect=[0, 0, 0, 4, 4, 5, 5, 6, 6]):
             self.assertTrue(runtime._wait_until((Scene.ORDER_CHANGE,), 10, skill_wait=True))
         checks = [c.args[0] for c in runtime.ctx.run_recognition.call_args_list]
         self.assertEqual(checks.count("战斗_换人界面"), 4)

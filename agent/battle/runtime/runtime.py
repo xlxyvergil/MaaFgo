@@ -43,6 +43,7 @@ from ..perception.config import (FRONTLINE_SLOTS, MIN_CARD_CONFIDENCE, MIN_NP_CO
 from ..perception.frontline import FrontlineIdentity
 from ..perception.status_catalog import StatusCatalogRecognizer
 import mfaalog
+from fresh_frame import CaptureError, CaptureStopped, capture_deadline, capture_timed_frame
 from platform_waits import is_android, platform_timeout
 
 # 选完卡后等攻击动画结束（部分长演出可能超过 60s，留足余量）
@@ -388,7 +389,12 @@ class AutoBattleRuntime:
             return BattleResult.fail("invalid_opening_hand_config_or_missing_plan", turns)
         while turns < self.profile.max_turns:
             self._turn_index = plan_turn
-            state = self._observe(settle_main=True)
+            try:
+                state = self._observe(settle_main=True)
+            except BattleFrameError as exc:
+                if isinstance(exc.__cause__, CaptureStopped):
+                    return BattleResult.fail("stopped", turns)
+                raise
             if self.ctx.tasker.stopping:
                 return BattleResult.fail("stopped", turns)
             if self._startup_frontline_failure:
@@ -529,6 +535,8 @@ class AutoBattleRuntime:
                     if self._wait_until((Scene.COMMAND_SELECTION,), _OPEN_CARDS_TIMEOUT_S):
                         opened = True
                         break
+                    if self.ctx.tasker.stopping:
+                        return BattleResult.fail("stopped", turns)
                     # 竞态防护：技能覆盖层收尾时主界面模板会弱命中（如 0.82），
                     # 攻击点击被残留覆盖层吞掉。确认仍在主界面后重试点击。
                     img = self._fresh_battle_frame()
@@ -892,7 +900,7 @@ class AutoBattleRuntime:
         reference, self._card_reference = self._card_reference, None
         previous_confirmation = self._scene_confirmation
         self._scene_confirmation = None
-        img, captured_at = self._read_battle_frame(captured_at=time.monotonic())
+        img, captured_at = self._read_battle_frame()
         check_entry_tutorial = settle_main and getattr(self, "_entry_tutorial_pending", False)
         if check_entry_tutorial and self._advance_entry_tutorial(img):
             return BattleState(Scene.UNKNOWN, Confidence(0.0), (), (), ())
@@ -1506,7 +1514,8 @@ class AutoBattleRuntime:
         while time.monotonic() < deadline:
             if self.ctx.tasker.stopping:
                 return False
-            state = self._observe_enemy_target(slot)
+            with capture_deadline(deadline):
+                state = self._observe_enemy_target(slot)
             if self.ctx.tasker.stopping:
                 return False
             enemy = next((e for e in state.enemies if e.slot == slot and e.alive), None)
@@ -1539,7 +1548,8 @@ class AutoBattleRuntime:
         while time.monotonic() < deadline:
             if self.ctx.tasker.stopping:
                 return False
-            state = self._observe_enemy_target(slot)
+            with capture_deadline(deadline):
+                state = self._observe_enemy_target(slot)
             if self.ctx.tasker.stopping:
                 return False
             if (state.scene is Scene.MAIN_BATTLE
@@ -1807,7 +1817,8 @@ class AutoBattleRuntime:
                 return False
             if self.ctx.tasker.stopping:
                 return False
-            state = self._observe(verify_frontline=True)
+            with capture_deadline(deadline):
+                state = self._observe(verify_frontline=True)
             if self.ctx.tasker.stopping or time.monotonic() >= deadline:
                 return False
             servant = next((s for s in state.servants if s.slot == step.servant_slot), None)
@@ -2376,44 +2387,14 @@ class AutoBattleRuntime:
         image, _ = self._read_battle_frame(deadline=deadline)
         return image
 
-    def _read_battle_frame(self, *, deadline=None, captured_at=None):
-        """空图只补采一次。稳定等待按有效帧的请求时间判断，不能沿用空图的时间。"""
-        def capture():
-            try:
-                job = self.controller.post_screencap().wait()
-                # Maa 的 get() 读取控制器当前缓存，作业失败时可能仍是上一张图。
-                if getattr(job, "succeeded", True) is False:
-                    raise BattleFrameError("battle_screencap_failed")
-                image = job.get()
-            except BattleFrameError:
-                raise
-            except (RuntimeError, OSError, ValueError) as exc:
-                raise BattleFrameError("battle_screencap_failed") from exc
-            return None if isinstance(image, np.ndarray) and not image.size else image
-
-        image = capture()
-        if image is not None:
-            return image, captured_at
-
-        def check_budget(delay=0.0):
-            if self.ctx.tasker.stopping:
-                raise BattleFrameError("battle_screencap_stopped")
-            if deadline is not None and time.monotonic() + delay >= deadline:
-                raise BattleFrameError("battle_screencap_timeout")
-
-        delay = 0.1
-        check_budget(delay)
-        mfaalog.diagnostic("[自动战斗] 截图为空，稍后补采一次。")
-        time.sleep(delay)
-        check_budget()
-        if captured_at is not None:
-            captured_at = time.monotonic()
-        image = capture()
-        check_budget()
-        if image is None:
-            # 普通等待超时可能触发技能或选卡补救。失去画面时不能转入该分支。
-            raise BattleFrameError("battle_screencap_empty")
-        return image, captured_at
+    def _read_battle_frame(self, *, deadline=None):
+        """补采成功后按新帧的请求时间计算等待，截图失败禁止走技能补救。"""
+        try:
+            return capture_timed_frame(self.ctx, self.controller, deadline=deadline)
+        except CaptureStopped as exc:
+            raise BattleFrameError("battle_screencap_stopped") from exc
+        except CaptureError as exc:
+            raise BattleFrameError("battle_screencap_timeout") from exc
 
     def _wait_until(self, scenes, timeout_s: float, tap_close: bool = False,
                     handle_story: bool = False,

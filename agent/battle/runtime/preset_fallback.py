@@ -10,6 +10,7 @@ from __future__ import annotations
 import time
 
 import mfaalog
+from fresh_frame import CaptureError, capture_frame
 
 from ..core.enums import Scene
 from ..perception import perception
@@ -51,10 +52,7 @@ def recover_for_default_battle(runtime) -> bool:
         while time.monotonic() < deadline:
             if context.tasker.stopping:
                 return False
-            image = controller.post_screencap().wait().get()
-            if image is None:
-                mfaalog.error("[预设战斗回退] 无法取得当前战斗画面，不能确认弹窗是否关闭，已停止。请检查模拟器连接后重试。")
-                return False
+            image = capture_frame(context, controller, deadline=deadline)
             # Do not dismiss a victory/defeat screen or consume any revive UI.
             if any(_hit(context, SCENE_NODES[name], image) for name in ("victory", "defeat")):
                 return not context.tasker.stopping
@@ -122,6 +120,8 @@ def recover_for_default_battle(runtime) -> bool:
                 # close is enough; never keep tapping through an unknown screen.
                 main_confirmations = 0
             time.sleep(_POLL_DELAY_S)
+    except CaptureError:
+        return False
     except Exception as exc:
         mfaalog.error(f"[预设战斗回退] 关闭残留界面时发生异常，无法确认可以继续战斗，已保留现场停止。请检查游戏画面并导出日志。原因：{exc}")
         return False

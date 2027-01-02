@@ -46,6 +46,7 @@ class FreeQuestRunner:
     check_stop = StoryRunner.check_stop
     pause = StoryRunner.pause
     frame = StoryRunner.frame
+    frame_until = StoryRunner.frame_until
     reco = StoryRunner.reco
     action = StoryRunner.action
     task = StoryRunner.task
@@ -235,7 +236,7 @@ class FreeQuestRunner:
         deadline = self.clock() + 10
         while self.clock() < deadline:
             self.pause(.5)
-            image = self.frame()
+            image = self.frame_until(deadline)
             if not self.panel(image) and self.on_map(image):
                 return
         raise StoryStopped("关闭副本详情后未确认返回地图")
@@ -248,7 +249,7 @@ class FreeQuestRunner:
             deadline = self.clock() + 5
             while self.clock() < deadline:
                 self.pause()
-                if self.panel(self.frame()):
+                if self.panel(self.frame_until(deadline)):
                     return
             if attempt == 2:
                 break
@@ -284,7 +285,7 @@ class FreeQuestRunner:
         opened_badge = None
         skipped_badges = []
         while self.clock() < deadline:
-            image = self.frame()
+            image = self.frame_until(deadline)
             if self.interrupt(image, forming=True):
                 continue
             if any(self.reco(n, image) for n in ("主线-助战界面", "进本-队伍确认", "进本-战斗主界面已出现")):
@@ -360,7 +361,7 @@ class FreeQuestRunner:
         deadline = self.clock() + self.timeout
         while self.clock() < deadline:
             self.pause()
-            image = self.frame()
+            image = self.frame_until(deadline)
             self.failure(image)
             if self.interrupt(image, entering=True):
                 continue

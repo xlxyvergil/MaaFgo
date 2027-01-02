@@ -192,12 +192,13 @@ class TrialRuntimeTests(unittest.TestCase):
         self.assertIn(CardPick(K.SELECT_CARD, 1), action.picks)
         self.assertIn(CardPick(K.SELECT_CARD, 2), action.picks)
 
-    def test_ocr_uses_same_cached_frame_and_rejects_unknown_low_confidence_or_ambiguity(self):
+    def test_ocr_uses_same_observation_frame_and_rejects_unknown_low_confidence_or_ambiguity(self):
         run = runtime()
+        run._observation_image = object()
         result = NS(text="ARCHER", score=.99)
         run.ctx.run_recognition.return_value = NS(hit=True, filtered_results=[result])
         self.assertEqual(run._read_phase(), 1)
-        run.ctx.run_recognition.assert_called_once_with(PHASE_NODE, run.controller.cached_image)
+        run.ctx.run_recognition.assert_called_once_with(PHASE_NODE, run._observation_image)
         for results in ([NS(text="SABER", score=.99)], [NS(text="RIDER", score=.2)],
                         [result, NS(text="CASTER", score=.99)]):
             run.ctx.run_recognition.return_value = NS(hit=True, filtered_results=results)

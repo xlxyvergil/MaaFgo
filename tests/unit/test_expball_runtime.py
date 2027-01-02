@@ -53,7 +53,7 @@ def boxes(*values):
 
 class FakeContext:
     def __init__(self):
-        self.controller = NS(post_screencap=Mock(return_value=NS(wait=lambda: NS(get=lambda: NS(copy=lambda: "frame")))))
+        self.controller = NS(post_screencap=Mock(return_value=NS(wait=lambda: NS(succeeded=True, get=lambda: NS(copy=lambda: "frame")))))
         self.tasker = NS(stopping=False, controller=self.controller)
         self.nodes = {}
         self.hits = {}
