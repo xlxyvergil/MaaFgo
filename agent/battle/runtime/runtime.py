@@ -1906,6 +1906,7 @@ class AutoBattleRuntime:
     _SKILL_RETURN_OVERLAY = "战斗_技能返回_覆盖层"
     # 命中这些分支 = 需要选目标，从 action 参数指定槽位（通过 pipeline_override 控制）
     _SKILL_TARGET_BRANCH = "战斗_技能目标子屏"
+    _TOUKO_COPY_BRANCH = "战斗_苍崎橙子1技能_复制来源"
 
     def _formation_issue(self, count: int) -> str | None:
         """检查本场编队前 count 个位置，已确认的空位有效，方案补值不能代替实际核验。"""
@@ -2097,11 +2098,19 @@ class AutoBattleRuntime:
                             default_target: int = 1, *, skill=None):
         """Click once, then confirm return or process any remaining skill UI."""
         planned = self._is_planned_skill(skill)
+        copy_np = (isinstance(skill, ServantSkillAction) and skill.skill_index == 1
+                   and canonical_servant_id(self.roster_servant_ids[skill.servant_slot - 1]) == "506200")
+        if copy_np and planned and target_ally is None:
+            mfaalog.error(
+                "[自动战斗] 苍崎橙子的一技能没有指定要复制谁的宝具，已停止施放。"
+                "请在编队编辑器中重新添加一技能，选择一位前排从者（可选自己），保存后重试。"
+            )
+            return False
         fast, cd_node = (self._planned_skill_shortcuts(skill, target_ally, return_scenes)
-                         if planned else (False, None))
+                         if planned and not copy_np else (False, None))
         if self.ctx.tasker.stopping:
             return False
-        early_target = planned and self._can_wait_for_ally(skill, target_ally, return_scenes)
+        early_target = copy_np or (planned and self._can_wait_for_ally(skill, target_ally, return_scenes))
         self._mark_action(label)
         if cast_callable() is False or self.ctx.tasker.stopping:
             return False
@@ -2142,6 +2151,12 @@ class AutoBattleRuntime:
             override[self._SPECIAL_SKILL_PIPELINE] = {
                 "pre_delay": 0, "rate_limit": 100, "timeout": int(_SKILL_TARGET_TIMEOUT_S * 1000),
             }
+            if copy_np:
+                # The source is a frontline slot, not a tdTypeChanges queue item.
+                # Never fall through to generic target OCR during the fade-in.
+                override[self._SPECIAL_SKILL_PIPELINE]["next"] = [
+                    self._TOUKO_COPY_BRANCH, *self._SKILL_SKIP_BRANCHES,
+                ]
         waiting_for_swap = Scene.ORDER_CHANGE in return_scenes
         quick_return = planned and not fast and return_scenes == (Scene.MAIN_BATTLE,)
         if quick_return:
@@ -2180,6 +2195,12 @@ class AutoBattleRuntime:
             return True
         # 选人必须走到末步。异常处理节点即使返回成功，也不能证明已选择目标。
         if early_target and entry != self._SKILL_FINAL_ACCELERATION:
+            if copy_np:
+                mfaalog.warning(
+                    f"[自动战斗] 未能确认苍崎橙子已选择前排第{target}位的宝具，已停止后续技能。"
+                    "请检查游戏中的宝具选择弹窗和前排站位，手动确认本场剩余操作。"
+                )
+                return False
             caster = f"第{skill.servant_slot}位从者" if isinstance(skill, ServantSkillAction) else "御主"
             mfaalog.warning(
                 f"[自动战斗] 点击{caster}的第{skill.skill_index}个技能后，未能确认已选中第{target}位从者，"

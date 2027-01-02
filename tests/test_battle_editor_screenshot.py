@@ -93,6 +93,17 @@ class ScreenshotRecognitionTests(unittest.TestCase):
                 self.assertIsNone(result['slots'][3]['servantId'])
                 self.assertEqual(result['slots'][5]['status'],'empty')
 
+    def test_reward_team_image_without_list_image_does_not_fill_or_fall_back(self):
+        image = encode(self.screenshot())
+        with patch.dict(self.index.equip_meta['9400010'], {'filter_tag': '羁绊礼装'}), \
+                patch('agent.battle_editor.catalog.has_reward_list_image', return_value=False) as available:
+            result = self.index.recognize(image)
+            self.assertNotIn('equipId', result['slots'][1])
+            self.assertEqual(result['slots'][1]['equipStatus'], 'unknown')
+            self.assertIn('安装礼装扩展', ' '.join(result['warnings']))
+            available.return_value = True
+            self.assertEqual(self.index.recognize(image)['slots'][1]['equipId'], 9400010)
+
     def test_worker_is_lazy_and_rejects_concurrent_request(self):
         worker=ScreenshotWorker(self.root)
         self.assertIsNone(worker.process)

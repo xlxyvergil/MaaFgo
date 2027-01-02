@@ -44,7 +44,7 @@ function CandidateArtwork({member,equipKey,catalog,paused=false}:{member:Json|nu
   <span key={`image-${visible}`} className={`fgo-equip-preview${pulse}`} style={{aspectRatio:item?.imageWidth&&item.imageHeight?`${item.imageWidth}/${item.imageHeight}`:'150/68'}}>{ce?<SafeImage src={item?.image} alt={item?.name??`礼装 #${ce.id}`}/>:<Plus size={20}/>} {count>1&&<span className="fgo-candidate-count" aria-hidden="true">{visible+1}/{count}</span>}</span>
   <strong key={`name-${visible}`} className={pulse||undefined} title={item?.name}>{item?.name??(ce?`礼装 #${ce.id}`:'不要求礼装')}</strong>
   <small key={`details-${visible}`} className={pulse||undefined}>{member?.grandSvt?`礼装 ${equipKey.slice(-1)} · `:''}{ce?.lv!=null?`Lv.${ce.lv}`:ce?'未指定等级':'点击选择'}{ce?.limitBreak?' ◆':''}</small>
-  {ce&&item?.recognizable===false&&<small>缺少工程识别模板</small>}
+  {ce&&item?.recognizable===false&&<small>{item.filters?.kind==='bond'?'请安装新版礼装扩展':'缺少礼装识别图'}</small>}
  </>;
 }
 

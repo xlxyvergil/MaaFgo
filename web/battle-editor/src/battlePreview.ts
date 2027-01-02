@@ -1,7 +1,7 @@
 import {projectServantForm} from './servantForms';
 import {servantFor,skillAt,turnsOf,isSwap,hasServantIdentity,isUnspecifiedSupport} from './model';
 import type {Catalog,Entry,Json,Mystic,Servant} from './model';
-import {advanceActionRoster,initialActionRoster,isRetire,resolveActionActor} from './actionRoster';
+import {advanceActionRoster,initialActionRoster,isRetire,resolveActionActor,resolveAllyTarget} from './actionRoster';
 import {isAnyServantAttackCard,isAutoAttackCard} from './attackCards';
 import {specialSkillChoiceFor,specialSkillChoiceNP} from './specialSkillChoices';
 import {hasSupportStarMapRequirement} from './supportStarMap';
@@ -104,8 +104,36 @@ function updateLoadedNP(actor:PreviewMember) {
     :initial;
 }
 
+export const TOUKO_COPY_HINT='选择一位前排从者（可选自己）。橙子复制其当前宝具卡色 3 回合。攻击宝具使橙子攻击力提升 3 回合，辅助宝具使橙子宝具 OC 提升 2 级（1 次，3 回合）。';
+
+export function copiesAllyNP(servant:Servant|undefined,index:number) {
+  return servant?.id===506200&&index===0;
+}
+
+export function npCopyLabel(source:PreviewMember) {
+  const {np,servant}=source;
+  const color=np?.cardType===1?'Arts 蓝':np?.cardType===2?'Buster 红':np?.cardType===3?'Quick 绿':'卡色待确认';
+  const filter=servant?.npFilter;
+  const type=filter?.variants?.find(v=>np?.id!=null&&v.treasureDeviceId===np.id)?.type
+    ??(filter?.types?.length===1?filter.types[0]:undefined);
+  const effect=type==='辅助宝具'?'OC +2':type==='群体输出'||type==='单体输出'?'攻击力提升':'效果待确认';
+  return color+' · '+effect;
+}
+
 /** Replay the selected NP for display; saved team.tdId and delegate stay intact. */
-function applySkillNPChange(actor:PreviewMember,entry:Entry,catalog:Catalog) {
+function applySkillNPChange(actor:PreviewMember,entry:Entry,catalog:Catalog,data:Json,roster:PreviewMember[]) {
+  if(copiesAllyNP(actor.servant,entry.raw.skill)){
+    // Snapshot the current colour before any later changes to the source, including swaps.
+    const slot=resolveAllyTarget(data,entry.raw.options?.playerTarget);
+    const source=slot!=null&&slot<3?roster[slot]:undefined;
+    if(!source||source.retired||!source.member)return;
+    const color=source.np?.cardType;
+    const variant=[1,2,3].includes(color)?actor.servant?.npVariants?.find(np=>np.cardType===color):undefined;
+    const np=variant??{name:'复制的宝具卡色待确认'};
+    actor.npState={kind:'skill-np-change',remainingTurns:3,np};
+    updateLoadedNP(actor);
+    return;
+  }
   const group=specialSkillChoiceFor(actor.member,actor.servant,entry.raw.skill,catalog);
   const duration=group?.durationTurns;
   const binding=entry.specialChoice;
@@ -170,7 +198,7 @@ function decrease(skills:PreviewSkill[]) {
  * servants and a friend's copy never share cooldowns. Order Change moves the
  * instance; only members on field at an attack boundary receive the basic tick.
  */
-export function previewTurn(data:Json,catalog:Catalog,turnIndex:number):BattlePreview {
+export function previewTurn(data:Json,catalog:Catalog,turnIndex:number,beforeActionIndex?:number):BattlePreview {
   const turns=turnsOf(data,catalog);
   const selected=Math.max(0,Math.min(Math.max(0,turns.length-1),Number.isInteger(turnIndex)?turnIndex:0));
   const roster:PreviewMember[]=initialActionRoster(data).map(({member,initialSlot})=>{
@@ -186,6 +214,7 @@ export function previewTurn(data:Json,catalog:Catalog,turnIndex:number):BattlePr
   let beforeAttackIndex=Array.isArray(data.actions)?data.actions.length:0;
   for(let ti=0;ti<=selected;ti++){
     for(const entry of turns[ti]?.entries??[]){
+      if(ti===selected&&entry.index===beforeActionIndex)break;
       const action=entry.raw;
       if(action?.type==='attack'){
         if(ti===selected){beforeAttackIndex=entry.index;break;}
@@ -215,7 +244,7 @@ export function previewTurn(data:Json,catalog:Catalog,turnIndex:number):BattlePr
       // A click is one recorded use even for a rare zero-CD skill. Another use
       // in this turn still requires the explicit manual-ready interaction.
       state.ready=false;
-      if(actor)applySkillNPChange(actor,entry,catalog);
+      if(actor)applySkillNPChange(actor,entry,catalog,data,roster);
       if(state.remainingMax==null)warnings.push({code:'unknown-cooldown',actionIndex:entry.index,message:'缺少可靠技能或等级 CD 元数据；冷却保持未知，可手动右键就绪。'});
       if(isSwap(data,action)){
         const pair=entry.replacement,front=pair?.[0],back=pair?.[1]<3?pair[1]+3:pair?.[1];

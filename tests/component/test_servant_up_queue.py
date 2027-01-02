@@ -28,6 +28,42 @@ with patch.object(AgentServer, "custom_action", lambda *args: lambda cls: cls):
 
 
 class ServantEntryTests(FrameworkResources, unittest.TestCase):
+    def test_event_filter_stops_on_match_or_continues_after_five_clicks(self):
+        resource = self.resource("cn")
+        entry = "强化从者-图标大小检测"
+        match = "强化从者-删除活动筛选"
+        retry = "强化从者-删除活动筛选点击"
+        done = "强化从者-筛选完成"
+        overrides = {name: dict(pre_delay=0, post_delay=0, rate_limit=5)
+                     for name in (entry, match, retry, done)}
+        # 从图标大小已确认处开始，保留实际模板、OCR 和跳回次数限制。
+        overrides[entry]["recognition"] = {"type": "DirectHit"}
+        blank = np.zeros((720, 1280, 3), np.uint8)
+        visible = blank.copy()
+        tpl = read_image(ROOT / "assets/resource/cn/image/强化从者/无活动筛选.png")
+        h, w = tpl.shape[:2]
+        visible[105:105+h, 720:720+w] = tpl
+
+        class Screen(ScreenController):
+            def screencap(self):
+                return (visible if after == len(self.clicks) else blank).copy()
+
+        for after in (0, 2, 5, None):
+            with self.subTest(visible_after_clicks=after):
+                screen = Screen(blank)
+                self.assertTrue(screen.post_connection().wait().succeeded)
+                tasker = Tasker()
+                self.assertTrue(tasker.bind(resource, screen))
+                try:
+                    job = tasker.post_task(entry, overrides).wait()
+                    steps = [n.name for n in tasker.get_task_detail(job.job_id).nodes if n.completed]
+                    self.assertTrue(job.succeeded, steps)
+                    self.assertEqual(len(screen.clicks), 5 if after is None else after, steps)
+                    self.assertEqual(match in steps, after is not None, steps)
+                    self.assertEqual(steps[-1], done)
+                finally:
+                    tasker.post_stop().wait()
+
     def test_open_list_waits_for_its_own_page_and_retries_only_the_same_button(self):
         folder = ROOT / "assets/resource/base/pipeline"
         graph = json.loads((folder / "搓丸子从者.json").read_text("utf8"))

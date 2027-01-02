@@ -176,6 +176,9 @@ class BondEditorTests(unittest.TestCase):
         self.assertEqual(row, original | {"equip2": {"id": 50}})
         self.assertEqual(default["data"]["team"]["onFieldSvts"][0], original)
         self.assertEqual(optimized["summary"]["afterCost"], default["summary"]["afterCost"])
+        self.catalog["equips"][-1]["recognizable"] = False
+        self.assertNotIn("equip2", self.planner().optimize(data, {"preferOwnerBond": True})["data"]["team"]["onFieldSvts"][0])
+        self.catalog["equips"][-1]["recognizable"] = True
         original["classBoardData"] = {"grandBondEquipSkillChange": True}
         self.assertNotIn("equip2", self.planner().optimize(data, {"preferOwnerBond": True})["data"]["team"]["onFieldSvts"][0])
 

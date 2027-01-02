@@ -105,6 +105,7 @@ def _fit(team: dict, records: dict, equips: dict, inventory: dict,
     servant_scan = inventory["servantsStatus"]["available"] and inventory["servantsStatus"]["scanComplete"]
     equip_scan = inventory["equipsStatus"]["available"] and inventory["equipsStatus"]["scanComplete"]
     notes, missing, confirm = [], [], []
+    unknown_equip = False
     known_roster = any(member and not member["support"] and member["svtId"] for member in members)
     for slot, member in enumerate(members):
         if not member or member["support"]:
@@ -124,7 +125,12 @@ def _fit(team: dict, records: dict, equips: dict, inventory: dict,
             if not ce:
                 continue
             if ce.get("id") and equip_scan and ce["id"] not in inventory["equips"]:
-                notes.append(f"第 {slot + 1} 槽所需礼装 #{ce['id']} 未持有。")
+                if ce["id"] in inventory["equipsStatus"].get("missingTemplateIds", ()):
+                    unknown_equip = True
+                    notes.append(f"第 {slot + 1} 槽礼装 #{ce['id']} 在上次扫描时缺少识别图，持有情况未知。"
+                                 "请核对背包，或安装配套礼装扩展后重新构建礼装库。")
+                else:
+                    notes.append(f"第 {slot + 1} 槽所需礼装 #{ce['id']} 未持有。")
             if ce.get("limitBreak") is True:
                 notes.append("礼装满破状态未知")
     if not cost_complete:
@@ -137,7 +143,7 @@ def _fit(team: dict, records: dict, equips: dict, inventory: dict,
     # missing owned servants leave a team that the page cannot complete.
     if failed or len(missing) >= 2:
         status = "excluded"
-    elif not (servant_scan and equip_scan and cost_complete and known_roster):
+    elif unknown_equip or not (servant_scan and equip_scan and cost_complete and known_roster):
         status = "unknown"
     elif missing:
         status = "replace"

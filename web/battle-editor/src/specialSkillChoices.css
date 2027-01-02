@@ -8,6 +8,9 @@
 .special-skill-choice>strong{font-weight:500;font-size:13px;line-height:1.6;overflow-wrap:anywhere}
 .special-skill-choice.with-artwork{gap:8px;padding:14px 12px}
 .special-skill-choice>.special-choice-artwork{width:140px;max-width:100%;flex:none}
+.target-choices>.special-skill-choice.with-artwork{flex-direction:column;justify-content:flex-start;padding:12px 6px;gap:6px}
+.target-choices>.special-skill-choice.with-artwork>strong{font-size:12px;text-align:center;text-wrap:balance}
+.target-choices>.special-skill-choice.with-artwork>b{margin-top:auto;color:var(--text);line-height:1.6}
 .special-skill-choice:hover{border-color:var(--purple);box-shadow:inset 0 0 0 1px var(--purple)}
 .special-skill-choice.selected{background:var(--selection-bg,var(--party-blue-deep));color:var(--selection-text,#fff);border-color:var(--purple);box-shadow:inset 3px 0 var(--gold)}
 .special-choice-check{position:absolute;right:8px;top:8px}

@@ -8,5 +8,9 @@
 .selector-description-actions>.support-ce-catalog-error{flex-basis:100%;color:var(--error);font-size:11px;line-height:1.7}
 .support-ce-install-button:disabled{cursor:wait;opacity:.65}
 .support-ce-install-spinner{animation:support-ce-install-spin 1s linear infinite}
+/* At 600px and below the toolbar has its own row. */
+@media(min-width:720px),(min-width:360px) and (max-width:600px){
+ .top-actions .button.subtle.support-ce-toolbar span{display:inline}
+}
 @keyframes support-ce-install-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.support-ce-install-spinner{animation:none}}

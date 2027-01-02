@@ -29,6 +29,7 @@ from formation_action import (
     _read_image,
 )
 from inventory_lock import inventory_lock
+from support_ce import bond_reward_install_hint
 import mfaalog
 from platform_waits import platform_timeout
 
@@ -603,6 +604,15 @@ class BuildPlayerInventory(AutoFormationFromChaldea):
     def _build_equip_inventory(self):
         catalog = self._load_catalog("equip_list.json", "equips")
         matrix, variants, covered, missing = self._prepare_equip_features(catalog)
+        missing_rewards = set(missing).intersection(
+            str(item["id"]) for item in catalog if item.get("filter_tag") == "羁绊礼装"
+        )
+        if missing_rewards:
+            hint = bond_reward_install_hint(getattr(self, "resource_install_root", _PROJECT_DIR))
+            self._focus(
+                f"有 {len(missing_rewards)} 种羁绊 10 级赠送的专属礼装未纳入本次识别范围，可能无法识别并写入礼装库。"
+                f"{hint}安装后请重新构建礼装库。", "orange",
+            )
         if matrix is None:
             raise RuntimeError("equip_templates_unavailable")
         if not self._enter_equip_list():

@@ -7,7 +7,7 @@ import {readFileSync} from 'node:fs';
 import {actionMemberAt,actionTitle,appendSkillEntry,clone,remapSlots,rosterAt,turnsOf} from './model';
 import {actionSlotLayout,resolveAllyTarget} from './actionRoster';
 import type {Catalog,Json} from './model';
-import {previewTurn,cooldownBounds,npAt,skillTargetMode,allowedAllyTargets,hasEnemyTarget} from './battlePreview';
+import {previewTurn,cooldownBounds,npAt,npAtAction,npCopyLabel,skillTargetMode,allowedAllyTargets,hasEnemyTarget} from './battlePreview';
 
 const cd=[8,8,8,8,8,7,7,7,7,6];
 const skill=(id:number,num:number,extra:Json={})=>({id,num,name:`技能 ${id}`,target:'none',targets:['self'],coolDown:cd,...extra});
@@ -327,7 +327,7 @@ test('missing or invalid servant identity cannot use a leftover chosen NP even w
 });
 
 const npServants=JSON.parse(readFileSync(new URL('../../../agent/battle_editor/data/catalog.json',import.meta.url),'utf8')).servants
- .filter((row:Json)=>[2300600,200100,1100900].includes(row.id));
+ .filter((row:Json)=>[2300600,200100,1100900,506200].includes(row.id));
 const npCatalog:Catalog={equips:[],servants:npServants,mysticCodes:catalog.mysticCodes,specialSkillChoices:{schemaVersion:1,groups:[
  {id:'bb-dubai',servantIds:[2300600],skillNumbers:[3],field:'tdTypeChanges',defaultValue:1,durationTurns:3,
   options:[{value:1,label:'攻击宝具',cardType:1,npId:2300601},{value:2,label:'防御宝具',cardType:1,npId:2300698}]},
@@ -338,6 +338,49 @@ const npCatalog:Catalog={equips:[],servants:npServants,mysticCodes:catalog.mysti
   options:[{value:1,label:'Arts',cardType:1,npId:1100901},{value:2,label:'Buster',cardType:2,npId:1100997},{value:3,label:'Quick',cardType:3,npId:1100998}]},
 ]}};
 const npFixture=():Json=>({team:{onFieldSvts:[{svtId:2300600,tdId:2300601},{svtId:200100},{svtId:1100900}],backupSvts:[null,null,null],mysticCode:{mysticCodeId:20}},actions:[]});
+
+test('Touko copies the current NP colour by frontline slot without consuming the next TD choice',()=>{
+ for(const [value,id] of [[1,506201],[2,506299],[3,506298]]){
+  const data=npFixture();
+  data.team.onFieldSvts[0]={svtId:506200,tdId:506201};
+  data.actions=[cast(2,1),{...cast(),options:{playerTarget:2}},cast(1,2),attack(),attack(),attack(),attack()];
+  data.delegate={tdTypeChanges:[value,1]};
+  const before=clone(data);
+  const preview=previewTurn(data,npCatalog,0);
+  assert.equal(preview.front[1].np?.id,200197);
+  assert.equal(npAtAction(data,npCatalog,3,0)?.id,id);
+  assert.deepEqual([0,1,2,3].map(t=>previewTurn(data,npCatalog,t).front[0].np?.id),[id,id,id,506201]);
+  assert.deepEqual(data,before);
+ }
+});
+
+test('Touko can copy herself, a changed duplicate, or an ally after a swap. Unknown cards stay unknown',()=>{
+ const data=npFixture();
+ data.team.onFieldSvts[0]={svtId:506200};
+ data.team.backupSvts[0]={svtId:506200,supportType:'friend'};
+ data.delegate={replaceMemberIndexes:[[1,0]],tdTypeChanges:[3]};
+ data.actions=[cast(null,2),cast(2,1),{...cast(1),options:{playerTarget:2}},
+   {...cast(),options:{playerTarget:1}},attack()];
+ assert.equal(previewTurn(data,npCatalog,0,2).front[1].np?.id,506201);
+ assert.equal(previewTurn(data,npCatalog,0,3).front[1].np?.id,506298);
+ assert.equal(previewTurn(data,npCatalog,0).front[0].np?.id,506298);
+ data.actions[3].options.playerTarget=0;
+ assert.equal(previewTurn(data,npCatalog,0).front[0].np?.id,506201);
+ data.team.onFieldSvts[2]={svtId:999999};
+ assert.equal(previewTurn(data,npCatalog,0).front[1].np?.cardType,undefined);
+});
+
+test('Touko effect label uses the active NP variant even when both have the same colour',()=>{
+ const data=npFixture();
+ data.actions=[cast(0,2),attack()];
+ data.delegate={tdTypeChanges:[2]};
+ const actor=previewTurn(data,npCatalog,0).front[0];
+ actor.servant={...actor.servant!,npFilter:{variants:[
+  {treasureDeviceId:2300601,type:'群体输出'},{treasureDeviceId:2300698,type:'辅助宝具'},
+ ]}};
+ assert.equal(npCopyLabel(actor),'Arts 蓝 · OC +2');
+ assert.equal(npCopyLabel({...actor,np:actor.servant.np}),'Arts 蓝 · 攻击力提升');
+});
 
 test('BB Dubai defense changes the preview for three turns without changing the saved initial NP',()=>{
  const data=npFixture();data.actions=[cast(0,2),...Array.from({length:4},attack)];data.delegate={tdTypeChanges:[2]};

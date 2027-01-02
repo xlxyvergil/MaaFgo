@@ -718,6 +718,16 @@ class ChatTests(unittest.TestCase):
         self.assertNotIn("私有库存内容", json.dumps(context, ensure_ascii=False))
         self.assertEqual(events["reply"]["recommend"], [])
 
+    def test_equipment_missing_at_scan_has_unknown_ownership(self):
+        catalog = deepcopy(CATALOG)
+        catalog["equips"] = [{"id": 9311670, "name": "向着约定的未来"}]
+        catalog["inventory"] = {"equips": [], "equipsStatus": {"scanComplete": True, "missingTemplateIds": [9311670]}}
+        self.settings.outputs.extend([assistant(tool("get_equip", {"id": 9311670})), reply()])
+        list(chat.chat_events(self.root, None, "我有向着约定的未来吗", connected=lambda: True, catalog=lambda: catalog))
+        found = self.result()
+        self.assertIsNone(found["owned"])
+        self.assertIn("不知道", found["note"])
+
     def test_unscanned_inventory_reports_owned_as_unknown(self):
         catalog = deepcopy(CATALOG)
         catalog["inventory"] = {"servants": [], "servantsStatus": {"scanComplete": False}}

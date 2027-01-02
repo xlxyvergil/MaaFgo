@@ -41,7 +41,7 @@ class ServantUpFaceCacheTests(unittest.TestCase):
         self.page = np.zeros((360, 640, 3), dtype=np.uint8)
         self.page[120:140, 220:240] = cv2.resize(self.faces[1], (20, 20))
 
-    def test_filter_exhaustion_never_starts_lookup(self):
+    def test_only_event_filter_can_fall_through_after_retries(self):
         graph = json.loads((ROOT / "assets/resource/base/pipeline/强化从者.json").read_text("utf8"))
         self.assertEqual(graph["强化从者-筛点决定"]["next"], [
             "强化从者-图标大小检测", "[JumpBack]强化从者-已在强化从者-点击缩放按钮", "强化从者-未确认图标大小",
@@ -49,16 +49,18 @@ class ServantUpFaceCacheTests(unittest.TestCase):
         self.assertEqual(graph["强化从者-已在强化从者-点击缩放按钮"]["max_hit"], 2)
         self.assertEqual(graph["强化从者-图标大小检测"]["next"], [
             "强化从者-删除活动筛选", "强化从者-删除活动筛选2",
-            "[JumpBack]强化从者-删除活动筛选点击", "强化从者-未确认全部",
+            "[JumpBack]强化从者-删除活动筛选点击", "强化从者-筛选完成",
         ])
+        self.assertEqual(graph["强化从者-删除活动筛选点击"]["max_hit"], 5)
         for name in ("强化从者-删除活动筛选", "强化从者-删除活动筛选2"):
             self.assertEqual(graph[name]["next"], ["强化从者-筛选完成"])
+
+    def test_unconfirmed_layout_or_failed_task_never_starts_lookup(self):
         self.action._find_servant = Mock()
         ctx = self.action._context
         ctx.clear_hit_count = Mock()
         for verify in (True, False):
-            for ok, terminal in ((True, "强化从者-未确认全部"), (True, "强化从者-未确认图标大小"),
-                                 (False, "强化从者-筛选完成")):
+            for ok, terminal in ((True, "强化从者-未确认图标大小"), (False, "强化从者-筛选完成")):
                 ctx.run_task = Mock(return_value=NS(status=NS(succeeded=ok),
                                                    nodes=[NS(name=terminal, completed=True)]))
                 self.assertFalse(self.action._select_servant(self.servant, verify_selection=verify))

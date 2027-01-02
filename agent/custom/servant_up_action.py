@@ -727,8 +727,8 @@ class ExecuteServantUp(CustomAction):
         if not confirmed:
             if not self._context.tasker.stopping:
                 layout = "小图标" if getattr(self, "_exp_bonus", False) else "大图标"
-                mfaalog.error(f"[强化从者] 未能确认列表布局和筛选条件，已停止选人。"
-                             f"请将左下角切换到{layout}、顶部活动筛选切换到「全部」后重试。")
+                mfaalog.error("[强化从者] 未能完成从者列表筛选，已停止选人。"
+                             f"请在「从者强化」的从者选择列表中，确认左下角已切换到{layout}后重试。")
             return False
         reset = getattr(self, "_list_reset", None)
         if reset is not None:

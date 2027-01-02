@@ -8,6 +8,7 @@ import io
 import json
 from pathlib import Path, PurePosixPath
 import re
+import sys
 import tempfile
 import zipfile
 
@@ -15,11 +16,15 @@ from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.append(str(ROOT / "tools"))
+from pc_bond_ce import bond_reward_filename
+
 INPUTS = ROOT / "extras/support-ce"
 DEFAULT_SOURCES = INPUTS / "sources"
 DEFAULT_FACES = INPUTS / "faces"
 DEFAULT_TEAM_SOURCES = INPUTS / "team-sources"
 DEFAULT_STAR = INPUTS / "limit-star.png"
+DEFAULT_EQUIP_FACES = ROOT / "assets/resource/base/image/EquipFaces"
 STATUSES = ("满破", "非满破")
 TYPE = "maafgo-support-ce"
 
@@ -57,7 +62,7 @@ def _image(path, size):
 
 
 def plan(catalog, source_dir, builtin_manifest=None, *, ids=None, include_builtin=False, support_only=False,
-         faces_dir=DEFAULT_FACES, team_source_dir=DEFAULT_TEAM_SOURCES):
+         faces_dir=DEFAULT_FACES, team_source_dir=DEFAULT_TEAM_SOURCES, equip_faces=DEFAULT_EQUIP_FACES):
     """Select by stable ID; alternate existing source names never come from a name guess."""
     source_dir = Path(source_dir)
     if not source_dir.is_dir():
@@ -78,7 +83,10 @@ def plan(catalog, source_dir, builtin_manifest=None, *, ids=None, include_builti
         known.add(eid)
         if requested is not None and eid not in requested:
             continue
+        reward = None if support_only else bond_reward_filename(row)
         if eid in builtins:
+            if reward:
+                raise ValueError(f"羁绊礼装「{row['name']}」被列入内置助战排除表，无法随扩展发布。请核对 builtin.json。")
             excluded.append(eid)
             continue
         candidates = [f"f_{eid}0.png", *row.get("images", [])]
@@ -86,7 +94,7 @@ def plan(catalog, source_dir, builtin_manifest=None, *, ids=None, include_builti
                          if isinstance(name, str) and re.fullmatch(r"f_[1-9][0-9]*\.png", name)
                          and (source_dir / name).is_file()), None)
         if filename is None:
-            if row.get("resource") == "dlc":
+            if reward or row.get("resource") == "dlc":
                 raise ValueError(f"DLC礼装「{row['name']}」缺少真实助战源图，无法生成完整资源。请补齐 {source_dir / f'f_{eid}0.png'} 后重试。")
             missing.append({"id": eid, "name": row["name"], "expected": f"f_{eid}0.png"})
             continue
@@ -96,6 +104,20 @@ def plan(catalog, source_dir, builtin_manifest=None, *, ids=None, include_builti
         _image(path, (150, 68))
         item = {"id": eid, "name": row["name"], "source": filename}
         if support_only:
+            selected.append(item)
+            continue
+        if reward:
+            # 直接保留正式识别模板的字节，避免重复裁切和量化。
+            item["templates_ready"] = {}
+            for kind, size in (("list", (147, 56)), ("team", (152, 86))):
+                template = Path(equip_faces) / kind / reward
+                if not template.is_file() or not template.resolve().is_relative_to(Path(equip_faces).resolve()):
+                    raise ValueError(f"羁绊礼装「{row['name']}」缺少有效的 {kind} 图片，请核对 {template}。")
+                with Image.open(template) as image:
+                    image.load()
+                    if image.format != "PNG" or image.mode != "P" or image.size != size or image.is_animated:
+                        raise ValueError(f"羁绊礼装「{row['name']}」图片规格不符，请重新生成 {template}。")
+                item["templates_ready"][kind] = str(template.resolve())
             selected.append(item)
             continue
         extra_sources = {}
@@ -213,9 +235,10 @@ def build_archive(output, selected, source_dir, star_path, *, name="MaaFGO 助�
                     manifest["sha256"][path] = hashlib.sha256(payload).hexdigest()
                     archive.writestr(_zip_info(path), payload)
                 entry = {"id": item["id"], "name": item["name"], "templates": templates}
-                for kind, source in item.get("images", {}).items():
+                ready = item.get("templates_ready", {})
+                for kind, source in (ready or item.get("images", {})).items():
                     path = f"{kind}/f_{item['id']}0.png"
-                    payload = build_catalog_image(source, kind)
+                    payload = Path(source).read_bytes() if ready else build_catalog_image(source, kind)
                     entry.setdefault("images", {})[kind] = path
                     manifest["sha256"][path] = hashlib.sha256(payload).hexdigest()
                     archive.writestr(_zip_info(path), payload)
@@ -276,6 +299,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--catalog", type=Path, default=ROOT / "agent/custom/equip_list.json")
     parser.add_argument("--source-dir", type=Path, default=DEFAULT_SOURCES)
+    parser.add_argument("--equip-faces", type=Path, default=DEFAULT_EQUIP_FACES, help="羁绊奖励礼装的正式 list/team 模板目录")
     parser.add_argument("--faces-dir", type=Path, default=DEFAULT_FACES, help="可选128×128 Faces源图；存在时额外生成仓库图片")
     parser.add_argument("--team-source-dir", type=Path, default=DEFAULT_TEAM_SOURCES, help="可选188宽编队源图；存在时额外生成编队图片")
     parser.add_argument("--star", type=Path, default=DEFAULT_STAR)
@@ -296,7 +320,7 @@ def main():
             return 0
         selection = plan(args.catalog, args.source_dir, args.builtin_manifest,
                          ids=args.ids, include_builtin=args.include_builtin,
-                         faces_dir=args.faces_dir, team_source_dir=args.team_source_dir)
+                         faces_dir=args.faces_dir, team_source_dir=args.team_source_dir, equip_faces=args.equip_faces)
         _image(args.star, (20, 20))
         summary = {"selected": len(selection["selected"]), "excluded_builtin": len(selection["excluded_builtin"]),
                    "missing": selection["missing"], "dry_run": args.dry_run}

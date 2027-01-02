@@ -3,6 +3,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import time
@@ -10,6 +11,7 @@ from types import SimpleNamespace
 import unittest
 
 import maa
+import cv2
 import numpy as np
 from maa.custom_action import CustomAction
 from maa.custom_recognition import CustomRecognition
@@ -159,6 +161,55 @@ class AnimationAccelerationFrameworkTests(unittest.TestCase):
         state, _ = self.run_case(entry=ENTRY)
         self.assertGreater(state["target_checks"], 1)
         self.assertEqual(state["events"], [])
+
+    def test_touko_copy_waits_through_black_frames_and_clicks_only_the_requested_card(self):
+        menu = AutoBattleRuntime._TOUKO_COPY_BRANCH
+        path = PIPELINE[menu]["recognition"]["param"]["template"]
+        source = ROOT / "assets/resource/base/image" / path
+        title = cv2.imdecode(np.fromfile(source, np.uint8), cv2.IMREAD_COLOR)
+        frame = np.zeros((720, 1280, 3), np.uint8)
+        # Slightly displaced inside the real menu ROI.
+        frame[219:219+title.shape[0], 559:559+title.shape[1]] = title
+
+        class Controller(MemoryController):
+            def screencap(self):
+                image = super().screencap()
+                if misses is None or self.frames <= misses:
+                    image[:] = 0
+                return image
+
+            def click(self, x, y):
+                clicks.append((x, y))
+                return True
+
+        for misses, slot in ((0, 1), (3, 2), (1, 3), (None, 1)):
+            with self.subTest(misses=misses, slot=slot), tempfile.TemporaryDirectory() as temp:
+                clicks = []
+                nodes = copy.deepcopy(PIPELINE)
+                nodes[ENTRY].update(next=[menu], timeout=700, rate_limit=30, pre_delay=0)
+                nodes[AutoBattleRuntime._SKILL_FINAL_ACCELERATION]["post_delay"] = 0
+                for i in (1, 2, 3):
+                    nodes[f"{TARGET}_选从者{i}"]["enabled"] = i == slot
+                dest = Path(temp, "image", path)
+                dest.parent.mkdir(parents=True)
+                shutil.copyfile(source, dest)
+                Path(temp, "pipeline").mkdir()
+                Path(temp, "pipeline/test.json").write_text(json.dumps(nodes), encoding="utf-8")
+                resource = Resource()
+                resource.use_cpu()
+                self.assertTrue(resource.post_bundle(temp).wait().succeeded)
+                controller = Controller(frame)
+                self.assertTrue(controller.post_connection().wait().succeeded)
+                tasker = Tasker()
+                self.assertTrue(tasker.bind(resource, controller))
+                try:
+                    result = tasker.post_task(ENTRY).wait()
+                    self.assertEqual(result.succeeded, misses is not None)
+                    point = tuple(PIPELINE[f"{TARGET}_选从者{slot}"]["action"]["param"]["target"])
+                    self.assertEqual(clicks, [] if misses is None else [point, TOP_RIGHT_CLOSE, TOP_RIGHT_CLOSE])
+                    self.assertGreater(controller.frames, 1 if misses is None else misses)
+                finally:
+                    tasker.post_stop().wait()
 
     def test_ally_prompt_immediate_or_delayed_selects_once(self):
         for misses in (0, 3):

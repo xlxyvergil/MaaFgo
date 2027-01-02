@@ -59,11 +59,12 @@ class MxuPackagingTests(unittest.TestCase):
             "打开编队编辑器.cmd", "docs/HTML编队与战斗逻辑工具使用说明.md",
         ):
             self.write(relative, "fixture")
-        for relative in ("agent/custom/servant_list.json", "agent/custom/equip_list.json",
+        for relative in ("agent/custom/servant_list.json",
                          "agent/chaldea/bbc_servant_ids.json", "agent/utils/Chaldea/equip_names_CN.json",
                          "agent/custom/bond_completion_costs.json", "agent/battle_editor/data/catalog.json",
                          "agent/battle_editor/data/grand_quests.json"):
             self.document(relative, {})
+        self.document("agent/custom/equip_list.json", {"equips": []})
         self.document("assets/interface.json", {"version": "source-version", "agent": {}})
         self.document("assets/tasks/编队与战斗编辑器.json", {"task": []})
         self.document("assets/options/编队与战斗编辑器.json", {"option": {}})
@@ -152,6 +153,40 @@ class MxuPackagingTests(unittest.TestCase):
                              for path in (self.output / "agent").rglob("*")))
         for relative in ("config", "node_modules", "web/battle-editor/src"):
             self.assertFalse((self.output / relative).exists())
+
+    def test_bond_rewards_are_excluded_only_from_pc_portrait_dirs(self):
+        self.document("agent/custom/equip_list.json", {"equips": [
+            {"id": "101", "filter_tag": "羁绊礼装", "images": ["f_1010.png"]},
+            {"id": "102", "filter_tag": "达芬奇工坊", "bond": {"bonus_type": "percent"},
+             "images": ["f_1020.png"]},
+        ]})
+        for folder in ("EquipFaces/list", "EquipFaces/team", "servant_face"):
+            for name in ("f_1010.png", "f_1020.png"):
+                self.write(f"assets/resource/base/image/{folder}/{name}", name)
+        for name in ("50np.png", "羁绊.png"):
+            self.write("assets/resource/base/image/skill/" + name, name)
+        opt = "options/搓丸子/保留目标1.json"
+        self.document("assets/" + opt, {"option": {"礼装": {"cases": [
+            {"name": name, "icon": "resource/base/image/EquipFaces/team/" + name,
+             "description": f"<img src='{name}'>"} for name in ("f_1010.png", "f_1020.png")
+        ]}}})
+        with patch.object(mxu, "working_dir", self.source), patch.object(mxu, "install_path", self.output), \
+             patch.object(mxu, "configure_ocr_model"):
+            mxu.install_resource()
+            base = self.output / "resource/base/image"
+            for kind in ("list", "team"):
+                self.assertFalse((base / "EquipFaces" / kind / "f_1010.png").exists())
+                self.assertTrue((base / "EquipFaces" / kind / "f_1020.png").is_file())
+                self.assertTrue((self.source / "assets/resource/base/image/EquipFaces" / kind / "f_1010.png").is_file())
+            for name in ("skill/50np.png", "skill/羁绊.png", "servant_face/f_1010.png"):
+                self.assertTrue((base / name).is_file())
+            cases = json.loads((self.output / opt).read_text("utf8"))["option"]["礼装"]["cases"]
+            self.assertNotIn("icon", cases[0])
+            self.assertNotIn("<img", cases[0]["description"])
+            self.assertIn("icon", cases[1])
+            (base / "EquipFaces/list/f_1010.png").write_bytes(b"old")
+            with self.assertRaisesRegex(RuntimeError, "旧版"):
+                mxu.install_resource()
 
     def test_missing_hashed_entry_bundle_fails_before_ocr_or_copy(self):
         (self.source / "assets/web/battle-editor/assets/editor.js").unlink()

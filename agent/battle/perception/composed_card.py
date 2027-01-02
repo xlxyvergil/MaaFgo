@@ -50,6 +50,10 @@ _NP_TYPE_CHANGE_HUD_BOTTOM = {
     ('1100900', 'arts'): 200,
     ('1100900', 'buster'): 200,
     ('1100900', 'quick'): 200,
+    # Touko's JP S1 badge starts at row 192 in the aligned 256px card.
+    ('506200', 'arts'): 192,
+    ('506200', 'buster'): 192,
+    ('506200', 'quick'): 192,
 }
 
 

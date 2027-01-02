@@ -59,11 +59,13 @@ def _read_cached(filename: str, modified: int, size: int) -> dict:
     return data
 
 
-def catalog_filter_metadata(index: dict) -> dict:
+def catalog_filter_metadata(index: dict, *, include_bond_rewards: bool = True) -> dict:
     return {"schemaVersion": SCHEMA_VERSION,
             "effects": [{"id": key, "label": label, "group": group} for key, label, group in EFFECTS],
-            "kinds": [{"id": key, "label": label} for key, label in KINDS],
-            "sources": [{"id": key, "label": label} for key, label in SOURCES],
+            "kinds": [{"id": key, "label": label} for key, label in KINDS
+                      if include_bond_rewards or key != "bond"],
+            "sources": [{"id": key, "label": label} for key, label in SOURCES
+                        if include_bond_rewards or key != "bondReward"],
             "available": bool(index.get("equips")),
             "version": copy.deepcopy(index.get("version", {}))}
 
