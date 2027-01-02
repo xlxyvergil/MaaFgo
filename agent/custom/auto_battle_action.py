@@ -42,7 +42,7 @@ from battle.data.chaldea_converter import convert_chaldea_actions_to_battle_plan
 from battle.data.chaldea_roster import (PlannedBondFormation, formation_members, is_empty_member,
                                          laplace_replay_slots, rotation_enabled)
 from battle.data.servant_identity import canonical_servant_id
-from battle.runtime.runtime import (AutoBattleRuntime, BattleResult, STARTUP_FRONTLINE_PLAN_MISMATCH,
+from battle.runtime.runtime import (AutoBattleRuntime, BattleFrameError, BattleResult, STARTUP_FRONTLINE_PLAN_MISMATCH,
                                     STARTUP_FRONTLINE_UNCONFIRMED)
 from battle.runtime.preset_fallback import recover_for_default_battle
 from battle.runtime.hellish_trial import (HellishTrialDecider, HellishTrialRuntime,
@@ -332,10 +332,19 @@ class AutoBattleAction(CustomAction):
                 preset_active=preset_active,
                 trial_mode=trial_config is not None,
             )
-        except Exception:
+        except Exception as exc:
             if token and sessions.valid(root, token):
                 sessions.invalidate(root, token, "battle_runtime_exception")
-            raise
+            if not isinstance(exc, BattleFrameError):
+                raise
+            if not context.tasker.stopping and str(exc) != "battle_screencap_stopped":
+                reason = {
+                    "battle_screencap_timeout": "战斗截图为空，未能在等待时限内重新获取画面",
+                    "battle_screencap_empty": "连续两次获取的战斗画面都为空",
+                }.get(str(exc), "战斗截图失败")
+                mfaalog.error(f"[自动战斗] {reason}，无法判断当前战况，已停止操作。"
+                              "请检查设备连接和游戏画面，确认当前回合后再继续。")
+            return CustomAction.RunResult(success=False)
         if not result.ok and token and sessions.valid(root, token):
             sessions.invalidate(root, token, "battle_runtime_failed")
         mfaalog.info(f"[auto_battle] end ok={result.ok} reason={result.reason} turns={result.turns}")

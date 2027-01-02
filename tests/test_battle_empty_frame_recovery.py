@@ -56,7 +56,7 @@ class EmptyFrameTests(unittest.TestCase):
 
     def test_empty_twice_is_not_normal_timeout_or_permission_to_retry_input(self):
         self.job.get.side_effect = [None, self.empty, self.frame]
-        with self.assertRaisesRegex(RuntimeError, "battle_screencap_failed"):
+        with self.assertRaisesRegex(runtime.BattleFrameError, "battle_screencap_empty"):
             self.runner._wait_until((Scene.COMMAND_SELECTION,), 5, tap_close=True)
         self.assertEqual(self.job.get.call_count, 2)
         self.detect.assert_not_called()
@@ -69,6 +69,14 @@ class EmptyFrameTests(unittest.TestCase):
             self.wait()
         self.job.get.assert_not_called()
         self.sleep.assert_not_called()
+        self.detect.assert_not_called()
+
+    def test_controller_disconnect_does_not_retry_or_use_cache(self):
+        self.runner.controller.post_screencap.return_value.wait.side_effect = RuntimeError("disconnected")
+        with self.assertRaisesRegex(runtime.BattleFrameError, "battle_screencap_failed"):
+            self.wait()
+        self.runner.controller.post_screencap.assert_called_once()
+        self.job.get.assert_not_called()
         self.detect.assert_not_called()
 
     def test_no_time_for_backoff(self):
@@ -120,7 +128,7 @@ class EmptyFrameTests(unittest.TestCase):
     def test_observe_does_not_classify_persistent_empty_as_unknown(self):
         self.job.get.side_effect = [self.empty, None, self.frame]
         with patch.object(runtime.perception, "build") as build, self.assertRaisesRegex(
-                RuntimeError, "battle_screencap_failed"):
+                runtime.BattleFrameError, "battle_screencap_empty"):
             self.runner._observe()
         build.assert_not_called()
         self.assertEqual(self.job.get.call_count, 2)

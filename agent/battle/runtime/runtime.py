@@ -128,6 +128,10 @@ def _confirmed_face_during_np_glare(card: CommandCard, profile: StrategyProfile)
     return card.confidence.passes(threshold)
 
 
+class BattleFrameError(RuntimeError):
+    """画面不可用时直接中止，不能按操作失败重试或切换战斗方案。"""
+
+
 @dataclass(frozen=True)
 class BattleResult:
     ok: bool
@@ -2352,12 +2356,16 @@ class AutoBattleRuntime:
     def _read_battle_frame(self, *, deadline=None, captured_at=None):
         """空图只补采一次。稳定等待按有效帧的请求时间判断，不能沿用空图的时间。"""
         def capture():
-            job = self.controller.post_screencap().wait()
-            # Maa 的 get() 读取控制器当前缓存，作业失败时可能仍是上一张图。
-            if getattr(job, "succeeded", True) is False:
-                mfaalog.error("[自动战斗] 截图作业失败，已停止。")
-                raise RuntimeError("battle_screencap_failed")
-            image = job.get()
+            try:
+                job = self.controller.post_screencap().wait()
+                # Maa 的 get() 读取控制器当前缓存，作业失败时可能仍是上一张图。
+                if getattr(job, "succeeded", True) is False:
+                    raise BattleFrameError("battle_screencap_failed")
+                image = job.get()
+            except BattleFrameError:
+                raise
+            except (RuntimeError, OSError, ValueError) as exc:
+                raise BattleFrameError("battle_screencap_failed") from exc
             return None if isinstance(image, np.ndarray) and not image.size else image
 
         image = capture()
@@ -2366,9 +2374,9 @@ class AutoBattleRuntime:
 
         def check_budget(delay=0.0):
             if self.ctx.tasker.stopping:
-                raise RuntimeError("battle_screencap_stopped")
+                raise BattleFrameError("battle_screencap_stopped")
             if deadline is not None and time.monotonic() + delay >= deadline:
-                raise RuntimeError("battle_screencap_timeout")
+                raise BattleFrameError("battle_screencap_timeout")
 
         delay = 0.1
         check_budget(delay)
@@ -2381,8 +2389,7 @@ class AutoBattleRuntime:
         check_budget()
         if image is None:
             # 普通等待超时可能触发技能或选卡补救。失去画面时不能转入该分支。
-            mfaalog.error("[自动战斗] 连续两次截图为空，已停止。请检查模拟器连接。")
-            raise RuntimeError("battle_screencap_failed")
+            raise BattleFrameError("battle_screencap_empty")
         return image, captured_at
 
     def _wait_until(self, scenes, timeout_s: float, tap_close: bool = False,
